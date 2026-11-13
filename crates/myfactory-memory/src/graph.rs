@@ -10,6 +10,15 @@ pub trait Graph: Send + Sync + 'static {
     async fn create_database(&self, database: &str) -> anyhow::Result<()>;
     /// Borra la base de datos del proyecto (si existe).
     async fn drop_database(&self, database: &str) -> anyhow::Result<()>;
+    /// Lleva el grafo al estado del commit `commit`: reindexa los ficheros
+    /// `changed` (los que ya no existen en ese commit se borran del grafo).
+    async fn sync(
+        &self,
+        database: &str,
+        repo: &std::path::Path,
+        commit: &str,
+        changed: &[String],
+    ) -> anyhow::Result<()>;
 }
 
 /// Grafo desactivado.
@@ -22,6 +31,16 @@ impl Graph for NoGraph {
     }
 
     async fn drop_database(&self, _database: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    async fn sync(
+        &self,
+        _database: &str,
+        _repo: &std::path::Path,
+        _commit: &str,
+        _changed: &[String],
+    ) -> anyhow::Result<()> {
         Ok(())
     }
 }

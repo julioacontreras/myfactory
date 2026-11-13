@@ -13,6 +13,8 @@ pub struct Config {
     /// Caducidad por defecto y máxima de un worktree.
     pub worktree_ttl: Duration,
     pub worktree_max_ttl: Duration,
+    /// Cada cuánto se buscan worktrees caducados.
+    pub sweep_interval: Duration,
     /// Límites de la importación de zips.
     pub zip: ZipLimits,
     /// Tamaño máximo de un fichero en la lectura directa (ReadFiles).
@@ -56,6 +58,7 @@ impl Config {
             worktrees_dir: workspaces.join("worktrees"),
             worktree_ttl: Duration::from_secs(3600),
             worktree_max_ttl: Duration::from_secs(24 * 3600),
+            sweep_interval: Duration::from_secs(60),
             zip: ZipLimits::default(),
             read_max_bytes: 1024 * 1024,
             llm_defaults: serde_json::from_str(BUILTIN_LLM_DEFAULTS)

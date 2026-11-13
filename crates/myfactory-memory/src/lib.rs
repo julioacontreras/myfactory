@@ -12,12 +12,15 @@ pub mod lock;
 pub mod projects;
 pub mod tracker;
 pub mod values;
+pub mod workspace;
+pub mod zipimport;
 
 use std::path::Path;
 use std::sync::Arc;
 
 use myfactory_proto::memory::v1::{
     project_service_server::ProjectServiceServer, value_service_server::ValueServiceServer,
+    workspace_service_server::WorkspaceServiceServer,
 };
 use tonic::transport::Server;
 
@@ -53,6 +56,20 @@ pub async fn serve(
         .set_serving::<ProjectServiceServer<projects::Projects>>()
         .await;
 
+    // Barrido periódico de worktrees caducados.
+    let sweeper_ctx = ctx.clone();
+    let sweeper = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(sweeper_ctx.config.sweep_interval);
+        loop {
+            interval.tick().await;
+            match workspace::sweep_expired(&sweeper_ctx).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(n, "worktrees caducados devueltos"),
+                Err(e) => tracing::warn!(error = %e, "falló el barrido de worktrees"),
+            }
+        }
+    });
+
     let incoming = myfactory_rpc::uds::bind(socket)?;
     tracing::info!(socket = %socket.display(), "myfactory-memory escuchando");
     Server::builder()
@@ -61,8 +78,12 @@ pub async fn serve(
             ctx: ctx.clone(),
         }))
         .add_service(ValueServiceServer::new(values::Values { ctx: ctx.clone() }))
+        .add_service(WorkspaceServiceServer::new(workspace::Workspace {
+            ctx: ctx.clone(),
+        }))
         .serve_with_incoming_shutdown(incoming, shutdown)
         .await?;
+    sweeper.abort();
     let _ = std::fs::remove_file(socket);
     tracing::info!("myfactory-memory parado");
     Ok(())
