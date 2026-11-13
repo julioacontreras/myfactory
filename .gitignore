@@ -1,0 +1,54 @@
+# Rust
+/target/
+**/target/
+*.rs.bk
+
+# Python (myfactory-api)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Frontend (Vite + React)
+node_modules/
+frontend/dist/
+*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Entorno y secretos (nunca en git: ver Seguridad en docs/plan.md)
+.env
+.env.*
+!.env.example
+secrets/
+*.key
+*.pem
+
+# Datos locales de Docker y servicios
+/data/
+/workspaces/
+/run/
+*.sock
+
+# Código generado a partir de los .proto
+**/generated/
+
+# Editores y sistema
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Logs y cobertura
+*.log
+coverage/
+lcov.info
