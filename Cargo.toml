@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/myfactory-proto",
+    "crates/myfactory-rpc",
     "crates/myfactory-memory",
     "crates/myfactory-tracking",
 ]
@@ -15,6 +16,7 @@ license = "MIT"
 
 [workspace.dependencies]
 myfactory-proto = { path = "crates/myfactory-proto" }
+myfactory-rpc = { path = "crates/myfactory-rpc" }
 
 tonic = "0.14"
 tonic-prost = "0.14"
@@ -30,6 +32,10 @@ uuid = { version = "1", features = ["v4", "v7"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+hyper-util = { version = "0.1", features = ["tokio"] }
+tower = { version = "0.5", features = ["util"] }
+async-stream = "0.3"
+tempfile = "3"
 thiserror = "2"
 anyhow = "1"
 tracing = "0.1"

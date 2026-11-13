@@ -1,0 +1,23 @@
+[package]
+name = "myfactory-rpc"
+description = "Utilidades comunes de gRPC sobre UDS para los servicios de MyFactory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+tonic.workspace = true
+prost-types.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+hyper-util.workspace = true
+tower.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

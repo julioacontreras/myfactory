@@ -1,27 +1,34 @@
-//! myfactory-tracking: registra los pasos y resultados de todos los servicios.
+//! Binario de myfactory-tracking.
 //!
-//! Paso 1 del plan: solo el esqueleto. Aplica las migraciones de su esquema
-//! y termina. Los servicios gRPC se implementan en el paso 2.
+//! Variables de entorno:
+//! - `DATABASE_URL`: conexión con el rol `myfactory_tracking`.
+//! - `SOCKET_DIR`: carpeta de los sockets (por defecto `/run/myfactory`).
+//! - `DATABASE_MAX_CONNECTIONS`: tamaño del pool (por defecto 10).
 
 use anyhow::Context;
-
-/// Migraciones del esquema `tracking`, incluidas en el binario.
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
+    myfactory_rpc::init_tracing();
 
     let database_url = std::env::var("DATABASE_URL").context("falta DATABASE_URL")?;
-    let pool = sqlx::PgPool::connect(&database_url)
+    let socket_dir = std::env::var("SOCKET_DIR").unwrap_or_else(|_| "/run/myfactory".into());
+    let max_connections = std::env::var("DATABASE_MAX_CONNECTIONS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10);
+
+    let pool = PgPoolOptions::new()
+        .max_connections(max_connections)
+        .connect(&database_url)
         .await
         .context("no se pudo conectar a Postgres")?;
-    MIGRATOR
+    myfactory_tracking::MIGRATOR
         .run(&pool)
         .await
         .context("fallaron las migraciones")?;
-    tracing::info!("migraciones de myfactory-tracking aplicadas");
-    Ok(())
+
+    let socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-tracking");
+    myfactory_tracking::serve(pool, &socket, myfactory_rpc::uds::shutdown_signal()).await
 }

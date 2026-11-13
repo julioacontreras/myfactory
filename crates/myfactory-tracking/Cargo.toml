@@ -6,10 +6,28 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "myfactory-tracking"
+path = "src/main.rs"
+
 [dependencies]
 myfactory-proto.workspace = true
+myfactory-rpc.workspace = true
+tonic.workspace = true
+tonic-health.workspace = true
+prost-types.workspace = true
 tokio.workspace = true
+tokio-stream.workspace = true
+async-stream.workspace = true
 sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
