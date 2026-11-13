@@ -11,11 +11,14 @@ pub mod llm;
 pub mod lock;
 pub mod projects;
 pub mod tracker;
+pub mod values;
 
 use std::path::Path;
 use std::sync::Arc;
 
-use myfactory_proto::memory::v1::project_service_server::ProjectServiceServer;
+use myfactory_proto::memory::v1::{
+    project_service_server::ProjectServiceServer, value_service_server::ValueServiceServer,
+};
 use tonic::transport::Server;
 
 pub use config::Config;
@@ -57,6 +60,7 @@ pub async fn serve(
         .add_service(ProjectServiceServer::new(projects::Projects {
             ctx: ctx.clone(),
         }))
+        .add_service(ValueServiceServer::new(values::Values { ctx: ctx.clone() }))
         .serve_with_incoming_shutdown(incoming, shutdown)
         .await?;
     let _ = std::fs::remove_file(socket);

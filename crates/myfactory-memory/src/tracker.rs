@@ -36,15 +36,20 @@ impl Tracker for GrpcTracker {
     }
 }
 
-/// Guarda los pasos en memoria (pruebas).
+/// Guarda los pasos en memoria (pruebas). Con `fail` a `true`, simula que
+/// myfactory-tracking no responde.
 #[derive(Default)]
 pub struct MemoryTracker {
     pub steps: Mutex<Vec<RecordStepRequest>>,
+    pub fail: std::sync::atomic::AtomicBool,
 }
 
 #[tonic::async_trait]
 impl Tracker for MemoryTracker {
     async fn record(&self, step: RecordStepRequest) -> anyhow::Result<()> {
+        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            anyhow::bail!("myfactory-tracking no disponible (simulado)");
+        }
         self.steps.lock().unwrap().push(step);
         Ok(())
     }
