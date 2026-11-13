@@ -52,3 +52,6 @@ Thumbs.db
 *.log
 coverage/
 lcov.info
+
+# Código Python generado a partir de proto/ (api/scripts/gen_proto.py)
+api/src/myfactory/
