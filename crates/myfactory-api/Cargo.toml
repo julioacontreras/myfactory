@@ -1,0 +1,45 @@
+[package]
+name = "myfactory-api"
+description = "API REST de MyFactory: puente entre el frontend y los servicios internos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "myfactory-api"
+path = "src/main.rs"
+
+[dependencies]
+myfactory-proto.workspace = true
+myfactory-rpc.workspace = true
+axum.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+tower-http.workspace = true
+age.workspace = true
+tonic.workspace = true
+prost-types.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+futures-util.workspace = true
+async-stream.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+anyhow.workspace = true
+tracing.workspace = true
+base64 = "0.22"
+
+[dev-dependencies]
+myfactory-memory = { path = "../myfactory-memory" }
+myfactory-tracking = { path = "../myfactory-tracking" }
+reqwest.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+tempfile.workspace = true
+zip.workspace = true

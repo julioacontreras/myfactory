@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/myfactory-api",
     "crates/myfactory-proto",
     "crates/myfactory-rpc",
     "crates/myfactory-memory",
@@ -39,6 +40,13 @@ tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 regex = "1"
 # No está en crates.io: se fija al tag de la versión 0.4.0.
+axum = { version = "0.8", features = ["multipart"] }
+utoipa = { version = "6", features = ["axum_extras", "chrono"] }
+utoipa-axum = "0.3"
+tower-http = { version = "0.7", features = ["cors", "trace"] }
+age = "0.12"
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "stream"] }
 mygraph-client = { git = "https://github.com/julioacontreras/my-graph", tag = "v0.4.0" }
 thiserror = "2"
 anyhow = "1"

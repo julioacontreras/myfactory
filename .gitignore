@@ -53,5 +53,5 @@ Thumbs.db
 coverage/
 lcov.info
 
-# Código Python generado a partir de proto/ (api/scripts/gen_proto.py)
-api/src/myfactory/
+# Caché de TypeScript
+*.tsbuildinfo

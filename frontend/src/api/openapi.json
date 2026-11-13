@@ -2,27 +2,68 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MyFactory API",
+    "description": "API REST de MyFactory: puente entre el frontend y los servicios internos",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
     "version": "0.1.0"
   },
   "paths": {
+    "/api/events": {
+      "get": {
+        "tags": [
+          "tracking"
+        ],
+        "summary": "Progreso en vivo de todos los proyectos (eventos `step`).",
+        "operationId": "all_events",
+        "responses": {
+          "200": {
+            "description": "Eventos step",
+            "content": {
+              "text/event-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects": {
       "get": {
         "tags": [
           "projects"
         ],
-        "summary": "List Projects",
-        "operationId": "list_projects_api_projects_get",
+        "operationId": "list_projects",
         "parameters": [
           {
             "name": "page_size",
             "in": "query",
+            "description": "Entre 1 y 200 (por defecto 50).",
             "required": false,
             "schema": {
-              "type": "integer",
-              "maximum": 200,
-              "minimum": 1,
-              "default": 50,
-              "title": "Page Size"
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
             }
           },
           {
@@ -30,29 +71,19 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string",
-              "default": "",
-              "title": "Page Token"
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProjectPage"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -63,21 +94,19 @@
         "tags": [
           "projects"
         ],
-        "summary": "Create Project",
-        "operationId": "create_project_api_projects_post",
+        "operationId": "create_project",
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ProjectIn"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "201": {
-            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
@@ -86,12 +115,11 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -104,22 +132,19 @@
         "tags": [
           "projects"
         ],
-        "summary": "Get Project",
-        "operationId": "get_project_api_projects__project_id__get",
+        "operationId": "get_project",
         "parameters": [
           {
             "name": "project_id",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "title": "Project Id"
+              "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
@@ -128,743 +153,67 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
           }
+        }
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "delete_project",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
         }
       },
       "patch": {
         "tags": [
           "projects"
         ],
-        "summary": "Update Project",
-        "operationId": "update_project_api_projects__project_id__patch",
+        "operationId": "update_project",
         "parameters": [
           {
             "name": "project_id",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "title": "Project Id"
+              "type": "string"
             }
           }
         ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ProjectPatch"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Project"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "projects"
-        ],
-        "summary": "Delete Project",
-        "operationId": "delete_project_api_projects__project_id__delete",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/projects/{project_id}/settings/llm": {
-      "get": {
-        "tags": [
-          "projects"
-        ],
-        "summary": "Get Llm Settings",
-        "operationId": "get_llm_settings_api_projects__project_id__settings_llm_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LlmSettings"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "projects"
-        ],
-        "summary": "Update Llm Settings",
-        "operationId": "update_llm_settings_api_projects__project_id__settings_llm_put",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LlmSettingsIn"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LlmSettings"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/projects/{project_id}/values": {
-      "get": {
-        "tags": [
-          "values"
-        ],
-        "summary": "List Values",
-        "operationId": "list_values_api_projects__project_id__values_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Value"
-                  },
-                  "title": "Response List Values Api Projects  Project Id  Values Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/projects/{project_id}/values/{name}": {
-      "put": {
-        "tags": [
-          "values"
-        ],
-        "summary": "Set Value",
-        "operationId": "set_value_api_projects__project_id__values__name__put",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ValueIn"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Value"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "values"
-        ],
-        "summary": "Delete Value",
-        "operationId": "delete_value_api_projects__project_id__values__name__delete",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/projects/{project_id}/import": {
-      "post": {
-        "tags": [
-          "workspace"
-        ],
-        "summary": "Import Zip",
-        "description": "Importa un zip. Se envía a myfactory-memory en trozos, que lo valida.",
-        "operationId": "import_zip_api_projects__project_id__import_post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_import_zip_api_projects__project_id__import_post"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Import"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/projects/{project_id}/files": {
-      "get": {
-        "tags": [
-          "workspace"
-        ],
-        "summary": "List Files",
-        "operationId": "list_files_api_projects__project_id__files_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "commit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "",
-              "title": "Commit"
-            }
-          },
-          {
-            "name": "prefix",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "",
-              "title": "Prefix"
-            }
-          },
-          {
-            "name": "recursive",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Recursive"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FileList"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/projects/{project_id}/files/content": {
-      "get": {
-        "tags": [
-          "workspace"
-        ],
-        "summary": "Read File",
-        "operationId": "read_file_api_projects__project_id__files_content_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "path",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "title": "Path"
-            }
-          },
-          {
-            "name": "commit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "",
-              "title": "Commit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FileContent"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/projects/{project_id}/rollback": {
-      "post": {
-        "tags": [
-          "workspace"
-        ],
-        "summary": "Rollback",
-        "operationId": "rollback_api_projects__project_id__rollback_post",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RollbackIn"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Rollback"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/steps": {
-      "get": {
-        "tags": [
-          "tracking"
-        ],
-        "summary": "List All Steps",
-        "operationId": "list_all_steps_api_steps_get",
-        "parameters": [
-          {
-            "name": "before_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Before Id"
-            }
-          },
-          {
-            "name": "page_size",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 1000,
-              "minimum": 1,
-              "default": 100,
-              "title": "Page Size"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StepPage"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/projects/{project_id}/steps": {
-      "get": {
-        "tags": [
-          "tracking"
-        ],
-        "summary": "List Project Steps",
-        "operationId": "list_project_steps_api_projects__project_id__steps_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "before_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Before Id"
-            }
-          },
-          {
-            "name": "page_size",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 1000,
-              "minimum": 1,
-              "default": 100,
-              "title": "Page Size"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StepPage"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/events": {
-      "get": {
-        "tags": [
-          "tracking"
-        ],
-        "summary": "All Events",
-        "operationId": "all_events_api_events_get",
-        "parameters": [
-          {
-            "name": "last-event-id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Last-Event-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -877,50 +226,85 @@
         "tags": [
           "tracking"
         ],
-        "summary": "Project Events",
-        "operationId": "project_events_api_projects__project_id__events_get",
+        "summary": "Progreso en vivo de un proyecto (eventos `step`).",
+        "operationId": "project_events",
         "parameters": [
           {
             "name": "project_id",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "last-event-id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Last-Event-Id"
+              "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Eventos step",
             "content": {
-              "application/json": {
-                "schema": {}
-              }
+              "text/event-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/files": {
+      "get": {
+        "tags": [
+          "workspace"
+        ],
+        "operationId": "list_files",
+        "parameters": [
+          {
+            "name": "commit",
+            "in": "query",
+            "description": "Commit; vacío = el actual de main.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
-          "422": {
-            "description": "Validation Error",
+          {
+            "name": "prefix",
+            "in": "query",
+            "description": "Carpeta; vacía = raíz.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recursive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/FileList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -928,24 +312,445 @@
         }
       }
     },
-    "/api/health": {
+    "/api/projects/{project_id}/files/content": {
       "get": {
         "tags": [
-          "health"
+          "workspace"
         ],
-        "summary": "Health",
-        "operationId": "health_api_health_get",
+        "operationId": "read_file",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Health Api Health Get"
+                  "$ref": "#/components/schemas/FileContent"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/import": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Importa un zip. Se reenvía a myfactory-memory en trozos según llega, sin\nguardarlo entero en memoria; myfactory-memory lo valida.",
+        "operationId": "import_zip",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/rollback": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "operationId": "rollback",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rollback"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/settings/llm": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "get_llm_settings",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "update_llm_settings",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LlmSettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/steps": {
+      "get": {
+        "tags": [
+          "tracking"
+        ],
+        "operationId": "list_project_steps",
+        "parameters": [
+          {
+            "name": "before_id",
+            "in": "query",
+            "description": "Paginación hacia atrás: pasos con id menor que este.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "description": "Entre 1 y 1000 (por defecto 100).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/values": {
+      "get": {
+        "tags": [
+          "values"
+        ],
+        "operationId": "list_values",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectValue"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/values/{name}": {
+      "put": {
+        "tags": [
+          "values"
+        ],
+        "operationId": "set_value",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValueIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectValue"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "values"
+        ],
+        "operationId": "delete_value",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/steps": {
+      "get": {
+        "tags": [
+          "tracking"
+        ],
+        "operationId": "list_all_steps",
+        "parameters": [
+          {
+            "name": "before_id",
+            "in": "query",
+            "description": "Paginación hacia atrás: pasos con id menor que este.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "description": "Entre 1 y 1000 (por defecto 100).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepPage"
                 }
               }
             }
@@ -956,47 +761,23 @@
   },
   "components": {
     "schemas": {
-      "Body_import_zip_api_projects__project_id__import_post": {
-        "properties": {
-          "file": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
-            "title": "File"
-          }
-        },
+      "ErrorBody": {
         "type": "object",
+        "description": "Cuerpo de los errores.",
         "required": [
-          "file"
+          "detail",
+          "code"
         ],
-        "title": "Body_import_zip_api_projects__project_id__import_post"
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
       },
       "FileContent": {
-        "properties": {
-          "commit": {
-            "type": "string",
-            "title": "Commit"
-          },
-          "path": {
-            "type": "string",
-            "title": "Path"
-          },
-          "encoding": {
-            "type": "string",
-            "enum": [
-              "utf-8",
-              "base64"
-            ],
-            "title": "Encoding"
-          },
-          "content": {
-            "type": "string",
-            "title": "Content"
-          },
-          "truncated": {
-            "type": "boolean",
-            "title": "Truncated"
-          }
-        },
         "type": "object",
         "required": [
           "commit",
@@ -1005,152 +786,148 @@
           "content",
           "truncated"
         ],
-        "title": "FileContent"
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "encoding": {
+            "type": "string",
+            "description": "`utf-8` o `base64` (ficheros binarios).",
+            "pattern": "^(utf-8|base64)$"
+          },
+          "path": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
       },
       "FileEntry": {
-        "properties": {
-          "path": {
-            "type": "string",
-            "title": "Path"
-          },
-          "is_dir": {
-            "type": "boolean",
-            "title": "Is Dir"
-          },
-          "size_bytes": {
-            "type": "integer",
-            "title": "Size Bytes"
-          }
-        },
         "type": "object",
         "required": [
           "path",
           "is_dir",
           "size_bytes"
         ],
-        "title": "FileEntry"
+        "properties": {
+          "is_dir": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "FileList": {
-        "properties": {
-          "commit": {
-            "type": "string",
-            "title": "Commit"
-          },
-          "entries": {
-            "items": {
-              "$ref": "#/components/schemas/FileEntry"
-            },
-            "type": "array",
-            "title": "Entries"
-          }
-        },
         "type": "object",
         "required": [
           "commit",
           "entries"
         ],
-        "title": "FileList"
-      },
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "type": "array",
-            "title": "Detail"
-          }
-        },
-        "type": "object",
-        "title": "HTTPValidationError"
-      },
-      "Import": {
         "properties": {
           "commit": {
-            "type": "string",
-            "title": "Commit"
+            "type": "string"
           },
-          "file_count": {
-            "type": "integer",
-            "title": "File Count"
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileEntry"
+            }
           }
-        },
+        }
+      },
+      "Health": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "Import": {
         "type": "object",
         "required": [
           "commit",
           "file_count"
         ],
-        "title": "Import"
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "file_count": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ImportForm": {
+        "type": "object",
+        "description": "Formulario de importación (multipart/form-data).",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "binary",
+              "minimum": 0
+            },
+            "contentMediaType": "application/octet-stream"
+          }
+        }
       },
       "LlmSettings": {
-        "properties": {
-          "effective": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Effective"
-          },
-          "overrides": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Overrides"
-          }
-        },
         "type": "object",
         "required": [
           "effective",
           "overrides"
         ],
-        "title": "LlmSettings"
+        "properties": {
+          "effective": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
       },
       "LlmSettingsIn": {
-        "properties": {
-          "overrides": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Overrides"
-          }
-        },
         "type": "object",
         "required": [
           "overrides"
         ],
-        "title": "LlmSettingsIn"
+        "properties": {
+          "overrides": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
       },
       "LlmUsage": {
-        "properties": {
-          "purpose": {
-            "type": "string",
-            "title": "Purpose"
-          },
-          "profile": {
-            "type": "string",
-            "title": "Profile"
-          },
-          "provider": {
-            "type": "string",
-            "title": "Provider"
-          },
-          "model": {
-            "type": "string",
-            "title": "Model"
-          },
-          "input_tokens": {
-            "type": "integer",
-            "title": "Input Tokens"
-          },
-          "output_tokens": {
-            "type": "integer",
-            "title": "Output Tokens"
-          },
-          "cache_read_tokens": {
-            "type": "integer",
-            "title": "Cache Read Tokens"
-          },
-          "cost_usd": {
-            "type": "number",
-            "title": "Cost Usd"
-          }
-        },
         "type": "object",
         "required": [
           "purpose",
@@ -1162,264 +939,249 @@
           "cache_read_tokens",
           "cost_usd"
         ],
-        "title": "LlmUsage"
+        "properties": {
+          "cache_read_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cost_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "model": {
+            "type": "string"
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          }
+        }
       },
       "Project": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "graph_database": {
-            "type": "string",
-            "title": "Graph Database"
-          },
-          "head_commit": {
-            "type": "string",
-            "title": "Head Commit"
-          },
-          "plan_markdown": {
-            "type": "string",
-            "title": "Plan Markdown"
-          },
-          "analysis": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Analysis"
-          },
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          }
-        },
         "type": "object",
         "required": [
           "id",
           "name",
           "graph_database",
           "head_commit",
-          "plan_markdown",
-          "analysis",
-          "created_at",
-          "updated_at"
+          "plan_markdown"
         ],
-        "title": "Project"
+        "properties": {
+          "analysis": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "graph_database": {
+            "type": "string"
+          },
+          "head_commit": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plan_markdown": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
       },
       "ProjectIn": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Name"
-          }
-        },
         "type": "object",
         "required": [
           "name"
         ],
-        "title": "ProjectIn"
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1
+          }
+        }
       },
       "ProjectPage": {
-        "properties": {
-          "projects": {
-            "items": {
-              "$ref": "#/components/schemas/Project"
-            },
-            "type": "array",
-            "title": "Projects"
-          },
-          "next_page_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Page Token"
-          }
-        },
         "type": "object",
         "required": [
-          "projects",
-          "next_page_token"
+          "projects"
         ],
-        "title": "ProjectPage"
+        "properties": {
+          "next_page_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Project"
+            }
+          }
+        }
       },
       "ProjectPatch": {
+        "type": "object",
         "properties": {
           "analysis": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "object",
+              "null"
             ],
-            "title": "Analysis"
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "plan_markdown": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Plan Markdown"
+            "type": [
+              "string",
+              "null"
+            ]
           }
-        },
+        }
+      },
+      "ProjectValue": {
         "type": "object",
-        "title": "ProjectPatch"
+        "required": [
+          "name",
+          "is_secret",
+          "destination",
+          "environment"
+        ],
+        "properties": {
+          "destination": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "is_secret": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Solo para valores que no son secretos."
+          }
+        }
       },
       "Rollback": {
-        "properties": {
-          "previous_commit": {
-            "type": "string",
-            "title": "Previous Commit"
-          },
-          "head_commit": {
-            "type": "string",
-            "title": "Head Commit"
-          }
-        },
         "type": "object",
         "required": [
           "previous_commit",
           "head_commit"
         ],
-        "title": "Rollback"
+        "properties": {
+          "head_commit": {
+            "type": "string"
+          },
+          "previous_commit": {
+            "type": "string"
+          }
+        }
       },
       "RollbackIn": {
-        "properties": {
-          "target_commit": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 4,
-            "title": "Target Commit"
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 2000,
-            "title": "Reason",
-            "default": ""
-          }
-        },
         "type": "object",
         "required": [
           "target_commit"
         ],
-        "title": "RollbackIn"
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "target_commit": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 4
+          }
+        }
       },
       "Step": {
+        "type": "object",
+        "required": [
+          "id",
+          "service",
+          "action",
+          "status",
+          "message",
+          "details"
+        ],
         "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "project_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project Id"
-          },
-          "service": {
-            "type": "string",
-            "title": "Service"
-          },
-          "job_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Job Id"
-          },
-          "parent_step_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parent Step Id"
-          },
           "action": {
-            "type": "string",
-            "title": "Action"
-          },
-          "status": {
-            "type": "string",
-            "title": "Status"
+            "type": "string"
           },
           "commit": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Commit"
-          },
-          "message": {
-            "type": "string",
-            "title": "Message"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "details": {
-            "additionalProperties": true,
             "type": "object",
-            "title": "Details"
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "llm_usage": {
-            "anyOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/LlmUsage"
               },
@@ -1428,186 +1190,80 @@
               }
             ]
           },
+          "message": {
+            "type": "string"
+          },
           "occurred_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ],
-            "title": "Occurred At"
+            "format": "date-time"
+          },
+          "parent_step_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "started, progress, succeeded, failed o blocked."
           }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "project_id",
-          "service",
-          "job_id",
-          "parent_step_id",
-          "action",
-          "status",
-          "commit",
-          "message",
-          "details",
-          "llm_usage",
-          "occurred_at"
-        ],
-        "title": "Step"
+        }
       },
       "StepPage": {
+        "type": "object",
+        "required": [
+          "steps"
+        ],
         "properties": {
+          "next_before_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "steps": {
+            "type": "array",
             "items": {
               "$ref": "#/components/schemas/Step"
-            },
-            "type": "array",
-            "title": "Steps"
-          },
-          "next_before_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Before Id"
+            }
           }
-        },
-        "type": "object",
-        "required": [
-          "steps",
-          "next_before_id"
-        ],
-        "title": "StepPage"
-      },
-      "ValidationError": {
-        "properties": {
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "type": "array",
-            "title": "Location"
-          },
-          "msg": {
-            "type": "string",
-            "title": "Message"
-          },
-          "type": {
-            "type": "string",
-            "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
-          }
-        },
-        "type": "object",
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError"
-      },
-      "Value": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "is_secret": {
-            "type": "boolean",
-            "title": "Is Secret"
-          },
-          "destination": {
-            "type": "string",
-            "title": "Destination"
-          },
-          "environment": {
-            "type": "string",
-            "title": "Environment"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Value"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "is_secret",
-          "destination",
-          "environment",
-          "updated_at",
-          "value"
-        ],
-        "title": "Value"
+        }
       },
       "ValueIn": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
         "properties": {
+          "destination": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "is_secret": {
+            "type": "boolean"
+          },
           "value": {
             "type": "string",
             "maxLength": 49152,
-            "minLength": 1,
-            "title": "Value"
-          },
-          "is_secret": {
-            "type": "boolean",
-            "title": "Is Secret",
-            "default": false
-          },
-          "destination": {
-            "type": "string",
-            "title": "Destination",
-            "default": ""
-          },
-          "environment": {
-            "type": "string",
-            "title": "Environment",
-            "default": ""
+            "minLength": 1
           }
-        },
-        "type": "object",
-        "required": [
-          "value"
-        ],
-        "title": "ValueIn"
+        }
       }
     }
   }

@@ -5,13 +5,13 @@ Crear un conjunto de servicios y un frontend para crear una fábrica de software
 ## Arquitectura
 
 ### Comunicación entre servicios
-- Los servicios internos se comunican con gRPC sobre Unix Domain Sockets (UDS): `tonic` en Rust y `grpcio` en Python.
+- Los servicios internos se comunican con gRPC sobre Unix Domain Sockets (UDS), con `tonic`.
 - Los contratos `.proto` están en una carpeta compartida por todos los servicios.
 - Como cada servicio corre en su propio contenedor, los sockets viven en un volumen de Docker compartido (`/run/myfactory/<servicio>.sock`). Cada servicio crea su socket y monta los de los servicios a los que llama. UDS obliga a que todos los contenedores estén en el mismo host.
 - Única excepción: MyGraph habla TCP (ver `myfactory-memory`).
 
 ### Organización del código
-- Los siete servicios en Rust forman un único workspace de Cargo. Cada servicio es un binario, y el código común va en crates compartidos (por ejemplo, `myfactory-llm` y el código generado a partir de los `.proto`).
+- Todos los servicios están en Rust, `myfactory-api` incluido, y forman un único workspace de Cargo. Cada servicio es un binario, y el código común va en crates compartidos (por ejemplo, `myfactory-llm` y el código generado a partir de los `.proto`).
 - Cada servicio tiene su propia imagen de Docker. Las imágenes de Rust salen de un Dockerfile multi-stage sobre el workspace, que compila solo el binario del servicio y lo copia a una imagen mínima.
 - El código se escribe en inglés, con comentarios en español.
 
@@ -95,8 +95,10 @@ No todas las tareas necesitan el modelo más capaz, así que el modelo se elige 
 ### Módulo: myfactory-api
 Servicio API REST que hace de puente entre el frontend y los servicios de myfactory.
 #### Requisitos
-- Lenguaje Python
-- API REST para comunicarse con el frontend
+- Lenguaje Rust, con `axum` (HTTP) y `utoipa` (OpenAPI). Al principio se planteó en Python; se pasó a Rust para compartir los crates de gRPC con el resto de servicios y tener una sola cadena de herramientas.
+- Escribir el código en inglés con comentarios en español
+- API REST para comunicarse con el frontend. Publica su OpenAPI en `/api/openapi.json`, y el frontend genera sus tipos a partir de él
+- Cifra los secretos con la clave pública `age` antes de enviarlos a `myfactory-memory`
 - gRPC sobre UDS para comunicarse con los servicios internos
 - Al importar un zip, lo entrega a `myfactory-memory`, que lo valida, crea el repositorio y hace el primer commit
 - Se suscribe a `myfactory-tracking` y envía el progreso al frontend por SSE

@@ -1,0 +1,286 @@
+//! Modelos JSON de la API y su conversión desde los mensajes gRPC.
+//! Tienen la misma forma que consume el frontend (frontend/src/api/schema.d.ts).
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+use myfactory_proto::memory::v1 as mem;
+use myfactory_proto::tracking::v1 as trk;
+use myfactory_rpc::json::struct_to_json;
+use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
+use utoipa::ToSchema;
+
+pub type JsonObject = BTreeMap<String, Json>;
+
+fn ts(t: Option<prost_types::Timestamp>) -> Option<DateTime<Utc>> {
+    t.and_then(|t| DateTime::from_timestamp(t.seconds, t.nanos.max(0) as u32))
+}
+
+fn object(s: Option<&prost_types::Struct>) -> JsonObject {
+    match s.map(struct_to_json) {
+        Some(Json::Object(m)) => m.into_iter().collect(),
+        _ => JsonObject::new(),
+    }
+}
+
+pub fn to_struct(o: &JsonObject) -> prost_types::Struct {
+    let v = Json::Object(o.clone().into_iter().collect());
+    myfactory_rpc::json::json_to_struct(&v).unwrap_or_default()
+}
+
+// --- Proyectos ---------------------------------------------------------------
+
+#[derive(Deserialize, ToSchema)]
+pub struct ProjectIn {
+    #[schema(min_length = 1, max_length = 100)]
+    pub name: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ProjectPatch {
+    #[schema(value_type = Option<HashMap<String, Value>>)]
+    pub analysis: Option<JsonObject>,
+    pub plan_markdown: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub graph_database: String,
+    pub head_commit: String,
+    pub plan_markdown: String,
+    #[schema(value_type = Option<HashMap<String, Value>>)]
+    pub analysis: Option<JsonObject>,
+    pub created_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+impl From<mem::Project> for Project {
+    fn from(p: mem::Project) -> Self {
+        Self {
+            analysis: p.analysis.as_ref().map(|a| object(Some(a))),
+            created_at: ts(p.created_at),
+            updated_at: ts(p.updated_at),
+            id: p.id,
+            name: p.name,
+            graph_database: p.graph_database,
+            head_commit: p.head_commit,
+            plan_markdown: p.plan_markdown,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ProjectPage {
+    pub projects: Vec<Project>,
+    pub next_page_token: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LlmSettings {
+    #[schema(value_type = HashMap<String, Value>)]
+    pub effective: JsonObject,
+    #[schema(value_type = HashMap<String, Value>)]
+    pub overrides: JsonObject,
+}
+
+impl From<mem::LlmSettings> for LlmSettings {
+    fn from(s: mem::LlmSettings) -> Self {
+        Self {
+            effective: object(s.effective.as_ref()),
+            overrides: object(s.overrides.as_ref()),
+        }
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct LlmSettingsIn {
+    #[schema(value_type = HashMap<String, Value>)]
+    pub overrides: JsonObject,
+}
+
+// --- Valores del proyecto ----------------------------------------------------
+
+#[derive(Deserialize, ToSchema)]
+pub struct ValueIn {
+    #[schema(min_length = 1, max_length = 49152)]
+    pub value: String,
+    #[serde(default)]
+    pub is_secret: bool,
+    #[serde(default)]
+    pub destination: String,
+    #[serde(default)]
+    pub environment: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ProjectValue {
+    pub name: String,
+    pub is_secret: bool,
+    pub destination: String,
+    pub environment: String,
+    pub updated_at: Option<DateTime<Utc>>,
+    /// Solo para valores que no son secretos.
+    pub value: Option<String>,
+}
+
+impl From<mem::ValueMetadata> for ProjectValue {
+    fn from(v: mem::ValueMetadata) -> Self {
+        Self {
+            updated_at: ts(v.updated_at),
+            value: v.plain_value,
+            name: v.name,
+            is_secret: v.is_secret,
+            destination: v.destination,
+            environment: v.environment,
+        }
+    }
+}
+
+// --- Workspace ---------------------------------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct Import {
+    pub commit: String,
+    pub file_count: i32,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FileEntry {
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FileList {
+    pub commit: String,
+    pub entries: Vec<FileEntry>,
+}
+
+impl From<mem::ListFilesResponse> for FileList {
+    fn from(r: mem::ListFilesResponse) -> Self {
+        Self {
+            commit: r.commit,
+            entries: r
+                .entries
+                .into_iter()
+                .map(|e| FileEntry {
+                    path: e.path,
+                    is_dir: e.is_dir,
+                    size_bytes: e.size_bytes,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FileContent {
+    pub commit: String,
+    pub path: String,
+    /// `utf-8` o `base64` (ficheros binarios).
+    #[schema(pattern = "^(utf-8|base64)$")]
+    pub encoding: String,
+    pub content: String,
+    pub truncated: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct RollbackIn {
+    #[schema(min_length = 4, max_length = 64)]
+    pub target_commit: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Rollback {
+    pub previous_commit: String,
+    pub head_commit: String,
+}
+
+// --- Tracking ----------------------------------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct LlmUsage {
+    pub purpose: String,
+    pub profile: String,
+    pub provider: String,
+    pub model: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cost_usd: f64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Step {
+    pub id: i64,
+    pub project_id: Option<String>,
+    pub service: String,
+    pub job_id: Option<String>,
+    pub parent_step_id: Option<i64>,
+    pub action: String,
+    /// started, progress, succeeded, failed o blocked.
+    pub status: String,
+    pub commit: Option<String>,
+    pub message: String,
+    #[schema(value_type = HashMap<String, Value>)]
+    pub details: JsonObject,
+    pub llm_usage: Option<LlmUsage>,
+    pub occurred_at: Option<DateTime<Utc>>,
+}
+
+fn non_empty(s: String) -> Option<String> {
+    (!s.is_empty()).then_some(s)
+}
+
+impl From<trk::Step> for Step {
+    fn from(s: trk::Step) -> Self {
+        let status = match trk::StepStatus::try_from(s.status) {
+            Ok(trk::StepStatus::Started) => "started",
+            Ok(trk::StepStatus::Progress) => "progress",
+            Ok(trk::StepStatus::Succeeded) => "succeeded",
+            Ok(trk::StepStatus::Failed) => "failed",
+            Ok(trk::StepStatus::Blocked) => "blocked",
+            _ => "unknown",
+        };
+        Self {
+            id: s.id,
+            details: object(s.details.as_ref()),
+            occurred_at: ts(s.occurred_at),
+            llm_usage: s.llm_usage.map(|u| LlmUsage {
+                cost_usd: u.cost_micros_usd as f64 / 1_000_000.0,
+                purpose: u.purpose,
+                profile: u.profile,
+                provider: u.provider,
+                model: u.model,
+                input_tokens: u.input_tokens,
+                output_tokens: u.output_tokens,
+                cache_read_tokens: u.cache_read_tokens,
+            }),
+            project_id: non_empty(s.project_id),
+            service: s.service,
+            job_id: non_empty(s.job_id),
+            parent_step_id: (s.parent_step_id > 0).then_some(s.parent_step_id),
+            action: s.action,
+            status: status.to_owned(),
+            commit: non_empty(s.commit),
+            message: s.message,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct StepPage {
+    pub steps: Vec<Step>,
+    pub next_before_id: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Health {
+    pub status: String,
+}

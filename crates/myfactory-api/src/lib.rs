@@ -1,0 +1,112 @@
+//! myfactory-api: API REST entre el frontend y los servicios internos.
+//!
+//! Sin autenticación por ahora: solo debe ser accesible desde 127.0.0.1 o una
+//! red privada (ver Seguridad en docs/plan.md).
+
+pub mod config;
+pub mod crypto;
+pub mod error;
+pub mod models;
+pub mod routes;
+pub mod state;
+
+use axum::Json;
+use axum::extract::DefaultBodyLimit;
+use axum::http::{HeaderValue, Method};
+use tower_http::cors::CorsLayer;
+use utoipa::OpenApi;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+pub use config::Config;
+pub use state::AppState;
+
+use routes::{projects, tracking, values, workspace};
+
+#[derive(OpenApi)]
+#[openapi(info(title = "MyFactory API", version = "0.1.0"))]
+struct ApiDoc;
+
+#[utoipa::path(get, path = "/api/health", tag = "health",
+    responses((status = 200, body = models::Health)))]
+async fn health() -> Json<models::Health> {
+    Json(models::Health {
+        status: "ok".into(),
+    })
+}
+
+/// Rutas y su documentación OpenAPI.
+fn api_router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::with_openapi(ApiDoc::openapi())
+        .routes(routes!(health))
+        .routes(routes!(projects::list_projects, projects::create_project))
+        .routes(routes!(
+            projects::get_project,
+            projects::update_project,
+            projects::delete_project
+        ))
+        .routes(routes!(
+            projects::get_llm_settings,
+            projects::update_llm_settings
+        ))
+        .routes(routes!(values::list_values))
+        .routes(routes!(values::set_value, values::delete_value))
+        .routes(routes!(workspace::import_zip))
+        .routes(routes!(workspace::list_files))
+        .routes(routes!(workspace::read_file))
+        .routes(routes!(workspace::rollback))
+        .routes(routes!(tracking::list_all_steps))
+        .routes(routes!(tracking::list_project_steps))
+        .routes(routes!(tracking::all_events))
+        .routes(routes!(tracking::project_events))
+}
+
+/// Documento OpenAPI (lo usa el frontend para generar sus tipos).
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    api_router().split_for_parts().1
+}
+
+/// Aplicación completa: rutas, `/api/openapi.json`, CORS y límite de subida.
+pub fn app(state: AppState) -> axum::Router {
+    let (router, spec) = api_router().split_for_parts();
+    let origins: Vec<HeaderValue> = state
+        .config
+        .cors_origins
+        .iter()
+        .filter_map(|o| o.parse().ok())
+        .collect();
+    let cors = CorsLayer::new()
+        .allow_origin(origins)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
+        .allow_headers(tower_http::cors::Any);
+    // Margen sobre el zip para las cabeceras del multipart.
+    let body_limit = state.config.max_upload_bytes + 64 * 1024;
+    router
+        .route(
+            "/api/openapi.json",
+            axum::routing::get(move || async move { Json(spec) }),
+        )
+        .layer(DefaultBodyLimit::max(body_limit))
+        .layer(cors)
+        .with_state(state)
+}
+
+/// Arranca el servidor en `listener` hasta que `shutdown` termine.
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    state: AppState,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> anyhow::Result<()> {
+    tracing::info!(addr = %listener.local_addr()?, "myfactory-api escuchando");
+    axum::serve(listener, app(state))
+        .with_graceful_shutdown(shutdown)
+        .await?;
+    tracing::info!("myfactory-api parado");
+    Ok(())
+}

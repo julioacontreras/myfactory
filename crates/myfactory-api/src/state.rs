@@ -1,0 +1,46 @@
+//! Estado compartido: configuración y clientes gRPC de los servicios internos.
+
+use std::sync::Arc;
+
+use myfactory_proto::memory::v1::{
+    project_service_client::ProjectServiceClient, value_service_client::ValueServiceClient,
+    workspace_service_client::WorkspaceServiceClient,
+};
+use myfactory_proto::tracking::v1::tracking_service_client::TrackingServiceClient;
+use tonic::transport::Channel;
+
+use crate::config::Config;
+
+/// Los clientes de tonic se clonan barato: comparten el canal.
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<Config>,
+    pub projects: ProjectServiceClient<Channel>,
+    pub values: ValueServiceClient<Channel>,
+    pub workspace: WorkspaceServiceClient<Channel>,
+    pub tracking: TrackingServiceClient<Channel>,
+}
+
+/// Mensajes gRPC de hasta 64 MiB (la lectura directa de ficheros).
+const MAX_MESSAGE: usize = 64 * 1024 * 1024;
+
+impl AppState {
+    pub fn new(config: Config) -> anyhow::Result<Self> {
+        let memory = myfactory_rpc::uds::channel(myfactory_rpc::uds::socket_path(
+            &config.socket_dir,
+            "myfactory-memory",
+        ))?;
+        let tracking = myfactory_rpc::uds::channel(myfactory_rpc::uds::socket_path(
+            &config.socket_dir,
+            "myfactory-tracking",
+        ))?;
+        Ok(Self {
+            config: Arc::new(config),
+            projects: ProjectServiceClient::new(memory.clone())
+                .max_decoding_message_size(MAX_MESSAGE),
+            values: ValueServiceClient::new(memory.clone()),
+            workspace: WorkspaceServiceClient::new(memory).max_decoding_message_size(MAX_MESSAGE),
+            tracking: TrackingServiceClient::new(tracking),
+        })
+    }
+}

@@ -4,6 +4,39 @@
  */
 
 export interface paths {
+    "/api/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Progreso en vivo de todos los proyectos (eventos `step`). */
+        get: operations["all_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -11,11 +44,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Projects */
-        get: operations["list_projects_api_projects_get"];
+        get: operations["list_projects"];
         put?: never;
-        /** Create Project */
-        post: operations["create_project_api_projects_post"];
+        post: operations["create_project"];
         delete?: never;
         options?: never;
         head?: never;
@@ -29,16 +60,98 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Project */
-        get: operations["get_project_api_projects__project_id__get"];
+        get: operations["get_project"];
         put?: never;
         post?: never;
-        /** Delete Project */
-        delete: operations["delete_project_api_projects__project_id__delete"];
+        delete: operations["delete_project"];
         options?: never;
         head?: never;
-        /** Update Project */
-        patch: operations["update_project_api_projects__project_id__patch"];
+        patch: operations["update_project"];
+        trace?: never;
+    };
+    "/api/projects/{project_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Progreso en vivo de un proyecto (eventos `step`). */
+        get: operations["project_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/files/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Importa un zip. Se reenvía a myfactory-memory en trozos según llega, sin
+         *     guardarlo entero en memoria; myfactory-memory lo valida.
+         */
+        post: operations["import_zip"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/projects/{project_id}/settings/llm": {
@@ -48,10 +161,24 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Llm Settings */
-        get: operations["get_llm_settings_api_projects__project_id__settings_llm_get"];
-        /** Update Llm Settings */
-        put: operations["update_llm_settings_api_projects__project_id__settings_llm_put"];
+        get: operations["get_llm_settings"];
+        put: operations["update_llm_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/steps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_project_steps"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -66,8 +193,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Values */
-        get: operations["list_values_api_projects__project_id__values_get"];
+        get: operations["list_values"];
         put?: never;
         post?: never;
         delete?: never;
@@ -84,82 +210,9 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Set Value */
-        put: operations["set_value_api_projects__project_id__values__name__put"];
+        put: operations["set_value"];
         post?: never;
-        /** Delete Value */
-        delete: operations["delete_value_api_projects__project_id__values__name__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Import Zip
-         * @description Importa un zip. Se envía a myfactory-memory en trozos, que lo valida.
-         */
-        post: operations["import_zip_api_projects__project_id__import_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Files */
-        get: operations["list_files_api_projects__project_id__files_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/files/content": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read File */
-        get: operations["read_file_api_projects__project_id__files_content_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/rollback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Rollback */
-        post: operations["rollback_api_projects__project_id__rollback_post"];
-        delete?: never;
+        delete: operations["delete_value"];
         options?: never;
         head?: never;
         patch?: never;
@@ -172,76 +225,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List All Steps */
-        get: operations["list_all_steps_api_steps_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/steps": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Project Steps */
-        get: operations["list_project_steps_api_projects__project_id__steps_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** All Events */
-        get: operations["all_events_api_events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Project Events */
-        get: operations["project_events_api_projects__project_id__events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/health": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Health */
-        get: operations["health_api_health_get"];
+        get: operations["list_all_steps"];
         put?: never;
         post?: never;
         delete?: never;
@@ -254,233 +238,143 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** Body_import_zip_api_projects__project_id__import_post */
-        Body_import_zip_api_projects__project_id__import_post: {
-            /** File */
-            file: string;
+        /** @description Cuerpo de los errores. */
+        ErrorBody: {
+            code: string;
+            detail: string;
         };
-        /** FileContent */
         FileContent: {
-            /** Commit */
             commit: string;
-            /** Path */
-            path: string;
-            /**
-             * Encoding
-             * @enum {string}
-             */
-            encoding: "utf-8" | "base64";
-            /** Content */
             content: string;
-            /** Truncated */
+            /** @description `utf-8` o `base64` (ficheros binarios). */
+            encoding: string;
+            path: string;
             truncated: boolean;
         };
-        /** FileEntry */
         FileEntry: {
-            /** Path */
-            path: string;
-            /** Is Dir */
             is_dir: boolean;
-            /** Size Bytes */
+            path: string;
+            /** Format: int64 */
             size_bytes: number;
         };
-        /** FileList */
         FileList: {
-            /** Commit */
             commit: string;
-            /** Entries */
             entries: components["schemas"]["FileEntry"][];
         };
-        /** HTTPValidationError */
-        HTTPValidationError: {
-            /** Detail */
-            detail?: components["schemas"]["ValidationError"][];
+        Health: {
+            status: string;
         };
-        /** Import */
         Import: {
-            /** Commit */
             commit: string;
-            /** File Count */
+            /** Format: int32 */
             file_count: number;
         };
-        /** LlmSettings */
+        /** @description Formulario de importación (multipart/form-data). */
+        ImportForm: {
+            file: number[];
+        };
         LlmSettings: {
-            /** Effective */
             effective: {
                 [key: string]: unknown;
             };
-            /** Overrides */
             overrides: {
                 [key: string]: unknown;
             };
         };
-        /** LlmSettingsIn */
         LlmSettingsIn: {
-            /** Overrides */
             overrides: {
                 [key: string]: unknown;
             };
         };
-        /** LlmUsage */
         LlmUsage: {
-            /** Purpose */
-            purpose: string;
-            /** Profile */
-            profile: string;
-            /** Provider */
-            provider: string;
-            /** Model */
-            model: string;
-            /** Input Tokens */
-            input_tokens: number;
-            /** Output Tokens */
-            output_tokens: number;
-            /** Cache Read Tokens */
+            /** Format: int64 */
             cache_read_tokens: number;
-            /** Cost Usd */
+            /** Format: double */
             cost_usd: number;
+            /** Format: int64 */
+            input_tokens: number;
+            model: string;
+            /** Format: int64 */
+            output_tokens: number;
+            profile: string;
+            provider: string;
+            purpose: string;
         };
-        /** Project */
         Project: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Graph Database */
-            graph_database: string;
-            /** Head Commit */
-            head_commit: string;
-            /** Plan Markdown */
-            plan_markdown: string;
-            /** Analysis */
-            analysis: {
-                [key: string]: unknown;
-            } | null;
-            /** Created At */
-            created_at: string | null;
-            /** Updated At */
-            updated_at: string | null;
-        };
-        /** ProjectIn */
-        ProjectIn: {
-            /** Name */
-            name: string;
-        };
-        /** ProjectPage */
-        ProjectPage: {
-            /** Projects */
-            projects: components["schemas"]["Project"][];
-            /** Next Page Token */
-            next_page_token: string | null;
-        };
-        /** ProjectPatch */
-        ProjectPatch: {
-            /** Analysis */
             analysis?: {
                 [key: string]: unknown;
             } | null;
-            /** Plan Markdown */
+            /** Format: date-time */
+            created_at?: string | null;
+            graph_database: string;
+            head_commit: string;
+            id: string;
+            name: string;
+            plan_markdown: string;
+            /** Format: date-time */
+            updated_at?: string | null;
+        };
+        ProjectIn: {
+            name: string;
+        };
+        ProjectPage: {
+            next_page_token?: string | null;
+            projects: components["schemas"]["Project"][];
+        };
+        ProjectPatch: {
+            analysis?: {
+                [key: string]: unknown;
+            } | null;
             plan_markdown?: string | null;
         };
-        /** Rollback */
+        ProjectValue: {
+            destination: string;
+            environment: string;
+            is_secret: boolean;
+            name: string;
+            /** Format: date-time */
+            updated_at?: string | null;
+            /** @description Solo para valores que no son secretos. */
+            value?: string | null;
+        };
         Rollback: {
-            /** Previous Commit */
-            previous_commit: string;
-            /** Head Commit */
             head_commit: string;
+            previous_commit: string;
         };
-        /** RollbackIn */
         RollbackIn: {
-            /** Target Commit */
+            reason?: string;
             target_commit: string;
-            /**
-             * Reason
-             * @default
-             */
-            reason: string;
         };
-        /** Step */
         Step: {
-            /** Id */
-            id: number;
-            /** Project Id */
-            project_id: string | null;
-            /** Service */
-            service: string;
-            /** Job Id */
-            job_id: string | null;
-            /** Parent Step Id */
-            parent_step_id: number | null;
-            /** Action */
             action: string;
-            /** Status */
-            status: string;
-            /** Commit */
-            commit: string | null;
-            /** Message */
-            message: string;
-            /** Details */
+            commit?: string | null;
             details: {
                 [key: string]: unknown;
             };
-            llm_usage: components["schemas"]["LlmUsage"] | null;
-            /** Occurred At */
-            occurred_at: string | null;
+            /** Format: int64 */
+            id: number;
+            job_id?: string | null;
+            llm_usage?: components["schemas"]["LlmUsage"] | null;
+            message: string;
+            /** Format: date-time */
+            occurred_at?: string | null;
+            /** Format: int64 */
+            parent_step_id?: number | null;
+            project_id?: string | null;
+            service: string;
+            /** @description started, progress, succeeded, failed o blocked. */
+            status: string;
         };
-        /** StepPage */
         StepPage: {
-            /** Steps */
+            /** Format: int64 */
+            next_before_id?: number | null;
             steps: components["schemas"]["Step"][];
-            /** Next Before Id */
-            next_before_id: number | null;
         };
-        /** ValidationError */
-        ValidationError: {
-            /** Location */
-            loc: (string | number)[];
-            /** Message */
-            msg: string;
-            /** Error Type */
-            type: string;
-            /** Input */
-            input?: unknown;
-            /** Context */
-            ctx?: Record<string, never>;
-        };
-        /** Value */
-        Value: {
-            /** Name */
-            name: string;
-            /** Is Secret */
-            is_secret: boolean;
-            /** Destination */
-            destination: string;
-            /** Environment */
-            environment: string;
-            /** Updated At */
-            updated_at: string | null;
-            /** Value */
-            value: string | null;
-        };
-        /** ValueIn */
         ValueIn: {
-            /** Value */
+            destination?: string;
+            environment?: string;
+            is_secret?: boolean;
             value: string;
-            /**
-             * Is Secret
-             * @default false
-             */
-            is_secret: boolean;
-            /**
-             * Destination
-             * @default
-             */
-            destination: string;
-            /**
-             * Environment
-             * @default
-             */
-            environment: string;
         };
     };
     responses: never;
@@ -491,11 +385,51 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    list_projects_api_projects_get: {
+    all_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Eventos step */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+        };
+    };
+    health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    list_projects: {
         parameters: {
             query?: {
-                page_size?: number;
-                page_token?: string;
+                /** @description Entre 1 y 200 (por defecto 50). */
+                page_size?: number | null;
+                page_token?: string | null;
             };
             header?: never;
             path?: never;
@@ -503,7 +437,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -512,18 +445,9 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectPage"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
         };
     };
-    create_project_api_projects_post: {
+    create_project: {
         parameters: {
             query?: never;
             header?: never;
@@ -536,7 +460,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -545,18 +468,17 @@ export interface operations {
                     "application/json": components["schemas"]["Project"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
     };
-    get_project_api_projects__project_id__get: {
+    get_project: {
         parameters: {
             query?: never;
             header?: never;
@@ -567,7 +489,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -576,18 +497,17 @@ export interface operations {
                     "application/json": components["schemas"]["Project"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
     };
-    delete_project_api_projects__project_id__delete: {
+    delete_project: {
         parameters: {
             query?: never;
             header?: never;
@@ -598,25 +518,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
         };
     };
-    update_project_api_projects__project_id__patch: {
+    update_project: {
         parameters: {
             query?: never;
             header?: never;
@@ -631,7 +541,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -640,18 +549,9 @@ export interface operations {
                     "application/json": components["schemas"]["Project"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
         };
     };
-    get_llm_settings_api_projects__project_id__settings_llm_get: {
+    project_events: {
         parameters: {
             query?: never;
             header?: never;
@@ -662,7 +562,161 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description Eventos step */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+        };
+    };
+    list_files: {
+        parameters: {
+            query?: {
+                /** @description Commit; vacío = el actual de main. */
+                commit?: string;
+                /** @description Carpeta; vacía = raíz. */
+                prefix?: string;
+                recursive?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    read_file: {
+        parameters: {
+            query: {
+                path: string;
+                commit?: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileContent"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    import_zip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportForm"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rollback"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_llm_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -671,18 +725,9 @@ export interface operations {
                     "application/json": components["schemas"]["LlmSettings"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
         };
     };
-    update_llm_settings_api_projects__project_id__settings_llm_put: {
+    update_llm_settings: {
         parameters: {
             query?: never;
             header?: never;
@@ -697,7 +742,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -706,18 +750,43 @@ export interface operations {
                     "application/json": components["schemas"]["LlmSettings"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
     };
-    list_values_api_projects__project_id__values_get: {
+    list_project_steps: {
+        parameters: {
+            query?: {
+                /** @description Paginación hacia atrás: pasos con id menor que este. */
+                before_id?: number;
+                /** @description Entre 1 y 1000 (por defecto 100). */
+                page_size?: number | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepPage"];
+                };
+            };
+        };
+    };
+    list_values: {
         parameters: {
             query?: never;
             header?: never;
@@ -728,27 +797,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Value"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ProjectValue"][];
                 };
             };
         };
     };
-    set_value_api_projects__project_id__values__name__put: {
+    set_value: {
         parameters: {
             query?: never;
             header?: never;
@@ -764,27 +823,33 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Value"];
+                    "application/json": components["schemas"]["ProjectValue"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
     };
-    delete_value_api_projects__project_id__values__name__delete: {
+    delete_value: {
         parameters: {
             query?: never;
             header?: never;
@@ -796,168 +861,21 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
         };
     };
-    import_zip_api_projects__project_id__import_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_import_zip_api_projects__project_id__import_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Import"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_files_api_projects__project_id__files_get: {
+    list_all_steps: {
         parameters: {
             query?: {
-                commit?: string;
-                prefix?: string;
-                recursive?: boolean;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileList"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    read_file_api_projects__project_id__files_content_get: {
-        parameters: {
-            query: {
-                path: string;
-                commit?: string;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileContent"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    rollback_api_projects__project_id__rollback_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RollbackIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Rollback"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_all_steps_api_steps_get: {
-        parameters: {
-            query?: {
+                /** @description Paginación hacia atrás: pasos con id menor que este. */
                 before_id?: number;
-                page_size?: number;
+                /** @description Entre 1 y 1000 (por defecto 100). */
+                page_size?: number | null;
             };
             header?: never;
             path?: never;
@@ -965,142 +883,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["StepPage"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_project_steps_api_projects__project_id__steps_get: {
-        parameters: {
-            query?: {
-                before_id?: number;
-                page_size?: number;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StepPage"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    all_events_api_events_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                "last-event-id"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    project_events_api_projects__project_id__events_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                "last-event-id"?: string | null;
-            };
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    health_api_health_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
                 };
             };
         };
