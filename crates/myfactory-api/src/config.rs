@@ -7,7 +7,7 @@ use std::time::Duration;
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Dirección HTTP. Sin autenticación, por defecto solo 127.0.0.1
-    /// (ver Seguridad en docs/plan.md). En Docker, 0.0.0.0 dentro del
+    /// (no hay autenticación todavía). En Docker, 0.0.0.0 dentro del
     /// contenedor y el puerto publicado solo en 127.0.0.1.
     pub bind: SocketAddr,
     /// Carpeta de los sockets de los servicios internos.

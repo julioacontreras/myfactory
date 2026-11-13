@@ -1,7 +1,7 @@
 //! myfactory-api: API REST entre el frontend y los servicios internos.
 //!
 //! Sin autenticación por ahora: solo debe ser accesible desde 127.0.0.1 o una
-//! red privada (ver Seguridad en docs/plan.md).
+//! red privada.
 
 pub mod config;
 pub mod crypto;

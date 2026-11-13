@@ -24,7 +24,7 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Entorno y secretos (nunca en git: ver Seguridad en docs/plan.md)
+# Entorno y secretos (nunca en git)
 .env
 .env.*
 !.env.example
@@ -55,3 +55,5 @@ lcov.info
 
 # Caché de TypeScript
 *.tsbuildinfo
+
+docs/

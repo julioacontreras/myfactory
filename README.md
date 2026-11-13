@@ -1,6 +1,6 @@
 <p align="center"><img src="branding/logo.png" alt="MyFactory" width="360"></p>
 
-Fábrica de software: analiza código existente, planifica, genera código con agentes y lo publica. El diseño completo y las decisiones están en [docs/plan.md](docs/plan.md).
+Fábrica de software: analiza código existente, planifica, genera código con agentes y lo publica.
 
 ## Estado
 
@@ -21,7 +21,7 @@ Fase 1 terminada: `myfactory-memory`, `myfactory-tracking`, `myfactory-api` y el
 docker compose up -d --build
 ```
 
-La aplicación queda en <http://127.0.0.1:8080>. No hay autenticación: el puerto solo escucha en `127.0.0.1` (ver Seguridad en el plan).
+La aplicación queda en <http://127.0.0.1:8080>. No hay autenticación: el puerto solo escucha en `127.0.0.1`.
 
 ## Desarrollo
 

@@ -1,7 +1,7 @@
 # MyFactory: todos los servicios en un único Docker Compose, igual en local
 # que en AWS. Primera vez: ./scripts/setup.sh (crea .env y las claves age).
 #
-# Sin autenticación (ver Seguridad en docs/plan.md): el único puerto
+# Sin autenticación todavía: el único puerto
 # publicado es el del frontend, y solo en 127.0.0.1.
 
 name: myfactory
