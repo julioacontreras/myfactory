@@ -36,6 +36,8 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 tower = { version = "0.5", features = ["util"] }
 async-stream = "0.3"
 tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+regex = "1"
 thiserror = "2"
 anyhow = "1"
 tracing = "0.1"
