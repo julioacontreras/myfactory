@@ -72,15 +72,15 @@ No todas las tareas necesitan el modelo más capaz, así que el modelo se elige 
   - El proxy solo permite crear, arrancar, esperar, leer los logs y borrar contenedores. Rechaza la creación si no cumple todo esto: una imagen de la lista permitida, un único montaje dentro de la carpeta de worktrees, sin `privileged`, sin capacidades añadidas, sin red del host ni acceso a internet, usuario no root y límites de CPU, memoria, procesos y tiempo.
   - Proxies genéricos como `docker-socket-proxy` de Tecnativa no bastan, porque filtran por tipo de operación, no por sus parámetros: si permiten crear contenedores, permiten crear uno privilegiado que monte el host.
 - **Secretos**: los guarda `myfactory-memory` en la tabla ProjectValue de su esquema, con los campos nombre, valor, destino y environment. El environment indica la herramienta y el lugar donde se almacena el secreto, por ejemplo GitHub → Environments → Secrets.
-  - El valor se guarda cifrado (por ejemplo, con AES-256-GCM), nunca en claro. La clave maestra no vive en Postgres: en local es una variable de entorno o un fichero montado en Docker; en AWS, KMS o Secrets Manager.
+  - El valor se guarda cifrado, nunca en claro, con cifrado de clave pública (X25519, formato `age`). `myfactory-api` cifra con la clave pública: puede cifrar, pero no descifrar. La clave privada no vive en Postgres: en local es un fichero montado como secreto de Docker; en AWS, Secrets Manager o KMS.
   - El valor nunca vuelve al frontend. La API solo permite crearlo, sustituirlo o borrarlo, y muestra el nombre, el destino y la fecha de cambio.
-  - `myfactory-memory` guarda y entrega el valor cifrado, pero no tiene la clave maestra y nunca lo descifra. Solo el servicio que lo usa tiene la clave y lo descifra (`myfactory-ship` para desplegar, `myfactory-ticket` para Jira, `myfactory-code` y `myfactory-analyzer` para las credenciales de IA). El valor nunca aparece en logs, en el Tracking ni en los prompts de la IA.
+  - `myfactory-memory` guarda y entrega el valor cifrado, pero no tiene la clave privada y nunca lo descifra. Solo el servicio que lo usa tiene la clave privada y lo descifra (`myfactory-ship` para desplegar, `myfactory-ticket` para Jira, `myfactory-code` y `myfactory-analyzer` para las credenciales de IA). El valor nunca aparece en logs, en el Tracking ni en los prompts de la IA.
   - Cada lectura y cada cambio quedan registrados en `myfactory-tracking` (quién, qué secreto y cuándo, nunca el valor).
   - Al publicarlo en su destino se usa el mecanismo de la herramienta. GitHub, por ejemplo, exige cifrar el valor con la clave pública del repositorio antes de enviarlo por su API.
 
 ### Docker y volúmenes
 - Cada servicio corre en su propio contenedor, y un único Docker Compose junta todo: `myfactory-api`, `myfactory-memory`, `myfactory-tracking`, `myfactory-analyzer`, `myfactory-code`, `myfactory-ticket`, `myfactory-ship`, `myfactory-sandbox-proxy`, el frontend, Postgres y MyGraph. El mismo Compose sirve en local y en AWS.
-- Cada contenedor monta solo los volúmenes que necesita: el de sockets, el de workspaces (con los permisos de abajo) y, si descifra secretos, la clave maestra como secreto de Docker.
+- Cada contenedor monta solo los volúmenes que necesita: el de sockets, el de workspaces (con los permisos de abajo) y, como secretos de Docker, la clave pública si cifra secretos (`myfactory-api`) o la clave privada si los descifra.
 - Solo se publican hacia fuera el frontend y `myfactory-api`, y solo en `127.0.0.1` o en una red privada mientras no haya autenticación (ver Seguridad). Postgres y MyGraph quedan en la red interna.
 - Los arranques van en orden con `depends_on` y `healthcheck`: primero Postgres y MyGraph, después `myfactory-tracking` y `myfactory-memory`, y al final el resto.
 - Este Compose es el de MyFactory. No confundirlo con el que `myfactory-ship` genera para los proyectos.
@@ -256,7 +256,7 @@ Páginas:
 
 ## Decisiones pendientes
 
-1. **Quién cifra los secretos**: `myfactory-memory` guarda el valor cifrado y nunca lo descifra, así que el valor tiene que llegarle ya cifrado desde `myfactory-api`. Si el cifrado es simétrico (AES-256-GCM), `myfactory-api` necesita la clave maestra y podría descifrar cualquier secreto. Propuesta: cifrado de clave pública (por ejemplo, X25519 con el formato `age`). `myfactory-api` solo tiene la clave pública y puede cifrar pero no descifrar; la clave privada solo la montan los servicios que usan secretos.
+Ninguna por ahora.
 
 ## Orden de implementación
 
