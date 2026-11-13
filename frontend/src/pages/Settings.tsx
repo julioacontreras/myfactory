@@ -1,0 +1,288 @@
+// Settings: ajustes de IA del proyecto y valores (incluidos los secretos).
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useOutletContext } from "react-router";
+
+import { api, type LlmSettings, type Value } from "../api/client";
+import type { ProjectContext } from "../components/Layout";
+import { Button, Card, ErrorText, inputClass, PageHeader } from "../components/ui";
+import { formatDate } from "../lib/format";
+
+type Profile = { provider: string; model: string };
+type Settings = {
+  providers: Record<string, { models: string[] }>;
+  profiles: Record<string, Profile>;
+  purposes: Record<string, string>;
+  limits: Record<string, number | boolean>;
+};
+
+const PURPOSE_LABEL: Record<string, string> = {
+  summarize_file: "Resumir un fichero para el grafo",
+  commit_message: "Mensaje de commit",
+  ticket_comment: "Comentario de Jira",
+  classify: "Clasificar un ticket o hallazgo",
+  code_low: "Programar (complejidad baja)",
+  code_medium: "Programar (complejidad media)",
+  code_high: "Programar (complejidad alta)",
+  review: "Revisar un diff",
+  plan: "Planificar",
+  split_monolith: "Decidir si un monolito se divide",
+};
+
+const LIMIT_LABEL: Record<string, string> = {
+  tool_turns_per_attempt: "Turnos de herramientas por intento",
+  cycles_per_task: "Ciclos programador → verificador por tarea",
+  task_cost_usd: "Coste máximo por tarea (USD)",
+  project_budget_usd: "Presupuesto del proyecto (USD)",
+  budget_warning_ratio: "Aviso de presupuesto (proporción)",
+  task_timeout_minutes: "Tiempo máximo por tarea (min)",
+  parallel_tasks: "Tareas en paralelo",
+  allow_escalation: "Permitir subir de perfil",
+};
+
+/** Lo que el usuario ha cambiado respecto a lo que se cargó. */
+function diff(base: Settings, edited: Settings): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const section of ["profiles", "purposes", "limits"] as const) {
+    for (const [k, v] of Object.entries(edited[section])) {
+      if (JSON.stringify(base[section][k]) !== JSON.stringify(v)) (out[section] ??= {})[k] = v;
+    }
+  }
+  return out;
+}
+
+/** Cambios del proyecto: los que ya tenía, más los nuevos encima. */
+function mergeOverrides(current: Record<string, unknown>, changes: Record<string, Record<string, unknown>>) {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [section, entries] of Object.entries(current)) out[section] = { ...(entries as Record<string, unknown>) };
+  for (const [section, entries] of Object.entries(changes)) out[section] = { ...out[section], ...entries };
+  return out;
+}
+
+function LlmCard({ projectId }: { projectId: string }) {
+  const [data, setData] = useState<LlmSettings | null>(null);
+  const [edited, setEdited] = useState<Settings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const apply = (s: LlmSettings) => {
+    setData(s);
+    setEdited(structuredClone(s.effective) as Settings);
+  };
+
+  useEffect(() => {
+    api
+      .getLlmSettings(projectId)
+      .then(apply)
+      .catch((e: Error) => setError(e.message));
+  }, [projectId]);
+
+  const models = useMemo(
+    () =>
+      edited
+        ? Object.entries(edited.providers).flatMap(([provider, p]) => p.models.map((model) => ({ provider, model })))
+        : [],
+    [edited],
+  );
+
+  if (!edited || !data) return <Card title="IA">{error ?? "Cargando…"}</Card>;
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSaved(false);
+    const changes = diff(data.effective as Settings, edited);
+    try {
+      apply(await api.updateLlmSettings(projectId, mergeOverrides(data.overrides, changes)));
+      setSaved(true);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const set = <K extends keyof Settings>(section: K, key: string, value: Settings[K][string]) =>
+    setEdited({ ...edited, [section]: { ...edited[section], [key]: value } });
+
+  return (
+    <Card title="IA" actions={<span className="text-xs text-slate-500">Solo se guarda lo que cambia respecto a los valores por defecto.</span>}>
+      <form onSubmit={save} className="space-y-6">
+        <div>
+          <h3 className="mb-2 text-sm font-semibold">Perfiles</h3>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {Object.entries(edited.profiles).map(([name, p]) => (
+              <label key={name} className="text-sm">
+                <span className="mb-1 block font-medium">{name}</span>
+                <select
+                  className={inputClass}
+                  value={`${p.provider}/${p.model}`}
+                  onChange={(e) => {
+                    const [provider = "", model = ""] = e.target.value.split("/");
+                    set("profiles", name, { provider, model });
+                  }}
+                >
+                  {models.map((m) => (
+                    <option key={`${m.provider}/${m.model}`} value={`${m.provider}/${m.model}`}>
+                      {m.model}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+        </div>
+        <div>
+          <h3 className="mb-2 text-sm font-semibold">Propósitos</h3>
+          <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+            {Object.entries(edited.purposes).map(([purpose, profile]) => (
+              <label key={purpose} className="flex items-center justify-between gap-3 text-sm">
+                <span>{PURPOSE_LABEL[purpose] ?? purpose}</span>
+                <select
+                  className={`${inputClass} w-32`}
+                  value={profile}
+                  onChange={(e) => set("purposes", purpose, e.target.value)}
+                >
+                  {Object.keys(edited.profiles).map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+        </div>
+        <div>
+          <h3 className="mb-2 text-sm font-semibold">Límites</h3>
+          <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+            {Object.entries(edited.limits).map(([key, value]) => (
+              <label key={key} className="flex items-center justify-between gap-3 text-sm">
+                <span>{LIMIT_LABEL[key] ?? key}</span>
+                {typeof value === "boolean" ? (
+                  <input type="checkbox" checked={value} onChange={(e) => set("limits", key, e.target.checked)} />
+                ) : (
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    className={`${inputClass} w-32`}
+                    value={value}
+                    onChange={(e) => set("limits", key, Number(e.target.value))}
+                  />
+                )}
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <Button type="submit">Guardar</Button>
+          {saved && <span className="text-sm text-emerald-700">Guardado</span>}
+        </div>
+        <ErrorText error={error} />
+      </form>
+    </Card>
+  );
+}
+
+function ValuesCard({ projectId }: { projectId: string }) {
+  const [values, setValues] = useState<Value[]>([]);
+  const [form, setForm] = useState({ name: "", value: "", is_secret: false, destination: "", environment: "" });
+  const [error, setError] = useState<string | null>(null);
+
+  const load = () => api.listValues(projectId).then(setValues).catch((e: Error) => setError(e.message));
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const { name, ...body } = form;
+      await api.setValue(projectId, name, body);
+      setForm({ name: "", value: "", is_secret: false, destination: "", environment: "" });
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const remove = async (name: string) => {
+    if (!confirm(`¿Borrar ${name}?`)) return;
+    try {
+      await api.deleteValue(projectId, name);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  return (
+    <Card title="Valores del proyecto">
+      <table className="w-full text-left text-sm">
+        <thead className="text-xs text-slate-500">
+          <tr>
+            <th className="py-2">Nombre</th>
+            <th>Valor</th>
+            <th>Destino</th>
+            <th>Environment</th>
+            <th>Cambiado</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {values.map((v) => (
+            <tr key={v.name}>
+              <td className="py-2 font-mono">{v.name}</td>
+              <td className="max-w-xs truncate">
+                {v.is_secret ? <span className="text-slate-400">•••••• (secreto)</span> : v.value}
+              </td>
+              <td>{v.destination}</td>
+              <td>{v.environment}</td>
+              <td className="text-xs text-slate-500">{formatDate(v.updated_at)}</td>
+              <td className="text-right">
+                <Button variant="secondary" onClick={() => remove(v.name)}>
+                  Borrar
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <form onSubmit={save} className="mt-4 grid gap-2 sm:grid-cols-[1fr_1.5fr_1fr_1fr_auto_auto]">
+        <input className={inputClass} placeholder="NOMBRE" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <input
+          className={inputClass}
+          type={form.is_secret ? "password" : "text"}
+          placeholder="Valor"
+          autoComplete="off"
+          value={form.value}
+          onChange={(e) => setForm({ ...form, value: e.target.value })}
+        />
+        <input className={inputClass} placeholder="Destino (github…)" value={form.destination} onChange={(e) => setForm({ ...form, destination: e.target.value })} />
+        <input className={inputClass} placeholder="Environment" value={form.environment} onChange={(e) => setForm({ ...form, environment: e.target.value })} />
+        <label className="flex items-center gap-1 text-sm">
+          <input type="checkbox" checked={form.is_secret} onChange={(e) => setForm({ ...form, is_secret: e.target.checked })} />
+          Secreto
+        </label>
+        <Button type="submit" disabled={!form.name || !form.value}>
+          Guardar
+        </Button>
+      </form>
+      <p className="mt-2 text-xs text-slate-500">
+        Los secretos se cifran en el servidor con la clave pública y su valor no se vuelve a mostrar.
+      </p>
+      <ErrorText error={error} />
+    </Card>
+  );
+}
+
+export function Settings() {
+  const { project } = useOutletContext<ProjectContext>();
+  return (
+    <>
+      <PageHeader title="Settings" description="Ajustes del proyecto." />
+      <div className="space-y-6">
+        <LlmCard projectId={project.id} />
+        <ValuesCard projectId={project.id} />
+      </div>
+    </>
+  );
+}

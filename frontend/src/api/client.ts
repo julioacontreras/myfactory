@@ -1,0 +1,89 @@
+// Cliente de myfactory-api. Los tipos salen de schema.d.ts, generado a partir
+// del OpenAPI de la API (`npm run gen:api`).
+import type { components } from "./schema";
+
+type S = components["schemas"];
+export type Project = S["Project"];
+export type ProjectPage = S["ProjectPage"];
+export type LlmSettings = S["LlmSettings"];
+export type Value = S["Value"];
+export type ValueIn = S["ValueIn"];
+export type FileList = S["FileList"];
+export type FileEntry = S["FileEntry"];
+export type FileContent = S["FileContent"];
+export type Import = S["Import"];
+export type Rollback = S["Rollback"];
+export type Step = S["Step"];
+export type StepPage = S["StepPage"];
+
+/** Error de la API, con el mensaje de `detail`. */
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method, headers: {} };
+  if (body instanceof FormData) {
+    init.body = body;
+  } else if (body !== undefined) {
+    init.body = JSON.stringify(body);
+    init.headers = { "Content-Type": "application/json" };
+  }
+  const res = await fetch(path, init);
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const data = await res.json();
+      if (typeof data?.detail === "string") detail = data.detail;
+      else if (Array.isArray(data?.detail)) detail = data.detail.map((d: { msg: string }) => d.msg).join("; ");
+    } catch {
+      // respuesta sin JSON
+    }
+    throw new ApiError(res.status, detail);
+  }
+  return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+const enc = encodeURIComponent;
+const p = (id: string) => `/api/projects/${enc(id)}`;
+const qs = (params: Record<string, string | number | boolean | undefined>) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
+  const s = q.toString();
+  return s ? `?${s}` : "";
+};
+
+export const api = {
+  listProjects: () => request<ProjectPage>("GET", "/api/projects?page_size=200"),
+  createProject: (name: string) => request<Project>("POST", "/api/projects", { name }),
+  getProject: (id: string) => request<Project>("GET", p(id)),
+  updatePlan: (id: string, plan_markdown: string) => request<Project>("PATCH", p(id), { plan_markdown }),
+  deleteProject: (id: string) => request<void>("DELETE", p(id)),
+
+  getLlmSettings: (id: string) => request<LlmSettings>("GET", `${p(id)}/settings/llm`),
+  updateLlmSettings: (id: string, overrides: Record<string, unknown>) =>
+    request<LlmSettings>("PUT", `${p(id)}/settings/llm`, { overrides }),
+
+  listValues: (id: string) => request<Value[]>("GET", `${p(id)}/values`),
+  setValue: (id: string, name: string, body: ValueIn) => request<Value>("PUT", `${p(id)}/values/${enc(name)}`, body),
+  deleteValue: (id: string, name: string) => request<void>("DELETE", `${p(id)}/values/${enc(name)}`),
+
+  importZip: (id: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<Import>("POST", `${p(id)}/import`, form);
+  },
+  listFiles: (id: string, prefix = "", commit = "") => request<FileList>("GET", `${p(id)}/files${qs({ prefix, commit })}`),
+  readFile: (id: string, path: string, commit = "") =>
+    request<FileContent>("GET", `${p(id)}/files/content${qs({ path, commit })}`),
+  rollback: (id: string, target_commit: string, reason: string) =>
+    request<Rollback>("POST", `${p(id)}/rollback`, { target_commit, reason }),
+
+  listSteps: (id: string, before_id = 0) => request<StepPage>("GET", `${p(id)}/steps${qs({ before_id: before_id || undefined })}`),
+  eventsUrl: (id: string) => `${p(id)}/events`,
+};
