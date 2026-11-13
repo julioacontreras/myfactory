@@ -1,0 +1,85 @@
+// Contratos de myfactory-tracking: registro de los pasos de todos los servicios.
+// Todos los servicios internos lo llaman para registrar sus pasos y resultados;
+// myfactory-api lo consulta y se suscribe para enviar el progreso al frontend por SSE.
+syntax = "proto3";
+
+package myfactory.tracking.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+service TrackingService {
+  rpc RecordStep(RecordStepRequest) returns (Step);
+  rpc ListSteps(ListStepsRequest) returns (ListStepsResponse);
+  // Envía los pasos nuevos según se registran. Con after_id se reanuda
+  // desde el último paso recibido (lo usa el Last-Event-ID de SSE).
+  rpc Subscribe(SubscribeRequest) returns (stream Step);
+}
+
+enum StepStatus {
+  STEP_STATUS_UNSPECIFIED = 0;
+  STEP_STATUS_STARTED = 1;
+  STEP_STATUS_PROGRESS = 2;
+  STEP_STATUS_SUCCEEDED = 3;
+  STEP_STATUS_FAILED = 4;
+  // Agotó un límite y espera revisión humana.
+  STEP_STATUS_BLOCKED = 5;
+}
+
+// Uso de IA de un paso, si llamó a un modelo.
+message LlmUsage {
+  string purpose = 1;                     // propósito (planificar, programar, revisar...)
+  string profile = 2;                     // fast, standard, deep
+  string provider = 3;
+  string model = 4;
+  int64 input_tokens = 5;
+  int64 output_tokens = 6;
+  int64 cache_read_tokens = 7;
+  int64 cost_micros_usd = 8;              // coste en millonésimas de dólar
+}
+
+message Step {
+  int64 id = 1;                           // creciente: sirve para reanudar Subscribe
+  string project_id = 2;                  // vacío si el paso no es de un proyecto
+  string service = 3;                     // myfactory-code, myfactory-memory...
+  string job_id = 4;                      // trabajo de la cola del servicio, si lo hay
+  int64 parent_step_id = 5;               // para agrupar subpasos de un trabajo; 0 = ninguno
+  string action = 6;                      // por ejemplo: workspace.integrate, secret.read
+  StepStatus status = 7;
+  string commit = 8;                      // commit relacionado, si lo hay
+  string message = 9;                     // texto para mostrar en el frontend
+  google.protobuf.Struct details = 10;    // datos adicionales (nunca secretos)
+  optional LlmUsage llm_usage = 11;
+  google.protobuf.Timestamp occurred_at = 12;
+}
+
+message RecordStepRequest {
+  string project_id = 1;
+  string service = 2;
+  string job_id = 3;
+  int64 parent_step_id = 4;
+  string action = 5;
+  StepStatus status = 6;
+  string commit = 7;
+  string message = 8;
+  google.protobuf.Struct details = 9;
+  optional LlmUsage llm_usage = 10;
+}
+
+message ListStepsRequest {
+  string project_id = 1;                  // vacío = todos los proyectos
+  string service = 2;                     // filtro opcional
+  string job_id = 3;                      // filtro opcional
+  int64 before_id = 4;                    // paginación hacia atrás; 0 = desde el último
+  int32 page_size = 5;
+}
+
+message ListStepsResponse {
+  repeated Step steps = 1;                // del más reciente al más antiguo
+  int64 next_before_id = 2;               // 0 si no hay más
+}
+
+message SubscribeRequest {
+  string project_id = 1;                  // vacío = todos los proyectos
+  int64 after_id = 2;                     // 0 = solo los pasos nuevos
+}

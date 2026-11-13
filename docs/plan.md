@@ -131,8 +131,8 @@ Servicio que gestiona el workspace y las bases de datos de los proyectos. No ges
 - Soporta varias bases de datos aisladas, así que cada proyecto tiene la suya (`CREATE DATABASE`), que es la que guarda la tabla Project.
 - Se usa como servidor, con la imagen publicada en Docker (`julioacontreras/mygraph`), en un contenedor más del Docker Compose con su volumen de datos. Solo `myfactory-memory` se conecta a él.
 - El servidor habla TCP (puerto 6660, protocolo v1), no UDS. Es la única excepción a la regla de UDS, y el puerto no se publica fuera de la red interna de Docker. Permite además conectar MyGraph Studio para inspeccionar el grafo.
-- **Versión**: MyGraph 0.4.0. La imagen de Docker (no `latest`) y el crate `mygraph-client` se fijan en esa misma versión.
-- **Cliente Rust**: `myfactory-memory` usa el crate `mygraph-client` de crates.io. Ofrece conexión con timeouts, consultas con parámetros (`params!`), transacciones que hacen rollback al soltarse, `ping` y utilidades de bases de datos y esquemas. Separa los errores de consulta, que mantienen la conexión, de los de conexión y protocolo.
+- **Versión**: MyGraph 0.4.0. La imagen de Docker se fija en `julioacontreras/mygraph:0.4.0` (no `latest`) y el crate `mygraph-client` en el tag `v0.4.0` del repositorio.
+- **Cliente Rust**: `myfactory-memory` usa el crate `mygraph-client`. Aunque el CHANGELOG de MyGraph dice que está publicado, no está en crates.io, así que se usa como dependencia git: `mygraph-client = { git = "https://github.com/julioacontreras/my-graph", tag = "v0.4.0" }`. Ofrece conexión con timeouts, consultas con parámetros (`params!`), transacciones que hacen rollback al soltarse, `ping` y utilidades de bases de datos y esquemas. Separa los errores de consulta, que mantienen la conexión, de los de conexión y protocolo.
   - El cliente es bloqueante (`std::net`, sin Tokio) y cada conexión atiende una petición a la vez. `myfactory-memory` corre sobre Tokio (`tonic`), así que las llamadas a MyGraph van en `spawn_blocking` o en un hilo dedicado, con un pool pequeño de conexiones.
   - Cada conexión tiene su propia sesión (`USE DATABASE`), así que cada conexión del pool selecciona la base de datos del proyecto antes de cada operación.
 - **Modelo del grafo**:
@@ -256,7 +256,7 @@ Páginas:
 
 ## Decisiones pendientes
 
-Ninguna por ahora.
+1. **Quién cifra los secretos**: `myfactory-memory` guarda el valor cifrado y nunca lo descifra, así que el valor tiene que llegarle ya cifrado desde `myfactory-api`. Si el cifrado es simétrico (AES-256-GCM), `myfactory-api` necesita la clave maestra y podría descifrar cualquier secreto. Propuesta: cifrado de clave pública (por ejemplo, X25519 con el formato `age`). `myfactory-api` solo tiene la clave pública y puede cifrar pero no descifrar; la clave privada solo la montan los servicios que usan secretos.
 
 ## Orden de implementación
 

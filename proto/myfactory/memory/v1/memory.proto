@@ -1,0 +1,310 @@
+// Contratos de myfactory-memory: proyectos, workspace y valores del proyecto.
+// myfactory-memory gestiona el workspace y las bases de datos de los proyectos;
+// no gestiona procesos (no tiene cola ni avisa al frontend).
+syntax = "proto3";
+
+package myfactory.memory.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// ---------------------------------------------------------------------------
+// Proyectos
+// ---------------------------------------------------------------------------
+
+service ProjectService {
+  // Crea el proyecto, su repositorio git vacío y su base de datos en MyGraph.
+  rpc CreateProject(CreateProjectRequest) returns (Project);
+  rpc GetProject(GetProjectRequest) returns (Project);
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  // Guarda el resultado del analyzer y/o el plan. Solo cambia los campos presentes.
+  rpc UpdateProject(UpdateProjectRequest) returns (Project);
+  // Borra el proyecto, su workspace, sus valores y su base de datos de grafos.
+  rpc DeleteProject(DeleteProjectRequest) returns (DeleteProjectResponse);
+
+  // Ajustes de IA: devuelve los del proyecto combinados con los valores por defecto.
+  rpc GetLlmSettings(GetLlmSettingsRequest) returns (LlmSettings);
+  // Guarda solo lo que el proyecto cambia. Se valida que proveedores y modelos existan.
+  rpc UpdateLlmSettings(UpdateLlmSettingsRequest) returns (LlmSettings);
+}
+
+message Project {
+  string id = 1;                          // UUID
+  string name = 2;
+  string workspace_path = 3;              // /workspaces/<project_id>
+  string graph_database = 4;              // nombre de la base de datos en MyGraph
+  google.protobuf.Struct analysis = 5;    // resultado del analyzer (vacío si no hay)
+  string plan_markdown = 6;               // plan actual (vacío si no hay)
+  string head_commit = 7;                 // commit actual de la rama principal
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+}
+
+message CreateProjectRequest {
+  string name = 1;
+}
+
+message GetProjectRequest {
+  string project_id = 1;
+}
+
+message ListProjectsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListProjectsResponse {
+  repeated Project projects = 1;
+  string next_page_token = 2;
+}
+
+message UpdateProjectRequest {
+  string project_id = 1;
+  optional google.protobuf.Struct analysis = 2;
+  optional string plan_markdown = 3;
+}
+
+message DeleteProjectRequest {
+  string project_id = 1;
+}
+
+message DeleteProjectResponse {}
+
+message GetLlmSettingsRequest {
+  string project_id = 1;
+}
+
+message UpdateLlmSettingsRequest {
+  string project_id = 1;
+  // Solo lo que el proyecto cambia respecto a los valores por defecto.
+  google.protobuf.Struct overrides = 2;
+}
+
+message LlmSettings {
+  string project_id = 1;
+  google.protobuf.Struct effective = 2;   // valores por defecto + cambios del proyecto
+  google.protobuf.Struct overrides = 3;   // solo lo que el proyecto cambia
+}
+
+// ---------------------------------------------------------------------------
+// Workspace
+// ---------------------------------------------------------------------------
+
+service WorkspaceService {
+  // Importa un zip: lo valida (zip-slip, tamaño, número de ficheros),
+  // crea el contenido del repositorio y hace el primer commit.
+  // El primer mensaje lleva los metadatos; los siguientes, trozos del zip.
+  rpc ImportZip(stream ImportZipChunk) returns (ImportZipResponse);
+
+  // Pide un worktree de lectura (sobre un commit) o de escritura (rama nueva).
+  rpc AcquireWorktree(AcquireWorktreeRequest) returns (Worktree);
+  // Alarga la caducidad de un worktree en uso.
+  rpc RenewWorktree(RenewWorktreeRequest) returns (Worktree);
+  // Devuelve el worktree. Si era de escritura y no se integró, se descarta la rama.
+  rpc ReleaseWorktree(ReleaseWorktreeRequest) returns (ReleaseWorktreeResponse);
+
+  // Integra la rama de un worktree de escritura en la principal, con bloqueo por proyecto.
+  // Después registra el paso en myfactory-tracking y reindexa en MyGraph los ficheros cambiados.
+  rpc Integrate(IntegrateRequest) returns (IntegrateResponse);
+
+  // Vuelve la rama principal a un commit anterior y resincroniza el grafo.
+  rpc Rollback(RollbackRequest) returns (RollbackResponse);
+
+  // Lectura directa de unos pocos ficheros, sin crear worktree (visor del frontend).
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
+  rpc ReadFiles(ReadFilesRequest) returns (ReadFilesResponse);
+}
+
+message ImportZipChunk {
+  oneof payload {
+    ImportZipMetadata metadata = 1;   // solo en el primer mensaje
+    bytes data = 2;
+  }
+}
+
+message ImportZipMetadata {
+  string project_id = 1;
+  string file_name = 2;
+  int64 size_bytes = 3;
+}
+
+message ImportZipResponse {
+  string commit = 1;
+  int32 file_count = 2;
+}
+
+enum WorktreeMode {
+  WORKTREE_MODE_UNSPECIFIED = 0;
+  WORKTREE_MODE_READ = 1;    // solo lectura sobre un commit concreto
+  WORKTREE_MODE_WRITE = 2;   // rama nueva a partir de un commit
+}
+
+message AcquireWorktreeRequest {
+  string project_id = 1;
+  WorktreeMode mode = 2;
+  // Commit de partida. Vacío = commit actual de la rama principal.
+  string base_commit = 3;
+  // Servicio que lo pide (myfactory-code, myfactory-ship...), para el registro.
+  string holder = 4;
+  // Trabajo de la cola del servicio, si lo hay.
+  string job_id = 5;
+  // Caducidad pedida en segundos. 0 = valor por defecto del servidor.
+  int32 ttl_seconds = 6;
+}
+
+message Worktree {
+  string id = 1;                          // UUID
+  string project_id = 2;
+  WorktreeMode mode = 3;
+  string path = 4;                        // ruta real dentro del volumen de worktrees
+  string branch = 5;                      // vacío en modo lectura
+  string base_commit = 6;
+  string holder = 7;
+  google.protobuf.Timestamp expires_at = 8;
+}
+
+message RenewWorktreeRequest {
+  string worktree_id = 1;
+  int32 ttl_seconds = 2;
+}
+
+message ReleaseWorktreeRequest {
+  string worktree_id = 1;
+}
+
+message ReleaseWorktreeResponse {}
+
+message IntegrateRequest {
+  string worktree_id = 1;
+  string commit_message = 2;
+  string job_id = 3;
+}
+
+message IntegrateResponse {
+  oneof result {
+    IntegrateSuccess success = 1;
+    IntegrateConflict conflict = 2;
+  }
+}
+
+message IntegrateSuccess {
+  string commit = 1;                      // commit nuevo de la rama principal
+  repeated string changed_paths = 2;
+}
+
+message IntegrateConflict {
+  string head_commit = 1;                 // commit sobre el que hay que volver a aplicar
+  repeated string conflicting_paths = 2;
+}
+
+message RollbackRequest {
+  string project_id = 1;
+  string target_commit = 2;
+  string reason = 3;
+  string requested_by = 4;
+}
+
+message RollbackResponse {
+  string previous_commit = 1;
+  string head_commit = 2;
+}
+
+message ListFilesRequest {
+  string project_id = 1;
+  string commit = 2;                      // vacío = commit actual
+  string prefix = 3;                      // carpeta; vacío = raíz
+  bool recursive = 4;
+}
+
+message FileEntry {
+  string path = 1;
+  bool is_dir = 2;
+  int64 size_bytes = 3;
+}
+
+message ListFilesResponse {
+  string commit = 1;
+  repeated FileEntry entries = 2;
+}
+
+message ReadFilesRequest {
+  string project_id = 1;
+  string commit = 2;                      // vacío = commit actual
+  repeated string paths = 3;
+}
+
+message FileContent {
+  string path = 1;
+  bytes content = 2;
+  bool truncated = 3;                     // si supera el tamaño máximo de lectura directa
+}
+
+message ReadFilesResponse {
+  string commit = 1;
+  repeated FileContent files = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Valores del proyecto (tabla ProjectValue)
+// ---------------------------------------------------------------------------
+
+service ValueService {
+  // Crea o sustituye un valor. Si es secreto, value llega ya cifrado:
+  // myfactory-memory lo guarda tal cual y nunca lo descifra.
+  rpc SetValue(SetValueRequest) returns (ValueMetadata);
+  // Lista los valores. Los no secretos incluyen el valor; los secretos, solo metadatos.
+  rpc ListValues(ListValuesRequest) returns (ListValuesResponse);
+  // Devuelve el valor cifrado de un secreto al servicio que lo usa.
+  // Cada lectura se registra en myfactory-tracking (nunca el valor).
+  rpc GetSecret(GetSecretRequest) returns (GetSecretResponse);
+  rpc DeleteValue(DeleteValueRequest) returns (DeleteValueResponse);
+}
+
+message ValueMetadata {
+  string project_id = 1;
+  string name = 2;
+  bool is_secret = 3;
+  string destination = 4;                 // herramienta donde se publica (GitHub, Jira...)
+  string environment = 5;                 // lugar dentro de la herramienta
+  google.protobuf.Timestamp updated_at = 6;
+  // Solo para valores no secretos.
+  optional string plain_value = 7;
+}
+
+message SetValueRequest {
+  string project_id = 1;
+  string name = 2;
+  bool is_secret = 3;
+  // Valor en claro si no es secreto; cifrado si es secreto.
+  bytes value = 4;
+  string destination = 5;
+  string environment = 6;
+  string requested_by = 7;
+}
+
+message ListValuesRequest {
+  string project_id = 1;
+}
+
+message ListValuesResponse {
+  repeated ValueMetadata values = 1;
+}
+
+message GetSecretRequest {
+  string project_id = 1;
+  string name = 2;
+  string requested_by = 3;                // servicio que lo pide, para la auditoría
+}
+
+message GetSecretResponse {
+  ValueMetadata metadata = 1;
+  bytes ciphertext = 2;
+}
+
+message DeleteValueRequest {
+  string project_id = 1;
+  string name = 2;
+  string requested_by = 3;
+}
+
+message DeleteValueResponse {}

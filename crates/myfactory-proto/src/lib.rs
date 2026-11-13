@@ -1,0 +1,13 @@
+//! Tipos, clientes y servidores gRPC generados a partir de `proto/`.
+
+pub mod memory {
+    pub mod v1 {
+        tonic::include_proto!("myfactory.memory.v1");
+    }
+}
+
+pub mod tracking {
+    pub mod v1 {
+        tonic::include_proto!("myfactory.tracking.v1");
+    }
+}
