@@ -38,6 +38,8 @@ async-stream = "0.3"
 tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 regex = "1"
+# No está en crates.io: se fija al tag de la versión 0.4.0.
+mygraph-client = { git = "https://github.com/julioacontreras/my-graph", tag = "v0.4.0" }
 thiserror = "2"
 anyhow = "1"
 tracing = "0.1"

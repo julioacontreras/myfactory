@@ -37,11 +37,20 @@ async fn main() -> anyhow::Result<()> {
     let tracker =
         myfactory_memory::tracker::GrpcTracker::new(myfactory_rpc::uds::channel(&tracking_socket)?);
 
+    // MYGRAPH_ADDR (por ejemplo, mygraph:6660). Sin ella, el grafo se desactiva.
+    let graph: Arc<dyn myfactory_memory::graph::Graph> = match std::env::var("MYGRAPH_ADDR") {
+        Ok(addr) => Arc::new(myfactory_memory::graph::MyGraph::new(addr)),
+        Err(_) => {
+            tracing::warn!("MYGRAPH_ADDR no definida: el grafo está desactivado");
+            Arc::new(myfactory_memory::graph::NoGraph)
+        }
+    };
+
     let ctx = Arc::new(myfactory_memory::Ctx {
         pool,
         config,
         tracker: Arc::new(tracker),
-        graph: Arc::new(myfactory_memory::graph::NoGraph),
+        graph,
     });
     let socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-memory");
     myfactory_memory::serve(ctx, &socket, myfactory_rpc::uds::shutdown_signal()).await

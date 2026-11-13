@@ -7,7 +7,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use myfactory_memory::{Config, Ctx, graph::NoGraph, tracker::MemoryTracker};
+use myfactory_memory::{
+    Config, Ctx,
+    graph::{Graph, NoGraph},
+    tracker::MemoryTracker,
+};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tonic::transport::Channel;
 
@@ -44,6 +48,10 @@ pub async fn start() -> Option<Harness> {
 }
 
 pub async fn start_with(tune: impl FnOnce(&mut Config)) -> Option<Harness> {
+    start_full(tune, Arc::new(NoGraph)).await
+}
+
+pub async fn start_full(tune: impl FnOnce(&mut Config), graph: Arc<dyn Graph>) -> Option<Harness> {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
         eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
         return None;
@@ -74,7 +82,7 @@ pub async fn start_with(tune: impl FnOnce(&mut Config)) -> Option<Harness> {
         pool: pool.clone(),
         config: config.clone(),
         tracker: tracker.clone(),
-        graph: Arc::new(NoGraph),
+        graph,
     });
     let socket = dir.path().join("myfactory-memory.sock");
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();

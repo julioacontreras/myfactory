@@ -1,12 +1,29 @@
-//! Base de datos de grafos de cada proyecto.
+//! Base de datos de grafos de cada proyecto (MyGraph).
 //!
-//! La implementación con MyGraph llega en la parte 4. Mientras tanto,
-//! `NoGraph` no hace nada, y las pruebas lo usan para no depender de MyGraph.
+//! Modelo (fase 1, solo estructura de ficheros; los símbolos llegarán con
+//! myfactory-analyzer):
+//! - `(:Dir {path, name})`, con la raíz en `path = ""`.
+//! - `(:File {path, name, ext, size, commit})`, donde `commit` es el commit
+//!   en que se indexó por última vez.
+//! - `(:Dir)-[:CONTAINS]->(:Dir|:File)`.
+//! - `(:Meta {key: 'head', commit})`: commit al que corresponde el grafo.
+//!
+//! El cliente de MyGraph es bloqueante, así que cada operación se ejecuta en
+//! `spawn_blocking` con una conexión de un pool pequeño. Las escrituras van en
+//! lotes cortos, porque MyGraph bloquea el grafo entero mientras escribe.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::Context;
+use mygraph_client::{Client, ConnectOptions, PropertyMap, Value};
 
 /// Operaciones de myfactory-memory sobre el grafo de un proyecto.
 #[tonic::async_trait]
 pub trait Graph: Send + Sync + 'static {
-    /// Crea la base de datos del proyecto (si no existe).
+    /// Crea la base de datos del proyecto con sus restricciones (si no existe).
     async fn create_database(&self, database: &str) -> anyhow::Result<()>;
     /// Borra la base de datos del proyecto (si existe).
     async fn drop_database(&self, database: &str) -> anyhow::Result<()>;
@@ -15,13 +32,13 @@ pub trait Graph: Send + Sync + 'static {
     async fn sync(
         &self,
         database: &str,
-        repo: &std::path::Path,
+        repo: &Path,
         commit: &str,
         changed: &[String],
     ) -> anyhow::Result<()>;
 }
 
-/// Grafo desactivado.
+/// Grafo desactivado (pruebas, o sin MyGraph configurado).
 pub struct NoGraph;
 
 #[tonic::async_trait]
@@ -34,13 +51,240 @@ impl Graph for NoGraph {
         Ok(())
     }
 
+    async fn sync(&self, _: &str, _: &Path, _: &str, _: &[String]) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+/// Filas por sentencia en las escrituras por lotes.
+const BATCH: usize = 500;
+/// Conexiones que se guardan para reutilizar.
+const POOL_SIZE: usize = 4;
+
+/// Grafo en un servidor MyGraph (TCP, red interna de Docker).
+pub struct MyGraph {
+    addr: String,
+    pool: Arc<Mutex<Vec<Client>>>,
+}
+
+impl MyGraph {
+    pub fn new(addr: impl Into<String>) -> Self {
+        Self {
+            addr: addr.into(),
+            pool: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// Ejecuta `f` con una conexión, en un hilo de bloqueo. Devuelve la
+    /// conexión al pool si sigue abierta.
+    async fn with_client<T, F>(&self, f: F) -> anyhow::Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Client) -> anyhow::Result<T> + Send + 'static,
+    {
+        let addr = self.addr.clone();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            let pooled = pool.lock().expect("pool sin envenenar").pop();
+            let mut client = match pooled {
+                Some(c) => c,
+                None => Client::connect_with(
+                    addr.as_str(),
+                    ConnectOptions::default()
+                        .timeout(Some(Duration::from_secs(30)))
+                        .client_name("myfactory-memory"),
+                )
+                .with_context(|| format!("no se pudo conectar a MyGraph en {addr}"))?,
+            };
+            let result = f(&mut client);
+            if !client.is_closed() {
+                let mut pool = pool.lock().expect("pool sin envenenar");
+                if pool.len() < POOL_SIZE {
+                    pool.push(client);
+                }
+            }
+            result
+        })
+        .await
+        .context("la tarea de MyGraph falló")?
+    }
+}
+
+#[tonic::async_trait]
+impl Graph for MyGraph {
+    async fn create_database(&self, database: &str) -> anyhow::Result<()> {
+        let database = database.to_owned();
+        self.with_client(move |c| {
+            c.create_database(&database)?;
+            c.use_database(&database)?;
+            for stmt in [
+                "CREATE CONSTRAINT IF NOT EXISTS FOR (f:File) REQUIRE f.path IS UNIQUE",
+                "CREATE CONSTRAINT IF NOT EXISTS FOR (d:Dir) REQUIRE d.path IS UNIQUE",
+                "CREATE INDEX IF NOT EXISTS FOR (f:File) ON (f.path)",
+                "CREATE INDEX IF NOT EXISTS FOR (d:Dir) ON (d.path)",
+                "CREATE INDEX IF NOT EXISTS FOR (m:Meta) ON (m.key)",
+                "MERGE (:Dir {path: '', name: ''})",
+            ] {
+                c.run(stmt).with_context(|| format!("falló: {stmt}"))?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn drop_database(&self, database: &str) -> anyhow::Result<()> {
+        let database = database.to_owned();
+        self.with_client(move |c| {
+            c.drop_database(&database)?;
+            Ok(())
+        })
+        .await
+    }
+
     async fn sync(
         &self,
-        _database: &str,
-        _repo: &std::path::Path,
-        _commit: &str,
-        _changed: &[String],
+        database: &str,
+        repo: &Path,
+        commit: &str,
+        changed: &[String],
     ) -> anyhow::Result<()> {
+        // Estado del commit: todos sus ficheros con su tamaño.
+        let listing: HashMap<String, i64> = crate::git::ls_tree(repo, commit, "", true)
+            .await?
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| !e.is_dir)
+            .map(|e| (e.path, e.size))
+            .collect();
+        let plan = SyncPlan::new(&listing, changed, commit);
+        let database = database.to_owned();
+        let commit = commit.to_owned();
+        self.with_client(move |c| plan.apply(c, &database, &commit))
+            .await
+    }
+}
+
+/// Cambios a aplicar en el grafo, calculados antes de conectar.
+struct SyncPlan {
+    deleted: Vec<String>,
+    files: Vec<Value>,
+    dirs: Vec<Value>,
+    all_dirs: Vec<Value>,
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map(|(p, _)| p).unwrap_or("")
+}
+
+fn name(path: &str) -> &str {
+    path.rsplit_once('/').map(|(_, n)| n).unwrap_or(path)
+}
+
+fn map(entries: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
+    Value::Map(
+        entries
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect::<BTreeMap<_, _>>(),
+    )
+}
+
+/// Carpetas de una ruta, de la más alta a la más baja (sin la raíz).
+fn ancestors(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/').map(move |(i, _)| &path[..i])
+}
+
+impl SyncPlan {
+    fn new(listing: &HashMap<String, i64>, changed: &[String], commit: &str) -> Self {
+        let mut deleted = Vec::new();
+        let mut files = Vec::new();
+        let mut dirs = BTreeSet::new();
+        for path in changed {
+            match listing.get(path) {
+                Some(size) => {
+                    dirs.extend(ancestors(path).map(str::to_owned));
+                    let ext = name(path)
+                        .rsplit_once('.')
+                        .map(|(_, e)| e.to_lowercase())
+                        .unwrap_or_default();
+                    files.push(map([
+                        ("path", Value::String(path.clone())),
+                        ("name", Value::String(name(path).to_owned())),
+                        ("ext", Value::String(ext)),
+                        ("size", Value::Integer(*size)),
+                        ("dir", Value::String(parent(path).to_owned())),
+                        ("commit", Value::String(commit.to_owned())),
+                    ]));
+                }
+                None => deleted.push(path.clone()),
+            }
+        }
+        let all_dirs: BTreeSet<&str> = listing.keys().flat_map(|p| ancestors(p)).collect();
+        Self {
+            deleted,
+            files,
+            // Ordenadas: cada carpeta se crea después de su padre.
+            dirs: dirs
+                .iter()
+                .map(|d| {
+                    map([
+                        ("path", Value::String(d.clone())),
+                        ("name", Value::String(name(d).to_owned())),
+                        ("parent", Value::String(parent(d).to_owned())),
+                    ])
+                })
+                .collect(),
+            all_dirs: all_dirs
+                .into_iter()
+                .chain(std::iter::once(""))
+                .map(|d| Value::String(d.to_owned()))
+                .collect(),
+        }
+    }
+
+    fn apply(self, c: &mut Client, database: &str, commit: &str) -> anyhow::Result<()> {
+        c.use_database(database)?;
+        let run = |c: &mut Client, query: &str, rows: &[Value]| -> anyhow::Result<()> {
+            for chunk in rows.chunks(BATCH) {
+                let mut params = PropertyMap::new();
+                params.insert("rows".into(), Value::List(chunk.to_vec()));
+                c.run_with(query, params)
+                    .with_context(|| format!("falló: {query}"))?;
+            }
+            Ok(())
+        };
+        let deleted: Vec<Value> = self.deleted.into_iter().map(Value::String).collect();
+        run(
+            c,
+            "UNWIND $rows AS p MATCH (f:File {path: p}) DETACH DELETE f",
+            &deleted,
+        )?;
+        run(
+            c,
+            "UNWIND $rows AS r MERGE (d:Dir {path: r.path}) SET d.name = r.name \
+             WITH d, r MATCH (p:Dir {path: r.parent}) MERGE (p)-[:CONTAINS]->(d)",
+            &self.dirs,
+        )?;
+        run(
+            c,
+            "UNWIND $rows AS r MERGE (f:File {path: r.path}) \
+             SET f.name = r.name, f.ext = r.ext, f.size = r.size, f.commit = r.commit \
+             WITH f, r MATCH (d:Dir {path: r.dir}) MERGE (d)-[:CONTAINS]->(f)",
+            &self.files,
+        )?;
+        // Carpetas que se han quedado vacías.
+        let mut params = PropertyMap::new();
+        params.insert("dirs".into(), Value::List(self.all_dirs));
+        c.run_with(
+            "MATCH (d:Dir) WHERE NOT d.path IN $dirs DETACH DELETE d",
+            params,
+        )?;
+        let mut params = PropertyMap::new();
+        params.insert("commit".into(), Value::String(commit.to_owned()));
+        c.run_with(
+            "MERGE (m:Meta {key: 'head'}) SET m.commit = $commit",
+            params,
+        )?;
         Ok(())
     }
 }

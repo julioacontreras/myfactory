@@ -1043,6 +1043,7 @@ dependencies = [
  "myfactory-proto",
  "myfactory-rpc",
  "myfactory-tracking",
+ "mygraph-client",
  "prost-types",
  "regex",
  "serde",
@@ -1107,6 +1108,31 @@ dependencies = [
  "tonic-health",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "mygraph-client"
+version = "0.4.0"
+source = "git+https://github.com/julioacontreras/my-graph?tag=v0.4.0#b8a00a6d192804d61a502dff68c1aa786052b5b6"
+dependencies = [
+ "mygraph-core",
+ "mygraph-protocol",
+]
+
+[[package]]
+name = "mygraph-core"
+version = "0.4.0"
+source = "git+https://github.com/julioacontreras/my-graph?tag=v0.4.0#b8a00a6d192804d61a502dff68c1aa786052b5b6"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "mygraph-protocol"
+version = "0.4.0"
+source = "git+https://github.com/julioacontreras/my-graph?tag=v0.4.0#b8a00a6d192804d61a502dff68c1aa786052b5b6"
+dependencies = [
+ "mygraph-core",
 ]
 
 [[package]]
