@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/analyses/{analysis_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Un análisis con su informe. */
+        get: operations["get_analysis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyses/{analysis_id}/report.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Informe de auditoría en PDF de un análisis. */
+        get: operations["get_analysis_pdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -69,6 +103,28 @@ export interface paths {
         patch: operations["update_project"];
         trace?: never;
     };
+    "/api/projects/{project_id}/analyses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Análisis del proyecto, del más reciente al más antiguo, sin el informe. */
+        get: operations["list_analyses"];
+        put?: never;
+        /**
+         * Encola un análisis del código de `legacy/` en el commit actual. Si ya hay
+         *     uno pendiente o en marcha, devuelve ese. El progreso llega por los pasos
+         *     del proyecto (job_id = id del análisis).
+         */
+        post: operations["start_analysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/events": {
         parameters: {
             query?: never;
@@ -110,6 +166,26 @@ export interface paths {
             cookie?: never;
         };
         get: operations["read_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Grafo bajo una carpeta: carpetas, ficheros, endpoints, paquetes y
+         *     (opcionalmente) símbolos, con sus relaciones.
+         */
+        get: operations["get_graph"];
         put?: never;
         post?: never;
         delete?: never;
@@ -238,6 +314,35 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Analysis: {
+            /** @description Commit analizado (vacío hasta que empieza). */
+            commit: string;
+            /** Format: date-time */
+            created_at?: string | null;
+            error: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** @description Hay informe en PDF (`/api/analyses/{id}/report.pdf`). */
+            has_pdf: boolean;
+            id: string;
+            project_id: string;
+            requested_by: string;
+            /** @description Informe completo (solo al pedir un análisis concreto y si terminó bien). */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** @description queued, running, succeeded o failed. */
+            status: string;
+        };
+        AnalysisIn: {
+            /** @description Quién lo pide (para el registro). Por defecto, "usuario". */
+            requested_by?: string;
+        };
+        AnalysisList: {
+            analyses: components["schemas"]["Analysis"][];
+        };
         /** @description Cuerpo de los errores. */
         ErrorBody: {
             code: string;
@@ -260,6 +365,37 @@ export interface components {
         FileList: {
             commit: string;
             entries: components["schemas"]["FileEntry"][];
+        };
+        Graph: {
+            /** @description Commit del último análisis de código (vacío si no hay). */
+            analyzed_commit: string;
+            /** @description Commit de carpetas y ficheros. */
+            commit: string;
+            edges: components["schemas"]["GraphEdge"][];
+            nodes: components["schemas"]["GraphNode"][];
+            /** @description Se cortó al llegar al máximo de nodos. */
+            truncated: boolean;
+        };
+        GraphEdge: {
+            /** @description CONTAINS, IMPORTS, DEFINES, USES o EXPOSES. */
+            kind: string;
+            source: string;
+            target: string;
+        };
+        GraphNode: {
+            /** @description Lenguaje, tipo de símbolo o método HTTP. */
+            detail: string;
+            /** @description dir:<ruta>, file:<ruta>, symbol:<ruta>#<nombre>:<línea>... */
+            id: string;
+            /** @description dir, file, symbol, package o endpoint. */
+            kind: string;
+            label: string;
+            /**
+             * Format: int32
+             * @description Línea (símbolos y endpoints) o número de líneas (ficheros).
+             */
+            line: number;
+            path: string;
         };
         Health: {
             status: string;
@@ -385,6 +521,64 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Analysis"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_analysis_pdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": number[];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     all_events: {
         parameters: {
             query?: never;
@@ -551,6 +745,63 @@ export interface operations {
             };
         };
     };
+    list_analyses: {
+        parameters: {
+            query?: {
+                /** @description Máximo de análisis (por defecto 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisList"];
+                };
+            };
+        };
+    };
+    start_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AnalysisIn"] | null;
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Analysis"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     project_events: {
         parameters: {
             query?: never;
@@ -628,6 +879,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileContent"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_graph: {
+        parameters: {
+            query?: {
+                /** @description Carpeta (por defecto, legacy). */
+                prefix?: string | null;
+                /** @description Incluir los símbolos de cada fichero. */
+                symbols?: boolean;
+                /** @description Máximo de nodos (por defecto 500, máximo 5000). */
+                max_nodes?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Graph"];
                 };
             };
             404: {

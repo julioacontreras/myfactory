@@ -170,7 +170,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 14);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 18);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -380,11 +380,11 @@ async fn import_files_and_rollback() {
         .iter()
         .map(|e| e["path"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(paths, ["README.md", "src/main.py"]);
+    assert_eq!(paths, ["legacy/README.md", "legacy/src/main.py"]);
     let f: Value = env
         .http
         .get(env.url(&format!(
-            "/api/projects/{pid}/files/content?path=src/main.py"
+            "/api/projects/{pid}/files/content?path=legacy/src/main.py"
         )))
         .send()
         .await

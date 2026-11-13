@@ -29,6 +29,9 @@ use crate::error::{Error, Result, invalid, not_found, parse_uuid};
 use crate::projects::{ProjectRow, load, timestamp};
 use crate::{Ctx, git, lock, tracker, zipimport};
 
+/// Carpeta del workspace donde va el código importado desde un zip. En el grafo
+/// es el nodo `(:Dir {path: "legacy"})`.
+pub const LEGACY_DIR: &str = "legacy";
 /// Número máximo de ficheros en una lectura directa.
 const MAX_READ_FILES: usize = 50;
 const MAX_MESSAGE_LEN: usize = 2000;
@@ -505,8 +508,9 @@ impl Workspace {
             .await
             .map_err(|e| Error::Internal(e.into()))??;
 
-        // Con el bloqueo: worktree sin checkout sobre main, se mueve el contenido,
-        // se confirma y se avanza main. El commit tiene exactamente lo del zip.
+        // Con el bloqueo: worktree sin checkout sobre main, se mueve el contenido
+        // a `legacy/`, se confirma y se avanza main. En el commit, `legacy/` tiene
+        // exactamente lo del zip y el resto del workspace no cambia.
         let mut tx = lock::project(&self.ctx.pool, project_id).await?;
         let project = load(&mut *tx, project_id).await?;
         let repo = project.repo();
@@ -514,17 +518,16 @@ impl Workspace {
         let wt_path = staging.path().join("worktree");
         git::worktree_add(&repo, &wt_path, &main, None, true).await?;
         let result = async {
-            for entry in std::fs::read_dir(&content).map_err(|e| Error::Internal(e.into()))? {
-                let entry = entry.map_err(|e| Error::Internal(e.into()))?;
-                std::fs::rename(entry.path(), wt_path.join(entry.file_name()))
-                    .map_err(|e| Error::Internal(e.into()))?;
-            }
+            std::fs::rename(&content, wt_path.join(LEGACY_DIR))
+                .map_err(|e| Error::Internal(e.into()))?;
             let name = if meta.file_name.is_empty() {
                 "zip".to_owned()
             } else {
                 meta.file_name.clone()
             };
-            let commit = git::commit_all(&wt_path, &format!("Importado {name}")).await?;
+            let commit =
+                git::commit_replacing_dir(&wt_path, LEGACY_DIR, &format!("Importado {name}"))
+                    .await?;
             if commit != main {
                 git::update_ref(&repo, &commit, Some(&main)).await?;
             }

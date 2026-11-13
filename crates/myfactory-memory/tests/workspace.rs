@@ -116,6 +116,7 @@ async fn import_list_and_read() {
     let (first, count) = import(&mut ws, &project, zip).await.unwrap();
     assert_eq!(count, 3);
 
+    // El zip va entero a la carpeta legacy/.
     let root = ws
         .list_files(ListFilesRequest {
             project_id: project.clone(),
@@ -132,27 +133,43 @@ async fn import_list_and_read() {
         .iter()
         .map(|e| (e.path.as_str(), e.is_dir))
         .collect();
-    assert_eq!(names, [("README.md", false), ("src", true)]);
+    assert_eq!(names, [("legacy", true)]);
+    let legacy = ws
+        .list_files(ListFilesRequest {
+            project_id: project.clone(),
+            commit: String::new(),
+            prefix: "legacy".into(),
+            recursive: false,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let names: Vec<_> = legacy
+        .entries
+        .iter()
+        .map(|e| (e.path.as_str(), e.is_dir))
+        .collect();
+    assert_eq!(names, [("legacy/README.md", false), ("legacy/src", true)]);
 
     let deep = ws
         .list_files(ListFilesRequest {
             project_id: project.clone(),
             commit: String::new(),
-            prefix: "src".into(),
+            prefix: "legacy/src".into(),
             recursive: true,
         })
         .await
         .unwrap()
         .into_inner();
     let names: Vec<_> = deep.entries.iter().map(|e| e.path.as_str()).collect();
-    assert_eq!(names, ["src/app.js", "src/util/x.js"]);
+    assert_eq!(names, ["legacy/src/app.js", "legacy/src/util/x.js"]);
 
     // Lectura directa: README cabe en 8 bytes; app.js se corta.
     let r = ws
         .read_files(ReadFilesRequest {
             project_id: project.clone(),
             commit: String::new(),
-            paths: vec!["README.md".into(), "src/app.js".into()],
+            paths: vec!["legacy/README.md".into(), "legacy/src/app.js".into()],
         })
         .await
         .unwrap()
@@ -166,7 +183,7 @@ async fn import_list_and_read() {
     for (prefix, code) in [
         ("../etc", Code::InvalidArgument),
         ("no-existe", Code::NotFound),
-        ("README.md", Code::NotFound),
+        ("legacy/README.md", Code::NotFound),
     ] {
         let e = ws
             .list_files(ListFilesRequest {
@@ -183,13 +200,24 @@ async fn import_list_and_read() {
         .read_files(ReadFilesRequest {
             project_id: project.clone(),
             commit: String::new(),
-            paths: vec!["src".into()],
+            paths: vec!["legacy/src".into()],
         })
         .await
         .unwrap_err();
     assert_eq!(e.code(), Code::NotFound);
 
-    // Una segunda importación sustituye el contenido: lo que no viene se borra.
+    // Lo que está fuera de legacy/ no se toca al volver a importar.
+    let w = acquire(&mut ws, &project, WorktreeMode::Write, 0).await;
+    std::fs::write(Path::new(&w.path).join("fuera.txt"), "n").unwrap();
+    ws.integrate(IntegrateRequest {
+        worktree_id: w.id.clone(),
+        commit_message: "Fuera de legacy".into(),
+        job_id: String::new(),
+    })
+    .await
+    .unwrap();
+
+    // Una segunda importación sustituye legacy/: lo que no viene se borra.
     let (second, _) = import(&mut ws, &project, zip_bytes(&[("index.html", b"<h1>")]))
         .await
         .unwrap();
@@ -204,7 +232,13 @@ async fn import_list_and_read() {
         .unwrap()
         .into_inner();
     assert_eq!(root.commit, second);
-    assert_eq!(root.entries.len(), 1);
+    let names: Vec<_> = root
+        .entries
+        .iter()
+        .filter(|e| !e.is_dir)
+        .map(|e| e.path.as_str())
+        .collect();
+    assert_eq!(names, ["fuera.txt", "legacy/index.html"]);
     // El commit anterior sigue legible.
     let old = ws
         .list_files(ListFilesRequest {
@@ -249,10 +283,10 @@ async fn write_worktrees_integrate_merge_and_conflict() {
     let w1 = acquire(&mut ws, &project, WorktreeMode::Write, 0).await;
     let w2 = acquire(&mut ws, &project, WorktreeMode::Write, 0).await;
     assert!(w1.branch.starts_with("wt/myfactory-code/"));
-    std::fs::write(Path::new(&w1.path).join("a.txt"), "a1\n").unwrap();
-    std::fs::write(Path::new(&w1.path).join("nuevo.txt"), "n\n").unwrap();
-    std::fs::write(Path::new(&w2.path).join("b.txt"), "b2\n").unwrap();
-    std::fs::remove_file(Path::new(&w2.path).join("c.txt")).unwrap();
+    std::fs::write(Path::new(&w1.path).join("legacy/a.txt"), "a1\n").unwrap();
+    std::fs::write(Path::new(&w1.path).join("legacy/nuevo.txt"), "n\n").unwrap();
+    std::fs::write(Path::new(&w2.path).join("legacy/b.txt"), "b2\n").unwrap();
+    std::fs::remove_file(Path::new(&w2.path).join("legacy/c.txt")).unwrap();
 
     // El primero avanza main directamente.
     let r1 = ws
@@ -267,7 +301,7 @@ async fn write_worktrees_integrate_merge_and_conflict() {
     let Some(IntegrateResult::Success(s1)) = r1.result else {
         panic!("debía integrarse")
     };
-    assert_eq!(s1.changed_paths, ["a.txt", "nuevo.txt"]);
+    assert_eq!(s1.changed_paths, ["legacy/a.txt", "legacy/nuevo.txt"]);
     assert_eq!(parents(&repo, &s1.commit), 1);
     assert!(
         !Path::new(&w1.path).exists(),
@@ -287,10 +321,10 @@ async fn write_worktrees_integrate_merge_and_conflict() {
     let Some(IntegrateResult::Success(s2)) = r2.result else {
         panic!("debía integrarse")
     };
-    assert_eq!(s2.changed_paths, ["b.txt", "c.txt"]);
+    assert_eq!(s2.changed_paths, ["legacy/b.txt", "legacy/c.txt"]);
     assert_eq!(parents(&repo, &s2.commit), 2);
-    assert_eq!(read(&mut ws, &project, "a.txt").await, "a1\n");
-    assert_eq!(read(&mut ws, &project, "b.txt").await, "b2\n");
+    assert_eq!(read(&mut ws, &project, "legacy/a.txt").await, "a1\n");
+    assert_eq!(read(&mut ws, &project, "legacy/b.txt").await, "b2\n");
 
     // Integrar otra vez un worktree ya devuelto no se puede.
     let again = ws
@@ -305,8 +339,8 @@ async fn write_worktrees_integrate_merge_and_conflict() {
     // Conflicto: dos cambios distintos sobre la misma línea.
     let w3 = acquire(&mut ws, &project, WorktreeMode::Write, 0).await;
     let w4 = acquire(&mut ws, &project, WorktreeMode::Write, 0).await;
-    std::fs::write(Path::new(&w3.path).join("a.txt"), "tres\n").unwrap();
-    std::fs::write(Path::new(&w4.path).join("a.txt"), "cuatro\n").unwrap();
+    std::fs::write(Path::new(&w3.path).join("legacy/a.txt"), "tres\n").unwrap();
+    std::fs::write(Path::new(&w4.path).join("legacy/a.txt"), "cuatro\n").unwrap();
     ws.integrate(IntegrateRequest {
         worktree_id: w3.id.clone(),
         commit_message: "Tres".into(),
@@ -326,9 +360,9 @@ async fn write_worktrees_integrate_merge_and_conflict() {
     let Some(IntegrateResult::Conflict(conflict)) = r4.result else {
         panic!("debía haber conflicto")
     };
-    assert_eq!(conflict.conflicting_paths, ["a.txt"]);
+    assert_eq!(conflict.conflicting_paths, ["legacy/a.txt"]);
     assert_eq!(
-        read(&mut ws, &project, "a.txt").await,
+        read(&mut ws, &project, "legacy/a.txt").await,
         "tres\n",
         "main no cambia"
     );
@@ -387,7 +421,7 @@ async fn read_worktrees_rollback_and_expiry() {
     let r = acquire(&mut ws, &project, WorktreeMode::Read, 0).await;
     assert!(r.branch.is_empty());
     assert_eq!(
-        std::fs::read_to_string(Path::new(&r.path).join("v.txt")).unwrap(),
+        std::fs::read_to_string(Path::new(&r.path).join("legacy/v.txt")).unwrap(),
         "1"
     );
     let e = ws
@@ -402,7 +436,7 @@ async fn read_worktrees_rollback_and_expiry() {
 
     // v2 y un worktree de escritura que parte de v2.
     let w = acquire(&mut ws, &project, WorktreeMode::Write, 0).await;
-    std::fs::write(Path::new(&w.path).join("v.txt"), "2").unwrap();
+    std::fs::write(Path::new(&w.path).join("legacy/v.txt"), "2").unwrap();
     ws.integrate(IntegrateRequest {
         worktree_id: w.id.clone(),
         commit_message: "v2".into(),
@@ -424,7 +458,7 @@ async fn read_worktrees_rollback_and_expiry() {
         .unwrap()
         .into_inner();
     assert_eq!(rb.head_commit, v1);
-    assert_eq!(read(&mut ws, &project, "v.txt").await, "1");
+    assert_eq!(read(&mut ws, &project, "legacy/v.txt").await, "1");
     assert!(!Path::new(&stale.path).exists(), "worktree cancelado");
     assert!(
         Path::new(&r.path).exists(),

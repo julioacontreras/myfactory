@@ -10,6 +10,89 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/analyses/{analysis_id}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "Un análisis con su informe.",
+        "operationId": "get_analysis",
+        "parameters": [
+          {
+            "name": "analysis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Analysis"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/analyses/{analysis_id}/report.pdf": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "Informe de auditoría en PDF de un análisis.",
+        "operationId": "get_analysis_pdf",
+        "parameters": [
+          {
+            "name": "analysis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events": {
       "get": {
         "tags": [
@@ -221,6 +304,99 @@
         }
       }
     },
+    "/api/projects/{project_id}/analyses": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "Análisis del proyecto, del más reciente al más antiguo, sin el informe.",
+        "operationId": "list_analyses",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Máximo de análisis (por defecto 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "Encola un análisis del código de `legacy/` en el commit actual. Si ya hay\nuno pendiente o en marcha, devuelve ese. El progreso llega por los pasos\ndel proyecto (job_id = id del análisis).",
+        "operationId": "start_analysis",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AnalysisIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Analysis"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/events": {
       "get": {
         "tags": [
@@ -350,6 +526,76 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FileContent"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/graph": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "Grafo bajo una carpeta: carpetas, ficheros, endpoints, paquetes y\n(opcionalmente) símbolos, con sus relaciones.",
+        "operationId": "get_graph",
+        "parameters": [
+          {
+            "name": "prefix",
+            "in": "query",
+            "description": "Carpeta (por defecto, legacy).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "symbols",
+            "in": "query",
+            "description": "Incluir los símbolos de cada fichero.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "max_nodes",
+            "in": "query",
+            "description": "Máximo de nodos (por defecto 500, máximo 5000).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Graph"
                 }
               }
             }
@@ -761,6 +1007,99 @@
   },
   "components": {
     "schemas": {
+      "Analysis": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "commit",
+          "status",
+          "error",
+          "requested_by",
+          "has_pdf"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "Commit analizado (vacío hasta que empieza)."
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "error": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "has_pdf": {
+            "type": "boolean",
+            "description": "Hay informe en PDF (`/api/analyses/{id}/report.pdf`)."
+          },
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "result": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Informe completo (solo al pedir un análisis concreto y si terminó bien).",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "queued, running, succeeded o failed."
+          }
+        }
+      },
+      "AnalysisIn": {
+        "type": "object",
+        "properties": {
+          "requested_by": {
+            "type": "string",
+            "description": "Quién lo pide (para el registro). Por defecto, \"usuario\"."
+          }
+        }
+      },
+      "AnalysisList": {
+        "type": "object",
+        "required": [
+          "analyses"
+        ],
+        "properties": {
+          "analyses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Analysis"
+            }
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "Cuerpo de los errores.",
@@ -841,6 +1180,98 @@
             "items": {
               "$ref": "#/components/schemas/FileEntry"
             }
+          }
+        }
+      },
+      "Graph": {
+        "type": "object",
+        "required": [
+          "commit",
+          "analyzed_commit",
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "properties": {
+          "analyzed_commit": {
+            "type": "string",
+            "description": "Commit del último análisis de código (vacío si no hay)."
+          },
+          "commit": {
+            "type": "string",
+            "description": "Commit de carpetas y ficheros."
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            }
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Se cortó al llegar al máximo de nodos."
+          }
+        }
+      },
+      "GraphEdge": {
+        "type": "object",
+        "required": [
+          "source",
+          "target",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "CONTAINS, IMPORTS, DEFINES, USES o EXPOSES."
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphNode": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "path",
+          "detail",
+          "line"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string",
+            "description": "Lenguaje, tipo de símbolo o método HTTP."
+          },
+          "id": {
+            "type": "string",
+            "description": "dir:<ruta>, file:<ruta>, symbol:<ruta>#<nombre>:<línea>..."
+          },
+          "kind": {
+            "type": "string",
+            "description": "dir, file, symbol, package o endpoint."
+          },
+          "label": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Línea (símbolos y endpoints) o número de líneas (ficheros)."
+          },
+          "path": {
+            "type": "string"
           }
         }
       },

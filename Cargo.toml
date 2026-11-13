@@ -6,6 +6,7 @@ members = [
     "crates/myfactory-rpc",
     "crates/myfactory-memory",
     "crates/myfactory-tracking",
+    "crates/myfactory-analyzer",
 ]
 
 [workspace.package]

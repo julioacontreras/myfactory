@@ -13,10 +13,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked \
-        -p myfactory-tracking -p myfactory-memory -p myfactory-api \
+        -p myfactory-tracking -p myfactory-memory -p myfactory-api -p myfactory-analyzer \
  && mkdir -p /out \
  && cp target/release/myfactory-tracking target/release/myfactory-memory \
-       target/release/myfactory-api /out/
+       target/release/myfactory-api target/release/myfactory-analyzer /out/
 
 # --- base de ejecución -------------------------------------------------------
 # Mismo usuario (UID 10001) en todos los contenedores, para no tener problemas
@@ -46,6 +46,46 @@ RUN apt-get update \
 COPY --from=build /out/myfactory-memory /usr/local/bin/app
 USER 10001:10001
 ENV WORKSPACES_DIR=/workspaces
+ENTRYPOINT ["/usr/local/bin/app"]
+
+# Herramientas de myfactory-analyzer, con versión y checksum fijos:
+# - Trivy (vulnerabilidades): checksums oficiales de la release.
+# - Typst (informe PDF): la release no publica checksums; estos se calcularon
+#   al fijar la versión (v0.15.1).
+FROM debian:bookworm-slim AS analyzer-tools
+ARG TARGETARCH
+ARG TRIVY_VERSION=0.76.2
+ARG TRIVY_SHA256_AMD64=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+ARG TRIVY_SHA256_ARM64=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+ARG TYPST_VERSION=0.15.1
+ARG TYPST_SHA256_AMD64=a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c
+ARG TYPST_SHA256_ARM64=5aa8d74a3d906e60ea12a66ac2f37f8eef1b14cbad7182a745e393a10c23dcee
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) t_arch=64bit; t_sum=$TRIVY_SHA256_AMD64; y_arch=x86_64; y_sum=$TYPST_SHA256_AMD64 ;; \
+      arm64) t_arch=ARM64; t_sum=$TRIVY_SHA256_ARM64; y_arch=aarch64; y_sum=$TYPST_SHA256_ARM64 ;; \
+      *) echo "arquitectura no soportada: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    cd /tmp; \
+    curl -fsSL -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${t_arch}.tar.gz"; \
+    echo "$t_sum  trivy.tgz" | sha256sum -c -; \
+    tar -xzf trivy.tgz trivy; \
+    curl -fsSL -o typst.txz "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/typst-${y_arch}-unknown-linux-musl.tar.xz"; \
+    echo "$y_sum  typst.txz" | sha256sum -c -; \
+    tar -xJf typst.txz --strip-components=1 "typst-${y_arch}-unknown-linux-musl/typst"; \
+    install -m 0755 trivy typst /usr/local/bin/
+
+# myfactory-analyzer solo lee: los worktrees que le da myfactory-memory.
+# Trivy guarda su base de datos de vulnerabilidades en /var/cache/trivy.
+FROM runtime AS myfactory-analyzer
+COPY --from=analyzer-tools /usr/local/bin/trivy /usr/local/bin/typst /usr/local/bin/
+COPY --from=build /out/myfactory-analyzer /usr/local/bin/app
+RUN mkdir -p /var/cache/trivy && chown 10001:10001 /var/cache/trivy
+USER 10001:10001
+ENV TRIVY_CACHE_DIR=/var/cache/trivy
 ENTRYPOINT ["/usr/local/bin/app"]
 
 FROM runtime AS myfactory-api

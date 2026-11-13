@@ -5,11 +5,13 @@ Fábrica de software: analiza código existente, planifica, genera código con a
 ## Estado
 
 Fase 1 terminada: `myfactory-memory`, `myfactory-tracking`, `myfactory-api` y el frontend, con Docker Compose.
+Fase 2 terminada: `myfactory-analyzer` con el análisis estático, el grafo de `legacy/`, las vulnerabilidades (Trivy), el informe de auditoría en PDF (Typst) y un borrador de plan.
 
 | Pieza | Qué hace |
 |---|---|
 | `crates/myfactory-memory` | Proyectos, workspace git (worktrees, integración, rollback), valores y secretos cifrados, grafo en MyGraph |
 | `crates/myfactory-tracking` | Registro de los pasos de todos los servicios y progreso en vivo |
+| `crates/myfactory-analyzer` | Cola de análisis del código importado en `legacy/`: lenguajes, módulos y arquitectura, símbolos e imports (tree-sitter), endpoints, código duplicado, accesibilidad y dependencias; vulnerabilidades con Trivy, informe PDF con Typst y borrador de plan; envía el grafo a `myfactory-memory` |
 | `crates/myfactory-api` | API REST (axum) para el frontend, con OpenAPI en `/api/openapi.json` y progreso por SSE |
 | `crates/myfactory-proto`, `crates/myfactory-rpc` | Contratos gRPC (`proto/`) y utilidades comunes de gRPC sobre UDS |
 | `frontend` | Vite, React y Tailwind, con el estilo de la familia MyGraph |

@@ -25,6 +25,7 @@ services:
       # Las usa deploy/postgres/init para crear un rol por servicio.
       MEMORY_DB_PASSWORD: ${MEMORY_DB_PASSWORD:?ejecuta scripts/setup.sh}
       TRACKING_DB_PASSWORD: ${TRACKING_DB_PASSWORD:?ejecuta scripts/setup.sh}
+      ANALYZER_DB_PASSWORD: ${ANALYZER_DB_PASSWORD:?ejecuta scripts/setup.sh}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -80,6 +81,34 @@ services:
         condition: service_started
     healthcheck: *grpc-health
 
+  # Analiza legacy/ en worktrees de lectura: monta solo la carpeta de
+  # worktrees, en solo lectura y en la misma ruta que myfactory-memory.
+  # Necesita salida a internet solo para descargar la base de datos de Trivy.
+  myfactory-analyzer:
+    <<: *service
+    build:
+      <<: *rust-build
+      target: myfactory-analyzer
+    image: myfactory/analyzer:dev
+    environment:
+      DATABASE_URL: postgres://myfactory_analyzer:${ANALYZER_DB_PASSWORD}@postgres:5432/myfactory
+    volumes:
+      - sockets:/run/myfactory
+      - type: volume
+        source: workspaces
+        target: /workspaces/worktrees
+        read_only: true
+        volume:
+          subpath: worktrees
+      # Base de datos de vulnerabilidades de Trivy (se descarga y se actualiza sola).
+      - trivycache:/var/cache/trivy
+    depends_on:
+      postgres:
+        condition: service_healthy
+      myfactory-memory:
+        condition: service_healthy
+    healthcheck: *grpc-health
+
   myfactory-api:
     <<: *service
     build:
@@ -92,6 +121,8 @@ services:
       - age_public_key
     depends_on:
       myfactory-memory:
+        condition: service_healthy
+      myfactory-analyzer:
         condition: service_healthy
     healthcheck: *grpc-health
 
@@ -118,3 +149,4 @@ volumes:
   graphdata:
   sockets:
   workspaces:
+  trivycache:

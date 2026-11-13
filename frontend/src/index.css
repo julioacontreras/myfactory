@@ -69,6 +69,13 @@
   .prose-plan ul {
     @apply ml-5 list-disc space-y-1;
   }
+  /* Listas de tareas (- [ ] ...) */
+  .prose-plan ul.contains-task-list {
+    @apply ml-0 list-none;
+  }
+  .prose-plan input[type="checkbox"] {
+    @apply mr-2 align-middle accent-primary;
+  }
   .prose-plan ol {
     @apply ml-5 list-decimal space-y-1;
   }

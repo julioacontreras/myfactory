@@ -15,6 +15,10 @@ export type Import = S["Import"];
 export type Rollback = S["Rollback"];
 export type Step = S["Step"];
 export type StepPage = S["StepPage"];
+export type Analysis = S["Analysis"];
+export type Graph = S["Graph"];
+export type GraphNode = S["GraphNode"];
+export type GraphEdge = S["GraphEdge"];
 
 /** Error de la API, con el mensaje de `detail`. */
 export class ApiError extends Error {
@@ -83,6 +87,17 @@ export const api = {
     request<FileContent>("GET", `${p(id)}/files/content${qs({ path, commit })}`),
   rollback: (id: string, target_commit: string, reason: string) =>
     request<Rollback>("POST", `${p(id)}/rollback`, { target_commit, reason }),
+
+  startAnalysis: (id: string) => request<Analysis>("POST", `${p(id)}/analyses`, {}),
+  listAnalyses: (id: string, limit = 10) =>
+    request<{ analyses: Analysis[] }>("GET", `${p(id)}/analyses${qs({ limit })}`),
+  getAnalysis: (analysisId: string) => request<Analysis>("GET", `/api/analyses/${enc(analysisId)}`),
+  analysisPdfUrl: (analysisId: string) => `/api/analyses/${enc(analysisId)}/report.pdf`,
+  getGraph: (id: string, opts: { prefix?: string; symbols?: boolean; maxNodes?: number } = {}) =>
+    request<Graph>(
+      "GET",
+      `${p(id)}/graph${qs({ prefix: opts.prefix, symbols: opts.symbols || undefined, max_nodes: opts.maxNodes })}`,
+    ),
 
   listSteps: (id: string, before_id = 0) => request<StepPage>("GET", `${p(id)}/steps${qs({ before_id: before_id || undefined })}`),
   eventsUrl: (id: string) => `${p(id)}/events`,

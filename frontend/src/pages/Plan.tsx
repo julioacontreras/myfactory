@@ -1,6 +1,7 @@
 // Plan: ver y editar el plan en markdown.
 import { useState } from "react";
 import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { useOutletContext } from "react-router";
 
 import { api } from "../api/client";
@@ -70,7 +71,7 @@ export function Plan() {
           />
         ) : project.plan_markdown ? (
           <article className="prose-plan">
-            <Markdown>{project.plan_markdown}</Markdown>
+            <Markdown remarkPlugins={[remarkGfm]}>{project.plan_markdown}</Markdown>
           </article>
         ) : (
           <p className="text-sm text-muted">Todavía no hay plan. El analizador lo generará, o puedes escribirlo.</p>

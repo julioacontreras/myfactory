@@ -3,10 +3,12 @@
 //! No gestiona procesos: no tiene cola ni avisa al frontend. Registra sus pasos
 //! en myfactory-tracking.
 
+pub mod codegraph;
 pub mod config;
 pub mod error;
 pub mod git;
 pub mod graph;
+pub mod graphsvc;
 pub mod llm;
 pub mod lock;
 pub mod projects;
@@ -19,8 +21,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use myfactory_proto::memory::v1::{
-    project_service_server::ProjectServiceServer, value_service_server::ValueServiceServer,
-    workspace_service_server::WorkspaceServiceServer,
+    graph_service_server::GraphServiceServer, project_service_server::ProjectServiceServer,
+    value_service_server::ValueServiceServer, workspace_service_server::WorkspaceServiceServer,
 };
 use tonic::transport::Server;
 
@@ -81,6 +83,12 @@ pub async fn serve(
         .add_service(WorkspaceServiceServer::new(workspace::Workspace {
             ctx: ctx.clone(),
         }))
+        // El análisis de un repositorio grande puede pasar de los 4 MiB por defecto.
+        .add_service(
+            GraphServiceServer::new(graphsvc::Graphs { ctx: ctx.clone() })
+                .max_decoding_message_size(64 * 1024 * 1024)
+                .max_encoding_message_size(64 * 1024 * 1024),
+        )
         .serve_with_incoming_shutdown(incoming, shutdown)
         .await?;
     sweeper.abort();
