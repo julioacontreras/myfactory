@@ -2,6 +2,9 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 
+import "@fontsource-variable/inter";
+import "@fontsource-variable/outfit";
+import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 import { Layout } from "./components/Layout";
 import { Analyze } from "./pages/Analyze";

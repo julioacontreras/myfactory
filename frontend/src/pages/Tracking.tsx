@@ -34,17 +34,17 @@ export function Tracking() {
       <PageHeader title="Tracking" description="Todo lo que ha pasado en el proyecto." />
       <Card
         actions={
-          <span className={`flex items-center gap-2 text-xs ${live ? "text-emerald-700" : "text-slate-500"}`}>
-            <span className={`h-2 w-2 rounded-full ${live ? "bg-emerald-500" : "bg-slate-300"}`} />
+          <span className={`flex items-center gap-2 text-xs ${live ? "text-ok" : "text-muted"}`}>
+            <span className={`h-2 w-2 rounded-full ${live ? "bg-ok" : "bg-muted/50"}`} />
             {live ? "En vivo" : "Reconectando…"}
           </span>
         }
       >
         <ErrorText error={error ?? actionError} />
         {steps.length === 0 ? (
-          <p className="text-sm text-slate-500">Todavía no hay pasos.</p>
+          <p className="text-sm text-muted">Todavía no hay pasos.</p>
         ) : (
-          <ol className="divide-y divide-slate-100">
+          <ol className="divide-y divide-line/60">
             {steps.map((s) => (
               <li key={s.id} className="flex items-start justify-between gap-4 py-3">
                 <div className="min-w-0">
@@ -52,11 +52,11 @@ export function Tracking() {
                     <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${STATUS_STYLE[s.status] ?? ""}`}>
                       {STATUS_LABEL[s.status] ?? s.status}
                     </span>
-                    <span className="font-mono text-xs text-slate-500">{s.action}</span>
-                    <span className="text-xs text-slate-400">{s.service}</span>
+                    <span className="font-mono text-xs text-muted">{s.action}</span>
+                    <span className="text-xs text-muted/70">{s.service}</span>
                   </div>
                   <p className="mt-1 text-sm">{s.message}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <p className="mt-0.5 text-xs text-muted">
                     {formatDate(s.occurred_at)}
                     {s.commit && (
                       <>

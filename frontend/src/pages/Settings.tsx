@@ -39,6 +39,13 @@ const LIMIT_LABEL: Record<string, string> = {
   allow_escalation: "Permitir subir de perfil",
 };
 
+/** Perfiles de más rápido a más capaz; los añadidos por el proyecto, al final. */
+const PROFILE_ORDER = ["fast", "standard", "deep"];
+function sortProfiles<T>(entries: [string, T][]): [string, T][] {
+  const rank = (n: string) => (PROFILE_ORDER.includes(n) ? PROFILE_ORDER.indexOf(n) : PROFILE_ORDER.length);
+  return [...entries].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
 /** Lo que el usuario ha cambiado respecto a lo que se cargó. */
 function diff(base: Settings, edited: Settings): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {};
@@ -103,12 +110,12 @@ function LlmCard({ projectId }: { projectId: string }) {
     setEdited({ ...edited, [section]: { ...edited[section], [key]: value } });
 
   return (
-    <Card title="IA" actions={<span className="text-xs text-slate-500">Solo se guarda lo que cambia respecto a los valores por defecto.</span>}>
+    <Card title="IA" actions={<span className="text-xs text-muted">Solo se guarda lo que cambia respecto a los valores por defecto.</span>}>
       <form onSubmit={save} className="space-y-6">
         <div>
           <h3 className="mb-2 text-sm font-semibold">Perfiles</h3>
           <div className="grid gap-2 sm:grid-cols-3">
-            {Object.entries(edited.profiles).map(([name, p]) => (
+            {sortProfiles(Object.entries(edited.profiles)).map(([name, p]) => (
               <label key={name} className="text-sm">
                 <span className="mb-1 block font-medium">{name}</span>
                 <select
@@ -133,14 +140,14 @@ function LlmCard({ projectId }: { projectId: string }) {
           <h3 className="mb-2 text-sm font-semibold">Propósitos</h3>
           <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
             {Object.entries(edited.purposes).map(([purpose, profile]) => (
-              <label key={purpose} className="flex items-center justify-between gap-3 text-sm">
+              <label key={purpose} className="grid grid-cols-[minmax(0,1fr)_10rem] items-center gap-3 text-sm">
                 <span>{PURPOSE_LABEL[purpose] ?? purpose}</span>
                 <select
-                  className={`${inputClass} w-32`}
+                  className={inputClass}
                   value={profile}
                   onChange={(e) => set("purposes", purpose, e.target.value)}
                 >
-                  {Object.keys(edited.profiles).map((p) => (
+                  {sortProfiles(Object.entries(edited.profiles)).map(([p]) => (
                     <option key={p}>{p}</option>
                   ))}
                 </select>
@@ -152,16 +159,21 @@ function LlmCard({ projectId }: { projectId: string }) {
           <h3 className="mb-2 text-sm font-semibold">Límites</h3>
           <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
             {Object.entries(edited.limits).map(([key, value]) => (
-              <label key={key} className="flex items-center justify-between gap-3 text-sm">
+              <label key={key} className="grid grid-cols-[minmax(0,1fr)_10rem] items-center gap-3 text-sm">
                 <span>{LIMIT_LABEL[key] ?? key}</span>
                 {typeof value === "boolean" ? (
-                  <input type="checkbox" checked={value} onChange={(e) => set("limits", key, e.target.checked)} />
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    checked={value}
+                    onChange={(e) => set("limits", key, e.target.checked)}
+                  />
                 ) : (
                   <input
                     type="number"
                     min={0}
                     step="any"
-                    className={`${inputClass} w-32`}
+                    className={inputClass}
                     value={value}
                     onChange={(e) => set("limits", key, Number(e.target.value))}
                   />
@@ -172,7 +184,7 @@ function LlmCard({ projectId }: { projectId: string }) {
         </div>
         <div className="flex items-center gap-3">
           <Button type="submit">Guardar</Button>
-          {saved && <span className="text-sm text-emerald-700">Guardado</span>}
+          {saved && <span className="text-sm text-ok">Guardado</span>}
         </div>
         <ErrorText error={error} />
       </form>
@@ -217,7 +229,7 @@ function ValuesCard({ projectId }: { projectId: string }) {
   return (
     <Card title="Valores del proyecto">
       <table className="w-full text-left text-sm">
-        <thead className="text-xs text-slate-500">
+        <thead className="text-xs text-muted">
           <tr>
             <th className="py-2">Nombre</th>
             <th>Valor</th>
@@ -227,16 +239,16 @@ function ValuesCard({ projectId }: { projectId: string }) {
             <th />
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100">
+        <tbody className="divide-y divide-line/60">
           {values.map((v) => (
             <tr key={v.name}>
               <td className="py-2 font-mono">{v.name}</td>
               <td className="max-w-xs truncate">
-                {v.is_secret ? <span className="text-slate-400">•••••• (secreto)</span> : v.value}
+                {v.is_secret ? <span className="text-muted/60">•••••• (secreto)</span> : v.value}
               </td>
               <td>{v.destination}</td>
               <td>{v.environment}</td>
-              <td className="text-xs text-slate-500">{formatDate(v.updated_at)}</td>
+              <td className="text-xs text-muted">{formatDate(v.updated_at)}</td>
               <td className="text-right">
                 <Button variant="secondary" onClick={() => remove(v.name)}>
                   Borrar
@@ -266,7 +278,7 @@ function ValuesCard({ projectId }: { projectId: string }) {
           Guardar
         </Button>
       </form>
-      <p className="mt-2 text-xs text-slate-500">
+      <p className="mt-2 text-xs text-muted">
         Los secretos se cifran en el servidor con la clave pública y su valor no se vuelve a mostrar.
       </p>
       <ErrorText error={error} />

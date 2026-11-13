@@ -69,11 +69,11 @@ export function Plan() {
             onChange={(e) => setDraft(e.target.value)}
           />
         ) : project.plan_markdown ? (
-          <article className="prose-sm max-w-none space-y-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:text-lg [&_h2]:font-semibold [&_li]:ml-5 [&_li]:list-disc [&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1">
+          <article className="prose-plan">
             <Markdown>{project.plan_markdown}</Markdown>
           </article>
         ) : (
-          <p className="text-sm text-slate-500">Todavía no hay plan. El analizador lo generará, o puedes escribirlo.</p>
+          <p className="text-sm text-muted">Todavía no hay plan. El analizador lo generará, o puedes escribirlo.</p>
         )}
         <ErrorText error={error} />
       </Card>

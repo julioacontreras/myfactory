@@ -49,7 +49,7 @@ export function Analyze() {
             }}
             onDragLeave={() => setDragging(false)}
             onDrop={onDrop}
-            className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-10 text-center text-sm ${dragging ? "border-indigo-500 bg-indigo-50" : "border-slate-300"}`}
+            className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-10 text-center text-sm ${dragging ? "border-primary bg-primary/10" : "border-line hover:border-muted"}`}
           >
             <input
               type="file"
@@ -62,20 +62,20 @@ export function Analyze() {
                 <span className="font-medium">{file.name}</span> · {formatBytes(file.size)}
               </span>
             ) : (
-              <span className="text-slate-600">Arrastra un zip aquí o haz clic para elegirlo</span>
+              <span className="text-muted">Arrastra un zip aquí o haz clic para elegirlo</span>
             )}
           </label>
           <div className="mt-4 flex items-center gap-3">
             <Button onClick={upload} disabled={!file || busy}>
               {busy ? "Importando…" : "Importar"}
             </Button>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-muted">
               Sustituye el contenido del workspace. El commit anterior se conserva y se puede volver a él desde Tracking.
             </p>
           </div>
           <ErrorText error={error} />
           {result && (
-            <p className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+            <p className="mt-3 rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">
               Importados {result.file_count} ficheros · commit <span className="font-mono">{shortCommit(result.commit)}</span>
             </p>
           )}

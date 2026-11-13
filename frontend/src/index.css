@@ -1,1 +1,91 @@
 @import "tailwindcss";
+
+/* Tokens de la familia MyGraph (julioacontreras.github.io/my-graph). */
+@theme {
+  --color-primary: #006cfc;
+  --color-primary-hover: #1a7dff;
+  --color-violet: #8b2cf5;
+  --color-link: #4d9bff;
+  --color-bg: #0b1020;
+  --color-surface: #151d30;
+  --color-elevated: #1e293b;
+  --color-line: #29364d;
+  --color-fg: #f8fafc;
+  --color-muted: #94a3b8;
+  --color-danger: #f87171;
+  --color-warn: #fbbf24;
+  --color-ok: #4ade80;
+
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Outfit Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-bg text-fg font-sans antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display tracking-tight;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-link);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  code,
+  pre,
+  kbd {
+    @apply font-mono;
+    font-variant-ligatures: none;
+  }
+}
+
+@layer components {
+  .gradient-text-light {
+    background: linear-gradient(90deg, #4d9bff, #a970ff);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  /* Markdown del plan. */
+  .prose-plan {
+    @apply space-y-3 text-sm leading-relaxed text-fg/90;
+  }
+  .prose-plan h1 {
+    @apply text-2xl font-semibold text-fg;
+  }
+  .prose-plan h2 {
+    @apply mt-6 text-lg font-semibold text-fg;
+  }
+  .prose-plan h3 {
+    @apply mt-4 font-semibold text-fg;
+  }
+  .prose-plan ul {
+    @apply ml-5 list-disc space-y-1;
+  }
+  .prose-plan ol {
+    @apply ml-5 list-decimal space-y-1;
+  }
+  .prose-plan a {
+    @apply text-link underline-offset-4 hover:underline;
+  }
+  .prose-plan code {
+    @apply rounded bg-elevated px-1.5 py-0.5 text-[0.85em];
+  }
+  .prose-plan pre {
+    @apply overflow-x-auto rounded-lg border border-line bg-bg p-4;
+  }
+  .prose-plan table {
+    @apply w-full border-collapse text-left;
+  }
+  .prose-plan th,
+  .prose-plan td {
+    @apply border border-line px-3 py-1.5;
+  }
+}

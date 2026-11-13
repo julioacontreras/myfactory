@@ -20,11 +20,11 @@ export function formatDate(iso?: string | null): string {
 }
 
 export const STATUS_STYLE: Record<string, string> = {
-  started: "bg-sky-100 text-sky-800",
-  progress: "bg-indigo-100 text-indigo-800",
-  succeeded: "bg-emerald-100 text-emerald-800",
-  failed: "bg-rose-100 text-rose-800",
-  blocked: "bg-amber-100 text-amber-800",
+  started: "bg-link/15 text-link",
+  progress: "bg-violet/20 text-[#c4a1ff]",
+  succeeded: "bg-ok/15 text-ok",
+  failed: "bg-danger/15 text-danger",
+  blocked: "bg-warn/15 text-warn",
 };
 
 export const STATUS_LABEL: Record<string, string> = {

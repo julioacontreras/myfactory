@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useParams } from "react-router";
 
 import { api, type Project } from "../api/client";
 import { shortCommit } from "../lib/format";
+import { Logo } from "./Logo";
 
 const PAGES = [
   { to: "analyze", label: "Analyze" },
@@ -37,13 +38,13 @@ export function Layout() {
 
   return (
     <div className="flex min-h-screen">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-slate-200 bg-white">
-        <Link to="/" className="px-5 py-4 text-lg font-semibold tracking-tight text-indigo-700">
-          MyFactory
+      <aside className="flex w-60 shrink-0 flex-col border-r border-line/60 bg-bg">
+        <Link to="/" className="px-5 py-5" aria-label="MyFactory: proyectos">
+          <Logo />
         </Link>
-        <div className="border-y border-slate-100 px-5 py-3">
+        <div className="border-y border-line/60 px-5 py-3">
           <p className="truncate text-sm font-medium">{project?.name ?? "…"}</p>
-          <p className="font-mono text-xs text-slate-500">{shortCommit(project?.head_commit)}</p>
+          <p className="font-mono text-xs text-muted">{shortCommit(project?.head_commit)}</p>
         </div>
         <nav className="flex flex-col gap-0.5 p-3">
           {PAGES.map((p) => (
@@ -51,7 +52,7 @@ export function Layout() {
               key={p.to}
               to={p.to}
               className={({ isActive }) =>
-                `rounded-md px-3 py-2 text-sm ${isActive ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-700 hover:bg-slate-50"}`
+                `rounded-lg px-3 py-2 text-sm transition-colors ${isActive ? "bg-primary/15 font-medium text-fg" : "text-muted hover:bg-surface hover:text-fg"}`
               }
             >
               {p.label}
@@ -60,7 +61,7 @@ export function Layout() {
         </nav>
       </aside>
       <main className="flex-1 overflow-x-auto p-8">
-        {error && <p className="text-rose-700">{error}</p>}
+        {error && <p className="text-danger">{error}</p>}
         {project && <Outlet context={{ project, reload } satisfies ProjectContext} />}
       </main>
     </div>
