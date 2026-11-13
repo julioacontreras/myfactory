@@ -1749,6 +1749,7 @@ dependencies = [
 name = "myfactory-rpc"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "hyper-util",
  "prost-types",
  "serde_json",
@@ -1757,6 +1758,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tonic",
+ "tonic-health",
  "tower",
  "tracing",
  "tracing-subscriber",

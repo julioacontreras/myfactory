@@ -1,5 +1,7 @@
 //! Binario de myfactory-memory.
 //!
+//! `healthcheck` comprueba que el servicio responde (Docker Compose).
+//!
 //! Variables de entorno:
 //! - `DATABASE_URL`: conexión con el rol `myfactory_memory`.
 //! - `SOCKET_DIR`: carpeta de los sockets (por defecto `/run/myfactory`).
@@ -13,6 +15,7 @@ use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    myfactory_rpc::uds::healthcheck_command("myfactory-memory").await;
     myfactory_rpc::init_tracing();
 
     let database_url = std::env::var("DATABASE_URL").context("falta DATABASE_URL")?;

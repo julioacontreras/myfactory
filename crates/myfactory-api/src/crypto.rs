@@ -17,6 +17,36 @@ pub fn encrypt(plaintext: &[u8], key: &str) -> anyhow::Result<Vec<u8>> {
     age::encrypt(&recipient, plaintext).map_err(|e| anyhow::anyhow!("no se pudo cifrar: {e}"))
 }
 
+/// Crea un par de claves age en `dir`: `age.key` (privada, permisos 0600) y
+/// `age.pub` (pública). No sobrescribe claves que ya existan.
+pub fn keygen(dir: &std::path::Path) -> anyhow::Result<()> {
+    use age::secrecy::ExposeSecret;
+    use std::io::Write;
+    let key = dir.join("age.key");
+    let public = dir.join("age.pub");
+    if key.exists() || public.exists() {
+        anyhow::bail!("ya existen claves en {}; no se sobrescriben", dir.display());
+    }
+    std::fs::create_dir_all(dir)?;
+    let identity = age::x25519::Identity::generate();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.open(&key)?;
+    writeln!(f, "{}", identity.to_string().expose_secret())?;
+    std::fs::write(&public, format!("{}\n", identity.to_public()))?;
+    println!(
+        "clave privada: {}\nclave pública: {}",
+        key.display(),
+        public.display()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,12 @@
+target/
+**/node_modules/
+frontend/dist/
+.git/
+.vscode/
+.idea/
+.env
+.env.*
+secrets/
+data/
+workspaces/
+**/.DS_Store

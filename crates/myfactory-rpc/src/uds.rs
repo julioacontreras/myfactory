@@ -90,3 +90,42 @@ pub async fn shutdown_signal() {
     }
     tracing::info!("señal de parada recibida");
 }
+
+/// Comprueba el health check gRPC estándar de un servicio (lo usa el
+/// `healthcheck` de Docker Compose). Falla si no responde SERVING en 3 s.
+pub async fn check_health(path: impl AsRef<Path>) -> anyhow::Result<()> {
+    use tonic_health::pb::{
+        HealthCheckRequest, health_check_response::ServingStatus, health_client::HealthClient,
+    };
+    let mut client = HealthClient::new(channel(path)?);
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        client.check(HealthCheckRequest {
+            service: String::new(),
+        }),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("sin respuesta en 3 s"))??
+    .into_inner();
+    if response.status() == ServingStatus::Serving {
+        Ok(())
+    } else {
+        anyhow::bail!("estado {:?}", response.status())
+    }
+}
+
+/// Atiende el subcomando `healthcheck` de un binario: comprueba su propio
+/// socket y termina el proceso con 0 (sano) o 1. Devuelve si no se pidió.
+pub async fn healthcheck_command(service: &str) {
+    if std::env::args().nth(1).as_deref() != Some("healthcheck") {
+        return;
+    }
+    let dir = std::env::var("SOCKET_DIR").unwrap_or_else(|_| "/run/myfactory".into());
+    match check_health(socket_path(dir, service)).await {
+        Ok(()) => std::process::exit(0),
+        Err(e) => {
+            eprintln!("{service} no está sano: {e:#}");
+            std::process::exit(1)
+        }
+    }
+}

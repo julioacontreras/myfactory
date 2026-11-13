@@ -1,0 +1,120 @@
+# MyFactory: todos los servicios en un único Docker Compose, igual en local
+# que en AWS. Primera vez: ./scripts/setup.sh (crea .env y las claves age).
+#
+# Sin autenticación (ver Seguridad en docs/plan.md): el único puerto
+# publicado es el del frontend, y solo en 127.0.0.1.
+
+name: myfactory
+
+x-rust-build: &rust-build
+  context: .
+  dockerfile: deploy/docker/rust.Dockerfile
+
+x-service: &service
+  restart: unless-stopped
+  volumes:
+    - sockets:/run/myfactory
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: myfactory
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?ejecuta scripts/setup.sh}
+      # Las usa deploy/postgres/init para crear un rol por servicio.
+      MEMORY_DB_PASSWORD: ${MEMORY_DB_PASSWORD:?ejecuta scripts/setup.sh}
+      TRACKING_DB_PASSWORD: ${TRACKING_DB_PASSWORD:?ejecuta scripts/setup.sh}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d myfactory"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Imagen distroless (sin shell): no admite healthcheck. myfactory-memory
+  # se conecta la primera vez que la necesita.
+  mygraph:
+    image: julioacontreras/mygraph:0.4.0
+    restart: unless-stopped
+    volumes:
+      - graphdata:/data
+
+  myfactory-tracking:
+    <<: *service
+    build:
+      <<: *rust-build
+      target: myfactory-tracking
+    image: myfactory/tracking:dev
+    environment:
+      DATABASE_URL: postgres://myfactory_tracking:${TRACKING_DB_PASSWORD}@postgres:5432/myfactory
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck: &grpc-health
+      test: ["CMD", "/usr/local/bin/app", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  myfactory-memory:
+    <<: *service
+    build:
+      <<: *rust-build
+      target: myfactory-memory
+    image: myfactory/memory:dev
+    environment:
+      DATABASE_URL: postgres://myfactory_memory:${MEMORY_DB_PASSWORD}@postgres:5432/myfactory
+      MYGRAPH_ADDR: mygraph:6660
+    volumes:
+      - sockets:/run/myfactory
+      - workspaces:/workspaces
+    depends_on:
+      postgres:
+        condition: service_healthy
+      myfactory-tracking:
+        condition: service_healthy
+      mygraph:
+        condition: service_started
+    healthcheck: *grpc-health
+
+  myfactory-api:
+    <<: *service
+    build:
+      <<: *rust-build
+      target: myfactory-api
+    image: myfactory/api:dev
+    environment:
+      AGE_PUBLIC_KEY_FILE: /run/secrets/age_public_key
+    secrets:
+      - age_public_key
+    depends_on:
+      myfactory-memory:
+        condition: service_healthy
+    healthcheck: *grpc-health
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/docker/frontend.Dockerfile
+    image: myfactory/frontend:dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MYFACTORY_PORT:-8080}:8080"
+    depends_on:
+      myfactory-api:
+        condition: service_healthy
+
+secrets:
+  # Solo la clave pública: myfactory-api cifra, pero no descifra. La privada
+  # (secrets/age.key) la montarán los servicios que usen secretos (fase 3 y 4).
+  age_public_key:
+    file: ./secrets/age.pub
+
+volumes:
+  pgdata:
+  graphdata:
+  sockets:
+  workspaces:
