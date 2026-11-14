@@ -133,7 +133,10 @@ async fn start() -> Option<Env> {
             myfactory_rpc::uds::channel(&trk_socket).unwrap(),
         )),
         providers: myfactory_llm::Providers::new(),
+        identity: None,
+        remote: Arc::new(myfactory_ship::remote::Ssh::default()),
         wake: tokio::sync::Notify::new(),
+        wake_deploy: tokio::sync::Notify::new(),
     });
     let ship_socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-ship");
     let s = ship_socket.clone();
@@ -211,7 +214,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 28);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 30);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 

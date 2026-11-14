@@ -21,7 +21,7 @@ myfactory-llm.workspace = true
 tonic.workspace = true
 tonic-health.workspace = true
 prost-types.workspace = true
-tokio = { workspace = true, features = ["time", "sync", "fs"] }
+tokio = { workspace = true, features = ["time", "sync", "fs", "process", "io-util"] }
 sqlx.workspace = true
 uuid.workspace = true
 chrono.workspace = true
@@ -32,10 +32,15 @@ anyhow.workspace = true
 tracing.workspace = true
 regex.workspace = true
 toml = "0.9"
+age = { workspace = true, features = ["armor"] }
+tar = "0.4"
+flate2 = "1"
+tempfile.workspace = true
 
 [dev-dependencies]
 myfactory-memory = { path = "../myfactory-memory" }
-tempfile.workspace = true
 zip.workspace = true
 tokio-stream.workspace = true
 serde_yaml_ng = "0.10"
+tar = "0.4"
+flate2 = "1"

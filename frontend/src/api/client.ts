@@ -27,6 +27,7 @@ export type CodePlan = S["CodePlan"];
 export type CodeTask = S["CodeTask"];
 export type ShipRun = S["ShipRun"];
 export type ShipModule = S["ShipModule"];
+export type Deploy = S["Deploy"];
 
 /** Error de la API, con el mensaje de `detail`. */
 export class ApiError extends Error {
@@ -128,6 +129,9 @@ export const api = {
   startShip: (id: string) => request<ShipRun>("POST", `${p(id)}/ship`),
   listShips: (id: string) => request<{ runs: ShipRun[] }>("GET", `${p(id)}/ship`),
   getShip: (shipId: string) => request<ShipRun>("GET", `/api/ship/${enc(shipId)}`),
+  startDeploy: (id: string) => request<Deploy>("POST", `${p(id)}/deploys`),
+  listDeploys: (id: string) => request<{ deploys: Deploy[] }>("GET", `${p(id)}/deploys`),
+  getDeploy: (deployId: string) => request<Deploy>("GET", `/api/deploys/${enc(deployId)}`),
 
   listSteps: (id: string, before_id = 0) => request<StepPage>("GET", `${p(id)}/steps${qs({ before_id: before_id || undefined })}`),
   eventsUrl: (id: string) => `${p(id)}/events`,

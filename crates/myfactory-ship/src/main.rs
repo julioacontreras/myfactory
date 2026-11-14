@@ -7,6 +7,9 @@
 //!   de Claude. Sin ella, las plantillas se generan igual y los datos que no
 //!   se pueden deducir quedan marcados en el Dockerfile.
 //! - `PRICING_FILE`: precios propios (por defecto, los incluidos).
+//! - `AGE_PRIVATE_KEY_FILE` (secreto de Docker): clave privada age, para
+//!   descifrar los secretos de despliegue. Sin ella no se puede desplegar.
+//! - `SSH_BIN`: cliente de SSH (por defecto `ssh`).
 //!
 //! Subcomandos:
 //! - `healthcheck`: comprueba que el servicio responde (Docker Compose).
@@ -85,6 +88,26 @@ async fn main() -> anyhow::Result<()> {
         ),
     }
 
+    let identity = match env("AGE_PRIVATE_KEY_FILE") {
+        Some(path) => {
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("no se pudo leer {path}"))?;
+            let line = text
+                .lines()
+                .map(str::trim)
+                .find(|l| l.starts_with("AGE-SECRET-KEY-"))
+                .context("AGE_PRIVATE_KEY_FILE no tiene una clave privada age")?;
+            Some(
+                line.parse::<age::x25519::Identity>()
+                    .map_err(|e| anyhow::anyhow!("clave privada age no válida: {e}"))?,
+            )
+        }
+        None => {
+            tracing::warn!("sin AGE_PRIVATE_KEY_FILE: no se podrá desplegar");
+            None
+        }
+    };
+
     let tracker = myfactory_ship::tracker::GrpcTracker::new(myfactory_rpc::uds::channel(socket(
         "myfactory-tracking",
     ))?);
@@ -96,7 +119,12 @@ async fn main() -> anyhow::Result<()> {
         ))?),
         tracker: Arc::new(tracker),
         providers,
+        identity,
+        remote: Arc::new(myfactory_ship::remote::Ssh {
+            bin: env("SSH_BIN").unwrap_or_else(|| "ssh".into()),
+        }),
         wake: tokio::sync::Notify::new(),
+        wake_deploy: tokio::sync::Notify::new(),
     });
     myfactory_ship::serve(
         ctx,

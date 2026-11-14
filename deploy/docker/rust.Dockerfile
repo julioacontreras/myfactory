@@ -98,9 +98,12 @@ USER 10001:10001
 ENV SANDBOX_ROOT=/workspaces/sandbox
 ENTRYPOINT ["/usr/local/bin/app"]
 
-# myfactory-ship: escribe los ficheros de despliegue en su worktree. No
-# ejecuta nada del proyecto ni despliega.
+# myfactory-ship: escribe los ficheros de despliegue en su worktree y
+# despliega por SSH (cliente de OpenSSH). No ejecuta nada del proyecto aquí.
 FROM runtime AS myfactory-ship
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends openssh-client \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/myfactory-ship /usr/local/bin/app
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/app"]

@@ -93,6 +93,45 @@
         }
       }
     },
+    "/api/deploys/{deploy_id}": {
+      "get": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Un despliegue con su registro.",
+        "operationId": "get_deploy",
+        "parameters": [
+          {
+            "name": "deploy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deploy"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events": {
       "get": {
         "tags": [
@@ -651,6 +690,82 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/deploys": {
+      "get": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Despliegues del proyecto, del más reciente al más antiguo, sin el registro.",
+        "operationId": "list_deploys",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Despliega el commit actual de main en el servidor del proyecto (valores\nDEPLOY_* en Settings). Si ya hay un despliegue en cola o en marcha,\ndevuelve ese.",
+        "operationId": "start_deploy",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deploy"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1914,6 +2029,96 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "Deploy": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "status",
+          "error",
+          "requested_by",
+          "commit",
+          "host",
+          "release",
+          "log",
+          "warnings"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "Commit desplegado."
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "error": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "host": {
+            "type": "string",
+            "description": "Servidor."
+          },
+          "id": {
+            "type": "string"
+          },
+          "log": {
+            "type": "string",
+            "description": "Salida de las órdenes remotas (vacío en los listados)."
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "release": {
+            "type": "string",
+            "description": "Carpeta de la release en el servidor."
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "queued, running, succeeded o failed."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "DeployList": {
+        "type": "object",
+        "required": [
+          "deploys"
+        ],
+        "properties": {
+          "deploys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Deploy"
+            }
           }
         }
       },

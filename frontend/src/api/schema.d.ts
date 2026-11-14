@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/deploys/{deploy_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Un despliegue con su registro. */
+        get: operations["get_deploy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -193,6 +210,28 @@ export interface paths {
          *     del proyecto (job_id = id del análisis).
          */
         post: operations["start_analysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/deploys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Despliegues del proyecto, del más reciente al más antiguo, sin el registro. */
+        get: operations["list_deploys"];
+        put?: never;
+        /**
+         * Despliega el commit actual de main en el servidor del proyecto (valores
+         *     DEPLOY_* en Settings). Si ya hay un despliegue en cola o en marcha,
+         *     devuelve ese.
+         */
+        post: operations["start_deploy"];
         delete?: never;
         options?: never;
         head?: never;
@@ -606,6 +645,32 @@ export interface components {
             status_reason: string;
             title: string;
         };
+        Deploy: {
+            /** @description Commit desplegado. */
+            commit: string;
+            /** Format: date-time */
+            created_at?: string | null;
+            error: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** @description Servidor. */
+            host: string;
+            id: string;
+            /** @description Salida de las órdenes remotas (vacío en los listados). */
+            log: string;
+            project_id: string;
+            /** @description Carpeta de la release en el servidor. */
+            release: string;
+            requested_by: string;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** @description queued, running, succeeded o failed. */
+            status: string;
+            warnings: string[];
+        };
+        DeployList: {
+            deploys: components["schemas"]["Deploy"][];
+        };
         /** @description Cuerpo de los errores. */
         ErrorBody: {
             code: string;
@@ -925,6 +990,35 @@ export interface operations {
                 };
                 content: {
                     "application/pdf": number[];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_deploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deploy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deploy"];
                 };
             };
             404: {
@@ -1351,6 +1445,64 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_deploys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployList"];
+                };
+            };
+        };
+    };
+    start_deploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deploy"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

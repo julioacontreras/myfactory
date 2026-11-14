@@ -140,7 +140,10 @@ async fn generates_deploy_files_for_each_module() {
         memory: myfactory_ship::Memory::new(mem_channel.clone()),
         tracker: tracker.clone(),
         providers: myfactory_llm::Providers::new().with("claude", llm.clone()),
+        identity: None,
+        remote: Arc::new(myfactory_ship::remote::Ssh::default()),
         wake: tokio::sync::Notify::new(),
+        wake_deploy: tokio::sync::Notify::new(),
     });
     let socket = dir.path().join("myfactory-ship.sock");
     let (stop, rx) = tokio::sync::oneshot::channel::<()>();
@@ -427,7 +430,10 @@ async fn fails_without_modules() {
         memory: myfactory_ship::Memory::new(mem_channel.clone()),
         tracker: Arc::new(MemoryTracker::default()),
         providers: myfactory_llm::Providers::new(),
+        identity: None,
+        remote: Arc::new(myfactory_ship::remote::Ssh::default()),
         wake: tokio::sync::Notify::new(),
+        wake_deploy: tokio::sync::Notify::new(),
     });
     let socket = dir.path().join("myfactory-ship.sock");
     let s = socket.clone();
