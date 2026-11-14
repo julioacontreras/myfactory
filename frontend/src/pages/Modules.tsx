@@ -1,8 +1,9 @@
 // Modules: los módulos del proyecto. Cada uno es un frontend, una API o un
 // servicio interno, con su carpeta y su plan. Aquí se crean a mano (los que
 // salen de un análisis se crean en Analyze), se cambia su tipo y se borran.
+// El plan de cada módulo está en su propia página (modules/:moduleId).
 import { useState, type FormEvent } from "react";
-import { Link, useOutletContext } from "react-router";
+import { Link, useNavigate, useOutletContext } from "react-router";
 
 import { api, type Module, type ModuleKind } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
@@ -19,6 +20,7 @@ export function Modules() {
   const [adopt, setAdopt] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
 
   const hasOldPlan = project.pending_plan_markdown.trim() !== "";
   const nameError = name ? moduleNameError(name, modules.map((m) => m.name)) : "";
@@ -40,7 +42,8 @@ export function Modules() {
       setName("");
       setAdopt(false);
       await refresh();
-      if (r.modules[0]) selectModule(r.modules[0].id);
+      // Al crearlo, a su página para escribir o revisar su plan.
+      if (r.modules[0]) navigate(r.modules[0].id);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -103,7 +106,7 @@ export function Modules() {
     <>
       <PageHeader
         title="Modules"
-        description="Cada módulo es un frontend, una API o un servicio interno, con su carpeta y su plan."
+        description="Cada módulo es un frontend, una API o un servicio interno, con su carpeta y su propio plan. Entra en un módulo para ver su plan y generar su código."
       />
       <div className="space-y-6">
         {hasOldPlan && (
@@ -177,7 +180,9 @@ export function Modules() {
                 <li key={m.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div className="min-w-0">
                     <p className="text-sm">
-                      <span className="font-mono font-medium">{m.name}/</span>
+                      <Link to={m.id} className="font-mono font-medium text-link hover:underline">
+                        {m.name}/
+                      </Link>
                       {module?.id === m.id && (
                         <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-xs font-medium">elegido</span>
                       )}
@@ -207,6 +212,7 @@ export function Modules() {
                         </option>
                       ))}
                     </select>
+                    <Button onClick={() => navigate(m.id)}>Plan</Button>
                     <Button variant="secondary" onClick={() => selectModule(m.id)} disabled={module?.id === m.id}>
                       Elegir
                     </Button>
