@@ -9,6 +9,8 @@ use myfactory_proto::analyzer::v1::{
 use myfactory_proto::memory::v1::GetProjectRequest;
 use myfactory_proto::tracking::v1::StepStatus;
 use tonic::{Code, Request, Response, Status};
+
+use crate::worker::LEGACY_DIR;
 use uuid::Uuid;
 
 use crate::{Ctx, store, tracker};
@@ -20,6 +22,25 @@ pub struct Analyzer {
 fn uuid(value: &str, field: &str) -> Result<Uuid, Status> {
     Uuid::parse_str(value)
         .map_err(|_| Status::invalid_argument(format!("{field} no es un UUID válido")))
+}
+
+/// Carpeta que se analiza: relativa, sin `..`. Vacía = `legacy`.
+fn root(path: &str) -> Result<String, Status> {
+    let path = path.trim().trim_matches('/');
+    if path.is_empty() {
+        return Ok(LEGACY_DIR.to_owned());
+    }
+    let ok = path.len() <= 300
+        && !path.contains(['\0', '\\'])
+        && path
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != ".." && p != ".git");
+    if !ok {
+        return Err(Status::invalid_argument(
+            "path no es una carpeta válida del workspace",
+        ));
+    }
+    Ok(path.to_owned())
 }
 
 fn db(e: sqlx::Error) -> Status {
@@ -35,6 +56,7 @@ impl AnalyzerService for Analyzer {
     ) -> Result<Response<Analysis>, Status> {
         let req = request.into_inner();
         let project_id = uuid(&req.project_id, "project_id")?;
+        let root = root(&req.path)?;
         // El proyecto debe existir (lo gestiona myfactory-memory).
         self.ctx
             .memory
@@ -53,7 +75,7 @@ impl AnalyzerService for Analyzer {
         } else {
             req.requested_by.chars().take(100).collect()
         };
-        let (row, created) = store::enqueue(&self.ctx.pool, project_id, &requested_by)
+        let (row, created) = store::enqueue(&self.ctx.pool, project_id, &root, &requested_by)
             .await
             .map_err(db)?;
         if created {
@@ -64,7 +86,7 @@ impl AnalyzerService for Analyzer {
                     &row.id.to_string(),
                     "analysis.queued",
                     StepStatus::Started,
-                    format!("Análisis en cola (pedido por {requested_by})"),
+                    format!("Análisis de {root}/ en cola (pedido por {requested_by})"),
                 ),
             )
             .await;

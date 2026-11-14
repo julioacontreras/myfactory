@@ -70,6 +70,7 @@ impl TrackingService for Tracking {
             project_id: parse_optional_uuid(&req.project_id, "project_id")?,
             service: non_empty(req.service),
             job_id: non_empty(req.job_id),
+            module_id: parse_optional_uuid(&req.module_id, "module_id")?,
         };
         let limit = match req.page_size {
             n if n <= 0 => DEFAULT_PAGE_SIZE,
@@ -180,6 +181,7 @@ fn validate(req: &RecordStepRequest) -> Result<NewStep, Status> {
         .unwrap_or_else(|| serde_json::json!({}));
     Ok(NewStep {
         project_id: parse_optional_uuid(&req.project_id, "project_id")?,
+        module_id: parse_optional_uuid(&req.module_id, "module_id")?,
         service: req.service.trim().to_owned(),
         job_id: non_empty(req.job_id.clone()),
         parent_step_id: (req.parent_step_id > 0).then_some(req.parent_step_id),

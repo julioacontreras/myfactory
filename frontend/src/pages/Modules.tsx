@@ -1,0 +1,201 @@
+// Modules: los módulos del proyecto. Cada uno es un frontend, una API o un
+// servicio interno, con su carpeta y su plan. Aquí se crean a mano (los que
+// salen de un análisis se crean en Analyze), se cambia su tipo y se borran.
+import { useState, type FormEvent } from "react";
+import { Link, useOutletContext } from "react-router";
+
+import { api, type Module, type ModuleKind } from "../api/client";
+import type { ProjectContext } from "../components/Layout";
+import { Button, Card, ErrorText, inputClass, PageHeader } from "../components/ui";
+import { formatDate } from "../lib/format";
+import { MODULE_KIND_LABEL, moduleNameError } from "../lib/report";
+
+const KINDS = Object.entries(MODULE_KIND_LABEL) as [ModuleKind, string][];
+
+export function Modules() {
+  const { project, reload, modules, module, selectModule, reloadModules } = useOutletContext<ProjectContext>();
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<ModuleKind>("api");
+  const [adopt, setAdopt] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const hasOldPlan = project.pending_plan_markdown.trim() !== "";
+  const nameError = name ? moduleNameError(name, modules.map((m) => m.name)) : "";
+
+  const refresh = async () => {
+    await reloadModules();
+    await reload();
+  };
+
+  const create = async (e: FormEvent) => {
+    e.preventDefault();
+    if (moduleNameError(name, modules.map((m) => m.name))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.createModules(project.id, [
+        { name, kind, from_project_plan: adopt && hasOldPlan },
+      ]);
+      setName("");
+      setAdopt(false);
+      await refresh();
+      if (r.modules[0]) selectModule(r.modules[0].id);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeKind = async (m: Module, next: ModuleKind) => {
+    setError(null);
+    try {
+      await api.updateModule(m.id, { kind: next });
+      await reloadModules();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const remove = async (m: Module) => {
+    if (
+      !confirm(
+        `¿Borrar el módulo ${m.name}? Se borra su carpeta ${m.path}/ y su plan. ` +
+          "Queda un commit: se puede volver atrás desde Tracking.",
+      )
+    )
+      return;
+    setError(null);
+    try {
+      await api.deleteModule(m.id);
+      await refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Modules"
+        description="Cada módulo es un frontend, una API o un servicio interno, con su carpeta y su plan."
+      />
+      <div className="space-y-6">
+        {hasOldPlan && (
+          <div className="rounded-xl border border-warn/40 bg-warn/10 p-4 text-sm">
+            Este proyecto tiene un plan anterior a los módulos. Crea un módulo, ponle nombre y marca «Usar el plan
+            anterior del proyecto» para asignárselo.
+          </div>
+        )}
+        <Card title="Nuevo módulo">
+          <form onSubmit={create} className="grid items-start gap-3 sm:grid-cols-[1fr_12rem_auto]">
+            <div>
+              <label className="mb-1 block text-xs text-muted" htmlFor="module-name">
+                Nombre
+              </label>
+              <input
+                id="module-name"
+                className={`${inputClass} font-mono ${nameError ? "border-danger" : ""}`}
+                placeholder="por ejemplo, web o api-pagos"
+                value={name}
+                maxLength={40}
+                required
+                onChange={(e) => setName(e.target.value.toLowerCase())}
+              />
+              <p className={`mt-1 text-xs ${nameError ? "text-danger" : "text-muted"}`}>
+                {nameError || "Es también el nombre de su carpeta y no se puede cambiar después."}
+              </p>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-muted" htmlFor="module-kind">
+                Tipo
+              </label>
+              <select
+                id="module-kind"
+                className={inputClass}
+                value={kind}
+                onChange={(e) => setKind(e.target.value as ModuleKind)}
+              >
+                {KINDS.map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <Button type="submit" className="sm:mt-5" disabled={busy || !name || nameError !== ""}>
+              Crear
+            </Button>
+            {hasOldPlan && (
+              <label className="flex items-center gap-2 text-sm sm:col-span-3">
+                <input type="checkbox" checked={adopt} onChange={(e) => setAdopt(e.target.checked)} />
+                Usar el plan anterior del proyecto como plan de este módulo
+              </label>
+            )}
+          </form>
+          <p className="mt-3 text-xs text-muted">
+            El módulo empieza con la carpeta vacía y sin plan. Para crear módulos a partir de código existente,{" "}
+            <Link to="../analyze" className="text-link hover:underline">
+              importa un zip en Analyze
+            </Link>
+            : el análisis propone uno por cada parte que detecta.
+          </p>
+          <ErrorText error={error} />
+        </Card>
+
+        <Card title="Módulos del proyecto">
+          {modules.length === 0 ? (
+            <p className="text-sm text-muted">Todavía no hay módulos.</p>
+          ) : (
+            <ul className="divide-y divide-line/60">
+              {modules.map((m) => (
+                <li key={m.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="text-sm">
+                      <span className="font-mono font-medium">{m.name}/</span>
+                      {module?.id === m.id && (
+                        <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-xs font-medium">elegido</span>
+                      )}
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted">
+                      {m.source_path ? (
+                        <>
+                          Sale de <span className="font-mono">{m.source_path}/</span>
+                        </>
+                      ) : (
+                        "Creado a mano"
+                      )}
+                      {" · "}
+                      {m.plan_markdown.trim() ? "con plan" : "sin plan"} · {formatDate(m.created_at)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <select
+                      aria-label={`Tipo de ${m.name}`}
+                      className={`${inputClass} w-44`}
+                      value={m.kind}
+                      onChange={(e) => changeKind(m, e.target.value as ModuleKind)}
+                    >
+                      {KINDS.map(([k, label]) => (
+                        <option key={k} value={k}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                    <Button variant="secondary" onClick={() => selectModule(m.id)} disabled={module?.id === m.id}>
+                      Elegir
+                    </Button>
+                    <Button variant="secondary" onClick={() => remove(m)}>
+                      Borrar
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+    </>
+  );
+}

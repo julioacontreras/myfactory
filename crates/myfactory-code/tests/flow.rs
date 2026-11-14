@@ -17,8 +17,9 @@ use myfactory_proto::code::v1::{
     TaskStatus, code_service_client::CodeServiceClient,
 };
 use myfactory_proto::memory::v1::{
-    CreateProjectRequest, ImportZipChunk, ImportZipMetadata, ReadFilesRequest,
-    UpdateLlmSettingsRequest, UpdateProjectRequest, import_zip_chunk::Payload,
+    CreateModulesRequest, CreateProjectRequest, ImportZipChunk, ImportZipMetadata, ModuleKind,
+    NewModule, ReadFilesRequest, UpdateLlmSettingsRequest, UpdateModuleRequest,
+    import_zip_chunk::Payload, module_service_client::ModuleServiceClient,
     project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
 use serde_json::json;
@@ -87,7 +88,7 @@ impl Sandbox for FakeSandbox {
             infra_error: false,
             note: String::new(),
             modules: vec![ModuleCheck {
-                dir: "legacy".into(),
+                dir: "web".into(),
                 ecosystem: Ecosystem::Node,
                 steps: vec![StepResult {
                     name: "tests".into(),
@@ -169,6 +170,7 @@ async fn plan_approve_program_verify_integrate() {
                     project_id: p.id.clone(),
                     file_name: "app.zip".into(),
                     size_bytes: bytes.len() as i64,
+                    import_name: String::new(),
                 })),
             },
             ImportZipChunk {
@@ -177,14 +179,25 @@ async fn plan_approve_program_verify_integrate() {
         ]))
         .await
         .unwrap();
-    projects
-        .update_project(UpdateProjectRequest {
+    // El módulo `web` sale de la importación y tiene su propio plan.
+    let mut modules = ModuleServiceClient::new(mem_channel.clone());
+    let module = modules
+        .create_modules(CreateModulesRequest {
             project_id: p.id.clone(),
-            analysis: None,
-            plan_markdown: Some("# Plan\n\n- Corregir suma\n- Añadir resta".into()),
+            modules: vec![NewModule {
+                name: "web".into(),
+                kind: ModuleKind::Frontend as i32,
+                source_path: "legacy/app".into(),
+                plan_markdown: "# Plan\n\n- Corregir suma\n- Añadir resta".into(),
+                ..Default::default()
+            }],
+            requested_by: "test".into(),
         })
         .await
-        .unwrap();
+        .unwrap()
+        .into_inner()
+        .modules
+        .remove(0);
     // Límites pequeños para probar el bloqueo.
     projects
         .update_llm_settings(UpdateLlmSettingsRequest {
@@ -233,10 +246,10 @@ async fn plan_approve_program_verify_integrate() {
         OPUS,
         &json!({"tasks": [
             {"title": "Corregir suma", "description": "suma resta en vez de sumar",
-             "files": ["legacy/src/suma.ts"], "acceptance_criteria": ["suma(1,2) == 3"],
+             "files": ["web/src/suma.ts"], "acceptance_criteria": ["suma(1,2) == 3"],
              "complexity": "medium", "depends_on": []},
             {"title": "Añadir resta", "description": "nueva función resta",
-             "files": ["legacy/src/resta.ts"], "acceptance_criteria": ["resta(3,1) == 2"],
+             "files": ["web/src/resta.ts"], "acceptance_criteria": ["resta(3,1) == 2"],
              "complexity": "medium", "depends_on": [1]}
         ]})
         .to_string(),
@@ -248,7 +261,7 @@ async fn plan_approve_program_verify_integrate() {
         &[(
             "t1",
             "read_file",
-            json!({"path": "legacy/src/suma.ts", "start_line": 0, "end_line": 0}),
+            json!({"path": "web/src/suma.ts", "start_line": 0, "end_line": 0}),
         )],
         2_000,
     ));
@@ -257,7 +270,7 @@ async fn plan_approve_program_verify_integrate() {
         &[(
             "t2",
             "edit_file",
-            json!({"path": "legacy/src/suma.ts", "old_text": "a - b", "new_text": "a + b"}),
+            json!({"path": "web/src/suma.ts", "old_text": "a - b", "new_text": "a + b"}),
         )],
         2_000,
     ));
@@ -274,7 +287,7 @@ async fn plan_approve_program_verify_integrate() {
         &[(
             "t3",
             "write_file",
-            json!({"path": "legacy/src/resta.ts", "content": "export const resta = 1;\n"}),
+            json!({"path": "web/src/resta.ts", "content": "export const resta = 1;\n"}),
         )],
         2_000,
     ));
@@ -290,10 +303,22 @@ async fn plan_approve_program_verify_integrate() {
         .create_plan(CreatePlanRequest {
             project_id: p.id.clone(),
             requested_by: "test".into(),
+            module_id: module.id.clone(),
         })
         .await
         .unwrap()
         .into_inner();
+    assert_eq!(plan.module_id, module.id);
+    assert_eq!(plan.module_name, "web");
+    // Sin módulo no hay plan.
+    let no_module = code
+        .create_plan(CreatePlanRequest {
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+            module_id: String::new(),
+        })
+        .await;
+    assert_eq!(no_module.unwrap_err().code(), tonic::Code::InvalidArgument);
     let plan = wait(&mut code, &plan.id, |pl| {
         pl.status() == PlanStatus::Proposed
     })
@@ -327,7 +352,7 @@ async fn plan_approve_program_verify_integrate() {
     let plan = wait(&mut code, &plan.id, |pl| pl.status() == PlanStatus::Done).await;
     let (t1, t2) = (&plan.tasks[0], &plan.tasks[1]);
     assert_eq!(t1.status(), TaskStatus::Integrated, "{}", t1.status_reason);
-    assert_eq!(t1.changed_paths, ["legacy/src/suma.ts"]);
+    assert_eq!(t1.changed_paths, ["web/src/suma.ts"]);
     assert_eq!(t1.cycles, 2, "las comprobaciones fallaron una vez");
     assert!(!t1.commit.is_empty());
     assert_eq!(t2.status(), TaskStatus::Blocked);
@@ -343,7 +368,7 @@ async fn plan_approve_program_verify_integrate() {
         .read_files(ReadFilesRequest {
             project_id: p.id.clone(),
             commit: String::new(),
-            paths: vec!["legacy/src/suma.ts".into()],
+            paths: vec!["web/src/suma.ts".into()],
         })
         .await
         .unwrap()
@@ -356,7 +381,7 @@ async fn plan_approve_program_verify_integrate() {
         .read_files(ReadFilesRequest {
             project_id: p.id.clone(),
             commit: String::new(),
-            paths: vec!["legacy/src/resta.ts".into()],
+            paths: vec!["web/src/resta.ts".into()],
         })
         .await;
     assert!(missing.is_err());
@@ -404,7 +429,7 @@ async fn plan_approve_program_verify_integrate() {
     );
 
     // Reintentar la bloqueada: vuelve a la cola con más presupuesto y el plan se reabre.
-    llm.push(scripted::tool_calls(SONNET, &[("t9", "write_file", json!({"path": "legacy/src/resta.ts", "content": "export const resta = (a: number, b: number) => a - b;\n"}))], 1_000));
+    llm.push(scripted::tool_calls(SONNET, &[("t9", "write_file", json!({"path": "web/src/resta.ts", "content": "export const resta = (a: number, b: number) => a - b;\n"}))], 1_000));
     llm.push(scripted::text(SONNET, "Ahora es una función.", 1_000));
     llm.push(review(true, &[]));
     code.retry_task(RetryTaskRequest {
@@ -417,7 +442,7 @@ async fn plan_approve_program_verify_integrate() {
         pl.status() == PlanStatus::Done && pl.tasks[1].status() == TaskStatus::Integrated
     })
     .await;
-    assert_eq!(plan.tasks[1].changed_paths, ["legacy/src/resta.ts"]);
+    assert_eq!(plan.tasks[1].changed_paths, ["web/src/resta.ts"]);
 
     // Refusal: la tarea queda bloqueada y no se ejecuta nada de ese turno.
     let refusal = myfactory_llm::scripted::response(
@@ -428,17 +453,18 @@ async fn plan_approve_program_verify_integrate() {
         vec![],
         0,
     );
-    projects
-        .update_project(UpdateProjectRequest {
-            project_id: p.id.clone(),
-            analysis: None,
+    modules
+        .update_module(UpdateModuleRequest {
+            module_id: module.id.clone(),
+            kind: None,
             plan_markdown: Some("# Otro".into()),
+            analysis: None,
         })
         .await
         .unwrap();
     llm.push(scripted::text(
         OPUS,
-        &json!({"tasks": [{"title": "X", "description": "", "files": ["legacy/x.ts"],
+        &json!({"tasks": [{"title": "X", "description": "", "files": ["web/x.ts"],
         "acceptance_criteria": [], "complexity": "medium", "depends_on": []}]})
         .to_string(),
         1_000,
@@ -448,6 +474,7 @@ async fn plan_approve_program_verify_integrate() {
         .create_plan(CreatePlanRequest {
             project_id: p.id.clone(),
             requested_by: "test".into(),
+            module_id: module.id.clone(),
         })
         .await
         .unwrap()

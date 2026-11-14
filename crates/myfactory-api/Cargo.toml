@@ -36,6 +36,7 @@ tracing.workspace = true
 base64 = "0.22"
 
 [dev-dependencies]
+myfactory-analyzer = { path = "../myfactory-analyzer" }
 myfactory-memory = { path = "../myfactory-memory" }
 myfactory-tracking = { path = "../myfactory-tracking" }
 reqwest.workspace = true

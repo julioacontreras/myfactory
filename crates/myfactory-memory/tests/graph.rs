@@ -89,6 +89,7 @@ async fn graph_follows_the_repository() {
                 project_id: p.id.clone(),
                 file_name: "x.zip".into(),
                 size_bytes: zip.len() as i64,
+                import_name: String::new(),
             })),
         },
         ImportZipChunk {
@@ -106,15 +107,18 @@ async fn graph_follows_the_repository() {
     assert_eq!(
         files,
         [
-            "legacy/README.md",
-            "legacy/src/api/mod.rs",
-            "legacy/src/api/routes.rs",
-            "legacy/src/main.rs"
+            "legacy/x/README.md",
+            "legacy/x/src/api/mod.rs",
+            "legacy/x/src/api/routes.rs",
+            "legacy/x/src/main.rs"
         ]
     );
     let dirs = query(&addr, &db, "MATCH (d:Dir) RETURN d.path AS p ORDER BY p");
     // El nodo principal del código importado es legacy, como en el workspace.
-    assert_eq!(dirs, ["", "legacy", "legacy/src", "legacy/src/api"]);
+    assert_eq!(
+        dirs,
+        ["", "legacy", "legacy/x", "legacy/x/src", "legacy/x/src/api"]
+    );
     let top = query(
         &addr,
         &db,
@@ -124,13 +128,13 @@ async fn graph_follows_the_repository() {
     let inside_api = query(
         &addr,
         &db,
-        "MATCH (:Dir {path: 'legacy/src/api'})-[:CONTAINS]->(f:File) RETURN f.name AS n ORDER BY n",
+        "MATCH (:Dir {path: 'legacy/x/src/api'})-[:CONTAINS]->(f:File) RETURN f.name AS n ORDER BY n",
     );
     assert_eq!(inside_api, ["mod.rs", "routes.rs"]);
     let ext = query(
         &addr,
         &db,
-        "MATCH (f:File {path: 'legacy/src/main.rs'}) RETURN f.ext AS e",
+        "MATCH (f:File {path: 'legacy/x/src/main.rs'}) RETURN f.ext AS e",
     );
     assert_eq!(ext, ["rs"]);
     assert_eq!(
@@ -155,7 +159,7 @@ async fn graph_follows_the_repository() {
         .await
         .unwrap()
         .into_inner();
-    std::fs::remove_dir_all(Path::new(&w.path).join("legacy/src/api")).unwrap();
+    std::fs::remove_dir_all(Path::new(&w.path).join("legacy/x/src/api")).unwrap();
     std::fs::create_dir_all(Path::new(&w.path).join("docs")).unwrap();
     std::fs::write(Path::new(&w.path).join("docs/guia.md"), "# guía").unwrap();
     ws.integrate(IntegrateRequest {
@@ -168,12 +172,12 @@ async fn graph_follows_the_repository() {
     let files = query(&addr, &db, "MATCH (f:File) RETURN f.path AS p ORDER BY p");
     assert_eq!(
         files,
-        ["docs/guia.md", "legacy/README.md", "legacy/src/main.rs"]
+        ["docs/guia.md", "legacy/x/README.md", "legacy/x/src/main.rs"]
     );
     let dirs = query(&addr, &db, "MATCH (d:Dir) RETURN d.path AS p ORDER BY p");
     assert_eq!(
         dirs,
-        ["", "docs", "legacy", "legacy/src"],
+        ["", "docs", "legacy", "legacy/x", "legacy/x/src"],
         "la carpeta vacía desaparece"
     );
 
@@ -190,10 +194,10 @@ async fn graph_follows_the_repository() {
     assert_eq!(
         files,
         [
-            "legacy/README.md",
-            "legacy/src/api/mod.rs",
-            "legacy/src/api/routes.rs",
-            "legacy/src/main.rs"
+            "legacy/x/README.md",
+            "legacy/x/src/api/mod.rs",
+            "legacy/x/src/api/routes.rs",
+            "legacy/x/src/main.rs"
         ]
     );
     assert_eq!(
@@ -210,7 +214,7 @@ async fn graph_follows_the_repository() {
     let code = |imports: Vec<&str>| {
         vec![
             CodeFile {
-                path: "legacy/src/main.rs".into(),
+                path: "legacy/x/src/main.rs".into(),
                 language: "Rust".into(),
                 lines: 1,
                 symbols: vec![CodeSymbol {
@@ -228,7 +232,7 @@ async fn graph_follows_the_repository() {
                 }],
             },
             CodeFile {
-                path: "legacy/src/api/routes.rs".into(),
+                path: "legacy/x/src/api/routes.rs".into(),
                 language: "Rust".into(),
                 lines: 1,
                 ..Default::default()
@@ -240,7 +244,7 @@ async fn graph_follows_the_repository() {
             project_id: p.id.clone(),
             commit: v1.clone(),
             prefix: "legacy".into(),
-            files: code(vec!["legacy/src/api/routes.rs"]),
+            files: code(vec!["legacy/x/src/api/routes.rs"]),
         })
         .await
         .unwrap()
@@ -268,7 +272,7 @@ async fn graph_follows_the_repository() {
         query(
             &addr,
             &db,
-            "MATCH (f:File {path: 'legacy/src/main.rs'}) RETURN f.language AS l"
+            "MATCH (f:File {path: 'legacy/x/src/main.rs'}) RETURN f.language AS l"
         ),
         ["Rust"]
     );
@@ -298,8 +302,8 @@ async fn graph_follows_the_repository() {
             .iter()
             .any(|e| e.kind == kind && e.source == src && e.target == dst)
     };
-    assert!(has("CONTAINS", "dir:legacy", "dir:legacy/src"));
-    assert!(has("USES", "file:legacy/src/main.rs", "package:tokio"));
+    assert!(has("CONTAINS", "dir:legacy/x", "dir:legacy/x/src"));
+    assert!(has("USES", "file:legacy/x/src/main.rs", "package:tokio"));
     // Búsqueda de símbolos y endpoints.
     let found = graphs
         .find_symbols(myfactory_proto::memory::v1::FindSymbolsRequest {
@@ -355,7 +359,7 @@ async fn graph_follows_the_repository() {
     let mut c = mygraph_client::Client::connect(addr.as_str()).unwrap();
     c.use_database(&db).unwrap();
     let dup = c
-        .run("CREATE (:File {path: 'legacy/README.md'})")
+        .run("CREATE (:File {path: 'legacy/x/README.md'})")
         .unwrap_err();
     assert!(dup.as_query().unwrap().is_constraint_violation());
 

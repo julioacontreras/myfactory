@@ -71,6 +71,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/modules/{module_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_module"];
+        put?: never;
+        post?: never;
+        /** Borra el módulo y su carpeta, en un commit (se puede deshacer con un rollback). */
+        delete: operations["delete_module"];
+        options?: never;
+        head?: never;
+        /** Cambia el tipo o el plan del módulo. El nombre no cambia: es su carpeta. */
+        patch: operations["update_module"];
+        trace?: never;
+    };
+    "/api/modules/{module_id}/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Planes del módulo, del más reciente al más antiguo, sin tareas. */
+        get: operations["list_module_plans"];
+        put?: never;
+        /**
+         * Encola el planificador sobre el plan actual del módulo. Las tareas
+         *     quedan propuestas hasta que se aprueban, y solo escriben en su carpeta.
+         */
+        post: operations["create_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans/{plan_id}": {
         parameters: {
             query?: never;
@@ -134,7 +173,7 @@ export interface paths {
         delete: operations["delete_project"];
         options?: never;
         head?: never;
-        patch: operations["update_project"];
+        patch?: never;
         trace?: never;
     };
     "/api/projects/{project_id}/analyses": {
@@ -148,8 +187,9 @@ export interface paths {
         get: operations["list_analyses"];
         put?: never;
         /**
-         * Encola un análisis del código de `legacy/` en el commit actual. Si ya hay
-         *     uno pendiente o en marcha, devuelve ese. El progreso llega por los pasos
+         * Encola un análisis de una carpeta (una importación de `legacy/` o la de
+         *     un módulo) en el commit actual. Si esa carpeta ya tiene uno pendiente o
+         *     en marcha, devuelve ese. El progreso llega por los pasos
          *     del proyecto (job_id = id del análisis).
          */
         post: operations["start_analysis"];
@@ -238,10 +278,35 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Importa un zip. Se reenvía a myfactory-memory en trozos según llega, sin
+         * Importa un zip en `legacy/<nombre>/`. Se reenvía a myfactory-memory en trozos según llega, sin
          *     guardarlo entero en memoria; myfactory-memory lo valida.
          */
         post: operations["import_zip"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Módulos del proyecto, por orden de creación. */
+        get: operations["list_modules"];
+        put?: never;
+        /**
+         * Crea uno o varios módulos en un solo commit.
+         * @description - A mano: nombre y tipo; la carpeta empieza vacía.
+         *     - Desde un análisis (`analysis_id`): cada módulo indica el `source_path`
+         *       de la propuesta que confirma. Su carpeta empieza con una copia de esa
+         *       carpeta de `legacy/` y su plan es el que propuso el análisis. Después
+         *       se encola un análisis de cada módulo para tener su grafo.
+         */
+        post: operations["create_modules"];
         delete?: never;
         options?: never;
         head?: never;
@@ -255,14 +320,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Planes del proyecto, del más reciente al más antiguo, sin tareas. */
+        /**
+         * Planes de todos los módulos del proyecto, del más reciente al más antiguo,
+         *     sin tareas.
+         */
         get: operations["list_plans"];
         put?: never;
-        /**
-         * Encola el planificador sobre el plan actual del proyecto. Las tareas
-         *     quedan propuestas hasta que se aprueban.
-         */
-        post: operations["create_plan"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -417,6 +481,8 @@ export interface components {
             /** @description Hay informe en PDF (`/api/analyses/{id}/report.pdf`). */
             has_pdf: boolean;
             id: string;
+            /** @description Carpeta analizada. */
+            path: string;
             project_id: string;
             requested_by: string;
             /** @description Informe completo (solo al pedir un análisis concreto y si terminó bien). */
@@ -429,6 +495,11 @@ export interface components {
             status: string;
         };
         AnalysisIn: {
+            /**
+             * @description Carpeta que se analiza: legacy/<importación> o la de un módulo.
+             *     Por defecto, legacy.
+             */
+            path?: string;
             /** @description Quién lo pide (para el registro). Por defecto, "usuario". */
             requested_by?: string;
         };
@@ -450,6 +521,9 @@ export interface components {
             created_at?: string | null;
             error: string;
             id: string;
+            /** @description Módulo del plan (vacío en los planes anteriores a los módulos). */
+            module_id?: string | null;
+            module_name: string;
             project_id: string;
             requested_by: string;
             /** @description planning, proposed, running, done o failed. */
@@ -554,6 +628,10 @@ export interface components {
             commit: string;
             /** Format: int32 */
             file_count: number;
+            /** @description Nombre de la importación. */
+            name: string;
+            /** @description Carpeta donde quedó: legacy/<importación>. */
+            path: string;
         };
         /** @description Formulario de importación (multipart/form-data). */
         ImportForm: {
@@ -586,17 +664,65 @@ export interface components {
             provider: string;
             purpose: string;
         };
-        Project: {
+        Module: {
+            /** @description Parte del informe del análisis que le corresponde. */
             analysis?: {
                 [key: string]: unknown;
             } | null;
+            /** @description Análisis que lo propuso. */
+            analysis_id?: string | null;
+            /** Format: date-time */
+            created_at?: string | null;
+            id: string;
+            /** @description frontend, api o service. */
+            kind: string;
+            /** @description Único en el proyecto; es también su carpeta. */
+            name: string;
+            /** @description Carpeta en el repositorio. */
+            path: string;
+            plan_markdown: string;
+            project_id: string;
+            /** @description Carpeta de legacy/ de la que salió (vacío si se creó a mano). */
+            source_path: string;
+            /** Format: date-time */
+            updated_at?: string | null;
+        };
+        ModuleIn: {
+            /** @description Usa el plan anterior a los módulos del proyecto. */
+            from_project_plan?: boolean;
+            /** @description frontend, api o service. */
+            kind: string;
+            /** @description Minúsculas, números y guiones; empieza por una letra. No puede ser `legacy`. */
+            name: string;
+            /** @description Plan inicial. Si se confirma una propuesta y va vacío, el del análisis. */
+            plan_markdown?: string | null;
+            /** @description Carpeta de origen de la propuesta que se confirma (con `analysis_id`). */
+            source_path?: string | null;
+        };
+        ModuleList: {
+            /** @description Commit que crea las carpetas (solo al crear). */
+            commit?: string | null;
+            modules: components["schemas"]["Module"][];
+        };
+        ModulePatch: {
+            /** @description frontend, api o service. */
+            kind?: string | null;
+            plan_markdown?: string | null;
+        };
+        ModulesIn: {
+            /** @description Análisis cuyas propuestas se confirman. */
+            analysis_id?: string | null;
+            modules: components["schemas"]["ModuleIn"][];
+        };
+        Project: {
             /** Format: date-time */
             created_at?: string | null;
             graph_database: string;
             head_commit: string;
             id: string;
             name: string;
-            plan_markdown: string;
+            /** @description Plan anterior a los módulos, sin asignar todavía a uno (vacío si no hay). */
+            pending_plan_markdown: string;
             /** Format: date-time */
             updated_at?: string | null;
         };
@@ -606,12 +732,6 @@ export interface components {
         ProjectPage: {
             next_page_token?: string | null;
             projects: components["schemas"]["Project"][];
-        };
-        ProjectPatch: {
-            analysis?: {
-                [key: string]: unknown;
-            } | null;
-            plan_markdown?: string | null;
         };
         ProjectValue: {
             destination: string;
@@ -642,6 +762,8 @@ export interface components {
             job_id?: string | null;
             llm_usage?: components["schemas"]["LlmUsage"] | null;
             message: string;
+            /** @description Módulo del proyecto, si el paso es de uno. */
+            module_id?: string | null;
             /** Format: date-time */
             occurred_at?: string | null;
             /** Format: int64 */
@@ -764,6 +886,161 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    get_module: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Module"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_module: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_module: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModulePatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Module"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_module_plans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodePlanList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodePlan"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -940,31 +1217,6 @@ export interface operations {
             };
         };
     };
-    update_project: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProjectPatch"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Project"];
-                };
-            };
-        };
-    };
     list_analyses: {
         parameters: {
             query?: {
@@ -1114,7 +1366,7 @@ export interface operations {
     get_graph: {
         parameters: {
             query?: {
-                /** @description Carpeta (por defecto, legacy). */
+                /** @description Carpeta: legacy/<importación> o la de un módulo (por defecto, legacy). */
                 prefix?: string | null;
                 /** @description Incluir los símbolos de cada fichero. */
                 symbols?: boolean;
@@ -1149,7 +1401,13 @@ export interface operations {
     };
     import_zip: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Nombre de la importación (minúsculas, números y guiones). Vacío = se
+                 *     saca del nombre del fichero. El zip queda en legacy/<nombre>.
+                 */
+                name?: string;
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -1180,6 +1438,76 @@ export interface operations {
             };
         };
     };
+    list_modules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_modules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModulesIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_plans: {
         parameters: {
             query?: never;
@@ -1197,35 +1525,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodePlanList"];
-                };
-            };
-        };
-    };
-    create_plan: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CodePlan"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -1324,6 +1623,8 @@ export interface operations {
                 before_id?: number;
                 /** @description Entre 1 y 1000 (por defecto 100). */
                 page_size?: number | null;
+                /** @description Solo los pasos de este módulo. */
+                module_id?: string;
             };
             header?: never;
             path: {
@@ -1433,6 +1734,8 @@ export interface operations {
                 before_id?: number;
                 /** @description Entre 1 y 1000 (por defecto 100). */
                 page_size?: number | null;
+                /** @description Solo los pasos de este módulo. */
+                module_id?: string;
             };
             header?: never;
             path?: never;

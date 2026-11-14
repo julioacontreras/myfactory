@@ -1,4 +1,4 @@
-// Contratos de myfactory-memory: proyectos, workspace y valores del proyecto.
+// Contratos de myfactory-memory: proyectos, módulos, workspace y valores del proyecto.
 // myfactory-memory gestiona el workspace y las bases de datos de los proyectos;
 // no gestiona procesos (no tiene cola ni avisa al frontend).
 syntax = "proto3";
@@ -17,8 +17,6 @@ service ProjectService {
   rpc CreateProject(CreateProjectRequest) returns (Project);
   rpc GetProject(GetProjectRequest) returns (Project);
   rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
-  // Guarda el resultado del analyzer y/o el plan. Solo cambia los campos presentes.
-  rpc UpdateProject(UpdateProjectRequest) returns (Project);
   // Borra el proyecto, su workspace, sus valores y su base de datos de grafos.
   rpc DeleteProject(DeleteProjectRequest) returns (DeleteProjectResponse);
 
@@ -33,8 +31,10 @@ message Project {
   string name = 2;
   string workspace_path = 3;              // /workspaces/<project_id>
   string graph_database = 4;              // nombre de la base de datos en MyGraph
-  google.protobuf.Struct analysis = 5;    // resultado del analyzer (vacío si no hay)
-  string plan_markdown = 6;               // plan actual (vacío si no hay)
+  reserved 5;                             // análisis del proyecto: ahora es de cada módulo
+  // Plan anterior a los módulos, todavía sin asignar a uno (vacío si no hay).
+  // Se asigna al crear un módulo con from_project_plan.
+  string pending_plan_markdown = 6;
   string head_commit = 7;                 // commit actual de la rama principal
   google.protobuf.Timestamp created_at = 8;
   google.protobuf.Timestamp updated_at = 9;
@@ -56,12 +56,6 @@ message ListProjectsRequest {
 message ListProjectsResponse {
   repeated Project projects = 1;
   string next_page_token = 2;
-}
-
-message UpdateProjectRequest {
-  string project_id = 1;
-  optional google.protobuf.Struct analysis = 2;
-  optional string plan_markdown = 3;
 }
 
 message DeleteProjectRequest {
@@ -87,12 +81,103 @@ message LlmSettings {
 }
 
 // ---------------------------------------------------------------------------
+// Módulos
+// ---------------------------------------------------------------------------
+
+// Un proyecto tiene varios módulos. Cada módulo es un nombre, un tipo, una
+// carpeta `<nombre>/` en el repositorio del proyecto y su propio plan.
+service ModuleService {
+  // Crea uno o varios módulos en un solo commit. Si un módulo trae
+  // source_path, su carpeta empieza con una copia de esa carpeta de legacy/.
+  rpc CreateModules(CreateModulesRequest) returns (CreateModulesResponse);
+  rpc ListModules(ListModulesRequest) returns (ListModulesResponse);
+  rpc GetModule(GetModuleRequest) returns (Module);
+  // Cambia el tipo, el plan o el análisis. Solo cambia los campos presentes.
+  rpc UpdateModule(UpdateModuleRequest) returns (Module);
+  // Borra el módulo y su carpeta (en un commit: se puede deshacer con un rollback).
+  rpc DeleteModule(DeleteModuleRequest) returns (DeleteModuleResponse);
+}
+
+enum ModuleKind {
+  MODULE_KIND_UNSPECIFIED = 0;
+  MODULE_KIND_FRONTEND = 1;
+  MODULE_KIND_API = 2;
+  MODULE_KIND_SERVICE = 3;      // servicio interno: no se publica hacia fuera
+}
+
+message Module {
+  string id = 1;                          // UUID
+  string project_id = 2;
+  string name = 3;                        // único en el proyecto; es también su carpeta
+  ModuleKind kind = 4;
+  string path = 5;                        // carpeta en el repositorio (= name)
+  string source_path = 6;                 // carpeta de legacy/ de la que salió ('' si se creó a mano)
+  string analysis_id = 7;                 // análisis que lo propuso ('' si se creó a mano)
+  google.protobuf.Struct analysis = 8;    // parte del informe que le corresponde (vacío si no hay)
+  string plan_markdown = 9;               // plan actual del módulo
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+message NewModule {
+  string name = 1;
+  ModuleKind kind = 2;
+  string source_path = 3;
+  string analysis_id = 4;
+  google.protobuf.Struct analysis = 5;
+  string plan_markdown = 6;
+  // Usa como plan el plan anterior del proyecto (Project.pending_plan_markdown)
+  // y lo quita del proyecto.
+  bool from_project_plan = 7;
+}
+
+message CreateModulesRequest {
+  string project_id = 1;
+  repeated NewModule modules = 2;
+  string requested_by = 3;
+}
+
+message CreateModulesResponse {
+  repeated Module modules = 1;
+  string commit = 2;                      // commit que crea las carpetas
+}
+
+message ListModulesRequest {
+  string project_id = 1;
+}
+
+message ListModulesResponse {
+  repeated Module modules = 1;            // por orden de creación
+}
+
+message GetModuleRequest {
+  string module_id = 1;
+}
+
+message UpdateModuleRequest {
+  string module_id = 1;
+  optional ModuleKind kind = 2;
+  optional string plan_markdown = 3;
+  optional google.protobuf.Struct analysis = 4;
+}
+
+message DeleteModuleRequest {
+  string module_id = 1;
+  string requested_by = 2;
+}
+
+message DeleteModuleResponse {
+  string commit = 1;                      // commit que borra la carpeta
+}
+
+// ---------------------------------------------------------------------------
 // Workspace
 // ---------------------------------------------------------------------------
 
 service WorkspaceService {
-  // Importa un zip: lo valida (zip-slip, tamaño, número de ficheros),
-  // crea el contenido del repositorio y hace el primer commit.
+  // Importa un zip: lo valida (zip-slip, tamaño, número de ficheros), lo
+  // guarda en legacy/<importación>/ y hace el commit. Importar otra vez con
+  // el mismo nombre sustituye esa carpeta.
   // El primer mensaje lleva los metadatos; los siguientes, trozos del zip.
   rpc ImportZip(stream ImportZipChunk) returns (ImportZipResponse);
 
@@ -126,11 +211,16 @@ message ImportZipMetadata {
   string project_id = 1;
   string file_name = 2;
   int64 size_bytes = 3;
+  // Nombre de la importación (minúsculas, números y guiones). Vacío = se
+  // saca del nombre del fichero.
+  string import_name = 4;
 }
 
 message ImportZipResponse {
   string commit = 1;
   int32 file_count = 2;
+  string import_name = 3;
+  string path = 4;                        // legacy/<importación>
 }
 
 enum WorktreeMode {
@@ -305,7 +395,7 @@ message CodeFile {
 message WriteCodeGraphRequest {
   string project_id = 1;
   string commit = 2;                      // commit analizado
-  string prefix = 3;                      // carpeta que se sustituye (legacy)
+  string prefix = 3;                      // carpeta que se sustituye (legacy/<importación> o <módulo>)
   repeated CodeFile files = 4;
 }
 

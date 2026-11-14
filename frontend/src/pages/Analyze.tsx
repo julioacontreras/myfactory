@@ -1,20 +1,28 @@
-// Analyze: importar el código existente (va a legacy/) y analizarlo.
+// Analyze: importar código existente (cada zip va a legacy/<importación>/),
+// analizarlo y crear los módulos que propone el análisis. El nombre de cada
+// módulo lo pone la persona.
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
 import { useOutletContext } from "react-router";
 
 import { api, type Analysis, type Import } from "../api/client";
 import { AnalysisReport } from "../components/AnalysisReport";
 import type { ProjectContext } from "../components/Layout";
-import { Button, Card, ErrorText, PageHeader } from "../components/ui";
+import { ProposedModules } from "../components/ProposedModules";
+import { Button, Card, ErrorText, inputClass, PageHeader } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
 import { formatBytes, formatDate, shortCommit } from "../lib/format";
 import { ANALYSIS_STATUS, type Report } from "../lib/report";
 
 const ACTIVE = new Set(["queued", "running"]);
+/** Análisis de una importación (los de la carpeta de un módulo no se muestran aquí). */
+const isImport = (a: Analysis) => a.path === "legacy" || a.path.startsWith("legacy/");
+/** Nombre de importación válido, o vacío para usar el del fichero. */
+const IMPORT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
 export function Analyze() {
-  const { project, reload } = useOutletContext<ProjectContext>();
+  const { project, reload, modules, reloadModules, selectModule } = useOutletContext<ProjectContext>();
   const [file, setFile] = useState<File | null>(null);
+  const [importName, setImportName] = useState("");
   const [imported, setImported] = useState<Import | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,7 +34,7 @@ export function Analyze() {
   const { steps } = useSteps(project.id);
 
   const load = useCallback(async () => {
-    const { analyses } = await api.listAnalyses(project.id, 10);
+    const analyses = (await api.listAnalyses(project.id, 30)).analyses.filter(isImport);
     setLatest(analyses[0] ?? null);
     const done = analyses.find((a) => a.status === "succeeded");
     setReport(done ? ((await api.getAnalysis(done.id)).result as unknown as Report) : null);
@@ -55,10 +63,10 @@ export function Analyze() {
     if (f) setFile(f);
   };
 
-  const analyze = async () => {
+  const analyze = async (path: string) => {
     setError(null);
     try {
-      setLatest(await api.startAnalysis(project.id));
+      setLatest(await api.startAnalysis(project.id, path));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -71,9 +79,10 @@ export function Analyze() {
     setError(null);
     setImported(null);
     try {
-      setImported(await api.importZip(project.id, file));
+      const done = await api.importZip(project.id, file, importName);
+      setImported(done);
       await reload();
-      await analyze();
+      await analyze(done.path);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -81,24 +90,17 @@ export function Analyze() {
     }
   };
 
-  // El borrador sustituye al plan del proyecto solo si la persona lo confirma.
-  const usePlan = async (markdown: string) => {
-    if (
-      project.plan_markdown.trim() &&
-      !confirm("El proyecto ya tiene un plan. ¿Sustituirlo por este borrador? El plan actual se perderá.")
-    ) {
-      throw new Error("Cancelado");
-    }
-    await api.updatePlan(project.id, markdown);
-    await reload();
-  };
+  const nameOk = importName === "" || IMPORT_NAME.test(importName);
 
   const running = latest !== null && ACTIVE.has(latest.status) && !finished;
   const status = latest ? ANALYSIS_STATUS[latest.status] : null;
 
   return (
     <>
-      <PageHeader title="Analyze" description="Importa el código existente desde un zip y analízalo." />
+      <PageHeader
+        title="Analyze"
+        description="Importa código existente desde un zip, analízalo y crea los módulos que propone el análisis."
+      />
       <div className="space-y-6">
         <Card title="Importar zip">
           <label
@@ -124,18 +126,35 @@ export function Analyze() {
               <span className="text-muted">Arrastra un zip aquí o haz clic para elegirlo</span>
             )}
           </label>
-          <div className="mt-4 flex items-center gap-3">
-            <Button onClick={upload} disabled={!file || busy || running}>
+          <div className="mt-4 grid items-start gap-3 sm:grid-cols-[16rem_auto_1fr]">
+            <div>
+              <label className="mb-1 block text-xs text-muted" htmlFor="import-name">
+                Nombre de la importación (opcional)
+              </label>
+              <input
+                id="import-name"
+                className={`${inputClass} font-mono ${nameOk ? "" : "border-danger"}`}
+                placeholder="el del fichero"
+                value={importName}
+                maxLength={40}
+                onChange={(e) => setImportName(e.target.value.toLowerCase())}
+              />
+              {!nameOk && (
+                <p className="mt-1 text-xs text-danger">Minúsculas, números y guiones; empieza por una letra</p>
+              )}
+            </div>
+            <Button className="sm:mt-5" onClick={upload} disabled={!file || busy || running || !nameOk}>
               {busy ? "Importando…" : "Importar y analizar"}
             </Button>
-            <p className="text-xs text-muted">
-              Se guarda en la carpeta legacy/ del workspace y sustituye lo que hubiera en ella. El commit anterior se
-              conserva y se puede volver a él desde Tracking.
+            <p className="text-xs text-muted sm:mt-5">
+              Se guarda en legacy/&lt;nombre&gt;/. Un proyecto admite varios zips; importar otra vez con el mismo
+              nombre sustituye esa carpeta. Nadie escribe en legacy/ después: los módulos trabajan sobre su copia.
             </p>
           </div>
           {imported && (
             <p className="mt-3 rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">
-              Importados {imported.file_count} ficheros · commit{" "}
+              Importados {imported.file_count} ficheros en <span className="font-mono">{imported.path}/</span> ·
+              commit{" "}
               <span className="font-mono">{shortCommit(imported.commit)}</span>
             </p>
           )}
@@ -148,14 +167,18 @@ export function Analyze() {
               {status && (
                 <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${status.style}`}>{status.label}</span>
               )}
-              <Button variant="secondary" onClick={analyze} disabled={running || busy}>
+              <Button
+                variant="secondary"
+                onClick={() => latest && analyze(latest.path)}
+                disabled={!latest || running || busy}
+              >
                 {running ? "Analizando…" : "Analizar de nuevo"}
               </Button>
             </div>
           }
         >
           <ErrorText error={error} />
-          {!latest && <p className="text-sm text-muted">Todavía no hay análisis. Importa un zip o pulsa Analizar.</p>}
+          {!latest && <p className="text-sm text-muted">Todavía no hay análisis. Importa un zip para empezar.</p>}
           {latest?.status === "failed" && (
             <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
               {latest.error || "El análisis falló."}
@@ -177,13 +200,28 @@ export function Analyze() {
           )}
           {latest && !running && latest.status === "succeeded" && (
             <p className="text-sm text-muted">
-              Último análisis: {formatDate(latest.finished_at)} · commit{" "}
+              Último análisis: <span className="font-mono">{latest.path}/</span> · {formatDate(latest.finished_at)} ·
+              commit{" "}
               <span className="font-mono">{shortCommit(latest.commit)}</span>
             </p>
           )}
         </Card>
 
-        {report && <AnalysisReport report={report} projectId={project.id} onUsePlan={usePlan} />}
+        {report?.proposed_modules && report.proposed_modules.length > 0 && (
+          <ProposedModules
+            projectId={project.id}
+            analysisId={report.analysis_id}
+            proposed={report.proposed_modules}
+            modules={modules}
+            onCreated={async (created) => {
+              await reloadModules();
+              await reload();
+              if (created[0]) selectModule(created[0].id);
+            }}
+          />
+        )}
+
+        {report && <AnalysisReport report={report} projectId={project.id} />}
       </div>
     </>
   );

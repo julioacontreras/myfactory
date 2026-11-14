@@ -29,9 +29,43 @@ use crate::error::{Error, Result, invalid, not_found, parse_uuid};
 use crate::projects::{ProjectRow, load, timestamp};
 use crate::{Ctx, git, lock, tracker, zipimport};
 
-/// Carpeta del workspace donde va el código importado desde un zip. En el grafo
-/// es el nodo `(:Dir {path: "legacy"})`.
+/// Carpeta del workspace donde va el código importado: cada zip en
+/// `legacy/<importación>/`. Nadie escribe en ella después de importar.
 pub const LEGACY_DIR: &str = "legacy";
+
+/// Nombres de importación y de módulo: válidos como carpeta.
+pub static SLUG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{0,39}$").expect("regex válida"));
+
+/// Nombre de importación a partir del nombre del zip (`Mi App v2.zip` → `mi-app-v2`).
+pub fn import_name_from_file(file_name: &str) -> String {
+    let stem = file_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(".zip")
+        .trim_end_matches(".ZIP")
+        .to_lowercase();
+    let slug = stem
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let slug: String = slug
+        .trim_start_matches(|c: char| !c.is_ascii_lowercase())
+        .chars()
+        .take(40)
+        .collect();
+    let slug = slug.trim_end_matches('-').to_owned();
+    if slug.is_empty() {
+        "import".into()
+    } else {
+        slug
+    }
+}
 /// Número máximo de ficheros en una lectura directa.
 const MAX_READ_FILES: usize = 50;
 const MAX_MESSAGE_LEN: usize = 2000;
@@ -125,7 +159,7 @@ pub async fn release(
 }
 
 /// Valida una ruta relativa dentro del repositorio.
-fn validate_path(path: &str, field: &str) -> Result<String> {
+pub fn validate_path(path: &str, field: &str) -> Result<String> {
     let trimmed = path.trim_matches('/');
     if path.contains('\0') || path.starts_with('/') {
         return Err(invalid(format!("{field} no es una ruta relativa válida")));
@@ -460,6 +494,17 @@ impl Workspace {
         };
         let project_id = parse_uuid(&meta.project_id, "project_id")?;
         load(&self.ctx.pool, project_id).await?;
+        let import_name = if meta.import_name.trim().is_empty() {
+            import_name_from_file(&meta.file_name)
+        } else {
+            meta.import_name.trim().to_owned()
+        };
+        if !SLUG.is_match(&import_name) {
+            return Err(invalid(
+                "el nombre de la importación solo admite minúsculas, números y guiones, y empieza por una letra",
+            ));
+        }
+        let import_dir = format!("{LEGACY_DIR}/{import_name}");
         let limits = self.ctx.config.zip;
         if meta.size_bytes as u64 > limits.max_zip_bytes {
             return Err(invalid(format!(
@@ -509,8 +554,8 @@ impl Workspace {
             .map_err(|e| Error::Internal(e.into()))??;
 
         // Con el bloqueo: worktree sin checkout sobre main, se mueve el contenido
-        // a `legacy/`, se confirma y se avanza main. En el commit, `legacy/` tiene
-        // exactamente lo del zip y el resto del workspace no cambia.
+        // a `legacy/<importación>/`, se confirma y se avanza main. En el commit,
+        // esa carpeta tiene exactamente lo del zip y el resto del workspace no cambia.
         let mut tx = lock::project(&self.ctx.pool, project_id).await?;
         let project = load(&mut *tx, project_id).await?;
         let repo = project.repo();
@@ -518,16 +563,21 @@ impl Workspace {
         let wt_path = staging.path().join("worktree");
         git::worktree_add(&repo, &wt_path, &main, None, true).await?;
         let result = async {
-            std::fs::rename(&content, wt_path.join(LEGACY_DIR))
+            std::fs::create_dir_all(wt_path.join(LEGACY_DIR))
+                .map_err(|e| Error::Internal(e.into()))?;
+            std::fs::rename(&content, wt_path.join(&import_dir))
                 .map_err(|e| Error::Internal(e.into()))?;
             let name = if meta.file_name.is_empty() {
                 "zip".to_owned()
             } else {
                 meta.file_name.clone()
             };
-            let commit =
-                git::commit_replacing_dir(&wt_path, LEGACY_DIR, &format!("Importado {name}"))
-                    .await?;
+            let commit = git::commit_replacing_dir(
+                &wt_path,
+                &import_dir,
+                &format!("Importado {name} en {import_dir}"),
+            )
+            .await?;
             if commit != main {
                 git::update_ref(&repo, &commit, Some(&main)).await?;
             }
@@ -544,13 +594,15 @@ impl Workspace {
             "workspace.import",
             StepStatus::Succeeded,
             format!(
-                "Importado {} ({} ficheros)",
+                "Importado {} en {import_dir} ({} ficheros)",
                 meta.file_name, extracted.file_count
             ),
         );
         step.commit = commit.clone();
         step.details = myfactory_rpc::json::json_to_struct(&serde_json::json!({
             "file_name": meta.file_name,
+            "import_name": import_name,
+            "path": import_dir,
             "file_count": extracted.file_count,
             "total_bytes": extracted.total_bytes,
         }));
@@ -560,6 +612,8 @@ impl Workspace {
         Ok(ImportZipResponse {
             commit,
             file_count: extracted.file_count as i32,
+            import_name,
+            path: import_dir,
         })
     }
 
@@ -621,11 +675,17 @@ impl Workspace {
     /// Lleva el grafo del proyecto al commit nuevo. Si falla, se registra y no
     /// se deshace la operación: el grafo se puede regenerar desde git.
     async fn sync_graph(&self, project: &ProjectRow, from: &str, to: &str, changed: &[String]) {
+        sync_graph(&self.ctx, project, from, to, changed).await;
+    }
+}
+
+/// Lleva el grafo del proyecto al commit nuevo (ver `Workspace::sync_graph`).
+pub async fn sync_graph(ctx: &Ctx, project: &ProjectRow, from: &str, to: &str, changed: &[String]) {
+    {
         if from == to {
             return;
         }
-        if let Err(e) = self
-            .ctx
+        if let Err(e) = ctx
             .graph
             .sync(&project.graph_database, &project.repo(), to, changed)
             .await
@@ -637,7 +697,7 @@ impl Workspace {
                 StepStatus::Failed,
                 "No se pudo actualizar el grafo; se reindexará",
             );
-            tracker::record_best_effort(&self.ctx.tracker, step).await;
+            tracker::record_best_effort(&ctx.tracker, step).await;
         }
     }
 }

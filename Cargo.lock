@@ -1871,6 +1871,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "myfactory-analyzer",
  "myfactory-memory",
  "myfactory-proto",
  "myfactory-rpc",

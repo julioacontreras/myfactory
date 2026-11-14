@@ -1,9 +1,9 @@
 //! Plan en markdown a partir de los hallazgos del análisis.
 //!
 //! Es un borrador sin LLM: ordena el trabajo por prioridad (seguridad,
-//! arquitectura, frontend, calidad) con lo que se ha medido. El planificador
-//! de myfactory-code lo dividirá después en tareas. No sustituye el plan del
-//! proyecto: la persona decide si lo usa.
+//! arquitectura, frontend, calidad) con lo que se ha medido. Hay un plan por
+//! módulo propuesto, hecho con el informe de su carpeta. El planificador de
+//! myfactory-code lo dividirá después en tareas. La persona lo revisa antes.
 
 use std::fmt::Write;
 
@@ -74,16 +74,27 @@ pub fn fix_target(installed: &str, fixed_lists: &[&str]) -> Option<String> {
     target.map(|(_, s)| s)
 }
 
-pub fn generate(name: &str, commit: &str, report: &Report, security: &Security) -> String {
+/// `title` es el nombre de lo analizado, `source` su carpeta en el
+/// repositorio y `notes` tareas extra de arquitectura (por ejemplo, separar
+/// el frontend de un módulo fullstack).
+pub fn generate(
+    title: &str,
+    source: &str,
+    commit: &str,
+    report: &Report,
+    security: &Security,
+    notes: &[String],
+) -> String {
     let mut md = String::new();
     let t = &report.totals;
     let a = &report.architecture;
     let short = &commit[..commit.len().min(8)];
-    let _ = writeln!(md, "# Plan de {}\n", text(name));
+    let _ = writeln!(md, "# Plan de {}\n", text(title));
     let _ = writeln!(
         md,
-        "Borrador generado por el análisis estático de `legacy/` (commit `{short}`). \
-         Revísalo antes de usarlo: no hay decisiones del LLM ni humanas todavía.\n"
+        "Borrador generado por el análisis estático de {} (commit `{short}`). \
+         Revísalo antes de usarlo: no hay decisiones del LLM ni humanas todavía.\n",
+        code(&format!("{}/", source.trim_end_matches('/')))
     );
 
     // Situación.
@@ -233,6 +244,9 @@ pub fn generate(name: &str, commit: &str, report: &Report, security: &Security) 
 
     // 2. Arquitectura.
     let _ = writeln!(md, "## 2. Arquitectura\n");
+    for n in notes {
+        let _ = writeln!(md, "- [ ] {}", text(n));
+    }
     match a.style.as_str() {
         "monolith" | "monolith_with_frontend" if a.route_groups.len() > 1 => {
             let _ = writeln!(
@@ -420,9 +434,17 @@ mod tests {
             line: 3,
         });
         sec.secret_count = 1;
-        let md = generate("Mi `proyecto`", "0123456789abcdef", &report(), &sec);
+        let md = generate(
+            "Mi `proyecto`",
+            "legacy/shop",
+            "0123456789abcdef",
+            &report(),
+            &sec,
+            &["Separar el frontend".into()],
+        );
         assert!(md.starts_with("# Plan de Mi proyecto\n"), "{md}");
-        assert!(md.contains("commit `01234567`"));
+        assert!(md.contains("de `legacy/shop/` (commit `01234567`)"), "{md}");
+        assert!(md.contains("- [ ] Separar el frontend"));
         assert!(
             md.contains("`jsonwebtoken` `8.5.1`: actualizar a `9.0.0` (CVE-1)"),
             "{md}"
@@ -460,9 +482,11 @@ mod tests {
     fn plan_without_scanner() {
         let md = generate(
             "p",
+            "legacy",
             "abc",
             &report(),
             &Security::unavailable("trivy", "no instalado"),
+            &[],
         );
         assert!(md.contains("Ejecutar el análisis de vulnerabilidades: no se pudo (no instalado)"));
     }

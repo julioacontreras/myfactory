@@ -1,0 +1,544 @@
+//! Servicio `ModuleService`: los módulos de cada proyecto.
+//!
+//! Un módulo es un nombre, un tipo, una carpeta `<nombre>/` en el repositorio
+//! del proyecto y su propio plan. myfactory-memory es el único servicio que
+//! crea, cambia y borra módulos. Crear y borrar cambian el repositorio, así
+//! que van con el bloqueo del proyecto y en un solo commit.
+
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use myfactory_proto::memory::v1::{
+    CreateModulesRequest, CreateModulesResponse, DeleteModuleRequest, DeleteModuleResponse,
+    GetModuleRequest, ListModulesRequest, ListModulesResponse, Module, ModuleKind, NewModule,
+    UpdateModuleRequest, module_service_server::ModuleService,
+};
+use myfactory_proto::tracking::v1::StepStatus;
+use myfactory_rpc::json::{json_to_struct, struct_to_json};
+use sqlx::{Row, postgres::PgRow};
+use tonic::{Request, Response, Status};
+use uuid::Uuid;
+
+use crate::error::{Error, Result, invalid, not_found, parse_uuid};
+use crate::projects::{load, timestamp};
+use crate::workspace::{LEGACY_DIR, SLUG, sync_graph, validate_path};
+use crate::{Ctx, git, lock, tracker};
+
+/// Módulos que se pueden crear en una petición.
+const MAX_MODULES: usize = 50;
+const MAX_PLAN_BYTES: usize = 1024 * 1024;
+
+/// Fila de `modules`.
+pub struct ModuleRow {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub name: String,
+    pub kind: String,
+    pub source_path: String,
+    pub analysis_id: Option<Uuid>,
+    pub analysis: Option<serde_json::Value>,
+    pub plan_markdown: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+const COLUMNS: &str = "id, project_id, name, kind, source_path, analysis_id, analysis, \
+    plan_markdown, created_at, updated_at";
+
+impl ModuleRow {
+    fn from_row(row: &PgRow) -> sqlx::Result<Self> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            project_id: row.try_get("project_id")?,
+            name: row.try_get("name")?,
+            kind: row.try_get("kind")?,
+            source_path: row.try_get("source_path")?,
+            analysis_id: row.try_get("analysis_id")?,
+            analysis: row.try_get("analysis")?,
+            plan_markdown: row.try_get("plan_markdown")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
+
+    fn to_proto(&self) -> Module {
+        Module {
+            id: self.id.to_string(),
+            project_id: self.project_id.to_string(),
+            name: self.name.clone(),
+            kind: kind_from_db(&self.kind) as i32,
+            path: self.name.clone(),
+            source_path: self.source_path.clone(),
+            analysis_id: self.analysis_id.map(|a| a.to_string()).unwrap_or_default(),
+            analysis: self.analysis.as_ref().and_then(json_to_struct),
+            plan_markdown: self.plan_markdown.clone(),
+            created_at: Some(timestamp(self.created_at)),
+            updated_at: Some(timestamp(self.updated_at)),
+        }
+    }
+}
+
+fn kind_from_db(kind: &str) -> ModuleKind {
+    match kind {
+        "frontend" => ModuleKind::Frontend,
+        "api" => ModuleKind::Api,
+        "service" => ModuleKind::Service,
+        _ => ModuleKind::Unspecified,
+    }
+}
+
+fn kind_to_db(kind: i32) -> Result<&'static str> {
+    match ModuleKind::try_from(kind) {
+        Ok(ModuleKind::Frontend) => Ok("frontend"),
+        Ok(ModuleKind::Api) => Ok("api"),
+        Ok(ModuleKind::Service) => Ok("service"),
+        _ => Err(invalid("kind debe ser frontend, api o service")),
+    }
+}
+
+/// Nombre de módulo: válido como carpeta y distinto de los reservados.
+pub fn validate_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if !SLUG.is_match(name) {
+        return Err(invalid(format!(
+            "el nombre del módulo '{name}' no es válido: usa minúsculas, números y guiones, \
+             empieza por una letra y no pases de 40 caracteres"
+        )));
+    }
+    if name == LEGACY_DIR {
+        return Err(invalid(format!(
+            "'{LEGACY_DIR}' está reservado para el código importado"
+        )));
+    }
+    Ok(name.to_owned())
+}
+
+fn validate_plan(plan: &str) -> Result<()> {
+    if plan.len() > MAX_PLAN_BYTES {
+        return Err(invalid("el plan supera 1 MiB"));
+    }
+    Ok(())
+}
+
+/// Carpeta de origen: vacía o dentro de `legacy/`.
+fn validate_source(source: &str) -> Result<String> {
+    let source = validate_path(source, "source_path")?;
+    if !source.is_empty() && source != LEGACY_DIR && !source.starts_with(&format!("{LEGACY_DIR}/"))
+    {
+        return Err(invalid(format!(
+            "source_path debe estar dentro de {LEGACY_DIR}/"
+        )));
+    }
+    Ok(source)
+}
+
+async fn load_module<'e, E>(executor: E, id: Uuid) -> Result<ModuleRow>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM modules WHERE id = $1"
+    )))
+    .bind(id)
+    .fetch_optional(executor)
+    .await?
+    .ok_or_else(|| not_found("el módulo no existe"))?;
+    Ok(ModuleRow::from_row(&row)?)
+}
+
+/// Módulo ya validado, listo para crear.
+struct Prepared {
+    name: String,
+    kind: &'static str,
+    source_path: String,
+    analysis_id: Option<Uuid>,
+    analysis: Option<serde_json::Value>,
+    plan_markdown: String,
+    from_project_plan: bool,
+}
+
+fn prepare(m: &NewModule) -> Result<Prepared> {
+    validate_plan(&m.plan_markdown)?;
+    Ok(Prepared {
+        name: validate_name(&m.name)?,
+        kind: kind_to_db(m.kind)?,
+        source_path: validate_source(&m.source_path)?,
+        analysis_id: if m.analysis_id.is_empty() {
+            None
+        } else {
+            Some(parse_uuid(&m.analysis_id, "analysis_id")?)
+        },
+        analysis: m.analysis.as_ref().map(struct_to_json),
+        plan_markdown: m.plan_markdown.clone(),
+        from_project_plan: m.from_project_plan,
+    })
+}
+
+pub struct Modules {
+    pub ctx: Arc<Ctx>,
+}
+
+impl Modules {
+    async fn create(&self, req: CreateModulesRequest) -> Result<CreateModulesResponse> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        if req.modules.is_empty() {
+            return Err(invalid("modules es obligatorio"));
+        }
+        if req.modules.len() > MAX_MODULES {
+            return Err(invalid(format!(
+                "como máximo {MAX_MODULES} módulos por petición"
+            )));
+        }
+        let mut new = req
+            .modules
+            .iter()
+            .map(prepare)
+            .collect::<Result<Vec<_>>>()?;
+        for (i, m) in new.iter().enumerate() {
+            if new[..i].iter().any(|o| o.name == m.name) {
+                return Err(invalid(format!("el nombre '{}' está repetido", m.name)));
+            }
+        }
+        if new.iter().filter(|m| m.from_project_plan).count() > 1 {
+            return Err(invalid(
+                "el plan anterior del proyecto solo se puede asignar a un módulo",
+            ));
+        }
+
+        let mut tx = lock::project(&self.ctx.pool, project_id).await?;
+        let project = load(&mut *tx, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+
+        // Comprobaciones contra el repositorio antes de tocar nada.
+        let mut ops = Vec::with_capacity(new.len());
+        for m in &mut new {
+            if m.from_project_plan {
+                m.plan_markdown = project
+                    .pending_plan_markdown
+                    .clone()
+                    .filter(|p| !p.trim().is_empty())
+                    .ok_or_else(|| {
+                        Error::FailedPrecondition(
+                            "el proyecto no tiene un plan anterior pendiente".into(),
+                        )
+                    })?;
+            }
+            let taken = git::run_raw(
+                &repo,
+                ["cat-file", "-e", &format!("{main}:{}", m.name)],
+                None,
+            )
+            .await?
+            .status
+                == 0;
+            if taken {
+                return Err(Error::AlreadyExists(format!(
+                    "ya existe {}/ en el repositorio",
+                    m.name
+                )));
+            }
+            if m.source_path.is_empty() {
+                ops.push(git::TreeOp::EmptyDir {
+                    path: m.name.clone(),
+                });
+            } else {
+                if git::ls_tree(&repo, &main, &m.source_path, false)
+                    .await?
+                    .is_none()
+                {
+                    return Err(not_found(format!(
+                        "la carpeta {} no existe en el repositorio",
+                        m.source_path
+                    )));
+                }
+                ops.push(git::TreeOp::CopyTree {
+                    from: m.source_path.clone(),
+                    to: m.name.clone(),
+                });
+            }
+        }
+
+        let mut rows = Vec::with_capacity(new.len());
+        for m in &new {
+            let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO modules (id, project_id, name, kind, source_path, analysis_id, \
+                 analysis, plan_markdown) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+                 RETURNING {COLUMNS}"
+            )))
+            .bind(Uuid::now_v7())
+            .bind(project_id)
+            .bind(&m.name)
+            .bind(m.kind)
+            .bind(&m.source_path)
+            .bind(m.analysis_id)
+            .bind(&m.analysis)
+            .bind(&m.plan_markdown)
+            .fetch_one(&mut *tx)
+            .await;
+            match inserted {
+                Ok(r) => rows.push(ModuleRow::from_row(&r)?),
+                Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+                    return Err(Error::AlreadyExists(format!(
+                        "ya existe un módulo llamado {}",
+                        m.name
+                    )));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if new.iter().any(|m| m.from_project_plan) {
+            sqlx::query(
+                "UPDATE projects SET pending_plan_markdown = NULL, updated_at = now() WHERE id = $1",
+            )
+            .bind(project_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        // Un solo commit con todas las carpetas, sin ficheros en disco.
+        let names: Vec<&str> = new.iter().map(|m| m.name.as_str()).collect();
+        let message = if names.len() == 1 {
+            format!("Módulo {} creado", names[0])
+        } else {
+            format!("Módulos creados: {}", names.join(", "))
+        };
+        let commit = self.commit_ops(&repo, &main, &ops, &message).await?;
+        let changed = git::changed_paths(&repo, &main, &commit).await?;
+        tx.commit().await?;
+
+        let who = if req.requested_by.trim().is_empty() {
+            "usuario"
+        } else {
+            req.requested_by.trim()
+        };
+        for row in &rows {
+            let mut step = tracker::step(
+                &req.project_id,
+                "module.create",
+                StepStatus::Succeeded,
+                if row.source_path.is_empty() {
+                    format!("Módulo {} ({}) creado por {who}", row.name, row.kind)
+                } else {
+                    format!(
+                        "Módulo {} ({}) creado por {who} a partir de {}",
+                        row.name, row.kind, row.source_path
+                    )
+                },
+            );
+            step.module_id = row.id.to_string();
+            step.commit = commit.clone();
+            tracker::record_best_effort(&self.ctx.tracker, step).await;
+        }
+        sync_graph(&self.ctx, &project, &main, &commit, &changed).await;
+
+        Ok(CreateModulesResponse {
+            modules: rows.iter().map(ModuleRow::to_proto).collect(),
+            commit,
+        })
+    }
+
+    /// Aplica `ops` sobre main en un worktree sin checkout y avanza main.
+    /// Debe llamarse con el bloqueo del proyecto.
+    async fn commit_ops(
+        &self,
+        repo: &std::path::Path,
+        main: &str,
+        ops: &[git::TreeOp],
+        message: &str,
+    ) -> Result<String> {
+        let staging = tempfile::Builder::new()
+            .prefix(".module-")
+            .tempdir_in(&self.ctx.config.worktrees_dir)
+            .map_err(|e| Error::Internal(e.into()))?;
+        let wt_path = staging.path().join("worktree");
+        git::worktree_add(repo, &wt_path, main, None, true).await?;
+        let result = async {
+            let commit = git::commit_tree_ops(&wt_path, ops, message).await?;
+            if commit != main {
+                git::update_ref(repo, &commit, Some(main)).await?;
+            }
+            Ok::<_, Error>(commit)
+        }
+        .await;
+        let _ = git::worktree_remove(repo, &wt_path, None).await;
+        result
+    }
+
+    async fn list(&self, req: ListModulesRequest) -> Result<ListModulesResponse> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        load(&self.ctx.pool, project_id).await?;
+        // Los UUID v7 crecen con el tiempo: ordenar por id es ordenar por creación.
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM modules WHERE project_id = $1 ORDER BY id"
+        )))
+        .bind(project_id)
+        .fetch_all(&self.ctx.pool)
+        .await?;
+        let mut modules = Vec::with_capacity(rows.len());
+        for r in &rows {
+            modules.push(ModuleRow::from_row(r)?.to_proto());
+        }
+        Ok(ListModulesResponse { modules })
+    }
+
+    async fn update(&self, req: UpdateModuleRequest) -> Result<Module> {
+        let id = parse_uuid(&req.module_id, "module_id")?;
+        let kind = req.kind.map(kind_to_db).transpose()?;
+        if let Some(plan) = &req.plan_markdown {
+            validate_plan(plan)?;
+        }
+        let analysis = req.analysis.as_ref().map(struct_to_json);
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE modules SET \
+               kind = COALESCE($2, kind), \
+               plan_markdown = COALESCE($3, plan_markdown), \
+               analysis = CASE WHEN $4 THEN $5 ELSE analysis END, \
+               updated_at = now() \
+             WHERE id = $1 RETURNING {COLUMNS}"
+        )))
+        .bind(id)
+        .bind(kind)
+        .bind(&req.plan_markdown)
+        .bind(analysis.is_some())
+        .bind(&analysis)
+        .fetch_optional(&self.ctx.pool)
+        .await?
+        .ok_or_else(|| not_found("el módulo no existe"))?;
+        let row = ModuleRow::from_row(&row)?;
+        let mut changed = Vec::new();
+        if kind.is_some() {
+            changed.push("tipo");
+        }
+        if req.plan_markdown.is_some() {
+            changed.push("plan");
+        }
+        if analysis.is_some() {
+            changed.push("análisis");
+        }
+        if !changed.is_empty() {
+            let mut step = tracker::step(
+                &row.project_id.to_string(),
+                "module.update",
+                StepStatus::Succeeded,
+                format!("Módulo {} actualizado: {}", row.name, changed.join(", ")),
+            );
+            step.module_id = row.id.to_string();
+            tracker::record_best_effort(&self.ctx.tracker, step).await;
+        }
+        Ok(row.to_proto())
+    }
+
+    async fn delete(&self, req: DeleteModuleRequest) -> Result<DeleteModuleResponse> {
+        let id = parse_uuid(&req.module_id, "module_id")?;
+        let module = load_module(&self.ctx.pool, id).await?;
+        let mut tx = lock::project(&self.ctx.pool, module.project_id).await?;
+        let project = load(&mut *tx, module.project_id).await?;
+        let module = load_module(&mut *tx, id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        sqlx::query("DELETE FROM modules WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        let ops = [git::TreeOp::Remove {
+            path: module.name.clone(),
+        }];
+        let commit = self
+            .commit_ops(
+                &repo,
+                &main,
+                &ops,
+                &format!("Módulo {} borrado", module.name),
+            )
+            .await?;
+        let changed = git::changed_paths(&repo, &main, &commit).await?;
+        tx.commit().await?;
+
+        let who = if req.requested_by.trim().is_empty() {
+            "usuario"
+        } else {
+            req.requested_by.trim()
+        };
+        let mut step = tracker::step(
+            &module.project_id.to_string(),
+            "module.delete",
+            StepStatus::Succeeded,
+            format!("Módulo {} borrado por {who}", module.name),
+        );
+        step.module_id = module.id.to_string();
+        step.commit = commit.clone();
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+        sync_graph(&self.ctx, &project, &main, &commit, &changed).await;
+        Ok(DeleteModuleResponse { commit })
+    }
+}
+
+#[tonic::async_trait]
+impl ModuleService for Modules {
+    async fn create_modules(
+        &self,
+        r: Request<CreateModulesRequest>,
+    ) -> std::result::Result<Response<CreateModulesResponse>, Status> {
+        Ok(Response::new(self.create(r.into_inner()).await?))
+    }
+
+    async fn list_modules(
+        &self,
+        r: Request<ListModulesRequest>,
+    ) -> std::result::Result<Response<ListModulesResponse>, Status> {
+        Ok(Response::new(self.list(r.into_inner()).await?))
+    }
+
+    async fn get_module(
+        &self,
+        r: Request<GetModuleRequest>,
+    ) -> std::result::Result<Response<Module>, Status> {
+        let id = parse_uuid(&r.get_ref().module_id, "module_id")?;
+        Ok(Response::new(
+            load_module(&self.ctx.pool, id).await?.to_proto(),
+        ))
+    }
+
+    async fn update_module(
+        &self,
+        r: Request<UpdateModuleRequest>,
+    ) -> std::result::Result<Response<Module>, Status> {
+        Ok(Response::new(self.update(r.into_inner()).await?))
+    }
+
+    async fn delete_module(
+        &self,
+        r: Request<DeleteModuleRequest>,
+    ) -> std::result::Result<Response<DeleteModuleResponse>, Status> {
+        Ok(Response::new(self.delete(r.into_inner()).await?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(validate_name(" web ").unwrap(), "web");
+        assert!(validate_name("api-pagos2").is_ok());
+        for bad in ["", "Web", "1api", "a b", "a/b", "..", "legacy", "-x", "ñu"] {
+            assert!(validate_name(bad).is_err(), "{bad}");
+        }
+        assert!(validate_name(&"a".repeat(41)).is_err());
+    }
+
+    #[test]
+    fn sources() {
+        assert_eq!(validate_source("").unwrap(), "");
+        assert_eq!(
+            validate_source("legacy/shop/web/").unwrap(),
+            "legacy/shop/web"
+        );
+        assert_eq!(validate_source("legacy").unwrap(), "legacy");
+        assert!(validate_source("web").is_err());
+        assert!(validate_source("legacy/../x").is_err());
+        assert!(validate_source("legacyx/a").is_err());
+    }
+}

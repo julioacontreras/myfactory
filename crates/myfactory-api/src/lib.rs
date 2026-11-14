@@ -21,7 +21,7 @@ use utoipa_axum::routes;
 pub use config::Config;
 pub use state::AppState;
 
-use routes::{analysis, code, projects, tracking, values, workspace};
+use routes::{analysis, code, modules, projects, tracking, values, workspace};
 
 #[derive(OpenApi)]
 #[openapi(info(title = "MyFactory API", version = "0.1.0"))]
@@ -40,10 +40,12 @@ fn api_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(health))
         .routes(routes!(projects::list_projects, projects::create_project))
+        .routes(routes!(projects::get_project, projects::delete_project))
+        .routes(routes!(modules::list_modules, modules::create_modules))
         .routes(routes!(
-            projects::get_project,
-            projects::update_project,
-            projects::delete_project
+            modules::get_module,
+            modules::update_module,
+            modules::delete_module
         ))
         .routes(routes!(
             projects::get_llm_settings,
@@ -59,7 +61,8 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(analysis::get_analysis))
         .routes(routes!(analysis::get_analysis_pdf))
         .routes(routes!(analysis::get_graph))
-        .routes(routes!(code::create_plan, code::list_plans))
+        .routes(routes!(code::list_plans))
+        .routes(routes!(code::create_plan, code::list_module_plans))
         .routes(routes!(code::get_plan))
         .routes(routes!(code::approve_plan))
         .routes(routes!(code::retry_task))

@@ -2,13 +2,17 @@
 //!
 //! Por cada análisis:
 //! 1. Pide a myfactory-memory un worktree de lectura sobre el commit actual.
-//! 2. Analiza la carpeta `legacy/` (en un hilo de bloqueo).
+//! 2. Analiza la carpeta pedida (en un hilo de bloqueo): una importación
+//!    (`legacy/<importación>/`) o la carpeta de un módulo.
 //! 3. Envía símbolos, imports, paquetes y endpoints al grafo (myfactory-memory
 //!    es el único que escribe en MyGraph).
 //! 4. Busca vulnerabilidades con Trivy, escribe el borrador de plan y el
 //!    informe en PDF (Typst). Si Trivy o Typst no están, el análisis sigue.
-//! 5. Guarda el informe y deja un resumen en `Project.analysis`.
-//! 6. Devuelve el worktree, también si algo falla.
+//! 5. Si la carpeta es una importación, propone un módulo por cada parte
+//!    detectada, con su tipo y su plan. No los crea: los crea
+//!    myfactory-memory cuando una persona les pone nombre. Si es la carpeta
+//!    de un módulo, deja el resumen en el módulo.
+//! 6. Guarda el informe y devuelve el worktree, también si algo falla.
 //!
 //! Cada etapa se registra en myfactory-tracking con el id del análisis.
 
@@ -18,18 +22,20 @@ use std::sync::Arc;
 use anyhow::Context;
 use myfactory_proto::memory::v1::{
     AcquireWorktreeRequest, CodeEndpoint, CodeFile, CodeSymbol, GetProjectRequest,
-    ReleaseWorktreeRequest, UpdateProjectRequest, WorktreeMode, WriteCodeGraphRequest,
+    ListModulesRequest, ReleaseWorktreeRequest, UpdateModuleRequest, WorktreeMode,
+    WriteCodeGraphRequest,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 
-use crate::analysis::{self, CodeFileInfo};
+use crate::analysis::{self, CodeFileInfo, Report};
+use crate::security::Security;
 use crate::store::{self, AnalysisRow};
 use crate::{Ctx, pdf, plan, security, tracker};
 
-/// Carpeta del workspace con el código importado.
+/// Carpeta del workspace con el código importado (`legacy/<importación>/`).
 pub const LEGACY_DIR: &str = "legacy";
 /// Versión del formato del informe.
-pub const REPORT_VERSION: u32 = 1;
+pub const REPORT_VERSION: u32 = 2;
 
 /// Bucle del trabajador: toma análisis hasta que `shutdown` se cierre.
 pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>) {
@@ -140,9 +146,21 @@ async fn analyze_worktree(
 ) -> anyhow::Result<String> {
     let (project, id) = (job.project_id.to_string(), job.id.to_string());
     store::set_commit(&ctx.pool, job.id, commit).await?;
-    let root: PathBuf = Path::new(worktree).join(LEGACY_DIR);
-    if !root.is_dir() {
-        anyhow::bail!("el workspace no tiene la carpeta {LEGACY_DIR}/: importa primero un zip");
+    let root_rel = job.root.as_str();
+    let is_import = root_rel == LEGACY_DIR || root_rel.starts_with(&format!("{LEGACY_DIR}/"));
+    let root: PathBuf = Path::new(worktree).join(root_rel);
+    // El worktree es de solo lectura y sin enlaces que salgan de él, pero la
+    // ruta viene de fuera: se comprueba que sigue dentro.
+    let inside = root
+        .canonicalize()
+        .ok()
+        .zip(Path::new(worktree).canonicalize().ok())
+        .is_some_and(|(r, w)| r.starts_with(w));
+    if !root.is_dir() || !inside {
+        if is_import {
+            anyhow::bail!("el workspace no tiene la carpeta {root_rel}/: importa primero un zip");
+        }
+        anyhow::bail!("el workspace no tiene la carpeta {root_rel}/");
     }
 
     // El análisis es CPU y disco: va en un hilo de bloqueo. Las etapas llegan
@@ -171,7 +189,7 @@ async fn analyze_worktree(
     let output = task
         .await
         .context("la tarea de análisis falló")?
-        .context("no se pudo leer la carpeta legacy/")?;
+        .with_context(|| format!("no se pudo leer la carpeta {root_rel}/"))?;
 
     // Vulnerabilidades.
     progress("Vulnerabilidades (Trivy)".into()).await;
@@ -181,7 +199,7 @@ async fn analyze_worktree(
     }
 
     // Grafo.
-    progress("Grafo de legacy".into()).await;
+    progress(format!("Grafo de {root_rel}")).await;
     let graph = ctx
         .memory
         .graph
@@ -189,8 +207,12 @@ async fn analyze_worktree(
         .write_code_graph(WriteCodeGraphRequest {
             project_id: project.clone(),
             commit: commit.to_owned(),
-            prefix: LEGACY_DIR.to_owned(),
-            files: output.files.iter().map(to_code_file).collect(),
+            prefix: root_rel.to_owned(),
+            files: output
+                .files
+                .iter()
+                .map(|f| to_code_file(root_rel, f))
+                .collect(),
         })
         .await
         .map_err(|s| anyhow::anyhow!("no se pudo escribir el grafo: {}", s.message()))?
@@ -209,14 +231,21 @@ async fn analyze_worktree(
         .map(|p| p.into_inner().name)
         .unwrap_or_else(|_| project.clone());
     let report = &output.report;
-    let plan_markdown = plan::generate(&project_name, commit, report, &security);
+    let root_title = root_rel.rsplit('/').next().unwrap_or(root_rel);
+    let plan_markdown = plan::generate(root_title, root_rel, commit, report, &security, &[]);
+    let proposed = if is_import {
+        progress("Módulos propuestos".into()).await;
+        propose_modules(&root, root_rel, commit, report, &security).await
+    } else {
+        Vec::new()
+    };
     let mut result = serde_json::to_value(report).context("informe no serializable")?;
     let finished_at = chrono::Utc::now().to_rfc3339();
     if let serde_json::Value::Object(map) = &mut result {
         map.insert("version".into(), REPORT_VERSION.into());
         map.insert("analysis_id".into(), id.clone().into());
         map.insert("commit".into(), commit.into());
-        map.insert("root".into(), LEGACY_DIR.into());
+        map.insert("root".into(), root_rel.into());
         map.insert("generated_at".into(), finished_at.clone().into());
         map.insert(
             "graph".into(),
@@ -229,6 +258,7 @@ async fn analyze_worktree(
         );
         map.insert("security".into(), serde_json::to_value(&security)?);
         map.insert("plan_markdown".into(), plan_markdown.into());
+        map.insert("proposed_modules".into(), proposed.clone().into());
     }
     // Sin PDF el análisis sigue siendo válido: se registra y se continúa.
     let pdf = match pdf::render(&project_name, &result, &ctx.config.typst).await {
@@ -249,40 +279,19 @@ async fn analyze_worktree(
     if let serde_json::Value::Object(map) = &mut result {
         map.insert("has_pdf".into(), pdf.is_some().into());
     }
-    let summary = serde_json::json!({
-        "analysis_id": id,
-        "commit": commit,
-        "finished_at": finished_at,
-        "root": LEGACY_DIR,
-        "totals": report.totals,
-        "languages": report.languages.iter().filter(|l| l.programming).take(5).collect::<Vec<_>>(),
-        "architecture": {
-            "style": report.architecture.style,
-            "summary": report.architecture.summary,
-        },
-        "duplication_percent": report.duplication.percent,
-        "accessibility_issues": report.accessibility.total,
-        "security": {
-            "available": security.available,
-            "by_severity": security.by_severity,
-            "vulnerabilities": security.vulnerability_count,
-            "secrets": security.secret_count,
-            "misconfigurations": security.misconfiguration_count,
-        },
-    });
-    if let Err(s) = ctx
-        .memory
-        .projects
-        .clone()
-        .update_project(UpdateProjectRequest {
-            project_id: project.clone(),
-            analysis: myfactory_rpc::json::json_to_struct(&summary),
-            plan_markdown: None,
-        })
-        .await
-    {
-        // El informe ya está guardado: el resumen del proyecto no es crítico.
-        tracing::warn!(error = %s.message(), "no se pudo guardar el resumen en el proyecto");
+    // Análisis de la carpeta de un módulo: su resumen queda en el módulo.
+    if !is_import {
+        let mut summary = summarize(report, &security);
+        if let serde_json::Value::Object(map) = &mut summary {
+            map.insert("analysis_id".into(), id.clone().into());
+            map.insert("commit".into(), commit.into());
+            map.insert("finished_at".into(), finished_at.clone().into());
+            map.insert("root".into(), root_rel.into());
+        }
+        if let Err(e) = save_module_summary(ctx, &project, root_rel, &summary).await {
+            // El informe ya está guardado: el resumen del módulo no es crítico.
+            tracing::warn!(error = %e, "no se pudo guardar el resumen en el módulo");
+        }
     }
 
     // Al final, para que quien vea el análisis terminado ya tenga el resumen.
@@ -303,9 +312,202 @@ async fn analyze_worktree(
     ))
 }
 
-/// Ruta de la carpeta analizada → ruta en el repositorio (`legacy/...`).
-fn to_code_file(f: &CodeFileInfo) -> CodeFile {
-    let full = |p: &str| format!("{LEGACY_DIR}/{p}");
+/// Resumen del informe que se guarda en cada módulo.
+fn summarize(report: &Report, security: &Security) -> serde_json::Value {
+    serde_json::json!({
+        "totals": report.totals,
+        "languages": report.languages.iter().filter(|l| l.programming).take(5).collect::<Vec<_>>(),
+        "architecture": {
+            "style": report.architecture.style,
+            "summary": report.architecture.summary,
+        },
+        "duplication_percent": report.duplication.percent,
+        "accessibility_issues": report.accessibility.total,
+        "security": {
+            "available": security.available,
+            "by_severity": security.by_severity,
+            "vulnerabilities": security.vulnerability_count,
+            "secrets": security.secret_count,
+            "misconfigurations": security.misconfiguration_count,
+        },
+    })
+}
+
+/// Guarda el resumen en el módulo cuya carpeta es `root` (si existe).
+async fn save_module_summary(
+    ctx: &Arc<Ctx>,
+    project: &str,
+    root: &str,
+    summary: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let modules = ctx
+        .memory
+        .modules
+        .clone()
+        .list_modules(ListModulesRequest {
+            project_id: project.to_owned(),
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("{}", s.message()))?
+        .into_inner()
+        .modules;
+    let Some(module) = modules.into_iter().find(|m| m.path == root) else {
+        return Ok(());
+    };
+    ctx.memory
+        .modules
+        .clone()
+        .update_module(UpdateModuleRequest {
+            module_id: module.id,
+            kind: None,
+            plan_markdown: None,
+            analysis: myfactory_rpc::json::json_to_struct(summary),
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("{}", s.message()))?;
+    Ok(())
+}
+
+/// Nombre sugerido para un módulo: válido como carpeta ('' si no sale ninguno).
+pub fn suggest_name(name: &str) -> String {
+    let slug = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let slug: String = slug
+        .trim_start_matches(|c: char| !c.is_ascii_lowercase())
+        .chars()
+        .take(40)
+        .collect();
+    let slug = slug.trim_end_matches('-');
+    if slug == LEGACY_DIR {
+        String::new()
+    } else {
+        slug.to_owned()
+    }
+}
+
+/// Tipo de módulo que se propone para una parte detectada. `None`: no se
+/// propone módulo (librerías).
+pub fn suggest_kind(detected: &str, endpoints: usize) -> Option<&'static str> {
+    match detected {
+        "frontend" => Some("frontend"),
+        "fullstack" => Some("api"),
+        "backend" | "gateway" if endpoints > 0 => Some("api"),
+        "backend" | "gateway" => Some("service"),
+        _ => None,
+    }
+}
+
+/// Un módulo propuesto por cada parte detectada, con su tipo, su resumen y
+/// su plan. El plan de cada parte sale del análisis de su carpeta; si esa
+/// carpeta es la raíz, es el informe completo.
+async fn propose_modules(
+    root: &Path,
+    root_rel: &str,
+    commit: &str,
+    report: &Report,
+    security: &Security,
+) -> Vec<serde_json::Value> {
+    let libraries: Vec<&str> = report
+        .modules
+        .iter()
+        .filter(|m| m.kind == "library")
+        .map(|m| m.path.as_str())
+        .collect();
+    let mut out = Vec::new();
+    for m in &report.modules {
+        let Some(kind) = suggest_kind(&m.kind, m.endpoints) else {
+            continue;
+        };
+        let part = if m.path.is_empty() {
+            report.clone()
+        } else {
+            let dir = root.join(&m.path);
+            match tokio::task::spawn_blocking(move || analysis::analyze(&dir, |_| {})).await {
+                Ok(Ok(o)) => o.report,
+                _ => {
+                    tracing::warn!(part = %m.path, "no se pudo analizar la parte: se omite");
+                    continue;
+                }
+            }
+        };
+        let part_security = security.scoped(&m.path);
+        let source = if m.path.is_empty() {
+            root_rel.to_owned()
+        } else {
+            format!("{root_rel}/{}", m.path)
+        };
+        let mut notes = Vec::new();
+        if m.kind == "fullstack" {
+            notes.push(
+                "Separar el frontend en su propio módulo de tipo frontend: esta parte mezcla                  interfaz y backend."
+                    .to_owned(),
+            );
+        }
+        for lib in &libraries {
+            notes.push(format!(
+                "Decidir qué se hace con el código compartido de {root_rel}/{lib}: no se                  propone como módulo."
+            ));
+        }
+        let title = if m.name.is_empty() {
+            source.rsplit('/').next().unwrap_or(&source).to_owned()
+        } else {
+            m.name.clone()
+        };
+        out.push(serde_json::json!({
+            "source_path": source,
+            "part_path": m.path,
+            "detected_name": m.name,
+            "suggested_name": suggest_name(&title),
+            "kind": kind,
+            "detected_kind": m.kind,
+            "frameworks": m.frameworks,
+            "languages": m.languages,
+            "files": m.files,
+            "lines": m.lines,
+            "endpoints": m.endpoints,
+            "analysis": summarize(&part, &part_security),
+            "plan_markdown": plan::generate(&title, &source, commit, &part, &part_security, &notes),
+        }));
+    }
+    if out.is_empty() {
+        // Sin manifiestos reconocibles: se propone la carpeta entera.
+        let kind = if report.totals.endpoints > 0 {
+            "api"
+        } else if !report.architecture.frontends.is_empty() {
+            "frontend"
+        } else {
+            "service"
+        };
+        let title = root_rel.rsplit('/').next().unwrap_or(root_rel);
+        out.push(serde_json::json!({
+            "source_path": root_rel,
+            "part_path": "",
+            "detected_name": "",
+            "suggested_name": suggest_name(title),
+            "kind": kind,
+            "detected_kind": "unknown",
+            "frameworks": [],
+            "languages": report.languages.iter().filter(|l| l.programming).take(5).map(|l| l.name.clone()).collect::<Vec<_>>(),
+            "files": report.totals.files,
+            "lines": report.totals.lines,
+            "endpoints": report.totals.endpoints,
+            "analysis": summarize(report, security),
+            "plan_markdown": plan::generate(title, root_rel, commit, report, security, &[]),
+        }));
+    }
+    out
+}
+
+/// Ruta de la carpeta analizada → ruta en el repositorio (`<root>/...`).
+fn to_code_file(root: &str, f: &CodeFileInfo) -> CodeFile {
+    let full = |p: &str| format!("{root}/{p}");
     CodeFile {
         path: full(&f.path),
         language: f.language.clone(),
@@ -331,5 +533,24 @@ fn to_code_file(f: &CodeFileInfo) -> CodeFile {
                 framework: e.framework.clone(),
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_kinds() {
+        assert_eq!(suggest_name("@shop/Web App"), "shop-web-app");
+        assert_eq!(suggest_name("2fa-service"), "fa-service");
+        assert_eq!(suggest_name("legacy"), "");
+        assert_eq!(suggest_name("---"), "");
+        assert_eq!(suggest_kind("frontend", 0), Some("frontend"));
+        assert_eq!(suggest_kind("backend", 3), Some("api"));
+        assert_eq!(suggest_kind("backend", 0), Some("service"));
+        assert_eq!(suggest_kind("gateway", 2), Some("api"));
+        assert_eq!(suggest_kind("fullstack", 0), Some("api"));
+        assert_eq!(suggest_kind("library", 0), None);
     }
 }

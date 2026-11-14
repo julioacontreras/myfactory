@@ -1,6 +1,6 @@
 //! myfactory-code: genera el código del plan con agentes.
 //!
-//! - Planificador: convierte el plan del proyecto en tareas; una persona las
+//! - Planificador: convierte el plan de un módulo en tareas; una persona las
 //!   aprueba.
 //! - Programador: uno por tarea, en su worktree, con herramientas que no le
 //!   dejan salir de él (sin terminal, sin git, sin red).
@@ -26,8 +26,8 @@ use std::time::Duration;
 use myfactory_llm::Providers;
 use myfactory_proto::code::v1::code_service_server::CodeServiceServer;
 use myfactory_proto::memory::v1::{
-    graph_service_client::GraphServiceClient, project_service_client::ProjectServiceClient,
-    workspace_service_client::WorkspaceServiceClient,
+    graph_service_client::GraphServiceClient, module_service_client::ModuleServiceClient,
+    project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
 use tonic::transport::{Channel, Server};
 
@@ -57,6 +57,7 @@ impl Default for Config {
 #[derive(Clone)]
 pub struct Memory {
     pub projects: ProjectServiceClient<Channel>,
+    pub modules: ModuleServiceClient<Channel>,
     pub workspace: WorkspaceServiceClient<Channel>,
     pub graph: GraphServiceClient<Channel>,
 }
@@ -66,6 +67,7 @@ impl Memory {
         let max = 64 * 1024 * 1024;
         Self {
             projects: ProjectServiceClient::new(channel.clone()).max_decoding_message_size(max),
+            modules: ModuleServiceClient::new(channel.clone()).max_decoding_message_size(max),
             workspace: WorkspaceServiceClient::new(channel.clone()).max_decoding_message_size(max),
             graph: GraphServiceClient::new(channel).max_decoding_message_size(max),
         }

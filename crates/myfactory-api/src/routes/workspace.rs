@@ -23,14 +23,23 @@ pub struct ImportForm {
     file: Vec<u8>,
 }
 
-/// Importa un zip. Se reenvía a myfactory-memory en trozos según llega, sin
+#[derive(Deserialize, IntoParams)]
+pub struct ImportQuery {
+    /// Nombre de la importación (minúsculas, números y guiones). Vacío = se
+    /// saca del nombre del fichero. El zip queda en legacy/<nombre>.
+    #[serde(default)]
+    name: String,
+}
+
+/// Importa un zip en `legacy/<nombre>/`. Se reenvía a myfactory-memory en trozos según llega, sin
 /// guardarlo entero en memoria; myfactory-memory lo valida.
-#[utoipa::path(post, path = "/api/projects/{project_id}/import", tag = TAG,
+#[utoipa::path(post, path = "/api/projects/{project_id}/import", tag = TAG, params(ImportQuery),
     request_body(content = ImportForm, content_type = "multipart/form-data"),
     responses((status = 201, body = Import), (status = 400, body = ErrorBody)))]
 pub async fn import_zip(
     State(s): State<AppState>,
     Path(project_id): Path<String>,
+    Query(q): Query<ImportQuery>,
     mut form: Multipart,
 ) -> ApiResult<(StatusCode, Json<Import>)> {
     let bad = |e: axum::extract::multipart::MultipartError| ApiError::bad_request(e.body_text());
@@ -47,6 +56,7 @@ pub async fn import_zip(
             project_id,
             file_name: field.file_name().unwrap_or_default().to_owned(),
             size_bytes: 0,
+            import_name: q.name,
         })),
     })
     .await
@@ -92,6 +102,8 @@ pub async fn import_zip(
         Json(Import {
             commit: r.commit,
             file_count: r.file_count,
+            name: r.import_name,
+            path: r.path,
         }),
     ))
 }

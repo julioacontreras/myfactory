@@ -274,6 +274,77 @@ pub async fn commit_replacing_dir(
     Ok(run(worktree, ["rev-parse", "HEAD"]).await?.stdout_str())
 }
 
+/// Cambio de árbol que se hace solo en el índice, sin ficheros en disco.
+pub enum TreeOp {
+    /// Copia la carpeta `from` de HEAD en `to` (que no debe existir).
+    CopyTree { from: String, to: String },
+    /// Crea la carpeta `path` con un `.gitkeep` (git no guarda carpetas vacías).
+    EmptyDir { path: String },
+    /// Quita la carpeta `path`.
+    Remove { path: String },
+}
+
+/// Confirma en `worktree` (creado con `--no-checkout` sobre HEAD) el árbol de
+/// HEAD con los cambios de `ops`. Devuelve el commit (HEAD si no cambia nada).
+pub async fn commit_tree_ops(
+    worktree: &Path,
+    ops: &[TreeOp],
+    message: &str,
+) -> anyhow::Result<String> {
+    run(worktree, ["read-tree", "HEAD"]).await?;
+    for op in ops {
+        match op {
+            TreeOp::CopyTree { from, to } => {
+                run(
+                    worktree,
+                    [
+                        "read-tree".to_owned(),
+                        format!("--prefix={to}/"),
+                        format!("HEAD:{from}"),
+                    ],
+                )
+                .await?;
+            }
+            TreeOp::EmptyDir { path } => {
+                let blob = run_raw(worktree, ["hash-object", "-w", "--stdin"], Some(b"")).await?;
+                if blob.status != 0 {
+                    bail!("git hash-object falló: {}", blob.stderr);
+                }
+                run(
+                    worktree,
+                    [
+                        "update-index".to_owned(),
+                        "--add".to_owned(),
+                        "--cacheinfo".to_owned(),
+                        format!("100644,{},{path}/.gitkeep", blob.stdout_str()),
+                    ],
+                )
+                .await?;
+            }
+            TreeOp::Remove { path } => {
+                run(
+                    worktree,
+                    ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", path],
+                )
+                .await?;
+            }
+        }
+    }
+    let staged = run_raw(worktree, ["diff", "--cached", "--quiet"], None).await?;
+    match staged.status {
+        0 => {}
+        1 => {
+            run(
+                worktree,
+                ["commit", "--quiet", "--no-verify", "-m", message],
+            )
+            .await?;
+        }
+        _ => bail!("git diff --cached falló: {}", staged.stderr),
+    }
+    Ok(run(worktree, ["rev-parse", "HEAD"]).await?.stdout_str())
+}
+
 pub async fn commit_all(worktree: &Path, message: &str) -> anyhow::Result<String> {
     run(worktree, ["add", "-A"]).await?;
     let staged = run_raw(worktree, ["diff", "--cached", "--quiet"], None).await?;

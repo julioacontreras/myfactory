@@ -4,6 +4,11 @@ import { api, ApiError } from "./client";
 
 afterEach(() => vi.restoreAllMocks());
 
+/** Para pruebas con varias llamadas: una respuesta nueva cada vez. */
+function mockFetchEach(status: number) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status }));
+}
+
 function mockFetch(status: number, body: unknown) {
   return vi.spyOn(globalThis, "fetch").mockResolvedValue(
     new Response(body === undefined ? null : JSON.stringify(body), { status }),
@@ -37,5 +42,35 @@ describe("api", () => {
     const f = mockFetch(200, { commit: "x", entries: [] });
     await api.listFiles("p/1", "src/a b", "");
     expect(f.mock.calls[0]![0]).toBe("/api/projects/p%2F1/files?prefix=src%2Fa+b");
+  });
+
+  it("crea módulos confirmando las propuestas de un análisis", async () => {
+    const f = mockFetch(201, { modules: [], commit: "c" });
+    await api.createModules("p1", [{ name: "web", kind: "frontend", source_path: "legacy/shop/web" }], "a1");
+    const [url, init] = f.mock.calls[0]!;
+    expect(url).toBe("/api/projects/p1/modules");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      modules: [{ name: "web", kind: "frontend", source_path: "legacy/shop/web" }],
+      analysis_id: "a1",
+    });
+  });
+
+  it("el plan y su generación son del módulo", async () => {
+    const f = mockFetchEach(200);
+    await api.updateModule("m1", { plan_markdown: "# Plan" });
+    await api.createCodePlan("m1");
+    expect(f.mock.calls[0]![0]).toBe("/api/modules/m1");
+    expect(f.mock.calls[0]![1]?.method).toBe("PATCH");
+    expect(f.mock.calls[1]![0]).toBe("/api/modules/m1/plans");
+  });
+
+  it("importa con nombre y analiza una carpeta", async () => {
+    const f = mockFetchEach(201);
+    await api.importZip("p1", new File(["x"], "a.zip"), "tienda");
+    await api.importZip("p1", new File(["x"], "a.zip"));
+    await api.startAnalysis("p1", "legacy/tienda");
+    expect(f.mock.calls[0]![0]).toBe("/api/projects/p1/import?name=tienda");
+    expect(f.mock.calls[1]![0]).toBe("/api/projects/p1/import");
+    expect(JSON.parse(f.mock.calls[2]![1]?.body as string)).toEqual({ path: "legacy/tienda" });
   });
 });
