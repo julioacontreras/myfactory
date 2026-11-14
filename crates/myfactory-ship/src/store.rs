@@ -3,6 +3,8 @@
 //! Los trabajadores toman las pendientes con `FOR UPDATE SKIP LOCKED`. Al
 //! arrancar, las que quedaron en marcha por un reinicio vuelven a la cola.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
 use myfactory_proto::ship::v1::{ShipModule, ShipRun, ShipStatus};
 use serde::{Deserialize, Serialize};
@@ -256,12 +258,15 @@ pub struct DeployRow {
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
+    pub rollback_of: Option<Uuid>,
+    /// Variables de entorno por módulo: solo los nombres.
+    pub env: BTreeMap<String, Vec<String>>,
 }
 
 const DEPLOY_COLUMNS: &str = "id, project_id, status, requested_by, error, commit, host, release, \
-    log, warnings, created_at, started_at, finished_at";
+    log, warnings, created_at, started_at, finished_at, rollback_of, env";
 const DEPLOY_COLUMNS_NO_LOG: &str = "id, project_id, status, requested_by, error, commit, host, \
-    release, '' AS log, warnings, created_at, started_at, finished_at";
+    release, '' AS log, warnings, created_at, started_at, finished_at, rollback_of, env";
 
 impl DeployRow {
     fn from_row(r: &PgRow) -> sqlx::Result<Self> {
@@ -280,6 +285,8 @@ impl DeployRow {
             created_at: r.try_get("created_at")?,
             started_at: r.try_get("started_at")?,
             finished_at: r.try_get("finished_at")?,
+            rollback_of: r.try_get("rollback_of")?,
+            env: serde_json::from_value(r.try_get("env")?).unwrap_or_default(),
         })
     }
 
@@ -304,6 +311,15 @@ impl DeployRow {
             created_at: Some(timestamp(self.created_at)),
             started_at: self.started_at.map(timestamp),
             finished_at: self.finished_at.map(timestamp),
+            rollback_of: self.rollback_of.map(|r| r.to_string()).unwrap_or_default(),
+            env: self
+                .env
+                .iter()
+                .map(|(module, names)| myfactory_proto::ship::v1::ModuleEnv {
+                    module: module.clone(),
+                    names: names.clone(),
+                })
+                .collect(),
         }
     }
 }
@@ -314,15 +330,18 @@ pub async fn enqueue_deploy(
     pool: &PgPool,
     project_id: Uuid,
     requested_by: &str,
+    rollback_of: Option<Uuid>,
 ) -> sqlx::Result<(DeployRow, bool)> {
     let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO deploys (id, project_id, status, requested_by) VALUES ($1, $2, 'queued', $3) \
+        "INSERT INTO deploys (id, project_id, status, requested_by, rollback_of) \
+         VALUES ($1, $2, 'queued', $3, $4) \
          ON CONFLICT (project_id) WHERE status IN ('queued', 'running') DO NOTHING \
          RETURNING {DEPLOY_COLUMNS}"
     )))
     .bind(Uuid::now_v7())
     .bind(project_id)
     .bind(requested_by)
+    .bind(rollback_of)
     .fetch_optional(pool)
     .await?;
     if let Some(r) = inserted {
@@ -375,16 +394,18 @@ pub async fn finish_deploy(
     error: &str,
     log: &str,
     warnings: &[String],
+    env: &BTreeMap<String, Vec<String>>,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE deploys SET status = $2, error = $3, log = $4, warnings = $5, finished_at = now() \
-         WHERE id = $1",
+        "UPDATE deploys SET status = $2, error = $3, log = $4, warnings = $5, env = $6, \
+         finished_at = now() WHERE id = $1",
     )
     .bind(id)
     .bind(if ok { "succeeded" } else { "failed" })
     .bind(error)
     .bind(log)
     .bind(serde_json::to_value(warnings).expect("serializable"))
+    .bind(serde_json::to_value(env).expect("serializable"))
     .execute(pool)
     .await?;
     Ok(())

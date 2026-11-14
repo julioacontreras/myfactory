@@ -31,6 +31,12 @@ export const DEPLOY_VALUES: { name: string; required: boolean; secret: boolean; 
   { name: "DEPLOY_PATH", required: false, secret: false, help: "carpeta en el servidor (por defecto myfactory/<proyecto>)" },
 ];
 
+/** Release activa en el servidor: la del último despliegue que terminó bien
+ *  (también si fue una vuelta atrás). `deploys` va del más reciente al más antiguo. */
+export function currentRelease(deploys: Deploy[]): string {
+  return deploys.find((d) => d.status === "succeeded")?.release ?? "";
+}
+
 /** Problema de un valor de despliegue ("" si está bien). */
 export function deployValueProblem(def: (typeof DEPLOY_VALUES)[number], v: Value | undefined): string {
   if (!v) return def.required ? "falta" : "";
@@ -49,12 +55,14 @@ export function DeployCard({
   canDeploy: boolean;
 }) {
   const [values, setValues] = useState<Value[]>([]);
+  const [deploys, setDeploys] = useState<Deploy[]>([]);
   const [latest, setLatest] = useState<Deploy | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const [vals, { deploys }] = await Promise.all([api.listValues(projectId), api.listDeploys(projectId)]);
     setValues(vals);
+    setDeploys(deploys);
     setLatest(deploys[0] ? await api.getDeploy(deploys[0].id) : null);
   }, [projectId]);
 
@@ -76,6 +84,19 @@ export function DeployCard({
   const ready = problems.every((p) => !p.problem);
   const running = latest !== null && ACTIVE.has(latest.status) && !finished;
   const host = byName.get("DEPLOY_HOST")?.value;
+  const active = currentRelease(deploys);
+  const envCount = values.filter((v) => v.destination === "deploy").length;
+
+  const rollback = async (d: Deploy) => {
+    if (!confirm(`¿Volver a la release ${d.release} (commit ${shortCommit(d.commit)})? Se reconstruye y arranca con sus variables de entonces.`))
+      return;
+    setError(null);
+    try {
+      setLatest(await api.rollbackDeploy(d.id));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
   const publish = async () => {
     if (!confirm(`¿Desplegar el commit actual de main en ${host ?? "el servidor"}?`)) return;
@@ -124,6 +145,12 @@ export function DeployCard({
           </li>
         ))}
       </ul>
+      <p className="mt-3 text-xs text-muted">
+        Variables de entorno de los módulos: valores del proyecto con destino{" "}
+        <span className="font-mono">deploy</span>. <span className="font-mono">NOMBRE</span> va a todos los módulos y{" "}
+        <span className="font-mono">módulo.NOMBRE</span> solo a ese. Pueden ser secretos.{" "}
+        {envCount > 0 ? `Hay ${envCount}.` : "Todavía no hay ninguna."}
+      </p>
       {!ready && (
         <p className="mt-3 text-sm">
           Añádelos en{" "}
@@ -183,6 +210,17 @@ export function DeployCard({
               </a>
             </p>
           )}
+          {latest.rollback_of && <p className="mt-1 text-xs text-muted">Vuelta a una release anterior.</p>}
+          {latest.env.length > 0 && (
+            <ul className="mt-2 space-y-0.5 text-xs text-muted">
+              {latest.env.map((e) => (
+                <li key={e.module}>
+                  Variables de <span className="font-mono">{e.module}</span>:{" "}
+                  <span className="font-mono">{e.names.join(", ")}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           {latest.status === "failed" && (
             <p className="mt-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-danger">
               {latest.error || "El despliegue falló."}
@@ -206,6 +244,37 @@ export function DeployCard({
             </details>
           )}
         </div>
+      )}
+
+      {deploys.length > 1 && (
+        <details className="mt-4">
+          <summary className="cursor-pointer text-sm text-link">Historial de despliegues</summary>
+          <ul className="mt-2 divide-y divide-line/60 text-sm">
+            {deploys.slice(0, 10).map((d) => {
+              const st = STATUS[d.status];
+              const isActive = d.status === "succeeded" && d.release === active;
+              return (
+                <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="flex flex-wrap items-center gap-2">
+                    {st && <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${st.style}`}>{st.label}</span>}
+                    <span className="text-xs text-muted">{formatDate(d.finished_at ?? d.created_at)}</span>
+                    {d.release && <span className="font-mono text-xs">{d.release}</span>}
+                    {d.rollback_of && <span className="text-xs text-muted">(vuelta atrás)</span>}
+                    {isActive && (
+                      <span className="rounded bg-ok/15 px-1.5 py-0.5 text-xs font-medium text-ok">activa</span>
+                    )}
+                  </span>
+                  {d.status === "succeeded" && !isActive && (
+                    <Button variant="secondary" onClick={() => rollback(d)} disabled={running}>
+                      Volver a esta
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <p className="mt-2 text-xs text-muted">Solo se puede volver a las 5 últimas releases: las demás se borran del servidor.</p>
+        </details>
       )}
     </Card>
   );

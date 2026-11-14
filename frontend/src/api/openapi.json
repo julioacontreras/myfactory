@@ -132,6 +132,54 @@
         }
       }
     },
+    "/api/deploys/{deploy_id}/rollback": {
+      "post": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Vuelve a la release de un despliegue correcto que sigue en el servidor:\nla reconstruye y la arranca con las variables de entonces.",
+        "operationId": "rollback_deploy",
+        "parameters": [
+          {
+            "name": "deploy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deploy"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events": {
       "get": {
         "tags": [
@@ -2044,7 +2092,8 @@
           "host",
           "release",
           "log",
-          "warnings"
+          "warnings",
+          "env"
         ],
         "properties": {
           "commit": {
@@ -2057,6 +2106,13 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "env": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleEnv"
+            },
+            "description": "Variables de entorno de cada módulo: solo los nombres."
           },
           "error": {
             "type": "string"
@@ -2088,6 +2144,13 @@
           },
           "requested_by": {
             "type": "string"
+          },
+          "rollback_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Despliegue cuya release se repitió (vuelta atrás)."
           },
           "started_at": {
             "type": [
@@ -2501,6 +2564,24 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "ModuleEnv": {
+        "type": "object",
+        "required": [
+          "module",
+          "names"
+        ],
+        "properties": {
+          "module": {
+            "type": "string"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
