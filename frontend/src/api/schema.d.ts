@@ -462,6 +462,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tickets de Jira del proyecto: uno por tarea aprobada, si el proyecto
+         *     tiene los valores JIRA_*.
+         */
+        get: operations["list_tickets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/tickets/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Comprueba los valores JIRA_* contra Jira, sin cambiar nada. */
+        post: operations["check_jira"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/values": {
         parameters: {
             query?: never;
@@ -765,6 +802,10 @@ export interface components {
         ImportForm: {
             file: number[];
         };
+        JiraCheck: {
+            message: string;
+            ok: boolean;
+        };
         LlmSettings: {
             effective: {
                 [key: string]: unknown;
@@ -956,6 +997,32 @@ export interface components {
             /** Format: int64 */
             next_before_id?: number | null;
             steps: components["schemas"]["Step"][];
+        };
+        Ticket: {
+            /** @description Último error con Jira. */
+            error: string;
+            /** @description PROY-123 (vacío si no se pudo crear). */
+            issue_key: string;
+            module_id?: string | null;
+            plan_id: string;
+            /** @description pending, created o failed. */
+            state: string;
+            task_id: string;
+            /** Format: date-time */
+            updated_at?: string | null;
+            url: string;
+        };
+        TicketList: {
+            /** @description El proyecto tiene los valores JIRA_*. */
+            configured: boolean;
+            /** @description Último error de una acción con Jira. */
+            last_error: string;
+            /**
+             * Format: int32
+             * @description Acciones con Jira por hacer (reintentos incluidos).
+             */
+            pending_actions: number;
+            tickets: components["schemas"]["Ticket"][];
         };
         ValueIn: {
             destination?: string;
@@ -1993,6 +2060,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StepPage"];
+                };
+            };
+        };
+    };
+    list_tickets: {
+        parameters: {
+            query?: {
+                /** @description Solo los tickets de este plan. */
+                plan_id?: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    check_jira: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JiraCheck"];
                 };
             };
         };

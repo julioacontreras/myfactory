@@ -14,12 +14,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked \
         -p myfactory-tracking -p myfactory-memory -p myfactory-api -p myfactory-analyzer \
-        -p myfactory-code -p myfactory-sandbox-proxy -p myfactory-ship \
+        -p myfactory-code -p myfactory-sandbox-proxy -p myfactory-ship -p myfactory-ticket \
  && mkdir -p /out \
  && cp target/release/myfactory-tracking target/release/myfactory-memory \
        target/release/myfactory-api target/release/myfactory-analyzer \
        target/release/myfactory-code target/release/myfactory-sandbox-proxy \
-       target/release/myfactory-ship /out/
+       target/release/myfactory-ship target/release/myfactory-ticket /out/
 
 # --- base de ejecución -------------------------------------------------------
 # Mismo usuario (UID 10001) en todos los contenedores, para no tener problemas
@@ -105,6 +105,12 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/myfactory-ship /usr/local/bin/app
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/app"]
+
+# myfactory-ticket: habla con Jira por HTTPS. No toca el workspace.
+FROM runtime AS myfactory-ticket
+COPY --from=build /out/myfactory-ticket /usr/local/bin/app
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/app"]
 

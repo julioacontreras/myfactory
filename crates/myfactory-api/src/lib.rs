@@ -21,7 +21,7 @@ use utoipa_axum::routes;
 pub use config::Config;
 pub use state::AppState;
 
-use routes::{analysis, code, modules, projects, ship, tracking, values, workspace};
+use routes::{analysis, code, modules, projects, ship, tickets, tracking, values, workspace};
 
 #[derive(OpenApi)]
 #[openapi(info(title = "MyFactory API", version = "0.1.0"))]
@@ -72,6 +72,8 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(ship::start_deploy, ship::list_deploys))
         .routes(routes!(ship::get_deploy))
         .routes(routes!(ship::rollback_deploy))
+        .routes(routes!(tickets::list_tickets))
+        .routes(routes!(tickets::check_jira))
         .routes(routes!(tracking::list_all_steps))
         .routes(routes!(tracking::list_project_steps))
         .routes(routes!(tracking::all_events))

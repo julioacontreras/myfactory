@@ -1905,6 +1905,7 @@ dependencies = [
  "myfactory-proto",
  "myfactory-rpc",
  "myfactory-ship",
+ "myfactory-ticket",
  "myfactory-tracking",
  "prost-types",
  "reqwest",
@@ -2072,6 +2073,35 @@ dependencies = [
  "tracing",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "myfactory-ticket"
+version = "0.1.0"
+dependencies = [
+ "age",
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "myfactory-memory",
+ "myfactory-proto",
+ "myfactory-rpc",
+ "myfactory-tracking",
+ "prost-types",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tonic-health",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

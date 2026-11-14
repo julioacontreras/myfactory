@@ -5,6 +5,7 @@ pub mod code;
 pub mod modules;
 pub mod projects;
 pub mod ship;
+pub mod tickets;
 pub mod tracking;
 pub mod values;
 pub mod workspace;
