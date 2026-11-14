@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
     CreateProjectRequest, DeleteProjectRequest, DeleteProjectResponse, GetLlmSettingsRequest,
     GetProjectRequest, ListProjectsRequest, ListProjectsResponse, LlmSettings, Project,
-    UpdateLlmSettingsRequest, UpdateProjectRequest, project_service_server::ProjectService,
+    UpdateLlmSettingsRequest, project_service_server::ProjectService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use myfactory_rpc::json::{json_to_struct, struct_to_json};
@@ -28,8 +28,8 @@ pub struct ProjectRow {
     pub name: String,
     pub workspace_path: String,
     pub graph_database: String,
-    pub analysis: Option<serde_json::Value>,
-    pub plan_markdown: Option<String>,
+    /// Plan anterior a los módulos, sin asignar todavía a uno.
+    pub pending_plan_markdown: Option<String>,
     pub llm_settings: serde_json::Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -42,8 +42,7 @@ impl ProjectRow {
             name: row.try_get("name")?,
             workspace_path: row.try_get("workspace_path")?,
             graph_database: row.try_get("graph_database")?,
-            analysis: row.try_get("analysis")?,
-            plan_markdown: row.try_get("plan_markdown")?,
+            pending_plan_markdown: row.try_get("pending_plan_markdown")?,
             llm_settings: row.try_get("llm_settings")?,
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
@@ -55,7 +54,7 @@ impl ProjectRow {
     }
 }
 
-const COLUMNS: &str = "id, name, workspace_path, graph_database, analysis, plan_markdown, \
+const COLUMNS: &str = "id, name, workspace_path, graph_database, pending_plan_markdown, \
     llm_settings, created_at, updated_at";
 
 /// Busca un proyecto o devuelve NotFound.
@@ -87,8 +86,7 @@ async fn to_proto(row: &ProjectRow) -> Result<Project> {
         name: row.name.clone(),
         workspace_path: row.workspace_path.clone(),
         graph_database: row.graph_database.clone(),
-        analysis: row.analysis.as_ref().and_then(json_to_struct),
-        plan_markdown: row.plan_markdown.clone().unwrap_or_default(),
+        pending_plan_markdown: row.pending_plan_markdown.clone().unwrap_or_default(),
         head_commit,
         created_at: Some(timestamp(row.created_at)),
         updated_at: Some(timestamp(row.updated_at)),
@@ -205,47 +203,6 @@ impl Projects {
         })
     }
 
-    async fn update(&self, req: UpdateProjectRequest) -> Result<Project> {
-        let id = parse_uuid(&req.project_id, "project_id")?;
-        let analysis = req.analysis.as_ref().map(struct_to_json);
-        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "UPDATE projects SET \
-               analysis = CASE WHEN $2 THEN $3 ELSE analysis END, \
-               plan_markdown = CASE WHEN $4 THEN $5 ELSE plan_markdown END, \
-               updated_at = now() \
-             WHERE id = $1 RETURNING {COLUMNS}"
-        )))
-        .bind(id)
-        .bind(analysis.is_some())
-        .bind(&analysis)
-        .bind(req.plan_markdown.is_some())
-        .bind(&req.plan_markdown)
-        .fetch_optional(&self.ctx.pool)
-        .await?
-        .ok_or_else(|| not_found("el proyecto no existe"))?;
-        let row = ProjectRow::from_row(&row)?;
-        let mut changed = Vec::new();
-        if analysis.is_some() {
-            changed.push("análisis");
-        }
-        if req.plan_markdown.is_some() {
-            changed.push("plan");
-        }
-        if !changed.is_empty() {
-            tracker::record_best_effort(
-                &self.ctx.tracker,
-                tracker::step(
-                    &req.project_id,
-                    "project.update",
-                    StepStatus::Succeeded,
-                    format!("Actualizado: {}", changed.join(", ")),
-                ),
-            )
-            .await;
-        }
-        to_proto(&row).await
-    }
-
     async fn delete(&self, req: DeleteProjectRequest) -> Result<()> {
         let id = parse_uuid(&req.project_id, "project_id")?;
         let mut tx = lock::project(&self.ctx.pool, id).await?;
@@ -352,13 +309,6 @@ impl ProjectService for Projects {
         r: Request<ListProjectsRequest>,
     ) -> std::result::Result<Response<ListProjectsResponse>, Status> {
         Ok(Response::new(self.list(r.into_inner()).await?))
-    }
-
-    async fn update_project(
-        &self,
-        r: Request<UpdateProjectRequest>,
-    ) -> std::result::Result<Response<Project>, Status> {
-        Ok(Response::new(self.update(r.into_inner()).await?))
     }
 
     async fn delete_project(

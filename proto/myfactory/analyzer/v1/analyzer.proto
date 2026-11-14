@@ -1,4 +1,5 @@
-// Contratos de myfactory-analyzer: análisis del código importado (legacy/).
+// Contratos de myfactory-analyzer: análisis de una carpeta del workspace: una
+// importación (legacy/<importación>) o la carpeta de un módulo.
 // myfactory-analyzer gestiona su propia cola de análisis; los demás servicios
 // solo le piden encolar uno o consultar su estado. El progreso se registra en
 // myfactory-tracking con el id del análisis como job_id.
@@ -10,8 +11,8 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 service AnalyzerService {
-  // Encola un análisis del commit actual de main. Si el proyecto ya tiene uno
-  // en cola o en marcha, devuelve ese.
+  // Encola un análisis de una carpeta en el commit actual de main. Si esa
+  // carpeta ya tiene uno en cola o en marcha, devuelve ese.
   rpc StartAnalysis(StartAnalysisRequest) returns (Analysis);
   rpc GetAnalysis(GetAnalysisRequest) returns (Analysis);
   // Análisis de un proyecto, del más reciente al más antiguo, sin el resultado.
@@ -36,17 +37,22 @@ message Analysis {
   string error = 5;                       // motivo, si falló
   string requested_by = 6;
   // Informe (solo en GetAnalysis y si terminó bien). Incluye `security`
-  // (Trivy) y `plan_markdown` (borrador de plan).
+  // (Trivy) y, si la carpeta es una importación, `proposed_modules`: un
+  // módulo propuesto por cada parte detectada, con su tipo y su plan.
   google.protobuf.Struct result = 7;
   google.protobuf.Timestamp created_at = 8;
   google.protobuf.Timestamp started_at = 9;
   google.protobuf.Timestamp finished_at = 10;
   bool has_pdf = 11;                      // hay informe en PDF
+  string path = 12;                       // carpeta analizada
 }
 
 message StartAnalysisRequest {
   string project_id = 1;
   string requested_by = 2;
+  // Carpeta que se analiza: legacy/<importación> o la de un módulo.
+  // Vacío = legacy (proyectos anteriores a las importaciones con nombre).
+  string path = 3;
 }
 
 message GetAnalysisRequest {

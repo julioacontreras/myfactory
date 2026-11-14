@@ -51,6 +51,7 @@ message Step {
   google.protobuf.Struct details = 10;    // datos adicionales (nunca secretos)
   optional LlmUsage llm_usage = 11;
   google.protobuf.Timestamp occurred_at = 12;
+  string module_id = 13;                  // módulo del proyecto, si el paso es de uno
 }
 
 message RecordStepRequest {
@@ -64,6 +65,9 @@ message RecordStepRequest {
   string message = 8;
   google.protobuf.Struct details = 9;
   optional LlmUsage llm_usage = 10;
+  // Módulo del paso. Si va vacío y hay job_id, se hereda del primer paso
+  // de ese trabajo que lo tenga.
+  string module_id = 11;
 }
 
 message ListStepsRequest {
@@ -72,6 +76,7 @@ message ListStepsRequest {
   string job_id = 3;                      // filtro opcional
   int64 before_id = 4;                    // paginación hacia atrás; 0 = desde el último
   int32 page_size = 5;
+  string module_id = 6;                   // filtro opcional
 }
 
 message ListStepsResponse {

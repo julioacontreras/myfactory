@@ -13,6 +13,8 @@ use uuid::Uuid;
 pub struct AnalysisRow {
     pub id: Uuid,
     pub project_id: Uuid,
+    /// Carpeta analizada (`legacy/<importación>` o la de un módulo).
+    pub root: String,
     pub status: String,
     pub commit: String,
     pub requested_by: String,
@@ -24,10 +26,10 @@ pub struct AnalysisRow {
     pub has_pdf: bool,
 }
 
-pub const COLUMNS: &str = "id, project_id, status, commit, requested_by, error, result, \
+pub const COLUMNS: &str = "id, project_id, root, status, commit, requested_by, error, result, \
     created_at, started_at, finished_at, pdf IS NOT NULL AS has_pdf";
 /// Las mismas columnas sin el informe (listados).
-pub const COLUMNS_NO_RESULT: &str = "id, project_id, status, commit, requested_by, error, \
+pub const COLUMNS_NO_RESULT: &str = "id, project_id, root, status, commit, requested_by, error, \
     NULL::jsonb AS result, created_at, started_at, finished_at, pdf IS NOT NULL AS has_pdf";
 
 fn timestamp(t: DateTime<Utc>) -> prost_types::Timestamp {
@@ -42,6 +44,7 @@ impl AnalysisRow {
         Ok(Self {
             id: row.try_get("id")?,
             project_id: row.try_get("project_id")?,
+            root: row.try_get("root")?,
             status: row.try_get("status")?,
             commit: row.try_get("commit")?,
             requested_by: row.try_get("requested_by")?,
@@ -76,25 +79,28 @@ impl AnalysisRow {
             started_at: self.started_at.map(timestamp),
             finished_at: self.finished_at.map(timestamp),
             has_pdf: self.has_pdf,
+            path: self.root.clone(),
         }
     }
 }
 
-/// Encola un análisis. Si el proyecto ya tiene uno pendiente o en marcha,
-/// devuelve ese (y `false`).
+/// Encola un análisis de `root`. Si esa carpeta ya tiene uno pendiente o en
+/// marcha, devuelve ese (y `false`).
 pub async fn enqueue(
     pool: &PgPool,
     project_id: Uuid,
+    root: &str,
     requested_by: &str,
 ) -> sqlx::Result<(AnalysisRow, bool)> {
     let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO analyses (id, project_id, status, requested_by) \
-         VALUES ($1, $2, 'queued', $3) \
-         ON CONFLICT (project_id) WHERE status IN ('queued', 'running') DO NOTHING \
+        "INSERT INTO analyses (id, project_id, root, status, requested_by) \
+         VALUES ($1, $2, $3, 'queued', $4) \
+         ON CONFLICT (project_id, root) WHERE status IN ('queued', 'running') DO NOTHING \
          RETURNING {COLUMNS}"
     )))
     .bind(Uuid::now_v7())
     .bind(project_id)
+    .bind(root)
     .bind(requested_by)
     .fetch_optional(pool)
     .await?;
@@ -103,9 +109,10 @@ pub async fn enqueue(
     }
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM analyses \
-         WHERE project_id = $1 AND status IN ('queued', 'running')"
+         WHERE project_id = $1 AND root = $2 AND status IN ('queued', 'running')"
     )))
     .bind(project_id)
+    .bind(root)
     .fetch_one(pool)
     .await?;
     Ok((AnalysisRow::from_row(&row)?, false))

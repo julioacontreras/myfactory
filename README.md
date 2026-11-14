@@ -7,13 +7,23 @@ Fábrica de software: analiza código existente, planifica, genera código con a
 Fase 1 terminada: `myfactory-memory`, `myfactory-tracking`, `myfactory-api` y el frontend, con Docker Compose.
 Fase 2 terminada: `myfactory-analyzer` con el análisis estático, el grafo de `legacy/`, las vulnerabilidades (Trivy), el informe de auditoría en PDF (Typst) y un borrador de plan.
 Fase 3 terminada: `myfactory-code` (planificador, programador y verificador con Claude), `myfactory-llm` y `myfactory-sandbox-proxy`. Falta poner la clave de Claude en `secrets/anthropic_api_key`.
+Fase 4 terminada: módulos. Un proyecto tiene varios módulos (frontend, API o servicio interno), cada uno con su carpeta y su plan. El análisis de un zip propone un módulo por cada parte detectada y una persona les pone nombre.
+
+## Proyectos y módulos
+
+El workspace de un proyecto es un solo repositorio git:
+
+- `legacy/<importación>/`: cada zip importado. Nadie escribe ahí después de importar.
+- `<módulo>/`: una carpeta por módulo. Si el módulo sale de un análisis, empieza con una copia de su código de `legacy/`.
+
+Un módulo se crea desde Analyze (el análisis lo propone y la persona pone el nombre) o a mano desde Modules. Plan, Code y Tracking trabajan sobre el módulo elegido en el selector. Los agentes leen todo el repositorio, pero solo escriben en la carpeta de su módulo.
 
 | Pieza | Qué hace |
 |---|---|
-| `crates/myfactory-memory` | Proyectos, workspace git (worktrees, integración, rollback), valores y secretos cifrados, grafo en MyGraph |
+| `crates/myfactory-memory` | Proyectos, módulos (tabla `modules`, su carpeta y su plan), workspace git (worktrees, integración, rollback), valores y secretos cifrados, grafo en MyGraph |
 | `crates/myfactory-tracking` | Registro de los pasos de todos los servicios y progreso en vivo |
-| `crates/myfactory-analyzer` | Cola de análisis del código importado en `legacy/`: lenguajes, módulos y arquitectura, símbolos e imports (tree-sitter), endpoints, código duplicado, accesibilidad y dependencias; vulnerabilidades con Trivy, informe PDF con Typst y borrador de plan; envía el grafo a `myfactory-memory` |
-| `crates/myfactory-code` | Cola de planes y tareas: el planificador divide el plan en tareas que una persona aprueba; un programador por tarea en su worktree (herramientas confinadas, sin terminal ni red); el verificador ejecuta build y tests en el sandbox y revisa el diff; myfactory-memory integra en main |
+| `crates/myfactory-analyzer` | Cola de análisis de una carpeta (una importación de `legacy/` o un módulo); propone un módulo por cada parte detectada, con su tipo y su plan: lenguajes, módulos y arquitectura, símbolos e imports (tree-sitter), endpoints, código duplicado, accesibilidad y dependencias; vulnerabilidades con Trivy, informe PDF con Typst y borrador de plan; envía el grafo a `myfactory-memory` |
+| `crates/myfactory-code` | Cola de planes y tareas, por módulo: el planificador divide el plan del módulo en tareas que una persona aprueba; un programador por tarea en su worktree (herramientas confinadas, sin terminal ni red); el verificador ejecuta build y tests en el sandbox y revisa el diff; myfactory-memory integra en main |
 | `crates/myfactory-llm` | Trait `LlmProvider` con tipos neutrales y el adaptador de Claude (API HTTP de Messages): precios, coste por llamada y elección del modelo por propósito |
 | `crates/myfactory-sandbox-proxy` | Único servicio con el socket de Docker: solo deja crear contenedores de sandbox sin privilegios, sin red (salvo la instalación de dependencias con órdenes fijas) y con límites |
 | `crates/myfactory-api` | API REST (axum) para el frontend, con OpenAPI en `/api/openapi.json` y progreso por SSE |

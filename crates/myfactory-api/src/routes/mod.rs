@@ -2,6 +2,7 @@
 
 pub mod analysis;
 pub mod code;
+pub mod modules;
 pub mod projects;
 pub mod tracking;
 pub mod values;

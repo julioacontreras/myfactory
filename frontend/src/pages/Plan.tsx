@@ -1,19 +1,46 @@
-// Plan: ver y editar el plan en markdown, y generar el código con agentes.
+// Plan: ver y editar el plan del módulo elegido, en markdown, y generar su
+// código con agentes.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { useOutletContext } from "react-router";
+import { Link, useOutletContext } from "react-router";
 
-import { api, type CodePlan } from "../api/client";
+import { api, type CodePlan, type Module } from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass, PageHeader } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
 
 export function Plan() {
-  const { project, reload } = useOutletContext<ProjectContext>();
+  const { module } = useOutletContext<ProjectContext>();
+  if (!module) {
+    return (
+      <>
+        <PageHeader title="Plan" description="Cada módulo tiene su propio plan." />
+        <Card>
+          <p className="text-sm text-muted">
+            El proyecto todavía no tiene módulos.{" "}
+            <Link to="../analyze" className="text-link hover:underline">
+              Importa un zip en Analyze
+            </Link>{" "}
+            para que el análisis los proponga, o{" "}
+            <Link to="../modules" className="text-link hover:underline">
+              crea uno a mano
+            </Link>
+            .
+          </p>
+        </Card>
+      </>
+    );
+  }
+  // La clave reinicia el estado al cambiar de módulo.
+  return <ModulePlan key={module.id} module={module} />;
+}
+
+function ModulePlan({ module }: { module: Module }) {
+  const { project, reloadModules } = useOutletContext<ProjectContext>();
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(project.plan_markdown);
+  const [draft, setDraft] = useState(module.plan_markdown);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -22,20 +49,20 @@ export function Plan() {
   const { steps } = useSteps(project.id);
   const lastCodeStep = useMemo(() => steps.find((st) => st.service === "myfactory-code")?.id ?? 0, [steps]);
   const loadCodePlan = useCallback(async () => {
-    const { plans } = await api.listCodePlans(project.id);
+    const { plans } = await api.listCodePlans(module.id);
     setCodePlan(plans[0] ? await api.getCodePlan(plans[0].id) : null);
-  }, [project.id]);
+  }, [module.id]);
   useEffect(() => {
     loadCodePlan().catch((e: Error) => setError(e.message));
   }, [loadCodePlan, lastCodeStep]);
 
   const generate = async () => {
     if (codePlan && ["planning", "proposed", "running"].includes(codePlan.status)) {
-      if (!confirm("Ya hay un plan en curso. ¿Planificar de nuevo con el plan actual?")) return;
+      if (!confirm(`Ya hay un plan en curso para ${module.name}. ¿Planificar de nuevo con el plan actual?`)) return;
     }
     setError(null);
     try {
-      await api.createCodePlan(project.id);
+      await api.createCodePlan(module.id);
       await loadCodePlan();
     } catch (e) {
       setError((e as Error).message);
@@ -46,8 +73,8 @@ export function Plan() {
     setBusy(true);
     setError(null);
     try {
-      await api.updatePlan(project.id, draft);
-      await reload();
+      await api.updateModule(module.id, { plan_markdown: draft });
+      await reloadModules();
       setEditing(false);
     } catch (e) {
       setError((e as Error).message);
@@ -58,7 +85,10 @@ export function Plan() {
 
   return (
     <>
-      <PageHeader title="Plan" description="Plan actual del proyecto." />
+      <PageHeader
+        title="Plan"
+        description={`Plan del módulo ${module.name}. Las tareas solo escriben en ${module.path}/.`}
+      />
       <Card
         actions={
           <div className="flex gap-2">
@@ -76,7 +106,7 @@ export function Plan() {
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    setDraft(project.plan_markdown);
+                    setDraft(module.plan_markdown);
                     setEditing(true);
                   }}
                 >
@@ -84,7 +114,7 @@ export function Plan() {
                 </Button>
                 <Button
                   onClick={generate}
-                  disabled={!project.plan_markdown.trim() || codePlan?.status === "planning"}
+                  disabled={!module.plan_markdown.trim() || codePlan?.status === "planning"}
                   title="El planificador divide el plan en tareas; después las apruebas"
                 >
                   Generar
@@ -100,12 +130,12 @@ export function Plan() {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
           />
-        ) : project.plan_markdown ? (
+        ) : module.plan_markdown ? (
           <article className="prose-plan">
-            <Markdown remarkPlugins={[remarkGfm]}>{project.plan_markdown}</Markdown>
+            <Markdown remarkPlugins={[remarkGfm]}>{module.plan_markdown}</Markdown>
           </article>
         ) : (
-          <p className="text-sm text-muted">Todavía no hay plan. El analizador lo generará, o puedes escribirlo.</p>
+          <p className="text-sm text-muted">Este módulo todavía no tiene plan. Pulsa Editar para escribirlo.</p>
         )}
         <ErrorText error={error} />
       </Card>

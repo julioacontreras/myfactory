@@ -1,4 +1,4 @@
-// Code: árbol de ficheros del workspace y visor.
+// Code: árbol de ficheros del workspace, visor y grafo del módulo elegido.
 import { useCallback, useEffect, useState } from "react";
 import { useOutletContext } from "react-router";
 
@@ -64,8 +64,10 @@ function Dir({
 }
 
 export function Code() {
-  const { project } = useOutletContext<ProjectContext>();
+  const { project, module } = useOutletContext<ProjectContext>();
   const commit = project.head_commit;
+  // Sin módulos, el grafo del código importado.
+  const graphPrefix = module?.path ?? "legacy";
   const [selected, setSelected] = useState<string | null>(null);
   const [file, setFile] = useState<FileContent | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -113,8 +115,8 @@ export function Code() {
         </Card>
       </div>
       <div className="mt-6">
-        <Card title="Grafo de legacy">
-          <CodeGraph projectId={project.id} onOpenFile={(path) => {
+        <Card title={`Grafo de ${graphPrefix}/`}>
+          <CodeGraph key={graphPrefix} projectId={project.id} prefix={graphPrefix} onOpenFile={(path) => {
             open(path);
             window.scrollTo({ top: 0, behavior: "smooth" });
           }} />
