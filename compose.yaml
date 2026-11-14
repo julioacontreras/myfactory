@@ -27,6 +27,7 @@ services:
       TRACKING_DB_PASSWORD: ${TRACKING_DB_PASSWORD:?ejecuta scripts/setup.sh}
       ANALYZER_DB_PASSWORD: ${ANALYZER_DB_PASSWORD:?ejecuta scripts/setup.sh}
       CODE_DB_PASSWORD: ${CODE_DB_PASSWORD:?ejecuta scripts/setup.sh}
+      SHIP_DB_PASSWORD: ${SHIP_DB_PASSWORD:?ejecuta scripts/setup.sh}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -173,6 +174,34 @@ services:
         condition: service_healthy
     healthcheck: *grpc-health
 
+  # Ficheros de despliegue de los módulos (Dockerfile, Compose, NGINX y
+  # GitHub Actions). Escribe en sus worktrees; no despliega ni ve el socket
+  # de Docker. La clave de Claude solo completa lo que las plantillas no deducen.
+  myfactory-ship:
+    <<: *service
+    build:
+      <<: *rust-build
+      target: myfactory-ship
+    image: myfactory/ship:dev
+    environment:
+      DATABASE_URL: postgres://myfactory_ship:${SHIP_DB_PASSWORD}@postgres:5432/myfactory
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+    secrets:
+      - anthropic_api_key
+    volumes:
+      - sockets:/run/myfactory
+      - type: volume
+        source: workspaces
+        target: /workspaces/worktrees
+        volume:
+          subpath: worktrees
+    depends_on:
+      postgres:
+        condition: service_healthy
+      myfactory-memory:
+        condition: service_healthy
+    healthcheck: *grpc-health
+
   myfactory-api:
     <<: *service
     build:
@@ -189,6 +218,8 @@ services:
       myfactory-analyzer:
         condition: service_healthy
       myfactory-code:
+        condition: service_healthy
+      myfactory-ship:
         condition: service_healthy
     healthcheck: *grpc-health
 

@@ -38,6 +38,8 @@ base64 = "0.22"
 [dev-dependencies]
 myfactory-analyzer = { path = "../myfactory-analyzer" }
 myfactory-memory = { path = "../myfactory-memory" }
+myfactory-ship = { path = "../myfactory-ship" }
+myfactory-llm.workspace = true
 myfactory-tracking = { path = "../myfactory-tracking" }
 reqwest.workspace = true
 sqlx.workspace = true

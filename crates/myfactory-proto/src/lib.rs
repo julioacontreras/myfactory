@@ -23,3 +23,9 @@ pub mod code {
         tonic::include_proto!("myfactory.code.v1");
     }
 }
+
+pub mod ship {
+    pub mod v1 {
+        tonic::include_proto!("myfactory.ship.v1");
+    }
+}

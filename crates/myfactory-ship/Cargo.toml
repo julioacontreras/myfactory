@@ -1,0 +1,41 @@
+[package]
+name = "myfactory-ship"
+description = "Genera los ficheros de despliegue de los módulos: Dockerfile por módulo, Docker Compose, NGINX y GitHub Actions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "myfactory-ship"
+path = "src/main.rs"
+
+[dependencies]
+myfactory-proto.workspace = true
+myfactory-rpc.workspace = true
+myfactory-llm.workspace = true
+tonic.workspace = true
+tonic-health.workspace = true
+prost-types.workspace = true
+tokio = { workspace = true, features = ["time", "sync", "fs"] }
+sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+regex.workspace = true
+toml = "0.9"
+
+[dev-dependencies]
+myfactory-memory = { path = "../myfactory-memory" }
+tempfile.workspace = true
+zip.workspace = true
+tokio-stream.workspace = true
+serde_yaml_ng = "0.10"

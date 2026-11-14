@@ -8,6 +8,7 @@ Fase 1 terminada: `myfactory-memory`, `myfactory-tracking`, `myfactory-api` y el
 Fase 2 terminada: `myfactory-analyzer` con el análisis estático, el grafo de `legacy/`, las vulnerabilidades (Trivy), el informe de auditoría en PDF (Typst) y un borrador de plan.
 Fase 3 terminada: `myfactory-code` (planificador, programador y verificador con Claude), `myfactory-llm` y `myfactory-sandbox-proxy`. Falta poner la clave de Claude en `secrets/anthropic_api_key`.
 Fase 4 terminada: módulos. Un proyecto tiene varios módulos (frontend, API o servicio interno), cada uno con su carpeta y su plan. El análisis de un zip propone un módulo por cada parte detectada y una persona les pone nombre.
+Fase 5 en curso: `myfactory-ship` genera los ficheros de despliegue de cada módulo (Dockerfile, Docker Compose, NGINX y GitHub Actions). Todavía no despliega.
 
 ## Proyectos y módulos
 
@@ -25,6 +26,7 @@ Un módulo se crea desde Analyze (el análisis lo propone y la persona pone el n
 | `crates/myfactory-analyzer` | Cola de análisis de una carpeta (una importación de `legacy/` o un módulo); propone un módulo por cada parte detectada, con su tipo y su plan: lenguajes, módulos y arquitectura, símbolos e imports (tree-sitter), endpoints, código duplicado, accesibilidad y dependencias; vulnerabilidades con Trivy, informe PDF con Typst y borrador de plan; envía el grafo a `myfactory-memory` |
 | `crates/myfactory-code` | Cola de planes y tareas, por módulo: el planificador divide el plan del módulo en tareas que una persona aprueba; un programador por tarea en su worktree (herramientas confinadas, sin terminal ni red); el verificador ejecuta build y tests en el sandbox y revisa el diff; myfactory-memory integra en main |
 | `crates/myfactory-llm` | Trait `LlmProvider` con tipos neutrales y el adaptador de Claude (API HTTP de Messages): precios, coste por llamada y elección del modelo por propósito |
+| `crates/myfactory-ship` | Cola de generación de los ficheros de despliegue: Dockerfile por módulo según su tipo y su ecosistema (plantillas fijas; el LLM solo completa los datos que no se deducen), Docker Compose con una pasarela de NGINX y un workflow de GitHub Actions que construye las imágenes; no toca los ficheros que una persona editó |
 | `crates/myfactory-sandbox-proxy` | Único servicio con el socket de Docker: solo deja crear contenedores de sandbox sin privilegios, sin red (salvo la instalación de dependencias con órdenes fijas) y con límites |
 | `crates/myfactory-api` | API REST (axum) para el frontend, con OpenAPI en `/api/openapi.json` y progreso por SSE |
 | `crates/myfactory-proto`, `crates/myfactory-rpc` | Contratos gRPC (`proto/`) y utilidades comunes de gRPC sobre UDS |

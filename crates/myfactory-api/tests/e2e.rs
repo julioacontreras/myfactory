@@ -119,6 +119,27 @@ async fn start() -> Option<Env> {
     tokio::spawn(async move { myfactory_analyzer::serve(an_ctx, &s, never()).await });
     wait_for(&an_socket).await;
 
+    // myfactory-ship, sin LLM: lo que no se deduce queda marcado en el Dockerfile.
+    let ship_pool = pool(&url, "api_ship").await;
+    myfactory_ship::MIGRATOR.run(&ship_pool).await.unwrap();
+    let ship_ctx = Arc::new(myfactory_ship::Ctx {
+        pool: ship_pool,
+        config: myfactory_ship::Config {
+            poll_interval: Duration::from_millis(100),
+            ..Default::default()
+        },
+        memory: myfactory_ship::Memory::new(myfactory_rpc::uds::channel(&mem_socket).unwrap()),
+        tracker: Arc::new(myfactory_ship::tracker::GrpcTracker::new(
+            myfactory_rpc::uds::channel(&trk_socket).unwrap(),
+        )),
+        providers: myfactory_llm::Providers::new(),
+        wake: tokio::sync::Notify::new(),
+    });
+    let ship_socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-ship");
+    let s = ship_socket.clone();
+    tokio::spawn(async move { myfactory_ship::serve(ship_ctx, &s, never()).await });
+    wait_for(&ship_socket).await;
+
     // myfactory-api
     let identity = age::x25519::Identity::generate();
     let config = myfactory_api::Config {
@@ -190,7 +211,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 26);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 28);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -917,4 +938,76 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         .unwrap();
     assert_eq!(pedidos["analysis"]["root"], "pedidos");
     assert_eq!(pedidos["analysis"]["totals"]["files"], 2);
+
+    // Ficheros de despliegue de los dos módulos.
+    let run: Value = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/ship")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let mut done = Value::Null;
+    for _ in 0..300 {
+        done = env
+            .http
+            .get(env.url(&format!("/api/ship/{run_id}")))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if done["status"] == "succeeded" || done["status"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(done["status"], "succeeded", "{}", done["error"]);
+    let routes: Vec<_> = done["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["name"].as_str().unwrap(), m["route"].as_str().unwrap()))
+        .collect();
+    // pedidos es un servicio interno (la persona cambió el tipo): no se publica.
+    assert_eq!(routes, [("pedidos", ""), ("tienda", "/")]);
+    let pedidos_ship = &done["modules"][0];
+    assert_eq!(pedidos_ship["files"][0], "pedidos/Dockerfile");
+    // Sin LLM, la orden de arranque que falta queda como aviso.
+    assert!(
+        pedidos_ship["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("orden que arranca")),
+        "{pedidos_ship}"
+    );
+    let files: Vec<_> = done["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "deploy/compose.yaml",
+            "deploy/nginx/nginx.conf",
+            ".github/workflows/images.yml"
+        ]
+    );
+    let list: Value = env
+        .http
+        .get(env.url(&format!("/api/projects/{pid}/ship")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["runs"].as_array().unwrap().len(), 1);
 }

@@ -25,6 +25,8 @@ export type GraphNode = S["GraphNode"];
 export type GraphEdge = S["GraphEdge"];
 export type CodePlan = S["CodePlan"];
 export type CodeTask = S["CodeTask"];
+export type ShipRun = S["ShipRun"];
+export type ShipModule = S["ShipModule"];
 
 /** Error de la API, con el mensaje de `detail`. */
 export class ApiError extends Error {
@@ -122,6 +124,10 @@ export const api = {
     request<CodePlan>("POST", `/api/plans/${enc(planId)}/approve`, { approved_seqs }),
   retryTask: (taskId: string) => request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/retry`),
   cancelTask: (taskId: string) => request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cancel`),
+
+  startShip: (id: string) => request<ShipRun>("POST", `${p(id)}/ship`),
+  listShips: (id: string) => request<{ runs: ShipRun[] }>("GET", `${p(id)}/ship`),
+  getShip: (shipId: string) => request<ShipRun>("GET", `/api/ship/${enc(shipId)}`),
 
   listSteps: (id: string, before_id = 0) => request<StepPage>("GET", `${p(id)}/steps${qs({ before_id: before_id || undefined })}`),
   eventsUrl: (id: string) => `${p(id)}/events`,

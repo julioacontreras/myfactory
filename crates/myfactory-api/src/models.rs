@@ -638,3 +638,97 @@ pub struct ApproveIn {
     #[serde(default)]
     pub approved_seqs: Vec<i32>,
 }
+
+// --- Despliegue ---------------------------------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct ShipModule {
+    pub module_id: String,
+    pub name: String,
+    /// frontend, api o service.
+    pub kind: String,
+    /// node, python, go, rust o '' si no se reconoce.
+    pub ecosystem: String,
+    pub framework: String,
+    pub port: i32,
+    /// Ruta pública en la pasarela ('' = solo red interna).
+    pub route: String,
+    /// Ficheros escritos.
+    pub files: Vec<String>,
+    /// Ficheros editados por una persona: no se tocan.
+    pub kept: Vec<String>,
+    pub warnings: Vec<String>,
+    /// El LLM completó algún dato de la plantilla.
+    pub used_llm: bool,
+    /// Sin plantilla para su ecosistema: no se genera.
+    pub skipped: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ShipRun {
+    pub id: String,
+    pub project_id: String,
+    /// queued, running, succeeded o failed.
+    pub status: String,
+    pub error: String,
+    pub requested_by: String,
+    /// Commit integrado (vacío hasta que termina).
+    pub commit: String,
+    /// Vacío en los listados.
+    pub modules: Vec<ShipModule>,
+    /// Ficheros del proyecto: Compose, NGINX y workflow.
+    pub files: Vec<String>,
+    pub cost_usd: f64,
+    pub created_at: Option<DateTime<Utc>>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+impl From<myfactory_proto::ship::v1::ShipRun> for ShipRun {
+    fn from(r: myfactory_proto::ship::v1::ShipRun) -> Self {
+        use myfactory_proto::ship::v1::ShipStatus as S;
+        let status = match r.status() {
+            S::Queued => "queued",
+            S::Running => "running",
+            S::Succeeded => "succeeded",
+            S::Failed => "failed",
+            S::Unspecified => "unknown",
+        };
+        Self {
+            status: status.to_owned(),
+            cost_usd: r.cost_micros_usd as f64 / 1e6,
+            created_at: ts(r.created_at),
+            started_at: ts(r.started_at),
+            finished_at: ts(r.finished_at),
+            modules: r
+                .modules
+                .into_iter()
+                .map(|m| ShipModule {
+                    module_id: m.module_id,
+                    name: m.name,
+                    kind: m.kind,
+                    ecosystem: m.ecosystem,
+                    framework: m.framework,
+                    port: m.port,
+                    route: m.route,
+                    files: m.files,
+                    kept: m.kept,
+                    warnings: m.warnings,
+                    used_llm: m.used_llm,
+                    skipped: m.skipped,
+                })
+                .collect(),
+            id: r.id,
+            project_id: r.project_id,
+            error: r.error,
+            requested_by: r.requested_by,
+            commit: r.commit,
+            files: r.files,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ShipRunList {
+    pub runs: Vec<ShipRun>,
+}
