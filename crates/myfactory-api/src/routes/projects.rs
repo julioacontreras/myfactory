@@ -8,9 +8,7 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 
 use crate::error::{ApiResult, ErrorBody};
-use crate::models::{
-    LlmSettings, LlmSettingsIn, Project, ProjectIn, ProjectPage, ProjectPatch, to_struct,
-};
+use crate::models::{LlmSettings, LlmSettingsIn, Project, ProjectIn, ProjectPage, to_struct};
 use crate::state::AppState;
 
 const TAG: &str = "projects";
@@ -68,26 +66,6 @@ pub async fn get_project(
         .projects
         .clone()
         .get_project(mem::GetProjectRequest { project_id })
-        .await?
-        .into_inner();
-    Ok(Json(p.into()))
-}
-
-#[utoipa::path(patch, path = "/api/projects/{project_id}", tag = TAG, request_body = ProjectPatch,
-    responses((status = 200, body = Project)))]
-pub async fn update_project(
-    State(s): State<AppState>,
-    Path(project_id): Path<String>,
-    Json(body): Json<ProjectPatch>,
-) -> ApiResult<Json<Project>> {
-    let p = s
-        .projects
-        .clone()
-        .update_project(mem::UpdateProjectRequest {
-            project_id,
-            analysis: body.analysis.as_ref().map(to_struct),
-            plan_markdown: body.plan_markdown,
-        })
         .await?
         .into_inner();
     Ok(Json(p.into()))

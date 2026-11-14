@@ -1,4 +1,5 @@
-//! myfactory-analyzer: análisis estático del código importado (`legacy/`).
+//! myfactory-analyzer: análisis estático de una carpeta del workspace: una
+//! importación (`legacy/<importación>/`) o la carpeta de un módulo.
 //!
 //! Tiene su propia cola de análisis en el esquema `analyzer` de Postgres.
 //! Lee el código desde un worktree de lectura que le da myfactory-memory y le
@@ -19,8 +20,8 @@ use std::time::Duration;
 
 use myfactory_proto::analyzer::v1::analyzer_service_server::AnalyzerServiceServer;
 use myfactory_proto::memory::v1::{
-    graph_service_client::GraphServiceClient, project_service_client::ProjectServiceClient,
-    workspace_service_client::WorkspaceServiceClient,
+    graph_service_client::GraphServiceClient, module_service_client::ModuleServiceClient,
+    project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
 use tonic::transport::{Channel, Server};
 
@@ -82,6 +83,7 @@ impl Config {
 #[derive(Clone)]
 pub struct Memory {
     pub projects: ProjectServiceClient<Channel>,
+    pub modules: ModuleServiceClient<Channel>,
     pub workspace: WorkspaceServiceClient<Channel>,
     pub graph: GraphServiceClient<Channel>,
 }
@@ -90,6 +92,7 @@ impl Memory {
     pub fn new(channel: Channel) -> Self {
         Self {
             projects: ProjectServiceClient::new(channel.clone()),
+            modules: ModuleServiceClient::new(channel.clone()),
             workspace: WorkspaceServiceClient::new(channel.clone()),
             graph: GraphServiceClient::new(channel)
                 .max_encoding_message_size(MAX_MESSAGE)

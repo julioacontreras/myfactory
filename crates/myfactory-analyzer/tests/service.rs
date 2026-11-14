@@ -12,8 +12,9 @@ use myfactory_proto::analyzer::v1::{
     analyzer_service_client::AnalyzerServiceClient,
 };
 use myfactory_proto::memory::v1::{
-    CreateProjectRequest, GetGraphRequest, GetProjectRequest, ImportZipChunk, ImportZipMetadata,
-    graph_service_client::GraphServiceClient, import_zip_chunk::Payload,
+    CreateModulesRequest, CreateProjectRequest, GetGraphRequest, GetModuleRequest, ImportZipChunk,
+    ImportZipMetadata, ModuleKind, NewModule, graph_service_client::GraphServiceClient,
+    import_zip_chunk::Payload, module_service_client::ModuleServiceClient,
     project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -135,10 +136,12 @@ async fn analyzes_the_imported_code() {
         .start_analysis(StartAnalysisRequest {
             project_id: p.id.clone(),
             requested_by: "test".into(),
+            path: String::new(),
         })
         .await
         .unwrap()
         .into_inner();
+    assert_eq!(first.path, "legacy");
     let done = wait_done(&mut analyzer, &first.id).await;
     assert_eq!(done.status(), AnalysisStatus::Failed);
     assert!(done.error.contains("legacy"), "{}", done.error);
@@ -165,6 +168,7 @@ async fn analyzes_the_imported_code() {
                 project_id: p.id.clone(),
                 file_name: "auth.zip".into(),
                 size_bytes: bytes.len() as i64,
+                import_name: String::new(),
             })),
         },
         ImportZipChunk {
@@ -182,6 +186,7 @@ async fn analyzes_the_imported_code() {
         .start_analysis(StartAnalysisRequest {
             project_id: p.id.clone(),
             requested_by: "test".into(),
+            path: "legacy/auth".into(),
         })
         .await
         .unwrap()
@@ -191,6 +196,7 @@ async fn analyzes_the_imported_code() {
         .start_analysis(StartAnalysisRequest {
             project_id: p.id.clone(),
             requested_by: "test".into(),
+            path: "legacy/auth".into(),
         })
         .await
         .unwrap()
@@ -202,7 +208,8 @@ async fn analyzes_the_imported_code() {
     assert_eq!(done.status(), AnalysisStatus::Succeeded, "{}", done.error);
     assert_eq!(done.commit, commit);
     let result = myfactory_rpc::json::struct_to_json(done.result.as_ref().unwrap());
-    assert_eq!(result["root"], "legacy");
+    assert_eq!(done.path, "legacy/auth");
+    assert_eq!(result["root"], "legacy/auth");
     assert_eq!(result["totals"]["endpoints"], 2);
     assert_eq!(result["architecture"]["style"], "monolith");
     assert_eq!(result["modules"][0]["frameworks"][0], "Fastify");
@@ -212,21 +219,89 @@ async fn analyzes_the_imported_code() {
         result["plan_markdown"]
             .as_str()
             .unwrap()
-            .starts_with("# Plan de Análisis")
+            .starts_with("# Plan de auth\n")
     );
     assert_eq!(result["has_pdf"].as_bool(), Some(done.has_pdf));
 
-    // Resumen en el proyecto.
-    let project = projects
-        .get_project(GetProjectRequest {
+    // Un módulo propuesto por cada parte detectada, con su tipo y su plan.
+    let proposed = result["proposed_modules"].as_array().unwrap();
+    assert_eq!(proposed.len(), 1, "{proposed:?}");
+    let prop = &proposed[0];
+    assert_eq!(prop["source_path"], "legacy/auth");
+    assert_eq!(prop["kind"], "api", "backend con endpoints");
+    assert_eq!(prop["detected_kind"], "backend");
+    assert_eq!(prop["suggested_name"], "auth");
+    assert_eq!(prop["analysis"]["totals"]["files"], 3);
+    let plan = prop["plan_markdown"].as_str().unwrap();
+    assert!(plan.contains("de `legacy/auth/`"), "{plan}");
+
+    // El analizador no crea módulos: los crea myfactory-memory con el nombre
+    // que pone la persona. Analizar después la carpeta del módulo deja su
+    // resumen en el módulo y no propone nada.
+    let mut modules = ModuleServiceClient::new(mem_channel.clone());
+    let module = modules
+        .create_modules(CreateModulesRequest {
             project_id: p.id.clone(),
+            modules: vec![NewModule {
+                name: "login".into(),
+                kind: ModuleKind::Api as i32,
+                source_path: "legacy/auth".into(),
+                analysis_id: started.id.clone(),
+                plan_markdown: plan.to_owned(),
+                ..Default::default()
+            }],
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .modules
+        .remove(0);
+    let of_module = analyzer
+        .start_analysis(StartAnalysisRequest {
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+            path: "login".into(),
         })
         .await
         .unwrap()
         .into_inner();
-    let summary = myfactory_rpc::json::struct_to_json(project.analysis.as_ref().unwrap());
-    assert_eq!(summary["analysis_id"], started.id.as_str());
+    assert_ne!(of_module.id, started.id);
+    let of_module = wait_done(&mut analyzer, &of_module.id).await;
+    assert_eq!(
+        of_module.status(),
+        AnalysisStatus::Succeeded,
+        "{}",
+        of_module.error
+    );
+    let module_result = myfactory_rpc::json::struct_to_json(of_module.result.as_ref().unwrap());
+    assert_eq!(module_result["root"], "login");
+    assert_eq!(
+        module_result["proposed_modules"].as_array().unwrap().len(),
+        0
+    );
+    let module = modules
+        .get_module(GetModuleRequest {
+            module_id: module.id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let summary = myfactory_rpc::json::struct_to_json(module.analysis.as_ref().unwrap());
+    assert_eq!(summary["analysis_id"], of_module.id.as_str());
     assert_eq!(summary["totals"]["files"], 3);
+
+    // Carpetas no válidas.
+    for bad in ["../x", "legacy/../..", ".git"] {
+        let r = analyzer
+            .start_analysis(StartAnalysisRequest {
+                project_id: p.id.clone(),
+                requested_by: "test".into(),
+                path: bad.into(),
+            })
+            .await;
+        assert_eq!(r.unwrap_err().code(), tonic::Code::InvalidArgument, "{bad}");
+    }
 
     // Listado sin informe.
     let list = analyzer
@@ -237,7 +312,7 @@ async fn analyzes_the_imported_code() {
         .await
         .unwrap()
         .into_inner();
-    assert_eq!(list.analyses.len(), 2);
+    assert_eq!(list.analyses.len(), 3);
     assert!(list.analyses.iter().all(|a| a.result.is_none()));
 
     // Progreso registrado (el último paso llega justo después de guardar el
@@ -268,14 +343,16 @@ async fn analyzes_the_imported_code() {
         let g = GraphServiceClient::new(mem_channel.clone())
             .get_graph(GetGraphRequest {
                 project_id: p.id.clone(),
-                prefix: "legacy".into(),
+                prefix: "legacy/auth".into(),
                 include_symbols: true,
                 max_nodes: 0,
             })
             .await
             .unwrap()
             .into_inner();
-        assert_eq!(g.analyzed_commit, commit);
+        // El último análisis fue el de la carpeta del módulo.
+        assert_eq!(g.analyzed_commit, of_module.commit);
+        assert_ne!(of_module.commit, commit);
         let has_edge = |kind: &str, s: &str, t: &str| {
             g.edges
                 .iter()
@@ -283,12 +360,12 @@ async fn analyzes_the_imported_code() {
         };
         assert!(has_edge(
             "IMPORTS",
-            "file:legacy/src/index.ts",
-            "file:legacy/src/routes.ts"
+            "file:legacy/auth/src/index.ts",
+            "file:legacy/auth/src/routes.ts"
         ));
         assert!(has_edge(
             "USES",
-            "file:legacy/src/index.ts",
+            "file:legacy/auth/src/index.ts",
             "package:fastify"
         ));
         assert!(

@@ -3,7 +3,8 @@
 //!
 //! Todas las rutas son relativas al worktree de la tarea; se rechazan las
 //! absolutas, las que salen con `..`, las de `.git` y las que pasan por un
-//! enlace simbólico, así el agente no puede salir de su worktree.
+//! enlace simbólico, así el agente no puede salir de su worktree. Lee todo el
+//! repositorio, pero solo escribe dentro de la carpeta de su módulo.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -73,6 +74,8 @@ pub fn clean_path(path: &str) -> Result<String, ToolError> {
 /// que cambia (con el contenido original, para el diff de la revisión).
 pub struct Workspace {
     root: PathBuf,
+    /// Carpeta del módulo: solo se escribe dentro de ella (`None` = sin límite).
+    write_dir: Option<String>,
     /// Ruta → contenido antes del primer cambio (`None` si no existía).
     originals: BTreeMap<String, Option<String>>,
 }
@@ -81,7 +84,26 @@ impl Workspace {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
+            write_dir: None,
             originals: BTreeMap::new(),
+        }
+    }
+
+    /// Limita la escritura a la carpeta `dir` (la del módulo de la tarea).
+    pub fn writable_in(mut self, dir: &str) -> Self {
+        let dir = dir.trim_matches('/');
+        self.write_dir = (!dir.is_empty()).then(|| dir.to_owned());
+        self
+    }
+
+    /// Rechaza escribir fuera de la carpeta del módulo.
+    fn check_writable(&self, rel: &str) -> Result<(), ToolError> {
+        match &self.write_dir {
+            Some(dir) if !rel.starts_with(&format!("{dir}/")) => Err(err(format!(
+                "solo puedes escribir dentro de {dir}/: {rel} está fuera de tu módulo \
+                 (el resto del repositorio es de solo lectura)"
+            ))),
+            _ => Ok(()),
         }
     }
 
@@ -310,6 +332,7 @@ impl Workspace {
         if rel.is_empty() {
             return Err(err("falta la ruta"));
         }
+        self.check_writable(&rel)?;
         if content.len() > MAX_FILE_BYTES {
             return Err(err(format!("el contenido supera {MAX_FILE_BYTES} bytes")));
         }
@@ -330,6 +353,7 @@ impl Workspace {
 
     pub fn edit(&mut self, path: &str, old: &str, new: &str) -> Result<String, ToolError> {
         let rel = clean_path(path)?;
+        self.check_writable(&rel)?;
         let file = self.resolve(&rel)?;
         let text = std::fs::read_to_string(&file).map_err(|_| err(format!("no existe {rel}")))?;
         if old.is_empty() {
@@ -355,6 +379,7 @@ impl Workspace {
 
     pub fn delete(&mut self, path: &str) -> Result<String, ToolError> {
         let rel = clean_path(path)?;
+        self.check_writable(&rel)?;
         let file = self.resolve(&rel)?;
         if !file.is_file() {
             return Err(err(format!("{rel} no es un fichero")));
@@ -401,7 +426,7 @@ fn schema(props: Value, required: &[&str]) -> Value {
 
 /// Definiciones que ve el modelo.
 pub fn definitions() -> Vec<ToolDef> {
-    let path = json!({"type": "string", "description": "Ruta relativa a la raíz del proyecto, por ejemplo legacy/src/app.ts"});
+    let path = json!({"type": "string", "description": "Ruta relativa a la raíz del repositorio, por ejemplo api/src/app.ts"});
     vec![
         ToolDef {
             name: "list_files".into(),
@@ -446,7 +471,7 @@ pub fn definitions() -> Vec<ToolDef> {
         ToolDef {
             name: "find_symbols".into(),
             description: "Busca funciones, clases, métodos y endpoints por nombre en el grafo \
-                del código importado (legacy/), con los ficheros que importan cada uno. Úsala \
+                del código analizado (el de tu módulo y el importado en legacy/), con los ficheros que importan cada uno. Úsala \
                 para saber dónde está algo y qué más puede romperse al cambiarlo. Refleja el \
                 último análisis, no tus cambios."
                 .into(),
@@ -513,6 +538,31 @@ mod tests {
         std::fs::create_dir_all(d.path().join("legacy/node_modules/x")).unwrap();
         let w = Workspace::new(d.path());
         (d, w)
+    }
+
+    #[test]
+    fn writes_only_inside_the_module() {
+        let (d, w) = ws();
+        std::fs::create_dir_all(d.path().join("web/src")).unwrap();
+        std::fs::write(d.path().join("web/src/a.ts"), "x\n").unwrap();
+        let mut w = w.writable_in("web/");
+        // Lee todo el repositorio.
+        assert!(w.read("legacy/src/a.ts", 0, 0).is_ok());
+        // Solo escribe en su módulo.
+        w.write("web/src/b.ts", "y\n").unwrap();
+        w.edit("web/src/a.ts", "x", "z").unwrap();
+        w.delete("web/src/b.ts").unwrap();
+        for bad in ["legacy/src/a.ts", "webx/a.ts", "otro/a.ts", "a.ts", "web"] {
+            let e = w.write(bad, "no").unwrap_err().0;
+            assert!(
+                e.contains("solo puedes escribir dentro de web/"),
+                "{bad}: {e}"
+            );
+        }
+        assert!(w.edit("legacy/src/a.ts", "a = 1", "a = 3").is_err());
+        assert!(w.delete("legacy/src/a.ts").is_err());
+        assert_eq!(w.changed(), ["web/src/a.ts"]);
+        assert!(d.path().join("legacy/src/a.ts").exists());
     }
 
     #[test]

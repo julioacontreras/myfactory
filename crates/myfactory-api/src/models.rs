@@ -37,22 +37,14 @@ pub struct ProjectIn {
     pub name: String,
 }
 
-#[derive(Deserialize, ToSchema)]
-pub struct ProjectPatch {
-    #[schema(value_type = Option<HashMap<String, Value>>)]
-    pub analysis: Option<JsonObject>,
-    pub plan_markdown: Option<String>,
-}
-
 #[derive(Serialize, ToSchema)]
 pub struct Project {
     pub id: String,
     pub name: String,
     pub graph_database: String,
     pub head_commit: String,
-    pub plan_markdown: String,
-    #[schema(value_type = Option<HashMap<String, Value>>)]
-    pub analysis: Option<JsonObject>,
+    /// Plan anterior a los módulos, sin asignar todavía a uno (vacío si no hay).
+    pub pending_plan_markdown: String,
     pub created_at: Option<DateTime<Utc>>,
     pub updated_at: Option<DateTime<Utc>>,
 }
@@ -60,16 +52,110 @@ pub struct Project {
 impl From<mem::Project> for Project {
     fn from(p: mem::Project) -> Self {
         Self {
-            analysis: p.analysis.as_ref().map(|a| object(Some(a))),
             created_at: ts(p.created_at),
             updated_at: ts(p.updated_at),
             id: p.id,
             name: p.name,
             graph_database: p.graph_database,
             head_commit: p.head_commit,
-            plan_markdown: p.plan_markdown,
+            pending_plan_markdown: p.pending_plan_markdown,
         }
     }
+}
+
+// --- Módulos -----------------------------------------------------------------
+
+pub fn kind_to_proto(kind: &str) -> Option<mem::ModuleKind> {
+    match kind {
+        "frontend" => Some(mem::ModuleKind::Frontend),
+        "api" => Some(mem::ModuleKind::Api),
+        "service" => Some(mem::ModuleKind::Service),
+        _ => None,
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Module {
+    pub id: String,
+    pub project_id: String,
+    /// Único en el proyecto; es también su carpeta.
+    pub name: String,
+    /// frontend, api o service.
+    pub kind: String,
+    /// Carpeta en el repositorio.
+    pub path: String,
+    /// Carpeta de legacy/ de la que salió (vacío si se creó a mano).
+    pub source_path: String,
+    /// Análisis que lo propuso.
+    pub analysis_id: Option<String>,
+    /// Parte del informe del análisis que le corresponde.
+    #[schema(value_type = Option<HashMap<String, Value>>)]
+    pub analysis: Option<JsonObject>,
+    pub plan_markdown: String,
+    pub created_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+impl From<mem::Module> for Module {
+    fn from(m: mem::Module) -> Self {
+        let kind = match m.kind() {
+            mem::ModuleKind::Frontend => "frontend",
+            mem::ModuleKind::Api => "api",
+            mem::ModuleKind::Service => "service",
+            mem::ModuleKind::Unspecified => "unknown",
+        };
+        Self {
+            kind: kind.to_owned(),
+            analysis: m.analysis.as_ref().map(|a| object(Some(a))),
+            analysis_id: (!m.analysis_id.is_empty()).then_some(m.analysis_id),
+            created_at: ts(m.created_at),
+            updated_at: ts(m.updated_at),
+            id: m.id,
+            project_id: m.project_id,
+            name: m.name,
+            path: m.path,
+            source_path: m.source_path,
+            plan_markdown: m.plan_markdown,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ModuleList {
+    pub modules: Vec<Module>,
+    /// Commit que crea las carpetas (solo al crear).
+    pub commit: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ModuleIn {
+    /// Minúsculas, números y guiones; empieza por una letra. No puede ser `legacy`.
+    #[schema(min_length = 1, max_length = 40, pattern = "^[a-z][a-z0-9-]*$")]
+    pub name: String,
+    /// frontend, api o service.
+    pub kind: String,
+    /// Carpeta de origen de la propuesta que se confirma (con `analysis_id`).
+    pub source_path: Option<String>,
+    /// Plan inicial. Si se confirma una propuesta y va vacío, el del análisis.
+    pub plan_markdown: Option<String>,
+    /// Usa el plan anterior a los módulos del proyecto.
+    #[serde(default)]
+    pub from_project_plan: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ModulesIn {
+    #[schema(min_items = 1)]
+    pub modules: Vec<ModuleIn>,
+    /// Análisis cuyas propuestas se confirman.
+    pub analysis_id: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ModulePatch {
+    /// frontend, api o service.
+    pub kind: Option<String>,
+    pub plan_markdown: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -145,6 +231,10 @@ impl From<mem::ValueMetadata> for ProjectValue {
 pub struct Import {
     pub commit: String,
     pub file_count: i32,
+    /// Nombre de la importación.
+    pub name: String,
+    /// Carpeta donde quedó: legacy/<importación>.
+    pub path: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -220,6 +310,8 @@ pub struct LlmUsage {
 pub struct Step {
     pub id: i64,
     pub project_id: Option<String>,
+    /// Módulo del proyecto, si el paso es de uno.
+    pub module_id: Option<String>,
     pub service: String,
     pub job_id: Option<String>,
     pub parent_step_id: Option<i64>,
@@ -263,6 +355,7 @@ impl From<trk::Step> for Step {
                 cache_read_tokens: u.cache_read_tokens,
             }),
             project_id: non_empty(s.project_id),
+            module_id: non_empty(s.module_id),
             service: s.service,
             job_id: non_empty(s.job_id),
             parent_step_id: (s.parent_step_id > 0).then_some(s.parent_step_id),
@@ -292,12 +385,18 @@ pub struct AnalysisIn {
     /// Quién lo pide (para el registro). Por defecto, "usuario".
     #[serde(default)]
     pub requested_by: String,
+    /// Carpeta que se analiza: legacy/<importación> o la de un módulo.
+    /// Por defecto, legacy.
+    #[serde(default)]
+    pub path: String,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct Analysis {
     pub id: String,
     pub project_id: String,
+    /// Carpeta analizada.
+    pub path: String,
     /// Commit analizado (vacío hasta que empieza).
     pub commit: String,
     /// queued, running, succeeded o failed.
@@ -332,6 +431,7 @@ impl From<myfactory_proto::analyzer::v1::Analysis> for Analysis {
             finished_at: ts(a.finished_at),
             id: a.id,
             project_id: a.project_id,
+            path: a.path,
             commit: a.commit,
             error: a.error,
             requested_by: a.requested_by,
@@ -483,6 +583,9 @@ impl From<myfactory_proto::code::v1::Task> for CodeTask {
 pub struct CodePlan {
     pub id: String,
     pub project_id: String,
+    /// Módulo del plan (vacío en los planes anteriores a los módulos).
+    pub module_id: Option<String>,
+    pub module_name: String,
     /// planning, proposed, running, done o failed.
     pub status: String,
     pub error: String,
@@ -515,6 +618,8 @@ impl From<myfactory_proto::code::v1::Plan> for CodePlan {
             tasks: p.tasks.into_iter().map(Into::into).collect(),
             id: p.id,
             project_id: p.project_id,
+            module_id: (!p.module_id.is_empty()).then_some(p.module_id),
+            module_name: p.module_name,
             error: p.error,
             base_commit: p.base_commit,
             requested_by: p.requested_by,

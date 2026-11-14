@@ -163,6 +163,40 @@ export interface Report {
   security?: Security;
   plan_markdown?: string;
   has_pdf?: boolean;
+  /** Un módulo propuesto por cada parte detectada (solo al analizar una importación). */
+  proposed_modules?: ProposedModule[];
+}
+
+/** Módulo que propone el análisis. No trae nombre: lo pone la persona. */
+export interface ProposedModule {
+  /** Carpeta de legacy/ de la que saldrá. */
+  source_path: string;
+  detected_name: string;
+  /** Sugerencia para el nombre (puede ir vacía). */
+  suggested_name: string;
+  kind: "frontend" | "api" | "service";
+  detected_kind: string;
+  frameworks: string[];
+  languages: string[];
+  files: number;
+  lines: number;
+  endpoints: number;
+  plan_markdown: string;
+}
+
+export const MODULE_KIND_LABEL: Record<string, string> = {
+  frontend: "Frontend",
+  api: "API",
+  service: "Servicio interno",
+};
+
+/** Motivo por el que un nombre de módulo no vale ("" si vale). Igual que myfactory-memory. */
+export function moduleNameError(name: string, taken: string[] = []): string {
+  if (!name) return "Escribe un nombre";
+  if (!/^[a-z][a-z0-9-]{0,39}$/.test(name)) return "Minúsculas, números y guiones; empieza por una letra";
+  if (name === "legacy") return "legacy está reservado para el código importado";
+  if (taken.includes(name)) return "Ya hay un módulo con ese nombre";
+  return "";
 }
 
 export const STYLE_LABEL: Record<string, string> = {

@@ -1,4 +1,5 @@
-//! myfactory-memory: gestiona el workspace y las bases de datos de los proyectos.
+//! myfactory-memory: gestiona el workspace, los módulos y las bases de datos
+//! de los proyectos.
 //!
 //! No gestiona procesos: no tiene cola ni avisa al frontend. Registra sus pasos
 //! en myfactory-tracking.
@@ -11,6 +12,7 @@ pub mod graph;
 pub mod graphsvc;
 pub mod llm;
 pub mod lock;
+pub mod modules;
 pub mod projects;
 pub mod tracker;
 pub mod values;
@@ -21,8 +23,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use myfactory_proto::memory::v1::{
-    graph_service_server::GraphServiceServer, project_service_server::ProjectServiceServer,
-    value_service_server::ValueServiceServer, workspace_service_server::WorkspaceServiceServer,
+    graph_service_server::GraphServiceServer, module_service_server::ModuleServiceServer,
+    project_service_server::ProjectServiceServer, value_service_server::ValueServiceServer,
+    workspace_service_server::WorkspaceServiceServer,
 };
 use tonic::transport::Server;
 
@@ -82,6 +85,9 @@ pub async fn serve(
     Server::builder()
         .add_service(health_service)
         .add_service(ProjectServiceServer::new(projects::Projects {
+            ctx: ctx.clone(),
+        }))
+        .add_service(ModuleServiceServer::new(modules::Modules {
             ctx: ctx.clone(),
         }))
         .add_service(ValueServiceServer::new(values::Values { ctx: ctx.clone() }))

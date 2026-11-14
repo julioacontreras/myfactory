@@ -4,8 +4,7 @@ mod common;
 
 use myfactory_proto::memory::v1::{
     CreateProjectRequest, DeleteProjectRequest, GetLlmSettingsRequest, GetProjectRequest,
-    ListProjectsRequest, UpdateLlmSettingsRequest, UpdateProjectRequest,
-    project_service_client::ProjectServiceClient,
+    ListProjectsRequest, UpdateLlmSettingsRequest, project_service_client::ProjectServiceClient,
 };
 use myfactory_rpc::json::{json_to_struct, struct_to_json};
 use serde_json::json;
@@ -43,26 +42,7 @@ async fn project_lifecycle() {
         .await;
     assert_eq!(empty.unwrap_err().code(), Code::InvalidArgument);
 
-    // Actualizar solo el plan conserva el análisis, y al revés.
-    let analysis = json!({"languages": ["rust"], "monolith": true});
-    c.update_project(UpdateProjectRequest {
-        project_id: p.id.clone(),
-        analysis: json_to_struct(&analysis),
-        plan_markdown: None,
-    })
-    .await
-    .unwrap();
-    let updated = c
-        .update_project(UpdateProjectRequest {
-            project_id: p.id.clone(),
-            analysis: None,
-            plan_markdown: Some("# Plan".into()),
-        })
-        .await
-        .unwrap()
-        .into_inner();
-    assert_eq!(updated.plan_markdown, "# Plan");
-    assert_eq!(struct_to_json(updated.analysis.as_ref().unwrap()), analysis);
+    assert!(p.pending_plan_markdown.is_empty());
 
     // Paginación.
     c.create_project(CreateProjectRequest {
@@ -114,13 +94,7 @@ async fn project_lifecycle() {
     let actions = h.actions();
     assert_eq!(
         actions,
-        [
-            "project.create",
-            "project.update",
-            "project.update",
-            "project.create",
-            "project.delete"
-        ]
+        ["project.create", "project.create", "project.delete"]
     );
     h.stop().await;
 }

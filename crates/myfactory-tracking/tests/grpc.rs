@@ -263,3 +263,61 @@ async fn subscribe_resumes_and_filters_by_project() {
     assert!(end.is_none() || end.unwrap().is_err());
     drop(all);
 }
+
+/// Los pasos de un trabajo heredan el módulo del primer paso que lo tiene.
+#[tokio::test]
+async fn module_is_inherited_by_job_and_filters() {
+    let Some(mut h) = start().await else {
+        return;
+    };
+    let project = uuid::Uuid::new_v4().to_string();
+    let module = uuid::Uuid::new_v4().to_string();
+    let record = |action: &str, job: &str, module_id: &str| RecordStepRequest {
+        job_id: job.into(),
+        module_id: module_id.into(),
+        ..step(&project, action, StepStatus::Progress)
+    };
+
+    let first = h
+        .client
+        .record_step(record("task.start", "job-1", &module))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(first.module_id, module);
+    // Mismo trabajo, sin módulo: lo hereda.
+    let inherited = h
+        .client
+        .record_step(record("worktree.acquire", "job-1", ""))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(inherited.module_id, module);
+    // Otro trabajo o sin trabajo: es un paso del proyecto.
+    for job in ["job-2", ""] {
+        let other = h
+            .client
+            .record_step(record("workspace.import", job, ""))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(other.module_id, "");
+    }
+    let bad = h.client.record_step(record("x", "", "no-uuid")).await;
+    assert_eq!(bad.unwrap_err().code(), Code::InvalidArgument);
+
+    let of_module = h
+        .client
+        .list_steps(ListStepsRequest {
+            project_id: project.clone(),
+            module_id: module.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let actions: Vec<_> = of_module.steps.iter().map(|s| s.action.as_str()).collect();
+    assert_eq!(actions, ["worktree.acquire", "task.start"]);
+
+    h.stop().await;
+}

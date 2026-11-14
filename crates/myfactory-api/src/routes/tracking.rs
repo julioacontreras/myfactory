@@ -31,6 +31,9 @@ pub struct StepsQuery {
     before_id: i64,
     /// Entre 1 y 1000 (por defecto 100).
     page_size: Option<i32>,
+    /// Solo los pasos de este módulo.
+    #[serde(default)]
+    module_id: String,
 }
 
 async fn list(s: AppState, project_id: String, q: StepsQuery) -> ApiResult<Json<StepPage>> {
@@ -41,6 +44,7 @@ async fn list(s: AppState, project_id: String, q: StepsQuery) -> ApiResult<Json<
             project_id,
             before_id: q.before_id.max(0),
             page_size: q.page_size.unwrap_or(100).clamp(1, 1000),
+            module_id: q.module_id,
             ..Default::default()
         })
         .await?

@@ -98,6 +98,48 @@ impl Security {
         }
     }
 
+    /// Los hallazgos de una subcarpeta, con las rutas relativas a ella.
+    /// `prefix` vacío = todo. Los totales se recalculan con lo que queda.
+    pub fn scoped(&self, prefix: &str) -> Self {
+        let prefix = prefix.trim_matches('/');
+        if prefix.is_empty() || !self.available {
+            return self.clone();
+        }
+        let dir = format!("{prefix}/");
+        let strip = |p: &str| p.strip_prefix(&dir).map(str::to_owned);
+        let mut out = Self {
+            available: true,
+            scanner: self.scanner.clone(),
+            ..Default::default()
+        };
+        for v in &self.vulnerabilities {
+            if let Some(target) = strip(&v.target) {
+                *out.by_severity.entry(v.severity.clone()).or_default() += 1;
+                out.vulnerabilities.push(Vulnerability {
+                    target,
+                    ..v.clone()
+                });
+            }
+        }
+        for s in &self.secrets {
+            if let Some(file) = strip(&s.file) {
+                *out.by_severity.entry(s.severity.clone()).or_default() += 1;
+                out.secrets.push(Secret { file, ..s.clone() });
+            }
+        }
+        for m in &self.misconfigurations {
+            if let Some(file) = strip(&m.file) {
+                *out.by_severity.entry(m.severity.clone()).or_default() += 1;
+                out.misconfigurations
+                    .push(Misconfiguration { file, ..m.clone() });
+            }
+        }
+        out.vulnerability_count = out.vulnerabilities.len();
+        out.secret_count = out.secrets.len();
+        out.misconfiguration_count = out.misconfigurations.len();
+        out
+    }
+
     /// Hallazgos críticos o altos de cualquier tipo.
     pub fn critical_or_high(&self) -> usize {
         ["CRITICAL", "HIGH"]

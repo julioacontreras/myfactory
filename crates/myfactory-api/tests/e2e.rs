@@ -99,6 +99,26 @@ async fn start() -> Option<Env> {
     tokio::spawn(async move { myfactory_memory::serve(ctx, &s, never()).await });
     wait_for(&mem_socket).await;
 
+    // myfactory-analyzer, con su cola (sin Trivy ni Typst el análisis sigue)
+    let an_pool = pool(&url, "api_an").await;
+    myfactory_analyzer::MIGRATOR.run(&an_pool).await.unwrap();
+    let an_ctx = Arc::new(myfactory_analyzer::Ctx {
+        pool: an_pool,
+        config: myfactory_analyzer::Config {
+            poll_interval: Duration::from_millis(100),
+            ..Default::default()
+        },
+        memory: myfactory_analyzer::Memory::new(myfactory_rpc::uds::channel(&mem_socket).unwrap()),
+        tracker: Arc::new(myfactory_analyzer::tracker::GrpcTracker::new(
+            myfactory_rpc::uds::channel(&trk_socket).unwrap(),
+        )),
+        wake: tokio::sync::Notify::new(),
+    });
+    let an_socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-analyzer");
+    let s = an_socket.clone();
+    tokio::spawn(async move { myfactory_analyzer::serve(an_ctx, &s, never()).await });
+    wait_for(&an_socket).await;
+
     // myfactory-api
     let identity = age::x25519::Identity::generate();
     let config = myfactory_api::Config {
@@ -170,7 +190,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 23);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 26);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -199,17 +219,7 @@ async fn projects_and_errors() {
         404
     );
 
-    let r: Value = env
-        .http
-        .patch(env.url(&format!("/api/projects/{pid}")))
-        .json(&json!({"plan_markdown": "# Plan"}))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(r["plan_markdown"], "# Plan");
+    assert_eq!(p["pending_plan_markdown"], "");
     let list: Value = env
         .http
         .get(env.url("/api/projects?page_size=200"))
@@ -364,6 +374,9 @@ async fn import_files_and_rollback() {
     assert_eq!(r.status(), 201);
     let first: Value = r.json().await.unwrap();
     assert_eq!(first["file_count"], 2);
+    // Sin nombre, la importación toma el del fichero.
+    assert_eq!(first["name"], "app");
+    assert_eq!(first["path"], "legacy/app");
 
     let files: Value = env
         .http
@@ -380,11 +393,11 @@ async fn import_files_and_rollback() {
         .iter()
         .map(|e| e["path"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(paths, ["legacy/README.md", "legacy/src/main.py"]);
+    assert_eq!(paths, ["legacy/app/README.md", "legacy/app/src/main.py"]);
     let f: Value = env
         .http
         .get(env.url(&format!(
-            "/api/projects/{pid}/files/content?path=legacy/src/main.py"
+            "/api/projects/{pid}/files/content?path=legacy/app/src/main.py"
         )))
         .send()
         .await
@@ -416,6 +429,32 @@ async fn import_files_and_rollback() {
 
     let bad = upload(&env, pid, "x.zip", b"no es un zip".to_vec()).await;
     assert_eq!(bad.status(), 400);
+    // Con nombre propio, y un nombre que no vale como carpeta.
+    let part = |name: &str| {
+        reqwest::multipart::Form::new().part(
+            "file",
+            reqwest::multipart::Part::bytes(make_zip(&[("a.txt", "a")])).file_name(name.to_owned()),
+        )
+    };
+    let named: Value = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/import?name=tienda-vieja")))
+        .multipart(part("x.zip"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(named["path"], "legacy/tienda-vieja");
+    let bad_name = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/import?name=Mi%20Tienda")))
+        .multipart(part("x.zip"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_name.status(), 400);
 
     let steps: Value = env
         .http
@@ -432,8 +471,159 @@ async fn import_files_and_rollback() {
         .iter()
         .map(|s| s["action"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(&actions[..2], ["workspace.rollback", "workspace.import"]);
+    assert_eq!(
+        &actions[..3],
+        ["workspace.import", "workspace.rollback", "workspace.import"]
+    );
     assert_eq!(steps["steps"][0]["status"], "succeeded");
+}
+
+#[tokio::test]
+async fn modules_are_named_by_a_person() {
+    let Some(env) = start().await else { return };
+    let p = env.new_project().await;
+    let pid = p["id"].as_str().unwrap();
+    let modules_url = env.url(&format!("/api/projects/{pid}/modules"));
+
+    // A mano: nombre y tipo. Varios en un solo commit.
+    let r = env
+        .http
+        .post(&modules_url)
+        .json(&json!({"modules": [
+            {"name": "web", "kind": "frontend", "plan_markdown": "# Plan de web"},
+            {"name": "pagos", "kind": "service"}
+        ]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let created: Value = r.json().await.unwrap();
+    assert_eq!(created["commit"].as_str().unwrap().len(), 40);
+    let web = &created["modules"][0];
+    let web_id = web["id"].as_str().unwrap();
+    assert_eq!(
+        (
+            web["name"].as_str(),
+            web["kind"].as_str(),
+            web["path"].as_str()
+        ),
+        (Some("web"), Some("frontend"), Some("web"))
+    );
+    assert_eq!(web["plan_markdown"], "# Plan de web");
+    assert_eq!(web["source_path"], "");
+
+    // Nombres y tipos no válidos, y nombres repetidos.
+    for (body, code) in [
+        (
+            json!({"modules": [{"name": "Mi Web", "kind": "frontend"}]}),
+            400,
+        ),
+        (json!({"modules": [{"name": "legacy", "kind": "api"}]}), 400),
+        (json!({"modules": [{"name": "x", "kind": "monolito"}]}), 400),
+        (json!({"modules": []}), 400),
+        (json!({"modules": [{"name": "web", "kind": "api"}]}), 409),
+        // Copiar de legacy/ necesita el análisis que lo propuso.
+        (
+            json!({"modules": [{"name": "y", "kind": "api", "source_path": "legacy/app"}]}),
+            400,
+        ),
+    ] {
+        let r = env
+            .http
+            .post(&modules_url)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), code, "{body}");
+    }
+
+    // Cambiar el tipo y el plan; el nombre no se puede cambiar.
+    let patched: Value = env
+        .http
+        .patch(env.url(&format!("/api/modules/{web_id}")))
+        .json(&json!({"kind": "api", "plan_markdown": "# Otro"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(patched["kind"], "api");
+    assert_eq!(patched["plan_markdown"], "# Otro");
+    assert_eq!(patched["name"], "web");
+
+    // Cada módulo tiene su carpeta en el repositorio.
+    let files: Value = env
+        .http
+        .get(env.url(&format!("/api/projects/{pid}/files?recursive=true")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let paths: Vec<_> = files["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["path"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(paths, ["pagos/.gitkeep", "web/.gitkeep"]);
+
+    // Los pasos se pueden filtrar por módulo.
+    let steps: Value = env
+        .http
+        .get(env.url(&format!("/api/projects/{pid}/steps?module_id={web_id}")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let actions: Vec<_> = steps["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["action"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(actions, ["module.update", "module.create"]);
+    assert_eq!(steps["steps"][0]["module_id"], web_id);
+
+    // Borrar quita el módulo y su carpeta.
+    let pagos_id = created["modules"][1]["id"].as_str().unwrap();
+    let r = env
+        .http
+        .delete(env.url(&format!("/api/modules/{pagos_id}")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let list: Value = env
+        .http
+        .get(&modules_url)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let names: Vec<_> = list["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["web"]);
+    assert_eq!(
+        env.http
+            .get(env.url(&format!("/api/modules/{pagos_id}")))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
 }
 
 /// Lee `n` eventos `step` de un stream SSE: (id, datos).
@@ -521,4 +711,210 @@ async fn sse_progress_and_resume() {
         .unwrap();
     let missed = read_events(resp, 1).await;
     assert_eq!(missed[0].1["details"]["name"], "C");
+}
+
+async fn wait_analysis(env: &Env, id: &str) -> Value {
+    for _ in 0..300 {
+        let a: Value = env
+            .http
+            .get(env.url(&format!("/api/analyses/{id}")))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if a["status"] == "succeeded" || a["status"] == "failed" {
+            return a;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("el análisis {id} no terminó");
+}
+
+/// El flujo completo: un zip con dos partes → el análisis propone dos
+/// módulos → la persona pone los nombres → cada módulo tiene su carpeta, su
+/// plan y su análisis.
+#[tokio::test]
+async fn analysis_proposes_modules_and_a_person_names_them() {
+    let Some(env) = start().await else { return };
+    let p = env.new_project().await;
+    let pid = p["id"].as_str().unwrap();
+
+    let zip = make_zip(&[
+        (
+            "web/package.json",
+            r#"{"name":"shop-web","dependencies":{"react":"18","react-dom":"18"}}"#,
+        ),
+        (
+            "web/src/App.jsx",
+            "export const App = () => <img src=\"a.png\" />;\n",
+        ),
+        (
+            "api/package.json",
+            r#"{"name":"shop-api","dependencies":{"express":"4"}}"#,
+        ),
+        (
+            "api/src/app.js",
+            "const app = require('express')();\napp.get('/orders', h);\napp.post('/orders', h);\n",
+        ),
+    ]);
+    let part = reqwest::multipart::Part::bytes(zip).file_name("lo-que-sea.zip");
+    let imported: Value = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/import?name=shop")))
+        .multipart(reqwest::multipart::Form::new().part("file", part))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(imported["path"], "legacy/shop");
+
+    let started: Value = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/analyses")))
+        .json(&json!({"path": "legacy/shop"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(started["path"], "legacy/shop");
+    let analysis_id = started["id"].as_str().unwrap().to_owned();
+    let done = wait_analysis(&env, &analysis_id).await;
+    assert_eq!(done["status"], "succeeded", "{}", done["error"]);
+
+    // Una propuesta por parte detectada, con tipo y plan propios, sin nombre.
+    let proposed = done["result"]["proposed_modules"].as_array().unwrap();
+    let summary: Vec<_> = proposed
+        .iter()
+        .map(|m| {
+            (
+                m["source_path"].as_str().unwrap(),
+                m["kind"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [("legacy/shop/api", "api"), ("legacy/shop/web", "frontend")]
+    );
+    let api_plan = proposed[0]["plan_markdown"].as_str().unwrap();
+    assert!(api_plan.contains("de `legacy/shop/api/`"), "{api_plan}");
+    assert!(api_plan.contains("2 endpoints"), "{api_plan}");
+    assert!(
+        !proposed[1]["plan_markdown"]
+            .as_str()
+            .unwrap()
+            .contains("2 endpoints")
+    );
+    assert!(proposed.iter().all(|m| m.get("name").is_none()));
+
+    // Sin nombre no se crea nada; una carpeta que el análisis no propone, tampoco.
+    let modules_url = env.url(&format!("/api/projects/{pid}/modules"));
+    for body in [
+        json!({"analysis_id": analysis_id, "modules": [
+            {"name": "", "kind": "api", "source_path": "legacy/shop/api"}]}),
+        json!({"analysis_id": analysis_id, "modules": [
+            {"name": "x", "kind": "api", "source_path": "legacy/shop/otra"}]}),
+    ] {
+        let r = env
+            .http
+            .post(&modules_url)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 400, "{body}");
+    }
+
+    // La persona pone los nombres (y cambia un tipo).
+    let r = env
+        .http
+        .post(&modules_url)
+        .json(&json!({"analysis_id": analysis_id, "modules": [
+            {"name": "pedidos", "kind": "service", "source_path": "legacy/shop/api"},
+            {"name": "tienda", "kind": "frontend", "source_path": "legacy/shop/web"}
+        ]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let created: Value = r.json().await.unwrap();
+    let pedidos = &created["modules"][0];
+    assert_eq!(pedidos["name"], "pedidos");
+    assert_eq!(pedidos["kind"], "service");
+    assert_eq!(pedidos["source_path"], "legacy/shop/api");
+    assert_eq!(pedidos["analysis_id"], analysis_id.as_str());
+    assert_eq!(pedidos["plan_markdown"], api_plan);
+    assert_eq!(pedidos["analysis"]["totals"]["endpoints"], 2);
+
+    // Cada módulo tiene su copia; legacy/ queda igual.
+    let files: Value = env
+        .http
+        .get(env.url(&format!("/api/projects/{pid}/files?recursive=true")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let paths: Vec<_> = files["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["is_dir"] == false)
+        .map(|e| e["path"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "legacy/shop/api/package.json",
+            "legacy/shop/api/src/app.js",
+            "legacy/shop/web/package.json",
+            "legacy/shop/web/src/App.jsx",
+            "pedidos/package.json",
+            "pedidos/src/app.js",
+            "tienda/package.json",
+            "tienda/src/App.jsx",
+        ]
+    );
+
+    // Se encola un análisis de la carpeta de cada módulo (para su grafo), y
+    // su resumen queda en el módulo.
+    let list: Value = env
+        .http
+        .get(env.url(&format!("/api/projects/{pid}/analyses?limit=10")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut roots: Vec<_> = list["analyses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["path"].as_str().unwrap().to_owned())
+        .collect();
+    roots.sort();
+    assert_eq!(roots, ["legacy/shop", "pedidos", "tienda"]);
+    for a in list["analyses"].as_array().unwrap() {
+        let done = wait_analysis(&env, a["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "succeeded", "{}", done["error"]);
+    }
+    let pedidos: Value = env
+        .http
+        .get(env.url(&format!("/api/modules/{}", pedidos["id"].as_str().unwrap())))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(pedidos["analysis"]["root"], "pedidos");
+    assert_eq!(pedidos["analysis"]["totals"]["files"], 2);
 }

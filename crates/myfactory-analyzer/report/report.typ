@@ -26,6 +26,8 @@
   library: "Librería o scripts",
 )
 #let kind-label = (frontend: "Frontend", backend: "Backend", fullstack: "Full stack", gateway: "Pasarela", library: "Librería")
+#let module-kind-label = (frontend: "Frontend", api: "API", service: "Servicio interno")
+#let proposed = r.at("proposed_modules", default: ())
 
 #set document(title: "Informe de auditoría: " + data.project, author: "MyFactory")
 #set text(lang: "es", size: 10pt)
@@ -190,6 +192,73 @@
         ))
         .flatten(),
     ))
+  ]
+]
+
+// --- Partes detectadas ------------------------------------------------------
+
+#if proposed.len() > 0 [
+  = Partes detectadas
+
+  El análisis propone un módulo por cada parte. El nombre de cada módulo lo pone una persona al crearlo; aquí
+  se identifican por su carpeta. Los datos de cada parte salen de analizar solo su carpeta.
+
+  #small(table(
+    columns: (1.4fr, auto, auto, auto, auto, auto),
+    table.header[Carpeta][Módulo propuesto][Ficheros][Endpoints][Críticas y altas][Duplicado],
+    ..proposed
+      .map(p => {
+        let sv = p.at("security", default: (available: false))
+        let counts = sv.at("by_severity", default: (:))
+        (
+          path(p.source_path + "/"),
+          module-kind-label.at(p.kind, default: p.kind),
+          str(p.files),
+          str(p.endpoints),
+          if sv.available { str(counts.at("CRITICAL", default: 0) + counts.at("HIGH", default: 0)) } else { "—" },
+          str(p.at("duplication_percent", default: 0)) + " %",
+        )
+      })
+      .flatten(),
+  ))
+
+  #for p in proposed [
+    == #raw(p.source_path + "/")
+
+    #let sv = p.at("security", default: (available: false))
+    #let counts = sv.at("by_severity", default: (:))
+    #grid(
+      columns: (auto, 1fr),
+      row-gutter: 5pt,
+      column-gutter: 12pt,
+      text(fill: muted)[Módulo propuesto], module-kind-label.at(p.kind, default: p.kind),
+      text(fill: muted)[Parte detectada],
+      kind-label.at(p.detected_kind, default: p.detected_kind)
+        + if p.detected_name != "" { " · " + p.detected_name } else { "" },
+      text(fill: muted)[Frameworks], if p.frameworks.len() == 0 { "—" } else { p.frameworks.join(", ") },
+      text(fill: muted)[Lenguajes], if p.languages.len() == 0 { "—" } else { first(p.languages, 4).join(", ") },
+      text(fill: muted)[Tamaño],
+      str(p.files) + " ficheros, " + str(p.lines) + " líneas, " + str(p.endpoints) + " endpoints",
+      text(fill: muted)[Seguridad],
+      if sv.available {
+        ("CRITICAL", "HIGH", "MEDIUM", "LOW")
+          .map(s => sev-label(s) + ": " + str(counts.at(s, default: 0)))
+          .join(" · ")
+          + " · secretos: " + str(sv.at("secrets", default: 0))
+      } else { "sin análisis de vulnerabilidades" },
+      text(fill: muted)[Calidad],
+      str(p.at("duplication_percent", default: 0)) + " % de código duplicado · "
+        + str(p.at("accessibility_issues", default: 0)) + " problemas de accesibilidad",
+    )
+
+    #let tasks = p.at("tasks", default: ())
+    #if tasks.len() > 0 [
+      *Tareas del plan propuesto*
+      #for t in first(tasks, 40) [
+        - #t
+      ]
+      #if tasks.len() > 40 [_Se muestran 40 de #tasks.len()._]
+    ]
   ]
 ]
 

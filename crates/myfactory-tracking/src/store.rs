@@ -8,12 +8,15 @@ use uuid::Uuid;
 /// Columnas que se leen de `steps`, en el orden que espera `row_to_step`.
 const COLUMNS: &str = "id, project_id, service, job_id, parent_step_id, action, status, \
     commit, message, details, llm_purpose, llm_profile, llm_provider, llm_model, \
-    llm_input_tokens, llm_output_tokens, llm_cache_read_tokens, llm_cost_micros_usd, occurred_at";
+    llm_input_tokens, llm_output_tokens, llm_cache_read_tokens, llm_cost_micros_usd, occurred_at, \
+    module_id";
 
 /// Paso nuevo, ya validado.
 #[derive(Debug, Clone)]
 pub struct NewStep {
     pub project_id: Option<Uuid>,
+    /// Si va vacío y hay `job_id`, se hereda del primer paso de ese trabajo.
+    pub module_id: Option<Uuid>,
     pub service: String,
     pub job_id: Option<String>,
     pub parent_step_id: Option<i64>,
@@ -31,6 +34,7 @@ pub struct StepFilter {
     pub project_id: Option<Uuid>,
     pub service: Option<String>,
     pub job_id: Option<String>,
+    pub module_id: Option<Uuid>,
 }
 
 #[derive(Clone)]
@@ -50,8 +54,12 @@ impl Store {
         let row = sqlx::query(AssertSqlSafe(format!(
             "INSERT INTO steps (project_id, service, job_id, parent_step_id, action, status, \
              commit, message, details, llm_purpose, llm_profile, llm_provider, llm_model, \
-             llm_input_tokens, llm_output_tokens, llm_cache_read_tokens, llm_cost_micros_usd) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
+             llm_input_tokens, llm_output_tokens, llm_cache_read_tokens, llm_cost_micros_usd, \
+             module_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
+             COALESCE($18, (SELECT s.module_id FROM steps s \
+                            WHERE $3::text IS NOT NULL AND s.job_id = $3 AND s.module_id IS NOT NULL \
+                            ORDER BY s.id LIMIT 1))) \
              RETURNING {COLUMNS}"
         )))
         .bind(step.project_id)
@@ -71,6 +79,7 @@ impl Store {
         .bind(usage.map(|u| u.output_tokens))
         .bind(usage.map(|u| u.cache_read_tokens))
         .bind(usage.map(|u| u.cost_micros_usd))
+        .bind(step.module_id)
         .fetch_one(&self.pool)
         .await?;
         row_to_step(&row)
@@ -133,6 +142,9 @@ fn push_filter(q: &mut QueryBuilder<Postgres>, filter: &StepFilter) {
     }
     if let Some(j) = &filter.job_id {
         q.push(" AND job_id = ").push_bind(j.clone());
+    }
+    if let Some(m) = filter.module_id {
+        q.push(" AND module_id = ").push_bind(m);
     }
 }
 
@@ -211,6 +223,10 @@ fn row_to_step(row: &PgRow) -> sqlx::Result<Step> {
         message: row.try_get("message")?,
         details: myfactory_rpc::json::json_to_struct(&details),
         llm_usage,
+        module_id: row
+            .try_get::<Option<Uuid>, _>("module_id")?
+            .map(|u| u.to_string())
+            .unwrap_or_default(),
         occurred_at: Some(prost_types::Timestamp {
             seconds: occurred_at.timestamp(),
             nanos: occurred_at.timestamp_subsec_nanos() as i32,
