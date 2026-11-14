@@ -1,0 +1,72 @@
+// Contratos de myfactory-analyzer: análisis del código importado (legacy/).
+// myfactory-analyzer gestiona su propia cola de análisis; los demás servicios
+// solo le piden encolar uno o consultar su estado. El progreso se registra en
+// myfactory-tracking con el id del análisis como job_id.
+syntax = "proto3";
+
+package myfactory.analyzer.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+service AnalyzerService {
+  // Encola un análisis del commit actual de main. Si el proyecto ya tiene uno
+  // en cola o en marcha, devuelve ese.
+  rpc StartAnalysis(StartAnalysisRequest) returns (Analysis);
+  rpc GetAnalysis(GetAnalysisRequest) returns (Analysis);
+  // Análisis de un proyecto, del más reciente al más antiguo, sin el resultado.
+  rpc ListAnalyses(ListAnalysesRequest) returns (ListAnalysesResponse);
+  // Informe de auditoría en PDF de un análisis terminado.
+  rpc GetAnalysisReport(GetAnalysisReportRequest) returns (AnalysisReport);
+}
+
+enum AnalysisStatus {
+  ANALYSIS_STATUS_UNSPECIFIED = 0;
+  ANALYSIS_STATUS_QUEUED = 1;
+  ANALYSIS_STATUS_RUNNING = 2;
+  ANALYSIS_STATUS_SUCCEEDED = 3;
+  ANALYSIS_STATUS_FAILED = 4;
+}
+
+message Analysis {
+  string id = 1;                          // UUID; es el job_id en myfactory-tracking
+  string project_id = 2;
+  string commit = 3;                      // commit analizado (vacío hasta que empieza)
+  AnalysisStatus status = 4;
+  string error = 5;                       // motivo, si falló
+  string requested_by = 6;
+  // Informe (solo en GetAnalysis y si terminó bien). Incluye `security`
+  // (Trivy) y `plan_markdown` (borrador de plan).
+  google.protobuf.Struct result = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp started_at = 9;
+  google.protobuf.Timestamp finished_at = 10;
+  bool has_pdf = 11;                      // hay informe en PDF
+}
+
+message StartAnalysisRequest {
+  string project_id = 1;
+  string requested_by = 2;
+}
+
+message GetAnalysisRequest {
+  string analysis_id = 1;
+}
+
+message ListAnalysesRequest {
+  string project_id = 1;
+  int32 page_size = 2;                    // 0 = 20
+}
+
+message ListAnalysesResponse {
+  repeated Analysis analyses = 1;
+}
+
+message GetAnalysisReportRequest {
+  string analysis_id = 1;
+}
+
+message AnalysisReport {
+  string file_name = 1;                   // auditoria-<proyecto>-<commit>.pdf
+  bytes pdf = 2;
+}

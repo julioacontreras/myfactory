@@ -1,0 +1,51 @@
+[package]
+name = "myfactory-analyzer"
+description = "Análisis estático del código importado (legacy/): lenguajes, módulos, símbolos, endpoints y código duplicado"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "myfactory-analyzer"
+path = "src/main.rs"
+
+[dependencies]
+myfactory-proto.workspace = true
+myfactory-rpc.workspace = true
+tonic.workspace = true
+tonic-health.workspace = true
+prost-types.workspace = true
+tokio = { workspace = true, features = ["time", "sync", "process"] }
+sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+regex.workspace = true
+toml = "0.9"
+tempfile.workspace = true
+tree-sitter = "0.25"
+tree-sitter-javascript = "0.25"
+tree-sitter-typescript = "0.23"
+tree-sitter-python = "0.25"
+tree-sitter-java = "0.23"
+tree-sitter-go = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-php = "0.24"
+tree-sitter-c-sharp = "0.23"
+tree-sitter-ruby = "0.23"
+
+[dev-dependencies]
+sqlx.workspace = true
+myfactory-memory = { path = "../myfactory-memory" }
+myfactory-tracking = { path = "../myfactory-tracking" }
+zip.workspace = true
+tokio-stream.workspace = true

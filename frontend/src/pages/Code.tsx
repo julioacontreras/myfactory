@@ -4,7 +4,8 @@ import { useOutletContext } from "react-router";
 
 import { api, type FileContent, type FileEntry } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
-import { Card, ErrorText, PageHeader, Pending } from "../components/ui";
+import { CodeGraph } from "../components/CodeGraph";
+import { Card, ErrorText, PageHeader } from "../components/ui";
 import { formatBytes, shortCommit } from "../lib/format";
 
 function Dir({
@@ -112,10 +113,11 @@ export function Code() {
         </Card>
       </div>
       <div className="mt-6">
-        <Card title="Grafo de conocimiento">
-          <Pending phase="Fase 2">
-            El grafo ya guarda carpetas y ficheros en MyGraph; su visualización llegará con los símbolos del analizador.
-          </Pending>
+        <Card title="Grafo de legacy">
+          <CodeGraph projectId={project.id} onOpenFile={(path) => {
+            open(path);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }} />
         </Card>
       </div>
     </>

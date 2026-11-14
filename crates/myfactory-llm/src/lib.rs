@@ -1,0 +1,50 @@
+//! myfactory-llm: acceso a los modelos de IA con tipos propios y neutrales.
+//!
+//! Los servicios (myfactory-code, myfactory-analyzer) solo dependen del trait
+//! [`LlmProvider`] y de [`types`]; lo específico de cada proveedor queda en su
+//! adaptador. El primero es [`claude::Claude`], sobre la API HTTP de Messages.
+//! El proveedor y el modelo se eligen por configuración ([`settings`]).
+
+pub mod claude;
+pub mod pricing;
+pub mod scripted;
+pub mod settings;
+pub mod types;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+pub use types::*;
+
+/// Un proveedor de modelos.
+#[tonic::async_trait]
+pub trait LlmProvider: Send + Sync + 'static {
+    /// Nombre en la configuración (`claude`).
+    fn name(&self) -> &str;
+    async fn complete(&self, request: &Request) -> Result<Response, LlmError>;
+}
+
+/// Proveedores disponibles por nombre.
+#[derive(Clone, Default)]
+pub struct Providers {
+    by_name: HashMap<String, Arc<dyn LlmProvider>>,
+}
+
+impl Providers {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with(mut self, name: &str, p: Arc<dyn LlmProvider>) -> Self {
+        self.by_name.insert(name.to_owned(), p);
+        self
+    }
+
+    pub fn get(&self, name: &str) -> Option<Arc<dyn LlmProvider>> {
+        self.by_name.get(name).cloned()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_name.is_empty()
+    }
+}

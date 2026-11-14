@@ -284,3 +284,252 @@ pub struct StepPage {
 pub struct Health {
     pub status: String,
 }
+
+// --- Análisis ----------------------------------------------------------------
+
+#[derive(Deserialize, ToSchema, Default)]
+pub struct AnalysisIn {
+    /// Quién lo pide (para el registro). Por defecto, "usuario".
+    #[serde(default)]
+    pub requested_by: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Analysis {
+    pub id: String,
+    pub project_id: String,
+    /// Commit analizado (vacío hasta que empieza).
+    pub commit: String,
+    /// queued, running, succeeded o failed.
+    pub status: String,
+    pub error: String,
+    pub requested_by: String,
+    /// Informe completo (solo al pedir un análisis concreto y si terminó bien).
+    #[schema(value_type = Option<HashMap<String, Value>>)]
+    pub result: Option<JsonObject>,
+    pub created_at: Option<DateTime<Utc>>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+    /// Hay informe en PDF (`/api/analyses/{id}/report.pdf`).
+    pub has_pdf: bool,
+}
+
+impl From<myfactory_proto::analyzer::v1::Analysis> for Analysis {
+    fn from(a: myfactory_proto::analyzer::v1::Analysis) -> Self {
+        use myfactory_proto::analyzer::v1::AnalysisStatus as S;
+        let status = match a.status() {
+            S::Queued => "queued",
+            S::Running => "running",
+            S::Succeeded => "succeeded",
+            S::Failed => "failed",
+            S::Unspecified => "unknown",
+        };
+        Self {
+            status: status.to_owned(),
+            result: a.result.as_ref().map(|r| object(Some(r))),
+            created_at: ts(a.created_at),
+            started_at: ts(a.started_at),
+            finished_at: ts(a.finished_at),
+            id: a.id,
+            project_id: a.project_id,
+            commit: a.commit,
+            error: a.error,
+            requested_by: a.requested_by,
+            has_pdf: a.has_pdf,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AnalysisList {
+    pub analyses: Vec<Analysis>,
+}
+
+// --- Grafo -------------------------------------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct GraphNode {
+    /// dir:<ruta>, file:<ruta>, symbol:<ruta>#<nombre>:<línea>...
+    pub id: String,
+    /// dir, file, symbol, package o endpoint.
+    pub kind: String,
+    pub label: String,
+    pub path: String,
+    /// Lenguaje, tipo de símbolo o método HTTP.
+    pub detail: String,
+    /// Línea (símbolos y endpoints) o número de líneas (ficheros).
+    pub line: i32,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GraphEdge {
+    pub source: String,
+    pub target: String,
+    /// CONTAINS, IMPORTS, DEFINES, USES o EXPOSES.
+    pub kind: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Graph {
+    /// Commit de carpetas y ficheros.
+    pub commit: String,
+    /// Commit del último análisis de código (vacío si no hay).
+    pub analyzed_commit: String,
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+    /// Se cortó al llegar al máximo de nodos.
+    pub truncated: bool,
+}
+
+impl From<mem::GetGraphResponse> for Graph {
+    fn from(g: mem::GetGraphResponse) -> Self {
+        Self {
+            commit: g.commit,
+            analyzed_commit: g.analyzed_commit,
+            truncated: g.truncated,
+            nodes: g
+                .nodes
+                .into_iter()
+                .map(|n| GraphNode {
+                    id: n.id,
+                    kind: n.kind,
+                    label: n.label,
+                    path: n.path,
+                    detail: n.detail,
+                    line: n.line,
+                })
+                .collect(),
+            edges: g
+                .edges
+                .into_iter()
+                .map(|e| GraphEdge {
+                    source: e.source,
+                    target: e.target,
+                    kind: e.kind,
+                })
+                .collect(),
+        }
+    }
+}
+
+// --- Generación de código (myfactory-code) -------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct CodeTask {
+    pub id: String,
+    pub plan_id: String,
+    /// Orden en el plan (1, 2, 3...).
+    pub seq: i32,
+    pub title: String,
+    pub description: String,
+    pub files: Vec<String>,
+    pub acceptance_criteria: Vec<String>,
+    /// low, medium o high.
+    pub complexity: String,
+    pub depends_on: Vec<i32>,
+    /// proposed, queued, running, verifying, integrated, blocked, failed, cancelled o skipped.
+    pub status: String,
+    pub status_reason: String,
+    pub cycles: i32,
+    pub profile: String,
+    pub model: String,
+    pub cost_usd: f64,
+    pub commit: String,
+    pub changed_paths: Vec<String>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+impl From<myfactory_proto::code::v1::Task> for CodeTask {
+    fn from(t: myfactory_proto::code::v1::Task) -> Self {
+        use myfactory_proto::code::v1::TaskStatus as S;
+        let status = match t.status() {
+            S::Proposed => "proposed",
+            S::Queued => "queued",
+            S::Running => "running",
+            S::Verifying => "verifying",
+            S::Integrated => "integrated",
+            S::Blocked => "blocked",
+            S::Failed => "failed",
+            S::Cancelled => "cancelled",
+            S::Skipped => "skipped",
+            S::Unspecified => "unknown",
+        };
+        Self {
+            status: status.to_owned(),
+            cost_usd: t.cost_micros_usd as f64 / 1e6,
+            started_at: ts(t.started_at),
+            finished_at: ts(t.finished_at),
+            id: t.id,
+            plan_id: t.plan_id,
+            seq: t.seq,
+            title: t.title,
+            description: t.description,
+            files: t.files,
+            acceptance_criteria: t.acceptance_criteria,
+            complexity: t.complexity,
+            depends_on: t.depends_on,
+            status_reason: t.status_reason,
+            cycles: t.cycles,
+            profile: t.profile,
+            model: t.model,
+            commit: t.commit,
+            changed_paths: t.changed_paths,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CodePlan {
+    pub id: String,
+    pub project_id: String,
+    /// planning, proposed, running, done o failed.
+    pub status: String,
+    pub error: String,
+    pub base_commit: String,
+    pub requested_by: String,
+    /// Planificador y tareas.
+    pub cost_usd: f64,
+    /// Vacío en los listados.
+    pub tasks: Vec<CodeTask>,
+    pub created_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+impl From<myfactory_proto::code::v1::Plan> for CodePlan {
+    fn from(p: myfactory_proto::code::v1::Plan) -> Self {
+        use myfactory_proto::code::v1::PlanStatus as S;
+        let status = match p.status() {
+            S::Planning => "planning",
+            S::Proposed => "proposed",
+            S::Running => "running",
+            S::Done => "done",
+            S::Failed => "failed",
+            S::Unspecified => "unknown",
+        };
+        Self {
+            status: status.to_owned(),
+            cost_usd: p.cost_micros_usd as f64 / 1e6,
+            created_at: ts(p.created_at),
+            updated_at: ts(p.updated_at),
+            tasks: p.tasks.into_iter().map(Into::into).collect(),
+            id: p.id,
+            project_id: p.project_id,
+            error: p.error,
+            base_commit: p.base_commit,
+            requested_by: p.requested_by,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CodePlanList {
+    pub plans: Vec<CodePlan>,
+}
+
+#[derive(Deserialize, ToSchema, Default)]
+pub struct ApproveIn {
+    /// Tareas aprobadas (seq). Vacío = todas.
+    #[serde(default)]
+    pub approved_seqs: Vec<i32>,
+}

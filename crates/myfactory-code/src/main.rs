@@ -1,0 +1,149 @@
+//! Binario de myfactory-code.
+//!
+//! Variables de entorno:
+//! - `DATABASE_URL`: conexión con el rol `myfactory_code`.
+//! - `SOCKET_DIR`: carpeta de los sockets (por defecto `/run/myfactory`).
+//! - `ANTHROPIC_API_KEY_FILE` (secreto de Docker) o `ANTHROPIC_API_KEY`: clave
+//!   global de Claude. Sin ella, las llamadas a Claude fallan con un aviso.
+//! - `CLAUDE_SERVER_FALLBACKS=false`: desactiva el fallback del servidor ante
+//!   rechazos de los clasificadores.
+//! - `PRICING_FILE`: precios propios (por defecto, los incluidos).
+//! - `SANDBOX=docker`: usa myfactory-sandbox-proxy para build y tests; si no,
+//!   no se ejecutan (solo para desarrollo).
+//! - `SANDBOX_ROOT`, `SANDBOX_VOLUME`, `SANDBOX_EGRESS_NETWORK`,
+//!   `SANDBOX_STEP_SECONDS`, `MAX_CONCURRENT_TASKS`.
+//!
+//! Subcomandos:
+//! - `healthcheck`: comprueba que el servicio responde (Docker Compose).
+//! - `sandbox-check <carpeta> <fichero>...`: ejecuta en el sandbox las mismas
+//!   comprobaciones que el verificador sobre una carpeta (diagnóstico).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context;
+use myfactory_code::sandbox::{DockerClient, DockerSandbox, NoSandbox, Sandbox};
+use myfactory_llm::claude::{Claude, ClaudeConfig};
+use myfactory_llm::pricing::Pricing;
+use sqlx::postgres::PgPoolOptions;
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
+fn api_key() -> anyhow::Result<Option<String>> {
+    if let Some(path) = env("ANTHROPIC_API_KEY_FILE") {
+        let key = std::fs::read_to_string(&path)
+            .with_context(|| format!("no se pudo leer {path}"))?
+            .trim()
+            .to_owned();
+        return Ok((!key.is_empty()).then_some(key));
+    }
+    Ok(env("ANTHROPIC_API_KEY"))
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    myfactory_rpc::uds::healthcheck_command("myfactory-code").await;
+    myfactory_rpc::init_tracing();
+    let args: Vec<String> = std::env::args().collect();
+
+    let database_url = env("DATABASE_URL").context("falta DATABASE_URL")?;
+    let socket_dir = env("SOCKET_DIR").unwrap_or_else(|| "/run/myfactory".into());
+    let socket = |name| myfactory_rpc::uds::socket_path(&socket_dir, name);
+    let pool = PgPoolOptions::new()
+        .max_connections(10)
+        .connect(&database_url)
+        .await
+        .context("no se pudo conectar a Postgres")?;
+    myfactory_code::MIGRATOR
+        .run(&pool)
+        .await
+        .context("fallaron las migraciones")?;
+
+    let mut config = myfactory_code::Config::default();
+    if let Some(v) = env("SANDBOX_ROOT") {
+        config.sandbox_root = v.into();
+    }
+    if let Some(v) = env("MAX_CONCURRENT_TASKS") {
+        config.max_concurrent_tasks = v.parse()?;
+    }
+
+    let mut providers = myfactory_llm::Providers::new();
+    match api_key()? {
+        Some(key) => {
+            let mut c = ClaudeConfig::new(key);
+            if env("CLAUDE_SERVER_FALLBACKS").as_deref() == Some("false") {
+                c.server_fallbacks = false;
+            }
+            if let Some(path) = env("PRICING_FILE") {
+                c.pricing = Pricing::from_json(&std::fs::read_to_string(&path)?)?;
+            }
+            providers = providers.with("claude", Arc::new(Claude::new(c)?));
+        }
+        None => tracing::warn!(
+            "sin clave de API de Claude: el planificador y los agentes no podrán trabajar"
+        ),
+    }
+
+    let sandbox: Arc<dyn Sandbox> = if env("SANDBOX").as_deref() == Some("docker") {
+        Arc::new(DockerSandbox {
+            docker: DockerClient::new(socket("myfactory-sandbox-proxy")),
+            root: config.sandbox_root.clone(),
+            volume: env("SANDBOX_VOLUME").unwrap_or_else(|| "myfactory_workspaces".into()),
+            egress_network: env("SANDBOX_EGRESS_NETWORK")
+                .unwrap_or_else(|| "myfactory_sandbox-egress".into()),
+            memory_bytes: 2 * 1024 * 1024 * 1024,
+            nano_cpus: 2_000_000_000,
+            pids: 512,
+            step_timeout: Duration::from_secs(
+                env("SANDBOX_STEP_SECONDS")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(900),
+            ),
+        })
+    } else {
+        tracing::warn!("SANDBOX no es docker: no se ejecutarán build ni tests");
+        Arc::new(NoSandbox)
+    };
+    std::fs::create_dir_all(&config.sandbox_root).ok();
+
+    if args.get(1).map(String::as_str) == Some("sandbox-check") {
+        let dir = args
+            .get(2)
+            .context("uso: sandbox-check <carpeta> <fichero>...")?;
+        let changed: Vec<String> = args[3..].to_vec();
+        let report = sandbox
+            .check(myfactory_code::sandbox::CheckRequest {
+                project_id: "diagnostico",
+                task_id: "sandbox-check",
+                worktree: std::path::Path::new(dir),
+                changed: &changed,
+            })
+            .await;
+        println!("{}", report.render());
+        myfactory_code::sandbox::cleanup(&config.sandbox_root, "diagnostico", "sandbox-check");
+        std::process::exit(if report.passed { 0 } else { 1 });
+    }
+
+    let tracker = myfactory_code::tracker::GrpcTracker::new(myfactory_rpc::uds::channel(socket(
+        "myfactory-tracking",
+    ))?);
+    let ctx = Arc::new(myfactory_code::Ctx {
+        pool,
+        config,
+        memory: myfactory_code::Memory::new(myfactory_rpc::uds::channel(socket(
+            "myfactory-memory",
+        ))?),
+        tracker: Arc::new(tracker),
+        providers,
+        sandbox,
+        wake: tokio::sync::Notify::new(),
+    });
+    myfactory_code::serve(
+        ctx,
+        &socket("myfactory-code"),
+        myfactory_rpc::uds::shutdown_signal(),
+    )
+    .await
+}

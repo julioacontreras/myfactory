@@ -8,6 +8,9 @@
 //! - `(:Dir)-[:CONTAINS]->(:Dir|:File)`.
 //! - `(:Meta {key: 'head', commit})`: commit al que corresponde el grafo.
 //!
+//! Lo que sale del análisis del código (símbolos, imports, paquetes y
+//! endpoints) está en [`crate::codegraph`].
+//!
 //! El cliente de MyGraph es bloqueante, así que cada operación se ejecuta en
 //! `spawn_blocking` con una conexión de un pool pequeño. Las escrituras van en
 //! lotes cortos, porque MyGraph bloquea el grafo entero mientras escribe.
@@ -18,7 +21,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Context;
+use myfactory_proto::memory::v1::{CodeFile, GetGraphResponse, SymbolHit, WriteCodeGraphResponse};
 use mygraph_client::{Client, ConnectOptions, PropertyMap, Value};
+
+use crate::codegraph;
 
 /// Operaciones de myfactory-memory sobre el grafo de un proyecto.
 #[tonic::async_trait]
@@ -36,6 +42,29 @@ pub trait Graph: Send + Sync + 'static {
         commit: &str,
         changed: &[String],
     ) -> anyhow::Result<()>;
+    /// Sustituye la información de código bajo `prefix` (ver [`codegraph`]).
+    async fn write_code(
+        &self,
+        database: &str,
+        prefix: &str,
+        commit: &str,
+        files: Vec<CodeFile>,
+    ) -> anyhow::Result<WriteCodeGraphResponse>;
+    /// Vista del grafo bajo `prefix`.
+    async fn read(
+        &self,
+        database: &str,
+        prefix: &str,
+        include_symbols: bool,
+        max_nodes: usize,
+    ) -> anyhow::Result<GetGraphResponse>;
+    /// Busca símbolos y endpoints por nombre.
+    async fn find(
+        &self,
+        database: &str,
+        query: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<SymbolHit>>;
 }
 
 /// Grafo desactivado (pruebas, o sin MyGraph configurado).
@@ -53,6 +82,24 @@ impl Graph for NoGraph {
 
     async fn sync(&self, _: &str, _: &Path, _: &str, _: &[String]) -> anyhow::Result<()> {
         Ok(())
+    }
+
+    async fn write_code(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Vec<CodeFile>,
+    ) -> anyhow::Result<WriteCodeGraphResponse> {
+        Ok(WriteCodeGraphResponse::default())
+    }
+
+    async fn read(&self, _: &str, _: &str, _: bool, _: usize) -> anyhow::Result<GetGraphResponse> {
+        Ok(GetGraphResponse::default())
+    }
+
+    async fn find(&self, _: &str, _: &str, _: usize) -> anyhow::Result<Vec<SymbolHit>> {
+        Ok(Vec::new())
     }
 }
 
@@ -117,16 +164,8 @@ impl Graph for MyGraph {
         self.with_client(move |c| {
             c.create_database(&database)?;
             c.use_database(&database)?;
-            for stmt in [
-                "CREATE CONSTRAINT IF NOT EXISTS FOR (f:File) REQUIRE f.path IS UNIQUE",
-                "CREATE CONSTRAINT IF NOT EXISTS FOR (d:Dir) REQUIRE d.path IS UNIQUE",
-                "CREATE INDEX IF NOT EXISTS FOR (f:File) ON (f.path)",
-                "CREATE INDEX IF NOT EXISTS FOR (d:Dir) ON (d.path)",
-                "CREATE INDEX IF NOT EXISTS FOR (m:Meta) ON (m.key)",
-                "MERGE (:Dir {path: '', name: ''})",
-            ] {
-                c.run(stmt).with_context(|| format!("falló: {stmt}"))?;
-            }
+            codegraph::ensure_schema(c)?;
+            c.run("MERGE (:Dir {path: '', name: ''})")?;
             Ok(())
         })
         .await
@@ -160,6 +199,45 @@ impl Graph for MyGraph {
         let database = database.to_owned();
         let commit = commit.to_owned();
         self.with_client(move |c| plan.apply(c, &database, &commit))
+            .await
+    }
+
+    async fn write_code(
+        &self,
+        database: &str,
+        prefix: &str,
+        commit: &str,
+        files: Vec<CodeFile>,
+    ) -> anyhow::Result<WriteCodeGraphResponse> {
+        let plan = codegraph::CodePlan::new(prefix, &files);
+        let (database, prefix, commit) =
+            (database.to_owned(), prefix.to_owned(), commit.to_owned());
+        self.with_client(move |c| plan.apply(c, &database, &prefix, &commit))
+            .await
+    }
+
+    async fn read(
+        &self,
+        database: &str,
+        prefix: &str,
+        include_symbols: bool,
+        max_nodes: usize,
+    ) -> anyhow::Result<GetGraphResponse> {
+        let (database, prefix) = (database.to_owned(), prefix.to_owned());
+        self.with_client(move |c| {
+            codegraph::read(c, &database, &prefix, include_symbols, max_nodes)
+        })
+        .await
+    }
+
+    async fn find(
+        &self,
+        database: &str,
+        query: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<SymbolHit>> {
+        let (database, query) = (database.to_owned(), query.to_owned());
+        self.with_client(move |c| codegraph::find(c, &database, &query, limit))
             .await
     }
 }
@@ -254,6 +332,7 @@ impl SyncPlan {
             Ok(())
         };
         let deleted: Vec<Value> = self.deleted.into_iter().map(Value::String).collect();
+        codegraph::delete_for_files(c, &deleted)?;
         run(
             c,
             "UNWIND $rows AS p MATCH (f:File {path: p}) DETACH DELETE f",

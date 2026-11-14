@@ -1,0 +1,610 @@
+//! Trabajadores de la cola: el planificador y las tareas.
+//!
+//! Ciclo de una tarea: worktree de escritura → programador → comprobaciones
+//! en el sandbox → revisión con LLM → integración en main. Si las
+//! comprobaciones o la revisión fallan, la tarea vuelve al programador con el
+//! motivo; tras dos rechazos sube de perfil (si está permitido). Si agota un
+//! límite (ciclos, turnos, coste, tiempo), queda bloqueada para revisión
+//! humana. Si la integración da conflicto, vuelve a la cola para repetirse
+//! sobre el commit nuevo.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use myfactory_llm::Message;
+use myfactory_llm::settings::LlmSettings;
+use myfactory_proto::memory::v1::{
+    AcquireWorktreeRequest, GetProjectRequest, IntegrateRequest, ListFilesRequest,
+    ReleaseWorktreeRequest, WorktreeMode, integrate_response::Result as IntegrateResult,
+};
+use myfactory_proto::tracking::v1::StepStatus;
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+use crate::agents::{self, Attempt, ToolCtx};
+use crate::llmcall::{CallError, Caller, Job};
+use crate::store::{self, PlanRow, TaskRow};
+use crate::tools::Workspace;
+use crate::{Ctx, sandbox, tracker};
+
+/// Tamaño máximo del diff que ve el verificador.
+const MAX_DIFF: usize = 150_000;
+
+async fn record(
+    ctx: &Ctx,
+    project: &str,
+    job: &str,
+    action: &str,
+    status: StepStatus,
+    msg: impl Into<String>,
+    commit: &str,
+) {
+    let mut step = tracker::step(project, job, action, status, msg);
+    step.commit = commit.to_owned();
+    tracker::record_best_effort(&ctx.tracker, step).await;
+}
+
+// --- Planificador ----------------------------------------------------------------
+
+pub async fn planner_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<bool>) {
+    let mut failed: Vec<Uuid> = Vec::new();
+    loop {
+        match store::next_planning(&ctx.pool, &failed).await {
+            Ok(Some(plan)) => {
+                let id = plan.id;
+                if let Err(e) = run_plan(&ctx, plan).await {
+                    // No debería pasar (run_plan guarda sus errores); se evita repetirlo.
+                    tracing::error!(error = format!("{e:#}"), "fallo al planificar");
+                    failed.push(id);
+                }
+                continue;
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "no se pudo leer la cola de planes"),
+        }
+        tokio::select! {
+            _ = ctx.wake.notified() => {}
+            _ = tokio::time::sleep(ctx.config.poll_interval) => {}
+            _ = stop.changed() => return,
+        }
+    }
+}
+
+async fn run_plan(ctx: &Arc<Ctx>, plan: PlanRow) -> anyhow::Result<()> {
+    let (project, job) = (plan.project_id.to_string(), plan.id.to_string());
+    record(
+        ctx,
+        &project,
+        &job,
+        "plan.start",
+        StepStatus::Started,
+        "Planificando las tareas",
+        &plan.base_commit,
+    )
+    .await;
+    let result = async {
+        let settings = LlmSettings::from_json(&plan.llm_settings)
+            .map_err(|e| CallError::Other(anyhow::anyhow!("ajustes de IA no válidos: {e}")))?;
+        let p = ctx
+            .memory
+            .projects
+            .clone()
+            .get_project(GetProjectRequest {
+                project_id: project.clone(),
+            })
+            .await
+            .map_err(|s| CallError::Other(anyhow::anyhow!("myfactory-memory: {}", s.message())))?
+            .into_inner();
+        let files = ctx
+            .memory
+            .workspace
+            .clone()
+            .list_files(ListFilesRequest {
+                project_id: project.clone(),
+                commit: plan.base_commit.clone(),
+                prefix: String::new(),
+                recursive: true,
+            })
+            .await
+            .map(|r| {
+                r.into_inner()
+                    .entries
+                    .into_iter()
+                    .filter(|e| !e.is_dir)
+                    .map(|e| e.path)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let analysis = p
+            .analysis
+            .as_ref()
+            .map(myfactory_rpc::json::struct_to_json)
+            .unwrap_or(serde_json::Value::Null);
+        let choice = settings.choose("plan")?;
+        let mut caller = Caller {
+            ctx: ctx.clone(),
+            project_id: plan.project_id,
+            job: Job::Plan(plan.id),
+            job_budget_micros: (settings.limits.task_cost_usd * 1e6) as i64,
+            spent_micros: 0,
+            settings,
+        };
+        let prompt = agents::planner_prompt(&plan.plan_markdown, &analysis, &files);
+        agents::plan(&mut caller, &choice, prompt).await
+    }
+    .await;
+    match result {
+        Ok(tasks) => {
+            store::propose(&ctx.pool, &plan, &tasks).await?;
+            record(
+                ctx,
+                &project,
+                &job,
+                "plan.proposed",
+                StepStatus::Succeeded,
+                format!("{} tareas propuestas: esperan aprobación", tasks.len()),
+                &plan.base_commit,
+            )
+            .await;
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            store::set_plan_status(&ctx.pool, plan.id, "failed", &msg).await?;
+            record(
+                ctx,
+                &project,
+                &job,
+                "plan.failed",
+                StepStatus::Failed,
+                format!("No se pudo planificar: {msg}"),
+                &plan.base_commit,
+            )
+            .await;
+        }
+    }
+    Ok(())
+}
+
+// --- Despacho de tareas ----------------------------------------------------------
+
+fn overlaps(a: &[String], b: &[String]) -> bool {
+    let set: BTreeSet<&String> = a.iter().collect();
+    b.iter().any(|f| set.contains(f))
+}
+
+/// Toma tareas listas respetando el límite global, el del proyecto y que no
+/// toquen los mismos ficheros que otra en marcha del mismo proyecto.
+pub async fn dispatch_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<bool>) {
+    let mut running: JoinSet<()> = JoinSet::new();
+    let mut settings_cache: HashMap<Uuid, u32> = HashMap::new();
+    loop {
+        while running.try_join_next().is_some() {}
+        if let Err(e) = store::finish_plans(&ctx.pool).await {
+            tracing::warn!(error = %e, "no se pudieron cerrar los planes terminados");
+        }
+        let capacity = ctx
+            .config
+            .max_concurrent_tasks
+            .saturating_sub(running.len());
+        if capacity > 0
+            && let Err(e) = dispatch(&ctx, capacity, &mut running, &mut settings_cache).await
+        {
+            tracing::warn!(error = format!("{e:#}"), "no se pudo despachar tareas");
+        }
+        tokio::select! {
+            _ = ctx.wake.notified() => {}
+            _ = tokio::time::sleep(ctx.config.poll_interval) => {}
+            Some(_) = running.join_next(), if !running.is_empty() => {}
+            _ = stop.changed() => {
+                running.abort_all();
+                return;
+            }
+        }
+    }
+}
+
+async fn dispatch(
+    ctx: &Arc<Ctx>,
+    mut capacity: usize,
+    running: &mut JoinSet<()>,
+    parallel_cache: &mut HashMap<Uuid, u32>,
+) -> anyhow::Result<()> {
+    let ready = store::ready_tasks(&ctx.pool, 50).await?;
+    if ready.is_empty() {
+        return Ok(());
+    }
+    let mut active = store::active_tasks(&ctx.pool).await?;
+    for task in ready {
+        if capacity == 0 {
+            break;
+        }
+        let limit = match parallel_cache.get(&task.plan_id) {
+            Some(l) => *l,
+            None => {
+                let l = store::get_plan(&ctx.pool, task.plan_id)
+                    .await?
+                    .and_then(|p| LlmSettings::from_json(&p.llm_settings).ok())
+                    .map(|s| s.limits.parallel_tasks.max(1))
+                    .unwrap_or(1);
+                parallel_cache.insert(task.plan_id, l);
+                l
+            }
+        };
+        let same_project: Vec<&TaskRow> = active
+            .iter()
+            .filter(|t| t.project_id == task.project_id)
+            .collect();
+        if same_project.len() as u32 >= limit
+            || same_project.iter().any(|t| overlaps(&t.files, &task.files))
+        {
+            continue;
+        }
+        if !store::start_task(&ctx.pool, task.id).await? {
+            continue;
+        }
+        capacity -= 1;
+        active.push(task.clone());
+        let ctx = ctx.clone();
+        running.spawn(async move {
+            let (id, project) = (task.id, task.project_id);
+            if let Err(e) = run_task(&ctx, task).await {
+                let msg = format!("{e:#}");
+                tracing::error!(task = %id, error = %msg, "la tarea falló");
+                let _ = store::set_task_status(&ctx.pool, id, "failed", &msg).await;
+                record(
+                    &ctx,
+                    &project.to_string(),
+                    &id.to_string(),
+                    "task.failed",
+                    StepStatus::Failed,
+                    format!("La tarea falló: {msg}"),
+                    "",
+                )
+                .await;
+            }
+            ctx.wake.notify_waiters();
+        });
+    }
+    Ok(())
+}
+
+// --- Una tarea --------------------------------------------------------------------
+
+/// Cómo terminó la tarea (para cerrar el worktree).
+enum Outcome {
+    Integrated,
+    Requeued,
+    Stopped,
+}
+
+async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
+    let (project, job) = (task.project_id.to_string(), task.id.to_string());
+    let plan = store::get_plan(&ctx.pool, task.plan_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("el plan de la tarea no existe"))?;
+    let settings = LlmSettings::from_json(&plan.llm_settings)?;
+    let limits = settings.limits.clone();
+    let mut choice = settings.choose(&format!("code_{}", task.complexity))?;
+    let review_choice = settings.choose("review")?;
+    store::set_task_model(&ctx.pool, task.id, &choice.profile, &choice.model).await?;
+    record(
+        ctx,
+        &project,
+        &job,
+        "task.start",
+        StepStatus::Started,
+        format!(
+            "Tarea {}: {} ({}, {})",
+            task.seq, task.title, choice.profile, choice.model
+        ),
+        "",
+    )
+    .await;
+
+    let timeout = Duration::from_secs(u64::from(limits.task_timeout_minutes) * 60);
+    let wt = ctx
+        .memory
+        .workspace
+        .clone()
+        .acquire_worktree(AcquireWorktreeRequest {
+            project_id: project.clone(),
+            mode: WorktreeMode::Write as i32,
+            base_commit: String::new(),
+            holder: tracker::SERVICE.to_owned(),
+            job_id: job.clone(),
+            ttl_seconds: (timeout.as_secs() + 1800) as i32,
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
+        .into_inner();
+
+    // Cancelación: se consulta la base de datos cada pocos segundos.
+    let cancel = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let (ctx, cancel, id) = (ctx.clone(), cancel.clone(), task.id);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                if store::cancel_requested(&ctx.pool, id)
+                    .await
+                    .unwrap_or(false)
+                {
+                    cancel.store(true, Ordering::SeqCst);
+                    return;
+                }
+            }
+        })
+    };
+
+    let mut caller = Caller {
+        ctx: ctx.clone(),
+        project_id: task.project_id,
+        job: Job::Task(task.id),
+        job_budget_micros: (limits.task_cost_usd * 1e6) as i64 + task.extra_budget_micros,
+        spent_micros: task.cost_micros,
+        settings: settings.clone(),
+    };
+    let brief = agents::task_brief(
+        &task.title,
+        &task.description,
+        &task.files,
+        &task.acceptance,
+    );
+    let mut tools_ctx = ToolCtx {
+        ctx: ctx.clone(),
+        project_id: project.clone(),
+        task_id: job.clone(),
+        workspace: Workspace::new(&wt.path),
+    };
+    let mut conversation = vec![Message::user_text(brief.clone())];
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut rejections = 0u32;
+
+    let outcome: anyhow::Result<Outcome> = async {
+        for cycle in 1..=limits.cycles_per_task.max(1) {
+            store::set_task_cycles(&ctx.pool, task.id, cycle as i32).await?;
+            store::set_task_status(&ctx.pool, task.id, "running", "").await?;
+            let attempt = agents::program(
+                &mut caller,
+                &choice,
+                &mut conversation,
+                &mut tools_ctx,
+                limits.tool_turns_per_attempt.max(1),
+                deadline,
+                &cancel,
+            )
+            .await;
+            let summary = match attempt {
+                Ok(Attempt::Done(s)) => s,
+                Ok(Attempt::Cancelled) => {
+                    store::set_task_status(&ctx.pool, task.id, "cancelled", "Cancelada").await?;
+                    record(
+                        ctx,
+                        &project,
+                        &job,
+                        "task.cancelled",
+                        StepStatus::Failed,
+                        "Tarea cancelada",
+                        "",
+                    )
+                    .await;
+                    return Ok(Outcome::Stopped);
+                }
+                Ok(Attempt::Blocked(reason)) | Err(CallError::Limit(reason)) => {
+                    return block(ctx, &task, &reason).await;
+                }
+                Err(e) => return Err(e.into()),
+            };
+
+            // Verificación: comprobaciones fijas y revisión del diff.
+            let changed = tools_ctx.workspace.changed();
+            let feedback = if changed.is_empty() {
+                format!(
+                    "No has cambiado ningún fichero. Si la tarea ya está hecha o es imposible, \
+                     explica por qué; si no, haz los cambios. Tu resumen fue:\n{summary}"
+                )
+            } else {
+                store::set_task_status(&ctx.pool, task.id, "verifying", "").await?;
+                record(
+                    ctx,
+                    &project,
+                    &job,
+                    "task.verify",
+                    StepStatus::Progress,
+                    format!(
+                        "Verificando el ciclo {cycle}: {} ficheros cambiados",
+                        changed.len()
+                    ),
+                    "",
+                )
+                .await;
+                let checks = tools_ctx.checks().await;
+                if checks.infra_error {
+                    return block(ctx, &task, &checks.note).await;
+                }
+                if !checks.passed {
+                    record(
+                        ctx,
+                        &project,
+                        &job,
+                        "task.checks",
+                        StepStatus::Progress,
+                        "Las comprobaciones fallan: vuelve al programador",
+                        "",
+                    )
+                    .await;
+                    format!(
+                        "El verificador ejecutó las comprobaciones y fallan. Corrígelo:\n\n{}",
+                        checks.render()
+                    )
+                } else {
+                    let diff = tools_ctx.workspace.diff(MAX_DIFF);
+                    let review =
+                        match agents::review(&mut caller, &review_choice, &brief, &checks, &diff)
+                            .await
+                        {
+                            Ok(r) => r,
+                            Err(CallError::Limit(reason)) => {
+                                return block(ctx, &task, &reason).await;
+                            }
+                            Err(e) => return Err(e.into()),
+                        };
+                    if review.approved {
+                        return integrate(ctx, &task, &wt.id, &summary, &changed).await;
+                    }
+                    record(
+                        ctx,
+                        &project,
+                        &job,
+                        "task.review",
+                        StepStatus::Progress,
+                        format!("Revisión rechazada: {}", review.summary),
+                        "",
+                    )
+                    .await;
+                    format!(
+                        "El revisor rechazó el cambio: {}\n\nProblemas:\n{}",
+                        review.summary,
+                        review
+                            .issues
+                            .iter()
+                            .map(|i| format!("- {i}"))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    )
+                }
+            };
+            rejections += 1;
+            agents::push_user_text(&mut conversation, feedback);
+            // Subida de perfil tras dos rechazos.
+            if rejections.is_multiple_of(2)
+                && let Some(up) = settings.escalate(&choice)
+            {
+                record(
+                    ctx,
+                    &project,
+                    &job,
+                    "task.escalate",
+                    StepStatus::Progress,
+                    format!(
+                        "Subida de perfil: {} → {} ({})",
+                        choice.profile, up.profile, up.model
+                    ),
+                    "",
+                )
+                .await;
+                choice = up;
+                store::set_task_model(&ctx.pool, task.id, &choice.profile, &choice.model).await?;
+            }
+        }
+        block(
+            ctx,
+            &task,
+            &format!(
+                "agotó los {} ciclos programador → verificador",
+                limits.cycles_per_task
+            ),
+        )
+        .await
+    }
+    .await;
+
+    watcher.abort();
+    // El worktree se borra al integrar; en otro caso se devuelve aquí.
+    if !matches!(outcome, Ok(Outcome::Integrated)) {
+        let _ = ctx
+            .memory
+            .workspace
+            .clone()
+            .release_worktree(ReleaseWorktreeRequest {
+                worktree_id: wt.id.clone(),
+            })
+            .await;
+    }
+    if !matches!(outcome, Ok(Outcome::Requeued)) {
+        sandbox::cleanup(&ctx.config.sandbox_root, &project, &job);
+    }
+    outcome.map(|_| ())
+}
+
+async fn block(ctx: &Arc<Ctx>, task: &TaskRow, reason: &str) -> anyhow::Result<Outcome> {
+    store::set_task_status(&ctx.pool, task.id, "blocked", reason).await?;
+    record(
+        ctx,
+        &task.project_id.to_string(),
+        &task.id.to_string(),
+        "task.blocked",
+        StepStatus::Blocked,
+        format!(
+            "Tarea {} bloqueada para revisión humana: {reason}",
+            task.seq
+        ),
+        "",
+    )
+    .await;
+    Ok(Outcome::Stopped)
+}
+
+async fn integrate(
+    ctx: &Arc<Ctx>,
+    task: &TaskRow,
+    worktree_id: &str,
+    summary: &str,
+    changed: &[String],
+) -> anyhow::Result<Outcome> {
+    let (project, job) = (task.project_id.to_string(), task.id.to_string());
+    let mut message = format!("{}\n\n{}", task.title, summary.trim());
+    message.truncate(1800);
+    message.push_str(&format!("\n\nTarea {} del plan {}", task.seq, task.plan_id));
+    let r = ctx
+        .memory
+        .workspace
+        .clone()
+        .integrate(IntegrateRequest {
+            worktree_id: worktree_id.to_owned(),
+            commit_message: message,
+            job_id: job.clone(),
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("no se pudo integrar: {}", s.message()))?
+        .into_inner();
+    match r.result {
+        Some(IntegrateResult::Success(s)) => {
+            store::integrated(&ctx.pool, task.id, &s.commit, changed).await?;
+            record(
+                ctx,
+                &project,
+                &job,
+                "task.integrated",
+                StepStatus::Succeeded,
+                format!("Tarea {} integrada: {}", task.seq, task.title),
+                &s.commit,
+            )
+            .await;
+            Ok(Outcome::Integrated)
+        }
+        Some(IntegrateResult::Conflict(c)) => {
+            let reason = format!(
+                "Conflicto al integrar ({}): se repite sobre el commit nuevo",
+                c.conflicting_paths.join(", ")
+            );
+            store::requeue(&ctx.pool, task.id, &reason, 0).await?;
+            record(
+                ctx,
+                &project,
+                &job,
+                "task.conflict",
+                StepStatus::Progress,
+                reason,
+                &c.head_commit,
+            )
+            .await;
+            Ok(Outcome::Requeued)
+        }
+        None => Err(anyhow::anyhow!(
+            "myfactory-memory no devolvió resultado de la integración"
+        )),
+    }
+}

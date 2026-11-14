@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+
+import type { CodeTask } from "../api/client";
+import { toggleSelection, waitingOn } from "./plan";
+
+const task = (seq: number, depends_on: number[] = [], status = "proposed"): CodeTask =>
+  ({ seq, depends_on, status }) as unknown as CodeTask;
+
+describe("plan", () => {
+  const tasks = [task(1), task(2, [1]), task(3, [2]), task(4)];
+
+  it("al desmarcar quita las que dependen de ella", () => {
+    expect([...toggleSelection(tasks, new Set([1, 2, 3, 4]), 1)].sort()).toEqual([4]);
+  });
+
+  it("al marcar añade sus dependencias", () => {
+    expect([...toggleSelection(tasks, new Set(), 3)].sort()).toEqual([1, 2, 3]);
+  });
+
+  it("dice a qué tareas espera una en cola", () => {
+    const run = [task(1, [], "integrated"), task(2, [1], "blocked"), task(3, [1, 2], "queued")];
+    expect(waitingOn(run[2]!, run)).toEqual([2]);
+  });
+});

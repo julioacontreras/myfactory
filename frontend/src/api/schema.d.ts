@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/analyses/{analysis_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Un análisis con su informe. */
+        get: operations["get_analysis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyses/{analysis_id}/report.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Informe de auditoría en PDF de un análisis. */
+        get: operations["get_analysis_pdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -31,6 +65,40 @@ export interface paths {
         get: operations["health"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Un plan con sus tareas. */
+        get: operations["get_plan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plans/{plan_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Aprueba las tareas propuestas (todas o algunas) y las pone en cola. */
+        post: operations["approve_plan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -67,6 +135,28 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["update_project"];
+        trace?: never;
+    };
+    "/api/projects/{project_id}/analyses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Análisis del proyecto, del más reciente al más antiguo, sin el informe. */
+        get: operations["list_analyses"];
+        put?: never;
+        /**
+         * Encola un análisis del código de `legacy/` en el commit actual. Si ya hay
+         *     uno pendiente o en marcha, devuelve ese. El progreso llega por los pasos
+         *     del proyecto (job_id = id del análisis).
+         */
+        post: operations["start_analysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/projects/{project_id}/events": {
@@ -118,6 +208,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Grafo bajo una carpeta: carpetas, ficheros, endpoints, paquetes y
+         *     (opcionalmente) símbolos, con sus relaciones.
+         */
+        get: operations["get_graph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/import": {
         parameters: {
             query?: never;
@@ -132,6 +242,27 @@ export interface paths {
          *     guardarlo entero en memoria; myfactory-memory lo valida.
          */
         post: operations["import_zip"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Planes del proyecto, del más reciente al más antiguo, sin tareas. */
+        get: operations["list_plans"];
+        put?: never;
+        /**
+         * Encola el planificador sobre el plan actual del proyecto. Las tareas
+         *     quedan propuestas hasta que se aprueban.
+         */
+        post: operations["create_plan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -234,10 +365,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/{task_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancela una tarea (si está en marcha, se para en el siguiente turno). */
+        post: operations["cancel_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Vuelve a encolar una tarea bloqueada, fallida o cancelada, con otro
+         *     presupuesto de tarea.
+         */
+        post: operations["retry_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Analysis: {
+            /** @description Commit analizado (vacío hasta que empieza). */
+            commit: string;
+            /** Format: date-time */
+            created_at?: string | null;
+            error: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** @description Hay informe en PDF (`/api/analyses/{id}/report.pdf`). */
+            has_pdf: boolean;
+            id: string;
+            project_id: string;
+            requested_by: string;
+            /** @description Informe completo (solo al pedir un análisis concreto y si terminó bien). */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** @description queued, running, succeeded o failed. */
+            status: string;
+        };
+        AnalysisIn: {
+            /** @description Quién lo pide (para el registro). Por defecto, "usuario". */
+            requested_by?: string;
+        };
+        AnalysisList: {
+            analyses: components["schemas"]["Analysis"][];
+        };
+        ApproveIn: {
+            /** @description Tareas aprobadas (seq). Vacío = todas. */
+            approved_seqs?: number[];
+        };
+        CodePlan: {
+            base_commit: string;
+            /**
+             * Format: double
+             * @description Planificador y tareas.
+             */
+            cost_usd: number;
+            /** Format: date-time */
+            created_at?: string | null;
+            error: string;
+            id: string;
+            project_id: string;
+            requested_by: string;
+            /** @description planning, proposed, running, done o failed. */
+            status: string;
+            /** @description Vacío en los listados. */
+            tasks: components["schemas"]["CodeTask"][];
+            /** Format: date-time */
+            updated_at?: string | null;
+        };
+        CodePlanList: {
+            plans: components["schemas"]["CodePlan"][];
+        };
+        CodeTask: {
+            acceptance_criteria: string[];
+            changed_paths: string[];
+            commit: string;
+            /** @description low, medium o high. */
+            complexity: string;
+            /** Format: double */
+            cost_usd: number;
+            /** Format: int32 */
+            cycles: number;
+            depends_on: number[];
+            description: string;
+            files: string[];
+            /** Format: date-time */
+            finished_at?: string | null;
+            id: string;
+            model: string;
+            plan_id: string;
+            profile: string;
+            /**
+             * Format: int32
+             * @description Orden en el plan (1, 2, 3...).
+             */
+            seq: number;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** @description proposed, queued, running, verifying, integrated, blocked, failed, cancelled o skipped. */
+            status: string;
+            status_reason: string;
+            title: string;
+        };
         /** @description Cuerpo de los errores. */
         ErrorBody: {
             code: string;
@@ -260,6 +515,37 @@ export interface components {
         FileList: {
             commit: string;
             entries: components["schemas"]["FileEntry"][];
+        };
+        Graph: {
+            /** @description Commit del último análisis de código (vacío si no hay). */
+            analyzed_commit: string;
+            /** @description Commit de carpetas y ficheros. */
+            commit: string;
+            edges: components["schemas"]["GraphEdge"][];
+            nodes: components["schemas"]["GraphNode"][];
+            /** @description Se cortó al llegar al máximo de nodos. */
+            truncated: boolean;
+        };
+        GraphEdge: {
+            /** @description CONTAINS, IMPORTS, DEFINES, USES o EXPOSES. */
+            kind: string;
+            source: string;
+            target: string;
+        };
+        GraphNode: {
+            /** @description Lenguaje, tipo de símbolo o método HTTP. */
+            detail: string;
+            /** @description dir:<ruta>, file:<ruta>, symbol:<ruta>#<nombre>:<línea>... */
+            id: string;
+            /** @description dir, file, symbol, package o endpoint. */
+            kind: string;
+            label: string;
+            /**
+             * Format: int32
+             * @description Línea (símbolos y endpoints) o número de líneas (ficheros).
+             */
+            line: number;
+            path: string;
         };
         Health: {
             status: string;
@@ -385,6 +671,64 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Analysis"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_analysis_pdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": number[];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     all_events: {
         parameters: {
             query?: never;
@@ -420,6 +764,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    get_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodePlan"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ApproveIn"] | null;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodePlan"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -551,6 +965,63 @@ export interface operations {
             };
         };
     };
+    list_analyses: {
+        parameters: {
+            query?: {
+                /** @description Máximo de análisis (por defecto 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisList"];
+                };
+            };
+        };
+    };
+    start_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AnalysisIn"] | null;
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Analysis"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     project_events: {
         parameters: {
             query?: never;
@@ -640,6 +1111,42 @@ export interface operations {
             };
         };
     };
+    get_graph: {
+        parameters: {
+            query?: {
+                /** @description Carpeta (por defecto, legacy). */
+                prefix?: string | null;
+                /** @description Incluir los símbolos de cada fichero. */
+                symbols?: boolean;
+                /** @description Máximo de nodos (por defecto 500, máximo 5000). */
+                max_nodes?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Graph"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     import_zip: {
         parameters: {
             query?: never;
@@ -664,6 +1171,56 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_plans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodePlanList"];
+                };
+            };
+        };
+    };
+    create_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodePlan"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -889,6 +1446,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StepPage"];
+                };
+            };
+        };
+    };
+    cancel_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeTask"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    retry_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeTask"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

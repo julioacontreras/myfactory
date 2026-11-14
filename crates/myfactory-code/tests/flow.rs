@@ -1,0 +1,495 @@
+//! Prueba de punta a punta de myfactory-code con myfactory-memory real
+//! (Postgres y git) y un proveedor de IA guionizado. Necesita
+//! `TEST_DATABASE_URL`; sin ella, se salta.
+
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use myfactory_code::sandbox::{
+    CheckReport, CheckRequest, Ecosystem, ModuleCheck, Sandbox, StepResult,
+};
+use myfactory_code::tracker::MemoryTracker;
+use myfactory_llm::scripted::{self, Scripted};
+use myfactory_llm::{Block, StopReason};
+use myfactory_proto::code::v1::{
+    ApprovePlanRequest, CreatePlanRequest, GetPlanRequest, PlanStatus, RetryTaskRequest,
+    TaskStatus, code_service_client::CodeServiceClient,
+};
+use myfactory_proto::memory::v1::{
+    CreateProjectRequest, ImportZipChunk, ImportZipMetadata, ReadFilesRequest,
+    UpdateLlmSettingsRequest, UpdateProjectRequest, import_zip_chunk::Payload,
+    project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
+};
+use serde_json::json;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+async fn pool(url: &str, prefix: &str) -> sqlx::PgPool {
+    let schema = format!("{prefix}_{}", uuid::Uuid::new_v4().simple());
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(url)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let options: PgConnectOptions = url.parse().unwrap();
+    PgPoolOptions::new()
+        .max_connections(10)
+        .connect_with(options.options([("search_path", schema.as_str())]))
+        .await
+        .unwrap()
+}
+
+async fn wait_for(path: &std::path::Path) {
+    for _ in 0..200 {
+        if path.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no apareció {}", path.display());
+}
+
+fn zip(entries: &[(&str, &str)]) -> Vec<u8> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut w = zip::ZipWriter::new(&mut buf);
+        for (name, data) in entries {
+            w.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(data.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+    }
+    buf.into_inner()
+}
+
+/// Sandbox con resultados guionizados (por defecto, todo pasa).
+#[derive(Default)]
+struct FakeSandbox {
+    results: Mutex<Vec<bool>>,
+    calls: Mutex<Vec<Vec<String>>>,
+}
+
+#[tonic::async_trait]
+impl Sandbox for FakeSandbox {
+    async fn check(&self, req: CheckRequest<'_>) -> CheckReport {
+        self.calls.lock().unwrap().push(req.changed.to_vec());
+        let passed = {
+            let mut r = self.results.lock().unwrap();
+            if r.is_empty() { true } else { r.remove(0) }
+        };
+        CheckReport {
+            passed,
+            infra_error: false,
+            note: String::new(),
+            modules: vec![ModuleCheck {
+                dir: "legacy".into(),
+                ecosystem: Ecosystem::Node,
+                steps: vec![StepResult {
+                    name: "tests".into(),
+                    ok: passed,
+                    output: if passed {
+                        String::new()
+                    } else {
+                        "FAIL suma.test.ts: esperado 3".into()
+                    },
+                }],
+            }],
+        }
+    }
+}
+
+const SONNET: &str = "claude-sonnet-5-5";
+const OPUS: &str = "claude-opus-5-5";
+
+fn review(approved: bool, issues: &[&str]) -> myfactory_llm::Response {
+    scripted::text(
+        SONNET,
+        &json!({"approved": approved, "issues": issues, "summary": if approved {"Correcto"} else {"Faltan cosas"}}).to_string(),
+        1_000,
+    )
+}
+
+#[tokio::test]
+async fn plan_approve_program_verify_integrate() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+
+    // myfactory-memory real.
+    let mem_pool = pool(&url, "memory_test").await;
+    myfactory_memory::MIGRATOR.run(&mem_pool).await.unwrap();
+    let mem_ctx = Arc::new(myfactory_memory::Ctx {
+        pool: mem_pool,
+        config: myfactory_memory::Config::with_workspaces(dir.path().join("workspaces")),
+        tracker: Arc::new(myfactory_memory::tracker::MemoryTracker::default()),
+        graph: Arc::new(myfactory_memory::graph::NoGraph),
+    });
+    let mem_socket = dir.path().join("myfactory-memory.sock");
+    let (mem_stop, mem_rx) = tokio::sync::oneshot::channel::<()>();
+    let s = mem_socket.clone();
+    let mem = tokio::spawn(async move {
+        myfactory_memory::serve(mem_ctx, &s, async {
+            let _ = mem_rx.await;
+        })
+        .await
+    });
+    wait_for(&mem_socket).await;
+    let mem_channel = myfactory_rpc::uds::channel(&mem_socket).unwrap();
+
+    // Proyecto con código importado y plan.
+    let mut projects = ProjectServiceClient::new(mem_channel.clone());
+    let p = projects
+        .create_project(CreateProjectRequest {
+            name: format!("Código {}", uuid::Uuid::new_v4()),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let bytes = zip(&[
+        (
+            "app/package.json",
+            r#"{"name":"app","scripts":{"test":"jest"}}"#,
+        ),
+        (
+            "app/src/suma.ts",
+            "export const suma = (a: number, b: number) => a - b;\n",
+        ),
+    ]);
+    WorkspaceServiceClient::new(mem_channel.clone())
+        .import_zip(tokio_stream::iter(vec![
+            ImportZipChunk {
+                payload: Some(Payload::Metadata(ImportZipMetadata {
+                    project_id: p.id.clone(),
+                    file_name: "app.zip".into(),
+                    size_bytes: bytes.len() as i64,
+                })),
+            },
+            ImportZipChunk {
+                payload: Some(Payload::Data(bytes)),
+            },
+        ]))
+        .await
+        .unwrap();
+    projects
+        .update_project(UpdateProjectRequest {
+            project_id: p.id.clone(),
+            analysis: None,
+            plan_markdown: Some("# Plan\n\n- Corregir suma\n- Añadir resta".into()),
+        })
+        .await
+        .unwrap();
+    // Límites pequeños para probar el bloqueo.
+    projects
+        .update_llm_settings(UpdateLlmSettingsRequest {
+            project_id: p.id.clone(),
+            overrides: myfactory_rpc::json::json_to_struct(
+                &json!({"limits": {"cycles_per_task": 2}}),
+            ),
+        })
+        .await
+        .unwrap();
+
+    // myfactory-code con IA guionizada.
+    let llm = Arc::new(Scripted::new());
+    let sandbox = Arc::new(FakeSandbox::default());
+    let tracker = Arc::new(MemoryTracker::default());
+    let code_pool = pool(&url, "code_test").await;
+    myfactory_code::MIGRATOR.run(&code_pool).await.unwrap();
+    let ctx = Arc::new(myfactory_code::Ctx {
+        pool: code_pool,
+        config: myfactory_code::Config {
+            poll_interval: Duration::from_millis(100),
+            max_concurrent_tasks: 3,
+            sandbox_root: dir.path().join("sandbox"),
+        },
+        memory: myfactory_code::Memory::new(mem_channel.clone()),
+        tracker: tracker.clone(),
+        providers: myfactory_llm::Providers::new().with("claude", llm.clone()),
+        sandbox: sandbox.clone(),
+        wake: tokio::sync::Notify::new(),
+    });
+    let socket = dir.path().join("myfactory-code.sock");
+    let (stop, rx) = tokio::sync::oneshot::channel::<()>();
+    let s = socket.clone();
+    let server = tokio::spawn(async move {
+        myfactory_code::serve(ctx, &s, async {
+            let _ = rx.await;
+        })
+        .await
+    });
+    wait_for(&socket).await;
+    let mut code = CodeServiceClient::new(myfactory_rpc::uds::channel(&socket).unwrap());
+
+    // --- Guion ---------------------------------------------------------------
+    // Planificador (perfil deep): dos tareas, la 2 depende de la 1.
+    llm.push(scripted::text(
+        OPUS,
+        &json!({"tasks": [
+            {"title": "Corregir suma", "description": "suma resta en vez de sumar",
+             "files": ["legacy/src/suma.ts"], "acceptance_criteria": ["suma(1,2) == 3"],
+             "complexity": "medium", "depends_on": []},
+            {"title": "Añadir resta", "description": "nueva función resta",
+             "files": ["legacy/src/resta.ts"], "acceptance_criteria": ["resta(3,1) == 2"],
+             "complexity": "medium", "depends_on": [1]}
+        ]})
+        .to_string(),
+        50_000,
+    ));
+    // Tarea 1: lee, edita, termina; las comprobaciones fallan una vez; corrige; revisión aprueba.
+    llm.push(scripted::tool_calls(
+        SONNET,
+        &[(
+            "t1",
+            "read_file",
+            json!({"path": "legacy/src/suma.ts", "start_line": 0, "end_line": 0}),
+        )],
+        2_000,
+    ));
+    llm.push(scripted::tool_calls(
+        SONNET,
+        &[(
+            "t2",
+            "edit_file",
+            json!({"path": "legacy/src/suma.ts", "old_text": "a - b", "new_text": "a + b"}),
+        )],
+        2_000,
+    ));
+    llm.push(scripted::text(SONNET, "Corregida la suma.", 1_000));
+    llm.push(scripted::text(
+        SONNET,
+        "Revisado: los tests ya pasan.",
+        1_000,
+    ));
+    llm.push(review(true, &[]));
+    // Tarea 2: la revisión rechaza dos veces y agota los 2 ciclos → bloqueada.
+    llm.push(scripted::tool_calls(
+        SONNET,
+        &[(
+            "t3",
+            "write_file",
+            json!({"path": "legacy/src/resta.ts", "content": "export const resta = 1;\n"}),
+        )],
+        2_000,
+    ));
+    llm.push(scripted::text(SONNET, "Añadida resta.", 1_000));
+    llm.push(review(false, &["resta no es una función"]));
+    // Segundo ciclo con el perfil superior (subida tras dos rechazos: aún no).
+    llm.push(scripted::text(SONNET, "Creo que está bien.", 1_000));
+    llm.push(review(false, &["sigue sin ser una función"]));
+    sandbox.results.lock().unwrap().extend([false, true]);
+
+    // --- Flujo ---------------------------------------------------------------
+    let plan = code
+        .create_plan(CreatePlanRequest {
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let plan = wait(&mut code, &plan.id, |pl| {
+        pl.status() == PlanStatus::Proposed
+    })
+    .await;
+    assert_eq!(plan.tasks.len(), 2);
+    assert_eq!(plan.tasks[1].depends_on, [1]);
+    assert!(
+        plan.tasks
+            .iter()
+            .all(|t| t.status() == TaskStatus::Proposed)
+    );
+
+    // Aprobar solo la 2 no se puede: depende de la 1.
+    let e = code
+        .approve_plan(ApprovePlanRequest {
+            plan_id: plan.id.clone(),
+            approved_seqs: vec![2],
+            approved_by: "test".into(),
+        })
+        .await
+        .unwrap_err();
+    assert!(e.message().contains("depende"), "{}", e.message());
+    code.approve_plan(ApprovePlanRequest {
+        plan_id: plan.id.clone(),
+        approved_seqs: vec![],
+        approved_by: "test".into(),
+    })
+    .await
+    .unwrap();
+
+    let plan = wait(&mut code, &plan.id, |pl| pl.status() == PlanStatus::Done).await;
+    let (t1, t2) = (&plan.tasks[0], &plan.tasks[1]);
+    assert_eq!(t1.status(), TaskStatus::Integrated, "{}", t1.status_reason);
+    assert_eq!(t1.changed_paths, ["legacy/src/suma.ts"]);
+    assert_eq!(t1.cycles, 2, "las comprobaciones fallaron una vez");
+    assert!(!t1.commit.is_empty());
+    assert_eq!(t2.status(), TaskStatus::Blocked);
+    assert!(
+        t2.status_reason.contains("2 ciclos"),
+        "{}",
+        t2.status_reason
+    );
+    assert_eq!(llm.remaining(), 0, "se usó todo el guion");
+
+    // El código integrado está en main; lo de la tarea bloqueada no.
+    let files = WorkspaceServiceClient::new(mem_channel.clone())
+        .read_files(ReadFilesRequest {
+            project_id: p.id.clone(),
+            commit: String::new(),
+            paths: vec!["legacy/src/suma.ts".into()],
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        String::from_utf8_lossy(&files.files[0].content),
+        "export const suma = (a: number, b: number) => a + b;\n"
+    );
+    let missing = WorkspaceServiceClient::new(mem_channel.clone())
+        .read_files(ReadFilesRequest {
+            project_id: p.id.clone(),
+            commit: String::new(),
+            paths: vec!["legacy/src/resta.ts".into()],
+        })
+        .await;
+    assert!(missing.is_err());
+
+    // El programador vio el fallo de las comprobaciones y el revisor el diff.
+    let requests = llm.requests.lock().unwrap().clone();
+    let has_text = |r: &myfactory_llm::Request, needle: &str| {
+        r.messages.iter().flat_map(|m| &m.content).any(|b| match b {
+            Block::Text(t) => t.contains(needle),
+            Block::ToolResult { content, .. } => content.contains(needle),
+            _ => false,
+        })
+    };
+    assert!(requests.iter().any(|r| has_text(r, "FAIL suma.test.ts")));
+    assert!(
+        requests
+            .iter()
+            .any(|r| has_text(r, "+export const suma = (a: number, b: number) => a + b;"))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|r| has_text(r, "resta no es una función"))
+    );
+    assert_eq!(
+        requests[0].model, OPUS,
+        "el planificador usa el perfil deep"
+    );
+    assert!(requests[0].json_schema.is_some());
+    assert!(requests[1].tools.iter().any(|t| t.name == "edit_file"));
+    assert_eq!(requests[1].model, SONNET, "complejidad media → standard");
+
+    // Costes y pasos con uso de IA.
+    let total: i64 = 50_000 + 2_000 * 3 + 1_000 * 7;
+    assert_eq!(plan.cost_micros_usd, total);
+    let steps = tracker.steps.lock().unwrap().clone();
+    let llm_steps: Vec<_> = steps.iter().filter(|s| s.action == "llm.call").collect();
+    assert_eq!(llm_steps.len(), 11);
+    assert!(llm_steps.iter().all(|s| s.llm_usage.is_some()));
+    assert!(steps.iter().any(|s| s.action == "task.blocked"));
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.action == "task.integrated" && !s.commit.is_empty())
+    );
+
+    // Reintentar la bloqueada: vuelve a la cola con más presupuesto y el plan se reabre.
+    llm.push(scripted::tool_calls(SONNET, &[("t9", "write_file", json!({"path": "legacy/src/resta.ts", "content": "export const resta = (a: number, b: number) => a - b;\n"}))], 1_000));
+    llm.push(scripted::text(SONNET, "Ahora es una función.", 1_000));
+    llm.push(review(true, &[]));
+    code.retry_task(RetryTaskRequest {
+        task_id: t2.id.clone(),
+        requested_by: "test".into(),
+    })
+    .await
+    .unwrap();
+    let plan = wait(&mut code, &plan.id, |pl| {
+        pl.status() == PlanStatus::Done && pl.tasks[1].status() == TaskStatus::Integrated
+    })
+    .await;
+    assert_eq!(plan.tasks[1].changed_paths, ["legacy/src/resta.ts"]);
+
+    // Refusal: la tarea queda bloqueada y no se ejecuta nada de ese turno.
+    let refusal = myfactory_llm::scripted::response(
+        SONNET,
+        StopReason::Refusal {
+            category: Some("cyber".into()),
+        },
+        vec![],
+        0,
+    );
+    projects
+        .update_project(UpdateProjectRequest {
+            project_id: p.id.clone(),
+            analysis: None,
+            plan_markdown: Some("# Otro".into()),
+        })
+        .await
+        .unwrap();
+    llm.push(scripted::text(
+        OPUS,
+        &json!({"tasks": [{"title": "X", "description": "", "files": ["legacy/x.ts"],
+        "acceptance_criteria": [], "complexity": "medium", "depends_on": []}]})
+        .to_string(),
+        1_000,
+    ));
+    llm.push(refusal);
+    let plan2 = code
+        .create_plan(CreatePlanRequest {
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    wait(&mut code, &plan2.id, |pl| {
+        pl.status() == PlanStatus::Proposed
+    })
+    .await;
+    code.approve_plan(ApprovePlanRequest {
+        plan_id: plan2.id.clone(),
+        approved_seqs: vec![],
+        approved_by: "test".into(),
+    })
+    .await
+    .unwrap();
+    let plan2 = wait(&mut code, &plan2.id, |pl| pl.status() == PlanStatus::Done).await;
+    assert_eq!(plan2.tasks[0].status(), TaskStatus::Blocked);
+    assert!(plan2.tasks[0].status_reason.contains("cyber"));
+
+    let _ = stop.send(());
+    server.await.unwrap().unwrap();
+    let _ = mem_stop.send(());
+    mem.await.unwrap().unwrap();
+}
+
+async fn wait(
+    code: &mut CodeServiceClient<tonic::transport::Channel>,
+    id: &str,
+    done: impl Fn(&myfactory_proto::code::v1::Plan) -> bool,
+) -> myfactory_proto::code::v1::Plan {
+    let mut last = None;
+    for _ in 0..300 {
+        let p = code
+            .get_plan(GetPlanRequest { plan_id: id.into() })
+            .await
+            .unwrap()
+            .into_inner();
+        if done(&p) {
+            return p;
+        }
+        last = Some(p);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("el plan no llegó al estado esperado: {last:#?}");
+}

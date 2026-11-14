@@ -11,3 +11,15 @@ pub mod tracking {
         tonic::include_proto!("myfactory.tracking.v1");
     }
 }
+
+pub mod analyzer {
+    pub mod v1 {
+        tonic::include_proto!("myfactory.analyzer.v1");
+    }
+}
+
+pub mod code {
+    pub mod v1 {
+        tonic::include_proto!("myfactory.code.v1");
+    }
+}

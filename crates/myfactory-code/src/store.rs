@@ -1,0 +1,575 @@
+//! Cola de planes y tareas (esquema `code`).
+
+use chrono::{DateTime, Utc};
+use myfactory_proto::code::v1::{Plan, PlanStatus, Task, TaskStatus};
+use sqlx::{PgPool, Row, postgres::PgRow};
+use uuid::Uuid;
+
+pub fn timestamp(t: DateTime<Utc>) -> prost_types::Timestamp {
+    prost_types::Timestamp {
+        seconds: t.timestamp(),
+        nanos: t.timestamp_subsec_nanos() as i32,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PlanRow {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub status: String,
+    pub error: String,
+    pub base_commit: String,
+    pub requested_by: String,
+    pub plan_markdown: String,
+    pub llm_settings: serde_json::Value,
+    pub cost_micros: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+const PLAN_COLUMNS: &str = "id, project_id, status, error, base_commit, requested_by, \
+    plan_markdown, llm_settings, cost_micros, created_at, updated_at";
+
+impl PlanRow {
+    fn from_row(r: &PgRow) -> sqlx::Result<Self> {
+        Ok(Self {
+            id: r.try_get("id")?,
+            project_id: r.try_get("project_id")?,
+            status: r.try_get("status")?,
+            error: r.try_get("error")?,
+            base_commit: r.try_get("base_commit")?,
+            requested_by: r.try_get("requested_by")?,
+            plan_markdown: r.try_get("plan_markdown")?,
+            llm_settings: r.try_get("llm_settings")?,
+            cost_micros: r.try_get("cost_micros")?,
+            created_at: r.try_get("created_at")?,
+            updated_at: r.try_get("updated_at")?,
+        })
+    }
+
+    pub fn to_proto(&self, tasks: Vec<Task>) -> Plan {
+        let task_cost: i64 = tasks.iter().map(|t| t.cost_micros_usd).sum();
+        Plan {
+            id: self.id.to_string(),
+            project_id: self.project_id.to_string(),
+            status: match self.status.as_str() {
+                "planning" => PlanStatus::Planning,
+                "proposed" => PlanStatus::Proposed,
+                "running" => PlanStatus::Running,
+                "done" => PlanStatus::Done,
+                "failed" => PlanStatus::Failed,
+                _ => PlanStatus::Unspecified,
+            } as i32,
+            error: self.error.clone(),
+            base_commit: self.base_commit.clone(),
+            requested_by: self.requested_by.clone(),
+            cost_micros_usd: self.cost_micros + task_cost,
+            tasks,
+            created_at: Some(timestamp(self.created_at)),
+            updated_at: Some(timestamp(self.updated_at)),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TaskRow {
+    pub id: Uuid,
+    pub plan_id: Uuid,
+    pub project_id: Uuid,
+    pub seq: i32,
+    pub title: String,
+    pub description: String,
+    pub files: Vec<String>,
+    pub acceptance: Vec<String>,
+    pub complexity: String,
+    pub depends_on: Vec<i32>,
+    pub status: String,
+    pub status_reason: String,
+    pub cycles: i32,
+    pub profile: String,
+    pub model: String,
+    pub cost_micros: i64,
+    pub extra_budget_micros: i64,
+    pub commit: String,
+    pub changed_paths: Vec<String>,
+    pub cancel_requested: bool,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+const TASK_COLUMNS: &str = "id, plan_id, project_id, seq, title, description, files, acceptance, \
+    complexity, depends_on, status, status_reason, cycles, profile, model, cost_micros, \
+    extra_budget_micros, commit, changed_paths, cancel_requested, started_at, finished_at";
+
+fn strings(v: serde_json::Value) -> Vec<String> {
+    serde_json::from_value(v).unwrap_or_default()
+}
+
+pub fn task_status(s: &str) -> TaskStatus {
+    match s {
+        "proposed" => TaskStatus::Proposed,
+        "queued" => TaskStatus::Queued,
+        "running" => TaskStatus::Running,
+        "verifying" => TaskStatus::Verifying,
+        "integrated" => TaskStatus::Integrated,
+        "blocked" => TaskStatus::Blocked,
+        "failed" => TaskStatus::Failed,
+        "cancelled" => TaskStatus::Cancelled,
+        "skipped" => TaskStatus::Skipped,
+        _ => TaskStatus::Unspecified,
+    }
+}
+
+impl TaskRow {
+    fn from_row(r: &PgRow) -> sqlx::Result<Self> {
+        Ok(Self {
+            id: r.try_get("id")?,
+            plan_id: r.try_get("plan_id")?,
+            project_id: r.try_get("project_id")?,
+            seq: r.try_get("seq")?,
+            title: r.try_get("title")?,
+            description: r.try_get("description")?,
+            files: strings(r.try_get("files")?),
+            acceptance: strings(r.try_get("acceptance")?),
+            complexity: r.try_get("complexity")?,
+            depends_on: r.try_get("depends_on")?,
+            status: r.try_get("status")?,
+            status_reason: r.try_get("status_reason")?,
+            cycles: r.try_get("cycles")?,
+            profile: r.try_get("profile")?,
+            model: r.try_get("model")?,
+            cost_micros: r.try_get("cost_micros")?,
+            extra_budget_micros: r.try_get("extra_budget_micros")?,
+            commit: r.try_get("commit")?,
+            changed_paths: strings(r.try_get("changed_paths")?),
+            cancel_requested: r.try_get("cancel_requested")?,
+            started_at: r.try_get("started_at")?,
+            finished_at: r.try_get("finished_at")?,
+        })
+    }
+
+    pub fn to_proto(&self) -> Task {
+        Task {
+            id: self.id.to_string(),
+            plan_id: self.plan_id.to_string(),
+            seq: self.seq,
+            title: self.title.clone(),
+            description: self.description.clone(),
+            files: self.files.clone(),
+            acceptance_criteria: self.acceptance.clone(),
+            complexity: self.complexity.clone(),
+            depends_on: self.depends_on.clone(),
+            status: task_status(&self.status) as i32,
+            status_reason: self.status_reason.clone(),
+            cycles: self.cycles,
+            profile: self.profile.clone(),
+            model: self.model.clone(),
+            cost_micros_usd: self.cost_micros,
+            commit: self.commit.clone(),
+            changed_paths: self.changed_paths.clone(),
+            started_at: self.started_at.map(timestamp),
+            finished_at: self.finished_at.map(timestamp),
+        }
+    }
+}
+
+// --- Planes -------------------------------------------------------------------
+
+/// Encola un plan. Si el proyecto ya tiene uno planificándose, devuelve ese.
+pub async fn create_plan(
+    pool: &PgPool,
+    project_id: Uuid,
+    requested_by: &str,
+    plan_markdown: &str,
+    base_commit: &str,
+    llm_settings: &serde_json::Value,
+) -> sqlx::Result<(PlanRow, bool)> {
+    let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO plans (id, project_id, status, requested_by, plan_markdown, base_commit, llm_settings) \
+         VALUES ($1, $2, 'planning', $3, $4, $5, $6) \
+         ON CONFLICT (project_id) WHERE status = 'planning' DO NOTHING RETURNING {PLAN_COLUMNS}"
+    )))
+    .bind(Uuid::now_v7())
+    .bind(project_id)
+    .bind(requested_by)
+    .bind(plan_markdown)
+    .bind(base_commit)
+    .bind(llm_settings)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(r) = inserted {
+        return Ok((PlanRow::from_row(&r)?, true));
+    }
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {PLAN_COLUMNS} FROM plans WHERE project_id = $1 AND status = 'planning'"
+    )))
+    .bind(project_id)
+    .fetch_one(pool)
+    .await?;
+    Ok((PlanRow::from_row(&r)?, false))
+}
+
+pub async fn get_plan(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<PlanRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {PLAN_COLUMNS} FROM plans WHERE id = $1"
+    )))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .map(|r| PlanRow::from_row(&r))
+    .transpose()
+}
+
+pub async fn list_plans(pool: &PgPool, project_id: Uuid, limit: i64) -> sqlx::Result<Vec<PlanRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {PLAN_COLUMNS} FROM plans WHERE project_id = $1 ORDER BY created_at DESC LIMIT $2"
+    )))
+    .bind(project_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(PlanRow::from_row)
+    .collect()
+}
+
+/// El siguiente plan por planificar (el más antiguo). No lo bloquea: hay un
+/// solo trabajador de planes por instancia.
+pub async fn next_planning(pool: &PgPool, skip: &[Uuid]) -> sqlx::Result<Option<PlanRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {PLAN_COLUMNS} FROM plans WHERE status = 'planning' AND NOT (id = ANY($1)) \
+         ORDER BY created_at LIMIT 1"
+    )))
+    .bind(skip)
+    .fetch_optional(pool)
+    .await?
+    .map(|r| PlanRow::from_row(&r))
+    .transpose()
+}
+
+pub async fn set_plan_status(
+    pool: &PgPool,
+    id: Uuid,
+    status: &str,
+    error: &str,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE plans SET status = $2, error = $3, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .bind(status)
+        .bind(error)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn add_plan_cost(pool: &PgPool, id: Uuid, micros: i64) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE plans SET cost_micros = cost_micros + $2, updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(micros)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Tarea propuesta por el planificador.
+#[derive(Debug, Clone)]
+pub struct NewTask {
+    pub seq: i32,
+    pub title: String,
+    pub description: String,
+    pub files: Vec<String>,
+    pub acceptance: Vec<String>,
+    pub complexity: String,
+    pub depends_on: Vec<i32>,
+}
+
+/// Guarda las tareas propuestas y deja el plan en `proposed`.
+pub async fn propose(pool: &PgPool, plan: &PlanRow, tasks: &[NewTask]) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
+    for t in tasks {
+        sqlx::query(
+            "INSERT INTO tasks (id, plan_id, project_id, seq, title, description, files, acceptance, \
+             complexity, depends_on, status) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'proposed')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(plan.id)
+        .bind(plan.project_id)
+        .bind(t.seq)
+        .bind(&t.title)
+        .bind(&t.description)
+        .bind(serde_json::json!(t.files))
+        .bind(serde_json::json!(t.acceptance))
+        .bind(&t.complexity)
+        .bind(&t.depends_on)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("UPDATE plans SET status = 'proposed', updated_at = now() WHERE id = $1")
+        .bind(plan.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+/// Aprueba las tareas (`seqs` vacío = todas) y omite el resto.
+pub async fn approve(pool: &PgPool, plan_id: Uuid, seqs: &[i32]) -> sqlx::Result<u64> {
+    let mut tx = pool.begin().await?;
+    let approved = sqlx::query(
+        "UPDATE tasks SET status = 'queued', queued_at = now() \
+         WHERE plan_id = $1 AND status = 'proposed' AND (cardinality($2::int[]) = 0 OR seq = ANY($2))",
+    )
+    .bind(plan_id)
+    .bind(seqs)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    sqlx::query("UPDATE tasks SET status = 'skipped' WHERE plan_id = $1 AND status = 'proposed'")
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE plans SET status = 'running', updated_at = now() WHERE id = $1")
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(approved)
+}
+
+// --- Tareas -------------------------------------------------------------------
+
+pub async fn tasks_of(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<Vec<TaskRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TASK_COLUMNS} FROM tasks WHERE plan_id = $1 ORDER BY seq"
+    )))
+    .bind(plan_id)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(TaskRow::from_row)
+    .collect()
+}
+
+pub async fn get_task(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<TaskRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TASK_COLUMNS} FROM tasks WHERE id = $1"
+    )))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .map(|r| TaskRow::from_row(&r))
+    .transpose()
+}
+
+/// Tareas en cola cuyas dependencias ya están integradas, por orden de llegada.
+pub async fn ready_tasks(pool: &PgPool, limit: i64) -> sqlx::Result<Vec<TaskRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TASK_COLUMNS} FROM tasks t WHERE status = 'queued' AND NOT EXISTS ( \
+           SELECT 1 FROM tasks d WHERE d.plan_id = t.plan_id AND d.seq = ANY(t.depends_on) \
+           AND d.status <> 'integrated') \
+         ORDER BY queued_at, seq LIMIT $1"
+    )))
+    .bind(limit)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(TaskRow::from_row)
+    .collect()
+}
+
+/// Tareas en marcha (para no lanzar a la vez dos que tocan los mismos ficheros).
+pub async fn active_tasks(pool: &PgPool) -> sqlx::Result<Vec<TaskRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TASK_COLUMNS} FROM tasks WHERE status IN ('running', 'verifying')"
+    )))
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(TaskRow::from_row)
+    .collect()
+}
+
+/// Pasa una tarea de la cola a en marcha. `false` si otro ya la tomó.
+pub async fn start_task(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE tasks SET status = 'running', started_at = now(), finished_at = NULL, \
+         status_reason = '' WHERE id = $1 AND status = 'queued'",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+pub async fn set_task_status(
+    pool: &PgPool,
+    id: Uuid,
+    status: &str,
+    reason: &str,
+) -> sqlx::Result<()> {
+    let finished = matches!(
+        status,
+        "integrated" | "blocked" | "failed" | "cancelled" | "skipped"
+    );
+    sqlx::query(
+        "UPDATE tasks SET status = $2, status_reason = $3, \
+         finished_at = CASE WHEN $4 THEN now() ELSE finished_at END WHERE id = $1",
+    )
+    .bind(id)
+    .bind(status)
+    .bind(reason)
+    .bind(finished)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn set_task_model(
+    pool: &PgPool,
+    id: Uuid,
+    profile: &str,
+    model: &str,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE tasks SET profile = $2, model = $3 WHERE id = $1")
+        .bind(id)
+        .bind(profile)
+        .bind(model)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_task_cycles(pool: &PgPool, id: Uuid, cycles: i32) -> sqlx::Result<()> {
+    sqlx::query("UPDATE tasks SET cycles = $2 WHERE id = $1")
+        .bind(id)
+        .bind(cycles)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn add_task_cost(pool: &PgPool, id: Uuid, micros: i64) -> sqlx::Result<i64> {
+    let r = sqlx::query(
+        "UPDATE tasks SET cost_micros = cost_micros + $2 WHERE id = $1 RETURNING cost_micros",
+    )
+    .bind(id)
+    .bind(micros)
+    .fetch_one(pool)
+    .await?;
+    r.try_get("cost_micros")
+}
+
+pub async fn integrated(
+    pool: &PgPool,
+    id: Uuid,
+    commit: &str,
+    changed: &[String],
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tasks SET status = 'integrated', status_reason = '', commit = $2, \
+         changed_paths = $3, finished_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(commit)
+    .bind(serde_json::json!(changed))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Vuelve a encolar (conflicto al integrar, o reintento pedido).
+pub async fn requeue(
+    pool: &PgPool,
+    id: Uuid,
+    reason: &str,
+    extra_budget_micros: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tasks SET status = 'queued', status_reason = $2, queued_at = now(), \
+         cancel_requested = false, extra_budget_micros = extra_budget_micros + $3, finished_at = NULL \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(reason)
+    .bind(extra_budget_micros)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Pide cancelar: si estaba pendiente o en cola, queda cancelada ya; si
+/// está en marcha, el trabajador la para en el siguiente turno.
+pub async fn request_cancel(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tasks SET status = 'cancelled', finished_at = now(), status_reason = 'Cancelada' \
+         WHERE id = $1 AND status IN ('proposed', 'queued')",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "UPDATE tasks SET cancel_requested = true WHERE id = $1 AND status IN ('running', 'verifying')",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn cancel_requested(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query("SELECT cancel_requested FROM tasks WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await?
+        .try_get("cancel_requested")
+}
+
+/// Gasto total del proyecto en myfactory-code (planificador y tareas).
+pub async fn project_spend(pool: &PgPool, project_id: Uuid) -> sqlx::Result<i64> {
+    sqlx::query(
+        "SELECT COALESCE((SELECT SUM(cost_micros) FROM plans WHERE project_id = $1), 0)::bigint \
+         + COALESCE((SELECT SUM(cost_micros) FROM tasks WHERE project_id = $1), 0)::bigint AS total",
+    )
+    .bind(project_id)
+    .fetch_one(pool)
+    .await?
+    .try_get("total")
+}
+
+/// Cierra los planes aprobados que ya no tienen tareas pendientes.
+pub async fn finish_plans(pool: &PgPool) -> sqlx::Result<u64> {
+    let r = sqlx::query(
+        "UPDATE plans p SET status = 'done', updated_at = now() WHERE status = 'running' \
+         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.plan_id = p.id \
+                         AND t.status IN ('queued', 'running', 'verifying'))",
+    )
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected())
+}
+
+/// Al arrancar: lo que estaba en marcha vuelve a la cola.
+pub async fn recover(pool: &PgPool) -> sqlx::Result<u64> {
+    let t = sqlx::query(
+        "UPDATE tasks SET status = 'queued', queued_at = now(), \
+         status_reason = 'Reanudada tras reiniciar el servicio' \
+         WHERE status IN ('running', 'verifying')",
+    )
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(t)
+}
+
+/// Vuelve a poner un plan en marcha (al reintentar una de sus tareas).
+pub async fn reopen_plan(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE plans SET status = 'running', updated_at = now() WHERE id = $1 AND status = 'done'",
+    )
+    .bind(plan_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}

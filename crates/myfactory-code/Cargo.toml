@@ -1,0 +1,46 @@
+[package]
+name = "myfactory-code"
+description = "Genera el código del plan con agentes: planificador, programador y verificador"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "myfactory-code"
+path = "src/main.rs"
+
+[dependencies]
+myfactory-proto.workspace = true
+myfactory-rpc.workspace = true
+myfactory-llm.workspace = true
+myfactory-sandbox-proxy = { path = "../myfactory-sandbox-proxy" }
+tonic.workspace = true
+tonic-health.workspace = true
+prost-types.workspace = true
+tokio = { workspace = true, features = ["time", "sync", "fs"] }
+sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+regex.workspace = true
+similar = "2"
+sha2 = "0.10"
+hyper = { version = "1", features = ["http1", "client"] }
+hyper-util.workspace = true
+http-body-util = "0.1"
+bytes = "1"
+
+[dev-dependencies]
+myfactory-memory = { path = "../myfactory-memory" }
+tempfile.workspace = true
+zip.workspace = true
+tokio-stream.workspace = true
