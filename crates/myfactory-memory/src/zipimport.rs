@@ -4,11 +4,11 @@
 //! extraen con límites reales de tamaño, porque el tamaño declarado en el
 //! zip puede mentir. Se rechazan:
 //! - rutas que salen de la carpeta (zip-slip) o absolutas;
-//! - enlaces simbólicos;
 //! - zips con demasiados ficheros o demasiado grandes.
 //!
-//! Se descartan las carpetas `.git` y los restos de macOS (`__MACOSX`,
-//! `.DS_Store`). Si todo el contenido cuelga de una única carpeta raíz
+//! Se descartan, sin error, los enlaces simbólicos (nunca se crean en disco),
+//! las carpetas `.git`, las de dependencias y cachés (`node_modules`, `.venv`,
+//! `__pycache__`) y los restos de macOS (`__MACOSX`, `.DS_Store`). Si todo el contenido cuelga de una única carpeta raíz
 //! (lo normal en los zips de GitHub), se quita esa carpeta.
 
 use std::fs::File;
@@ -33,7 +33,10 @@ struct Planned {
 
 fn ignored(path: &Path) -> bool {
     path.components().any(|c| match c {
-        Component::Normal(n) => n == ".git" || n == "__MACOSX" || n == ".DS_Store",
+        Component::Normal(n) => matches!(
+            n.to_str(),
+            Some(".git" | "node_modules" | ".venv" | "__pycache__" | "__MACOSX" | ".DS_Store")
+        ),
         _ => false,
     })
 }
@@ -55,15 +58,10 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
             .name()
             .map(|n| n.into_owned())
             .unwrap_or_else(|_| format!("entrada {index}"));
-        if entry.is_symlink() {
-            return Err(invalid(format!(
-                "el zip contiene un enlace simbólico: {name}"
-            )));
-        }
         let Some(path) = entry.enclosed_name() else {
             return Err(invalid(format!("ruta no permitida en el zip: {name}")));
         };
-        if entry.is_dir() || ignored(&path) {
+        if entry.is_dir() || entry.is_symlink() || ignored(&path) {
             continue;
         }
         if entry.size() > limits.max_file_bytes {
@@ -222,6 +220,29 @@ mod tests {
         let r = extract(z.path(), dest.path(), ZipLimits::default()).unwrap();
         assert_eq!(r.file_count, 2);
         assert_eq!(files(dest.path()), ["README.md", "src/main.rs"]);
+    }
+
+    #[test]
+    fn skips_symlinks_and_node_modules() {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut buf);
+            let o = SimpleFileOptions::default();
+            w.start_file("app/package.json", o).unwrap();
+            w.write_all(b"{}").unwrap();
+            w.start_file("app/node_modules/jsesc/bin/jsesc", o).unwrap();
+            w.write_all(b"#!/usr/bin/env node").unwrap();
+            w.add_symlink("app/node_modules/.bin/jsesc", "../jsesc/bin/jsesc", o)
+                .unwrap();
+            w.add_symlink("app/link", "/etc/passwd", o).unwrap();
+            w.finish().unwrap();
+        }
+        let mut z = tempfile::NamedTempFile::new().unwrap();
+        z.write_all(buf.get_ref()).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let r = extract(z.path(), dest.path(), ZipLimits::default()).unwrap();
+        assert_eq!(r.file_count, 1);
+        assert_eq!(files(dest.path()), ["package.json"]);
     }
 
     #[test]

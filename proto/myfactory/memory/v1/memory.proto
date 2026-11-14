@@ -245,6 +245,108 @@ message ReadFilesResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Grafo de código (MyGraph)
+// ---------------------------------------------------------------------------
+
+// Carpetas y ficheros se indexan solos tras cada cambio de main. Lo que sale
+// del análisis del código (símbolos, imports, paquetes y endpoints) lo envía
+// myfactory-analyzer, porque solo myfactory-memory se conecta a MyGraph.
+service GraphService {
+  // Sustituye la información de código de todos los ficheros bajo `prefix`
+  // por la que llega en la petición.
+  rpc WriteCodeGraph(WriteCodeGraphRequest) returns (WriteCodeGraphResponse);
+  // Vista del grafo bajo una carpeta, para dibujarla.
+  rpc GetGraph(GetGraphRequest) returns (GetGraphResponse);
+  // Busca símbolos y endpoints por nombre o ruta (herramienta de los agentes).
+  rpc FindSymbols(FindSymbolsRequest) returns (FindSymbolsResponse);
+}
+
+message FindSymbolsRequest {
+  string project_id = 1;
+  string query = 2;                       // parte del nombre (sin distinguir mayúsculas)
+  int32 limit = 3;                        // 0 = 50
+}
+
+message SymbolHit {
+  string kind = 1;                        // function, class... o endpoint
+  string name = 2;                        // nombre o "GET /ruta"
+  string path = 3;                        // fichero
+  int32 line = 4;
+  repeated string imported_by = 5;        // ficheros que importan ese fichero (máx. 10)
+}
+
+message FindSymbolsResponse {
+  repeated SymbolHit hits = 1;
+}
+
+message CodeSymbol {
+  string name = 1;
+  string kind = 2;                        // function, class, method, interface...
+  int32 line = 3;                         // 1 = primera línea
+}
+
+message CodeEndpoint {
+  string method = 1;                      // GET, POST... o ANY
+  string route = 2;                       // /users/:id
+  int32 line = 3;
+  string framework = 4;                   // express, nestjs, fastapi...
+}
+
+message CodeFile {
+  string path = 1;                        // ruta en el repositorio (legacy/...)
+  string language = 2;
+  int32 lines = 3;
+  repeated CodeSymbol symbols = 4;
+  repeated string imports = 5;            // ficheros del repositorio que importa
+  repeated string packages = 6;           // dependencias externas que usa (npm, pip...)
+  repeated CodeEndpoint endpoints = 7;
+}
+
+message WriteCodeGraphRequest {
+  string project_id = 1;
+  string commit = 2;                      // commit analizado
+  string prefix = 3;                      // carpeta que se sustituye (legacy)
+  repeated CodeFile files = 4;
+}
+
+message WriteCodeGraphResponse {
+  int32 symbols = 1;
+  int32 imports = 2;
+  int32 packages = 3;
+  int32 endpoints = 4;
+}
+
+message GetGraphRequest {
+  string project_id = 1;
+  string prefix = 2;                      // carpeta; vacío = todo
+  bool include_symbols = 3;               // añade los símbolos de cada fichero
+  int32 max_nodes = 4;                    // 0 = 500
+}
+
+message GraphNode {
+  string id = 1;                          // dir:<path>, file:<path>, symbol:<path>#<n>...
+  string kind = 2;                        // dir, file, symbol, package, endpoint
+  string label = 3;
+  string path = 4;                        // fichero o carpeta relacionada
+  string detail = 5;                      // lenguaje, tipo de símbolo o método HTTP
+  int32 line = 6;
+}
+
+message GraphEdge {
+  string source = 1;
+  string target = 2;
+  string kind = 3;                        // CONTAINS, IMPORTS, DEFINES, USES, EXPOSES
+}
+
+message GetGraphResponse {
+  string commit = 1;                      // commit del que salen carpetas y ficheros
+  string analyzed_commit = 2;             // commit del último análisis de código ('' si no hay)
+  repeated GraphNode nodes = 3;
+  repeated GraphEdge edges = 4;
+  bool truncated = 5;                     // se cortó en max_nodes
+}
+
+// ---------------------------------------------------------------------------
 // Valores del proyecto (tabla ProjectValue)
 // ---------------------------------------------------------------------------
 

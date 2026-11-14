@@ -5,11 +5,17 @@ Fábrica de software: analiza código existente, planifica, genera código con a
 ## Estado
 
 Fase 1 terminada: `myfactory-memory`, `myfactory-tracking`, `myfactory-api` y el frontend, con Docker Compose.
+Fase 2 terminada: `myfactory-analyzer` con el análisis estático, el grafo de `legacy/`, las vulnerabilidades (Trivy), el informe de auditoría en PDF (Typst) y un borrador de plan.
+Fase 3 terminada: `myfactory-code` (planificador, programador y verificador con Claude), `myfactory-llm` y `myfactory-sandbox-proxy`. Falta poner la clave de Claude en `secrets/anthropic_api_key`.
 
 | Pieza | Qué hace |
 |---|---|
 | `crates/myfactory-memory` | Proyectos, workspace git (worktrees, integración, rollback), valores y secretos cifrados, grafo en MyGraph |
 | `crates/myfactory-tracking` | Registro de los pasos de todos los servicios y progreso en vivo |
+| `crates/myfactory-analyzer` | Cola de análisis del código importado en `legacy/`: lenguajes, módulos y arquitectura, símbolos e imports (tree-sitter), endpoints, código duplicado, accesibilidad y dependencias; vulnerabilidades con Trivy, informe PDF con Typst y borrador de plan; envía el grafo a `myfactory-memory` |
+| `crates/myfactory-code` | Cola de planes y tareas: el planificador divide el plan en tareas que una persona aprueba; un programador por tarea en su worktree (herramientas confinadas, sin terminal ni red); el verificador ejecuta build y tests en el sandbox y revisa el diff; myfactory-memory integra en main |
+| `crates/myfactory-llm` | Trait `LlmProvider` con tipos neutrales y el adaptador de Claude (API HTTP de Messages): precios, coste por llamada y elección del modelo por propósito |
+| `crates/myfactory-sandbox-proxy` | Único servicio con el socket de Docker: solo deja crear contenedores de sandbox sin privilegios, sin red (salvo la instalación de dependencias con órdenes fijas) y con límites |
 | `crates/myfactory-api` | API REST (axum) para el frontend, con OpenAPI en `/api/openapi.json` y progreso por SSE |
 | `crates/myfactory-proto`, `crates/myfactory-rpc` | Contratos gRPC (`proto/`) y utilidades comunes de gRPC sobre UDS |
 | `frontend` | Vite, React y Tailwind, con el estilo de la familia MyGraph |
@@ -17,7 +23,8 @@ Fase 1 terminada: `myfactory-memory`, `myfactory-tracking`, `myfactory-api` y el
 ## Arrancar con Docker
 
 ```sh
-./scripts/setup.sh            # .env con contraseñas aleatorias y claves age en secrets/
+./scripts/setup.sh            # .env, claves age, secrets/anthropic_api_key vacío e imágenes del sandbox
+# Pon la clave de Claude en secrets/anthropic_api_key (sin ella, Plan → Generar avisa)
 docker compose up -d --build
 ```
 

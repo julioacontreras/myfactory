@@ -9,9 +9,11 @@ use std::sync::Arc;
 
 use myfactory_memory::graph::MyGraph;
 use myfactory_proto::memory::v1::{
-    AcquireWorktreeRequest, CreateProjectRequest, DeleteProjectRequest, ImportZipChunk,
-    ImportZipMetadata, IntegrateRequest, RollbackRequest, WorktreeMode, import_zip_chunk::Payload,
-    project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
+    AcquireWorktreeRequest, CodeEndpoint, CodeFile, CodeSymbol, CreateProjectRequest,
+    DeleteProjectRequest, GetGraphRequest, ImportZipChunk, ImportZipMetadata, IntegrateRequest,
+    RollbackRequest, WorktreeMode, WriteCodeGraphRequest, graph_service_client::GraphServiceClient,
+    import_zip_chunk::Payload, project_service_client::ProjectServiceClient,
+    workspace_service_client::WorkspaceServiceClient,
 };
 
 fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -104,24 +106,31 @@ async fn graph_follows_the_repository() {
     assert_eq!(
         files,
         [
-            "README.md",
-            "src/api/mod.rs",
-            "src/api/routes.rs",
-            "src/main.rs"
+            "legacy/README.md",
+            "legacy/src/api/mod.rs",
+            "legacy/src/api/routes.rs",
+            "legacy/src/main.rs"
         ]
     );
     let dirs = query(&addr, &db, "MATCH (d:Dir) RETURN d.path AS p ORDER BY p");
-    assert_eq!(dirs, ["", "src", "src/api"]);
+    // El nodo principal del código importado es legacy, como en el workspace.
+    assert_eq!(dirs, ["", "legacy", "legacy/src", "legacy/src/api"]);
+    let top = query(
+        &addr,
+        &db,
+        "MATCH (:Dir {path: ''})-[:CONTAINS]->(d:Dir) RETURN d.name AS n",
+    );
+    assert_eq!(top, ["legacy"]);
     let inside_api = query(
         &addr,
         &db,
-        "MATCH (:Dir {path: 'src/api'})-[:CONTAINS]->(f:File) RETURN f.name AS n ORDER BY n",
+        "MATCH (:Dir {path: 'legacy/src/api'})-[:CONTAINS]->(f:File) RETURN f.name AS n ORDER BY n",
     );
     assert_eq!(inside_api, ["mod.rs", "routes.rs"]);
     let ext = query(
         &addr,
         &db,
-        "MATCH (f:File {path: 'src/main.rs'}) RETURN f.ext AS e",
+        "MATCH (f:File {path: 'legacy/src/main.rs'}) RETURN f.ext AS e",
     );
     assert_eq!(ext, ["rs"]);
     assert_eq!(
@@ -146,7 +155,7 @@ async fn graph_follows_the_repository() {
         .await
         .unwrap()
         .into_inner();
-    std::fs::remove_dir_all(Path::new(&w.path).join("src/api")).unwrap();
+    std::fs::remove_dir_all(Path::new(&w.path).join("legacy/src/api")).unwrap();
     std::fs::create_dir_all(Path::new(&w.path).join("docs")).unwrap();
     std::fs::write(Path::new(&w.path).join("docs/guia.md"), "# guía").unwrap();
     ws.integrate(IntegrateRequest {
@@ -157,9 +166,16 @@ async fn graph_follows_the_repository() {
     .await
     .unwrap();
     let files = query(&addr, &db, "MATCH (f:File) RETURN f.path AS p ORDER BY p");
-    assert_eq!(files, ["README.md", "docs/guia.md", "src/main.rs"]);
+    assert_eq!(
+        files,
+        ["docs/guia.md", "legacy/README.md", "legacy/src/main.rs"]
+    );
     let dirs = query(&addr, &db, "MATCH (d:Dir) RETURN d.path AS p ORDER BY p");
-    assert_eq!(dirs, ["", "docs", "src"], "la carpeta vacía desaparece");
+    assert_eq!(
+        dirs,
+        ["", "docs", "legacy", "legacy/src"],
+        "la carpeta vacía desaparece"
+    );
 
     // Rollback: el grafo vuelve al estado de v1.
     ws.rollback(RollbackRequest {
@@ -174,10 +190,10 @@ async fn graph_follows_the_repository() {
     assert_eq!(
         files,
         [
-            "README.md",
-            "src/api/mod.rs",
-            "src/api/routes.rs",
-            "src/main.rs"
+            "legacy/README.md",
+            "legacy/src/api/mod.rs",
+            "legacy/src/api/routes.rs",
+            "legacy/src/main.rs"
         ]
     );
     assert_eq!(
@@ -186,13 +202,161 @@ async fn graph_follows_the_repository() {
             &db,
             "MATCH (m:Meta {key: 'head'}) RETURN m.commit AS c"
         ),
-        [v1]
+        std::slice::from_ref(&v1)
     );
+
+    // Información de código del análisis: símbolos, imports, paquetes y endpoints.
+    let mut graphs = GraphServiceClient::new(h.channel.clone());
+    let code = |imports: Vec<&str>| {
+        vec![
+            CodeFile {
+                path: "legacy/src/main.rs".into(),
+                language: "Rust".into(),
+                lines: 1,
+                symbols: vec![CodeSymbol {
+                    name: "main".into(),
+                    kind: "function".into(),
+                    line: 1,
+                }],
+                imports: imports.into_iter().map(String::from).collect(),
+                packages: vec!["tokio".into()],
+                endpoints: vec![CodeEndpoint {
+                    method: "GET".into(),
+                    route: "/health".into(),
+                    line: 1,
+                    framework: "axum".into(),
+                }],
+            },
+            CodeFile {
+                path: "legacy/src/api/routes.rs".into(),
+                language: "Rust".into(),
+                lines: 1,
+                ..Default::default()
+            },
+        ]
+    };
+    let w = graphs
+        .write_code_graph(WriteCodeGraphRequest {
+            project_id: p.id.clone(),
+            commit: v1.clone(),
+            prefix: "legacy".into(),
+            files: code(vec!["legacy/src/api/routes.rs"]),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        (w.symbols, w.imports, w.packages, w.endpoints),
+        (1, 1, 1, 1)
+    );
+    // Escribir otra vez sustituye (no duplica) y quita lo que ya no está.
+    graphs
+        .write_code_graph(WriteCodeGraphRequest {
+            project_id: p.id.clone(),
+            commit: v1.clone(),
+            prefix: "legacy".into(),
+            files: code(vec![]),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        query(&addr, &db, "MATCH (s:Symbol) RETURN s.name AS n"),
+        ["main"]
+    );
+    assert!(query(&addr, &db, "MATCH ()-[r:IMPORTS]->() RETURN count(r) AS c") == ["0"]);
+    assert_eq!(
+        query(
+            &addr,
+            &db,
+            "MATCH (f:File {path: 'legacy/src/main.rs'}) RETURN f.language AS l"
+        ),
+        ["Rust"]
+    );
+
+    let g = graphs
+        .get_graph(GetGraphRequest {
+            project_id: p.id.clone(),
+            prefix: "legacy".into(),
+            include_symbols: true,
+            max_nodes: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(g.analyzed_commit, v1);
+    let kinds: Vec<_> = g
+        .nodes
+        .iter()
+        .map(|n| (n.kind.as_str(), n.label.as_str()))
+        .collect();
+    assert!(kinds.contains(&("dir", "legacy")), "{kinds:?}");
+    assert!(kinds.contains(&("endpoint", "GET /health")), "{kinds:?}");
+    assert!(kinds.contains(&("package", "tokio")), "{kinds:?}");
+    assert!(kinds.contains(&("symbol", "main")), "{kinds:?}");
+    let has = |kind: &str, src: &str, dst: &str| {
+        g.edges
+            .iter()
+            .any(|e| e.kind == kind && e.source == src && e.target == dst)
+    };
+    assert!(has("CONTAINS", "dir:legacy", "dir:legacy/src"));
+    assert!(has("USES", "file:legacy/src/main.rs", "package:tokio"));
+    // Búsqueda de símbolos y endpoints.
+    let found = graphs
+        .find_symbols(myfactory_proto::memory::v1::FindSymbolsRequest {
+            project_id: p.id.clone(),
+            query: "MAI".into(),
+            limit: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .hits;
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].name.as_str(), found[0].line), ("main", 1));
+    let found = graphs
+        .find_symbols(myfactory_proto::memory::v1::FindSymbolsRequest {
+            project_id: p.id.clone(),
+            query: "/health".into(),
+            limit: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .hits;
+    assert_eq!(found[0].name, "GET /health");
+    // Los metacaracteres se buscan como texto.
+    let none = graphs
+        .find_symbols(myfactory_proto::memory::v1::FindSymbolsRequest {
+            project_id: p.id.clone(),
+            query: ".*".into(),
+            limit: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .hits;
+    assert!(none.is_empty());
+
+    // Límite de nodos.
+    let small = graphs
+        .get_graph(GetGraphRequest {
+            project_id: p.id.clone(),
+            prefix: "legacy".into(),
+            include_symbols: true,
+            max_nodes: 2,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(small.nodes.len(), 2);
+    assert!(small.truncated);
 
     // Restricción de unicidad: no puede haber dos File con la misma ruta.
     let mut c = mygraph_client::Client::connect(addr.as_str()).unwrap();
     c.use_database(&db).unwrap();
-    let dup = c.run("CREATE (:File {path: 'README.md'})").unwrap_err();
+    let dup = c
+        .run("CREATE (:File {path: 'legacy/README.md'})")
+        .unwrap_err();
     assert!(dup.as_query().unwrap().is_constraint_violation());
 
     // Borrar el proyecto borra su base de datos.

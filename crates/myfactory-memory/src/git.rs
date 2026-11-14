@@ -242,6 +242,38 @@ pub async fn worktree_remove(repo: &Path, path: &Path, branch: Option<&str>) -> 
 
 /// Confirma en el worktree todos los cambios que haya. Devuelve el commit actual
 /// del worktree (el nuevo, o el mismo si no había cambios).
+/// Confirma en `worktree` (creado con `--no-checkout` sobre HEAD) el árbol de
+/// HEAD con la carpeta `dir` sustituida por lo que haya en disco en `dir`.
+/// Lo demás del árbol queda igual. Devuelve el commit (HEAD si no cambia nada).
+pub async fn commit_replacing_dir(
+    worktree: &Path,
+    dir: &str,
+    message: &str,
+) -> anyhow::Result<String> {
+    run(worktree, ["read-tree", "HEAD"]).await?;
+    run(
+        worktree,
+        ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", dir],
+    )
+    .await?;
+    if worktree.join(dir).exists() {
+        run(worktree, ["add", "-A", "--", dir]).await?;
+    }
+    let staged = run_raw(worktree, ["diff", "--cached", "--quiet"], None).await?;
+    match staged.status {
+        0 => {}
+        1 => {
+            run(
+                worktree,
+                ["commit", "--quiet", "--no-verify", "-m", message],
+            )
+            .await?;
+        }
+        _ => bail!("git diff --cached falló: {}", staged.stderr),
+    }
+    Ok(run(worktree, ["rev-parse", "HEAD"]).await?.stdout_str())
+}
+
 pub async fn commit_all(worktree: &Path, message: &str) -> anyhow::Result<String> {
     run(worktree, ["add", "-A"]).await?;
     let staged = run_raw(worktree, ["diff", "--cached", "--quiet"], None).await?;

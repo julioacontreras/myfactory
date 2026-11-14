@@ -1,0 +1,118 @@
+// Contratos de myfactory-code: genera código a partir del plan con agentes.
+//
+// Una tarea del plan = un trabajo en la cola = un worktree con su rama = un
+// commit integrado = un registro en Tracking. myfactory-code gestiona su
+// propia cola; el progreso se registra en myfactory-tracking con el id de la
+// tarea (o del plan) como job_id.
+syntax = "proto3";
+
+package myfactory.code.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service CodeService {
+  // Encola el planificador: lee el plan del proyecto, el análisis y el
+  // workspace, y propone las tareas. Quedan pendientes de aprobación.
+  rpc CreatePlan(CreatePlanRequest) returns (Plan);
+  rpc GetPlan(GetPlanRequest) returns (Plan);
+  // Planes del proyecto, del más reciente al más antiguo (sin tareas).
+  rpc ListPlans(ListPlansRequest) returns (ListPlansResponse);
+  // Aprueba las tareas propuestas (todas o algunas) y las encola.
+  rpc ApprovePlan(ApprovePlanRequest) returns (Plan);
+  // Vuelve a encolar una tarea bloqueada o fallida (con más presupuesto si se da).
+  rpc RetryTask(RetryTaskRequest) returns (Task);
+  // Cancela una tarea pendiente, en cola o en marcha.
+  rpc CancelTask(CancelTaskRequest) returns (Task);
+}
+
+enum PlanStatus {
+  PLAN_STATUS_UNSPECIFIED = 0;
+  PLAN_STATUS_PLANNING = 1;     // el planificador está trabajando
+  PLAN_STATUS_PROPOSED = 2;     // tareas propuestas, esperando aprobación
+  PLAN_STATUS_RUNNING = 3;      // aprobado: las tareas se están ejecutando
+  PLAN_STATUS_DONE = 4;         // todas las tareas terminaron
+  PLAN_STATUS_FAILED = 5;       // el planificador falló
+}
+
+enum TaskStatus {
+  TASK_STATUS_UNSPECIFIED = 0;
+  TASK_STATUS_PROPOSED = 1;     // propuesta, sin aprobar
+  TASK_STATUS_QUEUED = 2;       // aprobada, esperando turno
+  TASK_STATUS_RUNNING = 3;      // el programador está trabajando
+  TASK_STATUS_VERIFYING = 4;    // comprobaciones y revisión
+  TASK_STATUS_INTEGRATED = 5;   // integrada en main
+  TASK_STATUS_BLOCKED = 6;      // agotó un límite: espera revisión humana
+  TASK_STATUS_FAILED = 7;       // error no recuperable
+  TASK_STATUS_CANCELLED = 8;
+  TASK_STATUS_SKIPPED = 9;      // no aprobada
+}
+
+message Task {
+  string id = 1;
+  string plan_id = 2;
+  int32 seq = 3;                          // orden en el plan (1, 2, 3...)
+  string title = 4;
+  string description = 5;
+  repeated string files = 6;              // ficheros que se espera tocar
+  repeated string acceptance_criteria = 7;
+  string complexity = 8;                  // low, medium, high
+  repeated int32 depends_on = 9;          // seq de las tareas de las que depende
+  TaskStatus status = 10;
+  string status_reason = 11;              // motivo del bloqueo o del fallo
+  int32 cycles = 12;                      // ciclos programador → verificador
+  string profile = 13;                    // perfil del último intento
+  string model = 14;
+  int64 cost_micros_usd = 15;
+  string commit = 16;                     // commit integrado
+  repeated string changed_paths = 17;
+  google.protobuf.Timestamp started_at = 18;
+  google.protobuf.Timestamp finished_at = 19;
+}
+
+message Plan {
+  string id = 1;
+  string project_id = 2;
+  PlanStatus status = 3;
+  string error = 4;
+  string base_commit = 5;                 // commit de main cuando se planificó
+  string requested_by = 6;
+  int64 cost_micros_usd = 7;              // planificador + todas las tareas
+  repeated Task tasks = 8;                // vacío en ListPlans
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp updated_at = 10;
+}
+
+message CreatePlanRequest {
+  string project_id = 1;
+  string requested_by = 2;
+}
+
+message GetPlanRequest {
+  string plan_id = 1;
+}
+
+message ListPlansRequest {
+  string project_id = 1;
+  int32 page_size = 2;                    // 0 = 20
+}
+
+message ListPlansResponse {
+  repeated Plan plans = 1;
+}
+
+message ApprovePlanRequest {
+  string plan_id = 1;
+  // Tareas aprobadas (seq). Vacío = todas. Las demás quedan omitidas.
+  repeated int32 approved_seqs = 2;
+  string approved_by = 3;
+}
+
+message RetryTaskRequest {
+  string task_id = 1;
+  string requested_by = 2;
+}
+
+message CancelTaskRequest {
+  string task_id = 1;
+  string requested_by = 2;
+}
