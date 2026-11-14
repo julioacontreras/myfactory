@@ -56,7 +56,9 @@ export function JiraCard({ projectId, values }: { projectId: string; values: Val
       <p className="text-sm text-muted">
         Al aprobar un plan se crea un ticket por tarea, con su módulo como etiqueta. Cuando la tarea empieza, la tarjeta
         pasa a «en curso»; cuando se integra, se comenta el commit y pasa a «hecho»; si se bloquea o falla, se comenta el
-        motivo. Sin estos valores, el proyecto no usa Jira.
+        motivo. También al revés: si alguien mueve a «por hacer» una tarea bloqueada o fallida, se reintenta; si la mueve
+        a «hecho» o borra el ticket antes de que termine, se cancela (se revisa cada minuto). Sin estos valores, el
+        proyecto no usa Jira.
       </p>
       <ul className="mt-3 space-y-1 text-sm">
         {JIRA_VALUES.map((d) => {

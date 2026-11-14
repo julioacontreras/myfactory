@@ -37,6 +37,13 @@ function TicketLink({ ticket }: { ticket?: Ticket }) {
       </a>
     );
   }
+  if (ticket.state === "deleted") {
+    return (
+      <span title="Se borró en Jira" className="rounded bg-elevated px-1.5 py-0.5 font-mono text-xs text-muted line-through">
+        {ticket.issue_key}
+      </span>
+    );
+  }
   return (
     <span title={ticket.error} className="rounded bg-danger/15 px-1.5 py-0.5 text-xs text-danger">
       Sin ticket de Jira

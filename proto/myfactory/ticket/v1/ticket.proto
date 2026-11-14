@@ -3,8 +3,10 @@
 //
 // myfactory-ticket escucha myfactory-tracking: al aprobarse un plan crea un
 // ticket por tarea aprobada (con su módulo como etiqueta) y, según avanza
-// cada tarea, mueve su tarjeta y comenta. Un proyecto sin valores JIRA_* no
-// usa Jira.
+// cada tarea, mueve su tarjeta y comenta. Al revés, lee Jira cada minuto:
+// una tarjeta movida a «por hacer» reintenta su tarea bloqueada o fallida, y
+// una movida a «hecho» o borrada cancela la que no ha terminado. Un proyecto
+// sin valores JIRA_* no usa Jira.
 syntax = "proto3";
 
 package myfactory.ticket.v1;
@@ -25,7 +27,7 @@ message Ticket {
   string module_id = 3;
   string issue_key = 4;                   // PROY-123 ('' hasta que se crea)
   string url = 5;
-  string state = 6;                       // pending, created, failed
+  string state = 6;                       // pending, created, failed, deleted (borrado en Jira)
   string error = 7;                       // último error con Jira
   google.protobuf.Timestamp updated_at = 8;
 }

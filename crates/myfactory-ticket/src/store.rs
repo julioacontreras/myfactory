@@ -146,11 +146,13 @@ pub struct TicketRow {
     pub url: String,
     pub state: String,
     pub error: String,
+    /// Última categoría de estado de Jira que conoce MyFactory.
+    pub category: String,
     pub updated_at: DateTime<Utc>,
 }
 
 const TICKET_COLUMNS: &str =
-    "task_id, project_id, plan_id, module_id, issue_key, url, state, error, updated_at";
+    "task_id, project_id, plan_id, module_id, issue_key, url, state, error, category, updated_at";
 
 impl TicketRow {
     fn from_row(r: &PgRow) -> sqlx::Result<Self> {
@@ -163,6 +165,7 @@ impl TicketRow {
             url: r.try_get("url")?,
             state: r.try_get("state")?,
             error: r.try_get("error")?,
+            category: r.try_get("category")?,
             updated_at: r.try_get("updated_at")?,
         })
     }
@@ -222,6 +225,45 @@ pub async fn set_ticket_error(pool: &PgPool, task_id: Uuid, error: &str) -> sqlx
         .bind(error)
         .execute(pool)
         .await?;
+    Ok(())
+}
+
+/// Tickets que se siguen en Jira y que no tienen acciones pendientes (si las
+/// tienen, MyFactory está a punto de moverlos: se miran en la siguiente vuelta).
+pub async fn watched(pool: &PgPool) -> sqlx::Result<Vec<TicketRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TICKET_COLUMNS} FROM tickets t WHERE watch AND state = 'created' \
+         AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.status = 'pending' \
+                         AND (a.target_id = t.task_id OR a.target_id = t.plan_id)) \
+         ORDER BY project_id, created_at"
+    )))
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(TicketRow::from_row)
+    .collect()
+}
+
+/// Categoría de estado que tiene ahora el ticket en Jira.
+pub async fn set_category(pool: &PgPool, task_id: Uuid, category: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE tickets SET category = $2, updated_at = now() WHERE task_id = $1")
+        .bind(task_id)
+        .bind(category)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Deja de seguir el ticket en Jira (y, si se da, cambia su estado).
+pub async fn stop_watching(pool: &PgPool, task_id: Uuid, state: Option<&str>) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tickets SET watch = false, state = COALESCE($2, state), updated_at = now() \
+         WHERE task_id = $1",
+    )
+    .bind(task_id)
+    .bind(state)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

@@ -858,7 +858,7 @@ pub struct Ticket {
     /// PROY-123 (vacío si no se pudo crear).
     pub issue_key: String,
     pub url: String,
-    /// pending, created o failed.
+    /// pending, created, failed o deleted (borrado en Jira).
     pub state: String,
     /// Último error con Jira.
     pub error: String,
