@@ -428,8 +428,19 @@ async fn plan_approve_program_verify_integrate() {
             .any(|s| s.action == "task.integrated" && !s.commit.is_empty())
     );
 
+    // Mientras la tarea 2 espera, el módulo se renombra: al reintentarla
+    // escribe en la carpeta nueva.
+    modules
+        .rename_module(myfactory_proto::memory::v1::RenameModuleRequest {
+            module_id: module.id.clone(),
+            name: "tienda".into(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap();
+
     // Reintentar la bloqueada: vuelve a la cola con más presupuesto y el plan se reabre.
-    llm.push(scripted::tool_calls(SONNET, &[("t9", "write_file", json!({"path": "web/src/resta.ts", "content": "export const resta = (a: number, b: number) => a - b;\n"}))], 1_000));
+    llm.push(scripted::tool_calls(SONNET, &[("t9", "write_file", json!({"path": "tienda/src/resta.ts", "content": "export const resta = (a: number, b: number) => a - b;\n"}))], 1_000));
     llm.push(scripted::text(SONNET, "Ahora es una función.", 1_000));
     llm.push(review(true, &[]));
     code.retry_task(RetryTaskRequest {
@@ -442,7 +453,11 @@ async fn plan_approve_program_verify_integrate() {
         pl.status() == PlanStatus::Done && pl.tasks[1].status() == TaskStatus::Integrated
     })
     .await;
-    assert_eq!(plan.tasks[1].changed_paths, ["web/src/resta.ts"]);
+    assert_eq!(plan.tasks[1].changed_paths, ["tienda/src/resta.ts"]);
+    assert_eq!(
+        plan.module_name, "tienda",
+        "la copia del plan sigue al módulo"
+    );
 
     // Refusal: la tarea queda bloqueada y no se ejecuta nada de ese turno.
     let refusal = myfactory_llm::scripted::response(
@@ -464,7 +479,7 @@ async fn plan_approve_program_verify_integrate() {
         .unwrap();
     llm.push(scripted::text(
         OPUS,
-        &json!({"tasks": [{"title": "X", "description": "", "files": ["web/x.ts"],
+        &json!({"tasks": [{"title": "X", "description": "", "files": ["tienda/x.ts"],
         "acceptance_criteria": [], "complexity": "medium", "depends_on": []}]})
         .to_string(),
         1_000,

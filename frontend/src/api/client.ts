@@ -89,6 +89,7 @@ export const api = {
   updateModule: (moduleId: string, patch: { kind?: ModuleKind; plan_markdown?: string }) =>
     request<Module>("PATCH", `${m(moduleId)}`, patch),
   deleteModule: (moduleId: string) => request<void>("DELETE", m(moduleId)),
+  renameModule: (moduleId: string, name: string) => request<Module>("POST", `${m(moduleId)}/rename`, { name }),
 
   getLlmSettings: (id: string) => request<LlmSettings>("GET", `${p(id)}/settings/llm`),
   getLlmUsage: (id: string) => request<LlmUsage>("GET", `${p(id)}/settings/llm/usage`),

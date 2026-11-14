@@ -152,6 +152,13 @@ pub struct ModulesIn {
 }
 
 #[derive(Deserialize, ToSchema)]
+pub struct ModuleRename {
+    /// Minúsculas, números y guiones; empieza por una letra. No puede ser `legacy`.
+    #[schema(min_length = 1, max_length = 40, pattern = "^[a-z][a-z0-9-]*$")]
+    pub name: String,
+}
+
+#[derive(Deserialize, ToSchema)]
 pub struct ModulePatch {
     /// frontend, api o service.
     pub kind: Option<String>,
