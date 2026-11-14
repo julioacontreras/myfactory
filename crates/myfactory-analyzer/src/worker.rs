@@ -460,6 +460,7 @@ async fn propose_modules(
         } else {
             m.name.clone()
         };
+        let plan_md = plan::generate(&title, &source, commit, &part, &part_security, &notes);
         out.push(serde_json::json!({
             "source_path": source,
             "part_path": m.path,
@@ -473,7 +474,11 @@ async fn propose_modules(
             "lines": m.lines,
             "endpoints": m.endpoints,
             "analysis": summarize(&part, &part_security),
-            "plan_markdown": plan::generate(&title, &source, commit, &part, &part_security, &notes),
+            "plan_markdown": plan_md,
+            "tasks": plan::tasks(&plan_md),
+            "duplication_percent": part.duplication.percent,
+            "accessibility_issues": part.accessibility.total,
+            "security": part_summary_security(&part_security),
         }));
     }
     if out.is_empty() {
@@ -486,6 +491,7 @@ async fn propose_modules(
             "service"
         };
         let title = root_rel.rsplit('/').next().unwrap_or(root_rel);
+        let plan_md = plan::generate(title, root_rel, commit, report, security, &[]);
         out.push(serde_json::json!({
             "source_path": root_rel,
             "part_path": "",
@@ -499,10 +505,25 @@ async fn propose_modules(
             "lines": report.totals.lines,
             "endpoints": report.totals.endpoints,
             "analysis": summarize(report, security),
-            "plan_markdown": plan::generate(title, root_rel, commit, report, security, &[]),
+            "plan_markdown": plan_md,
+            "tasks": plan::tasks(&plan_md),
+            "duplication_percent": report.duplication.percent,
+            "accessibility_issues": report.accessibility.total,
+            "security": part_summary_security(security),
         }));
     }
     out
+}
+
+/// Recuento de hallazgos de seguridad de una parte (para el PDF y la interfaz).
+fn part_summary_security(security: &Security) -> serde_json::Value {
+    serde_json::json!({
+        "available": security.available,
+        "by_severity": security.by_severity,
+        "vulnerabilities": security.vulnerability_count,
+        "secrets": security.secret_count,
+        "misconfigurations": security.misconfiguration_count,
+    })
 }
 
 /// Ruta de la carpeta analizada → ruta en el repositorio (`<root>/...`).
@@ -539,6 +560,72 @@ fn to_code_file(root: &str, f: &CodeFileInfo) -> CodeFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Compila el PDF de un proyecto con dos partes. Necesita Typst: se salta
+    /// si no está `TEST_TYPST_BIN`. Con `TEST_PDF_OUT` deja el PDF ahí.
+    #[tokio::test]
+    async fn pdf_has_a_section_per_part() {
+        let Ok(bin) = std::env::var("TEST_TYPST_BIN") else {
+            eprintln!("TEST_TYPST_BIN no definida: prueba saltada");
+            return;
+        };
+        let d = tempfile::tempdir().unwrap();
+        let w = |p: &str, c: &str| {
+            let p = d.path().join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, c).unwrap();
+        };
+        w(
+            "web/package.json",
+            r#"{"name":"shop-web","dependencies":{"react":"18","react-dom":"18"}}"#,
+        );
+        w(
+            "web/src/App.jsx",
+            "export const App = () => <img src=\"a.png\" />;\n",
+        );
+        w(
+            "api/package.json",
+            r#"{"name":"shop-api","dependencies":{"express":"4"}}"#,
+        );
+        w(
+            "api/src/app.js",
+            "const app = require('express')();\napp.get('/orders', h);\napp.post('/orders', h);\n",
+        );
+        let report = analysis::analyze(d.path(), |_| {}).unwrap().report;
+        let security = Security::unavailable("trivy", "no instalado");
+        let proposed = propose_modules(
+            d.path(),
+            "legacy/shop",
+            "0123456789abcdef",
+            &report,
+            &security,
+        )
+        .await;
+        assert_eq!(proposed.len(), 2);
+        assert!(
+            proposed
+                .iter()
+                .all(|p| p["tasks"].as_array().is_some_and(|t| !t.is_empty()))
+        );
+
+        let mut result = serde_json::to_value(&report).unwrap();
+        let map = result.as_object_mut().unwrap();
+        map.insert("analysis_id".into(), "a1".into());
+        map.insert("commit".into(), "0123456789abcdef".into());
+        map.insert("root".into(), "legacy/shop".into());
+        map.insert("generated_at".into(), "2026-11-14T10:00:00Z".into());
+        map.insert("security".into(), serde_json::to_value(&security).unwrap());
+        map.insert("proposed_modules".into(), proposed.into());
+        let config = pdf::TypstConfig {
+            bin,
+            ..Default::default()
+        };
+        let bytes = pdf::render("Tienda", &result, &config).await.unwrap();
+        assert!(bytes.starts_with(b"%PDF"));
+        if let Ok(out) = std::env::var("TEST_PDF_OUT") {
+            std::fs::write(out, &bytes).unwrap();
+        }
+    }
 
     #[test]
     fn names_and_kinds() {

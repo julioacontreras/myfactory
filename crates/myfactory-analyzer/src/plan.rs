@@ -77,6 +77,17 @@ pub fn fix_target(installed: &str, fixed_lists: &[&str]) -> Option<String> {
 /// `title` es el nombre de lo analizado, `source` su carpeta en el
 /// repositorio y `notes` tareas extra de arquitectura (por ejemplo, separar
 /// el frontend de un módulo fullstack).
+/// Ruta en el repositorio de una carpeta relativa a `source`, terminada en `/`.
+fn in_source(source: &str, rel: &str) -> String {
+    let source = source.trim_end_matches('/');
+    match (source.is_empty(), rel.trim_matches('/')) {
+        (true, "") => "/".to_owned(),
+        (true, r) => format!("{r}/"),
+        (false, "") => format!("{source}/"),
+        (false, r) => format!("{source}/{r}/"),
+    }
+}
+
 pub fn generate(
     title: &str,
     source: &str,
@@ -310,7 +321,7 @@ pub fn generate(
                 let _ = writeln!(
                     md,
                     "- [ ] {}: {}.",
-                    code(if f.module.is_empty() { "/" } else { &f.module }),
+                    code(&in_source(source, &f.module)),
                     text(n)
                 );
             }
@@ -318,7 +329,7 @@ pub fn generate(
                 let _ = writeln!(
                     md,
                     "- {} ya usa React y Tailwind CSS.",
-                    code(if f.module.is_empty() { "/" } else { &f.module })
+                    code(&in_source(source, &f.module))
                 );
             }
         }
@@ -382,6 +393,17 @@ pub fn generate(
         "2. Pulsar \"Generar\" en Plan para dividirlo en tareas."
     );
     md
+}
+
+/// Tareas del plan (`- [ ] ...`) como texto plano, sin marcado markdown, para
+/// el informe PDF (la plantilla muestra texto, nunca interpreta marcado).
+pub fn tasks(markdown: &str) -> Vec<String> {
+    markdown
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix("- [ ] "))
+        .map(|t| t.replace(['`', '*'], "").trim().to_owned())
+        .filter(|t| !t.is_empty())
+        .collect()
 }
 
 #[cfg(test)]
@@ -454,6 +476,20 @@ mod tests {
         assert!(md.contains("Dominios candidatos"), "{md}");
         assert!(md.contains("`/orders`: 2 endpoints"));
         assert!(md.contains("Añadir pruebas automáticas"));
+    }
+
+    #[test]
+    fn paths_inside_the_source() {
+        assert_eq!(in_source("legacy/shop/web", ""), "legacy/shop/web/");
+        assert_eq!(in_source("legacy/shop/", "web"), "legacy/shop/web/");
+        assert_eq!(in_source("", ""), "/");
+        assert_eq!(in_source("", "web"), "web/");
+    }
+
+    #[test]
+    fn plain_tasks() {
+        let md = "# Plan\n\n- [ ] **Secretos (1)**: rotar `X`.\n  - detalle\n- Situación\n- [ ] Añadir tests.\n";
+        assert_eq!(tasks(md), ["Secretos (1): rotar X.", "Añadir tests."]);
     }
 
     #[test]
