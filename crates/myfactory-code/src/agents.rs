@@ -17,15 +17,20 @@ use crate::tools::{self, Workspace};
 // --- Planificador ----------------------------------------------------------------
 
 pub const PLANNER_SYSTEM: &str = "Eres el planificador de una fábrica de software. Conviertes \
-el plan de un proyecto en tareas que programarán agentes, cada una en su propia rama y sin \
-ver el trabajo de las demás hasta que se integren.
+el plan de un módulo de un proyecto en tareas que programarán agentes, cada una en su propia \
+rama y sin ver el trabajo de las demás hasta que se integren.
+
+El repositorio del proyecto tiene una carpeta por módulo y la carpeta legacy/ con el código \
+importado. Las tareas solo pueden crear o modificar ficheros dentro de la carpeta del módulo \
+que se indica. legacy/ y los otros módulos son de solo lectura: sirven de referencia y para \
+respetar sus contratos.
 
 Reglas para las tareas:
 - Cada tarea es un cambio coherente y verificable que deja el código compilando y con los \
 tests pasando. Ni tan grande que no se pueda revisar de una vez, ni tan pequeña que no \
 aporte nada por sí sola.
 - `files` lista los ficheros que la tarea creará o modificará, con rutas relativas a la raíz \
-del repositorio (el código importado está en legacy/). Dos tareas que tocan los mismos \
+del repositorio, y todas dentro de la carpeta del módulo. Dos tareas que tocan los mismos \
 ficheros no pueden ir en paralelo: si una necesita el resultado de otra, ponla en \
 `depends_on`.
 - `acceptance_criteria` son comprobaciones concretas que un revisor puede verificar leyendo \
@@ -134,8 +139,30 @@ pub fn parse_plan(text: &str) -> Result<Vec<NewTask>, String> {
     Ok(tasks)
 }
 
-/// Contexto del planificador: plan, análisis y ficheros del repositorio.
-pub fn planner_prompt(plan_markdown: &str, analysis: &Value, files: &[String]) -> String {
+/// Comprueba que todas las tareas escriben dentro de la carpeta del módulo.
+pub fn check_module_files(tasks: &[NewTask], module_dir: &str) -> Result<(), String> {
+    if module_dir.is_empty() {
+        return Ok(());
+    }
+    let prefix = format!("{module_dir}/");
+    for t in tasks {
+        if let Some(f) = t.files.iter().find(|f| !f.starts_with(&prefix)) {
+            return Err(format!(
+                "la tarea {} toca {f}, que está fuera de la carpeta del módulo ({module_dir}/)",
+                t.seq
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Contexto del planificador: módulo, plan, análisis y ficheros del módulo.
+pub fn planner_prompt(
+    module_dir: &str,
+    plan_markdown: &str,
+    analysis: &Value,
+    files: &[String],
+) -> String {
     let mut listing = files
         .iter()
         .take(1500)
@@ -146,7 +173,8 @@ pub fn planner_prompt(plan_markdown: &str, analysis: &Value, files: &[String]) -
         listing.push_str(&format!("\n[{} ficheros más]", files.len() - 1500));
     }
     format!(
-        "<plan>\n{plan_markdown}\n</plan>\n\n<analisis>\n{}\n</analisis>\n\n<ficheros>\n{listing}\n</ficheros>\n\n\
+        "<modulo>\nCarpeta del módulo: {module_dir}/\n</modulo>\n\n<plan>\n{plan_markdown}\n</plan>\n\n\
+         <analisis>\n{}\n</analisis>\n\n<ficheros>\n{listing}\n</ficheros>\n\n\
          Divide el plan en tareas siguiendo las reglas.",
         serde_json::to_string_pretty(analysis).unwrap_or_default()
     )
@@ -183,8 +211,12 @@ pub async fn plan(
 // --- Programador ------------------------------------------------------------------
 
 pub const PROGRAMMER_SYSTEM: &str = "Eres un programador de una fábrica de software. Trabajas \
-en una copia del repositorio para una sola tarea. Solo puedes actuar con las herramientas: no \
-hay terminal, ni git, ni red.
+en una copia del repositorio para una sola tarea de un módulo. Solo puedes actuar con las \
+herramientas: no hay terminal, ni git, ni red.
+
+El repositorio tiene una carpeta por módulo y la carpeta legacy/ con el código importado. \
+Puedes leer todo, pero solo puedes escribir dentro de la carpeta de tu módulo, que se indica \
+en la tarea. legacy/ y los otros módulos son de referencia: respeta sus contratos.
 
 Cómo trabajar:
 - Antes de cambiar nada, entiende el código: lista, busca y lee los ficheros relacionados.
@@ -200,11 +232,17 @@ en vez de inventar.";
 
 /// Mensaje inicial del programador.
 pub fn task_brief(
+    module_dir: &str,
     title: &str,
     description: &str,
     files: &[String],
     acceptance: &[String],
 ) -> String {
+    let module = if module_dir.is_empty() {
+        String::new()
+    } else {
+        format!("Carpeta de tu módulo: {module_dir}/\n\n")
+    };
     let list = |xs: &[String]| {
         if xs.is_empty() {
             "- (sin especificar)".to_owned()
@@ -216,7 +254,7 @@ pub fn task_brief(
         }
     };
     format!(
-        "<tarea>\n# {title}\n\n{description}\n\nFicheros previstos:\n{}\n\nCriterios de aceptación:\n{}\n</tarea>",
+        "<tarea>\n# {title}\n\n{module}{description}\n\nFicheros previstos:\n{}\n\nCriterios de aceptación:\n{}\n</tarea>",
         list(files),
         list(acceptance)
     )
@@ -482,6 +520,30 @@ pub async fn review(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tasks_stay_in_the_module() {
+        let task = |seq: i32, files: &[&str]| NewTask {
+            seq,
+            title: "t".into(),
+            description: String::new(),
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+            acceptance: Vec::new(),
+            complexity: "low".into(),
+            depends_on: Vec::new(),
+        };
+        let ok = [task(1, &["web/src/a.ts"]), task(2, &["web/package.json"])];
+        assert!(check_module_files(&ok, "web").is_ok());
+        let bad = [
+            task(1, &["web/a.ts"]),
+            task(2, &["web/b.ts", "legacy/app/b.ts"]),
+        ];
+        let e = check_module_files(&bad, "web").unwrap_err();
+        assert!(e.contains("la tarea 2 toca legacy/app/b.ts"), "{e}");
+        assert!(check_module_files(&[task(1, &["webx/a.ts"])], "web").is_err());
+        // Planes anteriores a los módulos: sin límite.
+        assert!(check_module_files(&bad, "").is_ok());
+    }
 
     #[test]
     fn parses_and_validates_plans() {

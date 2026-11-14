@@ -16,6 +16,11 @@ pub fn timestamp(t: DateTime<Utc>) -> prost_types::Timestamp {
 pub struct PlanRow {
     pub id: Uuid,
     pub project_id: Uuid,
+    /// `None` en los planes anteriores a los módulos.
+    pub module_id: Option<Uuid>,
+    /// Nombre del módulo: también es su carpeta ('' si no hay módulo).
+    pub module_name: String,
+    pub module_analysis: Option<serde_json::Value>,
     pub status: String,
     pub error: String,
     pub base_commit: String,
@@ -27,14 +32,18 @@ pub struct PlanRow {
     pub updated_at: DateTime<Utc>,
 }
 
-const PLAN_COLUMNS: &str = "id, project_id, status, error, base_commit, requested_by, \
-    plan_markdown, llm_settings, cost_micros, created_at, updated_at";
+const PLAN_COLUMNS: &str = "id, project_id, module_id, module_name, module_analysis, status, \
+    error, base_commit, requested_by, plan_markdown, llm_settings, cost_micros, created_at, \
+    updated_at";
 
 impl PlanRow {
     fn from_row(r: &PgRow) -> sqlx::Result<Self> {
         Ok(Self {
             id: r.try_get("id")?,
             project_id: r.try_get("project_id")?,
+            module_id: r.try_get("module_id")?,
+            module_name: r.try_get("module_name")?,
+            module_analysis: r.try_get("module_analysis")?,
             status: r.try_get("status")?,
             error: r.try_get("error")?,
             base_commit: r.try_get("base_commit")?,
@@ -67,6 +76,8 @@ impl PlanRow {
             tasks,
             created_at: Some(timestamp(self.created_at)),
             updated_at: Some(timestamp(self.updated_at)),
+            module_id: self.module_id.map(|m| m.to_string()).unwrap_or_default(),
+            module_name: self.module_name.clone(),
         }
     }
 }
@@ -175,19 +186,28 @@ impl TaskRow {
 
 // --- Planes -------------------------------------------------------------------
 
-/// Encola un plan. Si el proyecto ya tiene uno planificándose, devuelve ese.
+/// Módulo para el que se planifica.
+pub struct PlanModule<'a> {
+    pub id: Uuid,
+    pub name: &'a str,
+    pub analysis: Option<&'a serde_json::Value>,
+}
+
+/// Encola un plan. Si el módulo ya tiene uno planificándose, devuelve ese.
 pub async fn create_plan(
     pool: &PgPool,
     project_id: Uuid,
+    module: &PlanModule<'_>,
     requested_by: &str,
     plan_markdown: &str,
     base_commit: &str,
     llm_settings: &serde_json::Value,
 ) -> sqlx::Result<(PlanRow, bool)> {
     let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO plans (id, project_id, status, requested_by, plan_markdown, base_commit, llm_settings) \
-         VALUES ($1, $2, 'planning', $3, $4, $5, $6) \
-         ON CONFLICT (project_id) WHERE status = 'planning' DO NOTHING RETURNING {PLAN_COLUMNS}"
+        "INSERT INTO plans (id, project_id, status, requested_by, plan_markdown, base_commit, \
+         llm_settings, module_id, module_name, module_analysis) \
+         VALUES ($1, $2, 'planning', $3, $4, $5, $6, $7, $8, $9) \
+         ON CONFLICT (module_id) WHERE status = 'planning' DO NOTHING RETURNING {PLAN_COLUMNS}"
     )))
     .bind(Uuid::now_v7())
     .bind(project_id)
@@ -195,15 +215,18 @@ pub async fn create_plan(
     .bind(plan_markdown)
     .bind(base_commit)
     .bind(llm_settings)
+    .bind(module.id)
+    .bind(module.name)
+    .bind(module.analysis)
     .fetch_optional(pool)
     .await?;
     if let Some(r) = inserted {
         return Ok((PlanRow::from_row(&r)?, true));
     }
     let r = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {PLAN_COLUMNS} FROM plans WHERE project_id = $1 AND status = 'planning'"
+        "SELECT {PLAN_COLUMNS} FROM plans WHERE module_id = $1 AND status = 'planning'"
     )))
-    .bind(project_id)
+    .bind(module.id)
     .fetch_one(pool)
     .await?;
     Ok((PlanRow::from_row(&r)?, false))
@@ -220,12 +243,20 @@ pub async fn get_plan(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<PlanRow>> 
     .transpose()
 }
 
-pub async fn list_plans(pool: &PgPool, project_id: Uuid, limit: i64) -> sqlx::Result<Vec<PlanRow>> {
+/// Planes del proyecto, o solo los de un módulo.
+pub async fn list_plans(
+    pool: &PgPool,
+    project_id: Uuid,
+    module_id: Option<Uuid>,
+    limit: i64,
+) -> sqlx::Result<Vec<PlanRow>> {
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {PLAN_COLUMNS} FROM plans WHERE project_id = $1 ORDER BY created_at DESC LIMIT $2"
+        "SELECT {PLAN_COLUMNS} FROM plans WHERE project_id = $1 \
+         AND ($3::uuid IS NULL OR module_id = $3) ORDER BY created_at DESC LIMIT $2"
     )))
     .bind(project_id)
     .bind(limit)
+    .bind(module_id)
     .fetch_all(pool)
     .await?
     .iter()

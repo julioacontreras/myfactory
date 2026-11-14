@@ -5,6 +5,10 @@ import type { components } from "./schema";
 type S = components["schemas"];
 export type Project = S["Project"];
 export type ProjectPage = S["ProjectPage"];
+export type Module = S["Module"];
+export type ModuleIn = S["ModuleIn"];
+export type ModuleList = S["ModuleList"];
+export type ModuleKind = "frontend" | "api" | "service";
 export type LlmSettings = S["LlmSettings"];
 export type Value = S["ProjectValue"];
 export type ValueIn = S["ValueIn"];
@@ -57,6 +61,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 const enc = encodeURIComponent;
 const p = (id: string) => `/api/projects/${enc(id)}`;
+const m = (id: string) => `/api/modules/${enc(id)}`;
 const qs = (params: Record<string, string | number | boolean | undefined>) => {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
@@ -68,8 +73,15 @@ export const api = {
   listProjects: () => request<ProjectPage>("GET", "/api/projects?page_size=200"),
   createProject: (name: string) => request<Project>("POST", "/api/projects", { name }),
   getProject: (id: string) => request<Project>("GET", p(id)),
-  updatePlan: (id: string, plan_markdown: string) => request<Project>("PATCH", p(id), { plan_markdown }),
   deleteProject: (id: string) => request<void>("DELETE", p(id)),
+
+  listModules: (id: string) => request<ModuleList>("GET", `${p(id)}/modules`),
+  /** Crea módulos en un solo commit. Con `analysisId`, confirma los que propuso ese análisis. */
+  createModules: (id: string, modules: ModuleIn[], analysisId?: string) =>
+    request<ModuleList>("POST", `${p(id)}/modules`, { modules, analysis_id: analysisId }),
+  updateModule: (moduleId: string, patch: { kind?: ModuleKind; plan_markdown?: string }) =>
+    request<Module>("PATCH", `${m(moduleId)}`, patch),
+  deleteModule: (moduleId: string) => request<void>("DELETE", m(moduleId)),
 
   getLlmSettings: (id: string) => request<LlmSettings>("GET", `${p(id)}/settings/llm`),
   updateLlmSettings: (id: string, overrides: Record<string, unknown>) =>
@@ -79,10 +91,11 @@ export const api = {
   setValue: (id: string, name: string, body: ValueIn) => request<Value>("PUT", `${p(id)}/values/${enc(name)}`, body),
   deleteValue: (id: string, name: string) => request<void>("DELETE", `${p(id)}/values/${enc(name)}`),
 
-  importZip: (id: string, file: File) => {
+  /** Importa un zip en legacy/<name>/ (sin nombre, el del fichero). */
+  importZip: (id: string, file: File, name = "") => {
     const form = new FormData();
     form.append("file", file);
-    return request<Import>("POST", `${p(id)}/import`, form);
+    return request<Import>("POST", `${p(id)}/import${qs({ name })}`, form);
   },
   listFiles: (id: string, prefix = "", commit = "") => request<FileList>("GET", `${p(id)}/files${qs({ prefix, commit })}`),
   readFile: (id: string, path: string, commit = "") =>
@@ -90,7 +103,8 @@ export const api = {
   rollback: (id: string, target_commit: string, reason: string) =>
     request<Rollback>("POST", `${p(id)}/rollback`, { target_commit, reason }),
 
-  startAnalysis: (id: string) => request<Analysis>("POST", `${p(id)}/analyses`, {}),
+  /** Analiza una carpeta: legacy/<importación> o la de un módulo. */
+  startAnalysis: (id: string, path = "") => request<Analysis>("POST", `${p(id)}/analyses`, { path }),
   listAnalyses: (id: string, limit = 10) =>
     request<{ analyses: Analysis[] }>("GET", `${p(id)}/analyses${qs({ limit })}`),
   getAnalysis: (analysisId: string) => request<Analysis>("GET", `/api/analyses/${enc(analysisId)}`),
@@ -101,8 +115,8 @@ export const api = {
       `${p(id)}/graph${qs({ prefix: opts.prefix, symbols: opts.symbols || undefined, max_nodes: opts.maxNodes })}`,
     ),
 
-  createCodePlan: (id: string) => request<CodePlan>("POST", `${p(id)}/plans`),
-  listCodePlans: (id: string) => request<{ plans: CodePlan[] }>("GET", `${p(id)}/plans`),
+  createCodePlan: (moduleId: string) => request<CodePlan>("POST", `${m(moduleId)}/plans`),
+  listCodePlans: (moduleId: string) => request<{ plans: CodePlan[] }>("GET", `${m(moduleId)}/plans`),
   getCodePlan: (planId: string) => request<CodePlan>("GET", `/api/plans/${enc(planId)}`),
   approveCodePlan: (planId: string, approved_seqs: number[]) =>
     request<CodePlan>("POST", `/api/plans/${enc(planId)}/approve`, { approved_seqs }),

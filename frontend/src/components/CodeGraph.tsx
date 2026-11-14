@@ -1,4 +1,4 @@
-// Grafo del código importado (legacy/): carpetas, ficheros, imports,
+// Grafo de una carpeta (un módulo o legacy/): carpetas, ficheros, imports,
 // paquetes, endpoints y símbolos, dibujado con cytoscape.
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -87,7 +87,16 @@ const STYLE: cytoscape.StylesheetJson = [
   { selector: ".match", style: { "border-width": 2, "border-color": "#f8fafc", "font-size": 12, color: "#f8fafc" } },
 ];
 
-export function CodeGraph({ projectId, onOpenFile }: { projectId: string; onOpenFile: (path: string) => void }) {
+export function CodeGraph({
+  projectId,
+  prefix,
+  onOpenFile,
+}: {
+  projectId: string;
+  /** Carpeta del grafo: la de un módulo o legacy. */
+  prefix: string;
+  onOpenFile: (path: string) => void;
+}) {
   const container = useRef<HTMLDivElement>(null);
   const cy = useRef<Core | null>(null);
   const [graph, setGraph] = useState<Graph | null>(null);
@@ -100,10 +109,10 @@ export function CodeGraph({ projectId, onOpenFile }: { projectId: string; onOpen
   useEffect(() => {
     setError(null);
     api
-      .getGraph(projectId, { prefix: "legacy", symbols, maxNodes: symbols ? 3000 : 1500 })
+      .getGraph(projectId, { prefix, symbols, maxNodes: symbols ? 3000 : 1500 })
       .then(setGraph)
       .catch((e: Error) => setError(e.message));
-  }, [projectId, symbols]);
+  }, [projectId, prefix, symbols]);
 
   const byId = useMemo(() => new Map(graph?.nodes.map((n) => [n.id, n]) ?? []), [graph]);
   const counts = useMemo(() => {
@@ -167,7 +176,7 @@ export function CodeGraph({ projectId, onOpenFile }: { projectId: string; onOpen
   if (error) return <ErrorText error={error} />;
   if (!graph) return <p className="text-sm text-muted">Cargando el grafo…</p>;
   if (graph.nodes.length === 0)
-    return <p className="text-sm text-muted">El grafo está vacío: importa un zip para crear la carpeta legacy/.</p>;
+    return <p className="text-sm text-muted">El grafo de {prefix}/ está vacío: todavía no hay código analizado.</p>;
 
   const neighbours = selected
     ? graph.edges

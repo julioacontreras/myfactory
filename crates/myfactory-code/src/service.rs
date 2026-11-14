@@ -7,7 +7,7 @@ use myfactory_proto::code::v1::{
     ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetPlanRequest, ListPlansRequest,
     ListPlansResponse, Plan, RetryTaskRequest, Task, code_service_server::CodeService,
 };
-use myfactory_proto::memory::v1::{GetLlmSettingsRequest, GetProjectRequest};
+use myfactory_proto::memory::v1::{GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest};
 use myfactory_proto::tracking::v1::StepStatus;
 use tonic::{Code, Request, Response, Status};
 use uuid::Uuid;
@@ -88,11 +88,35 @@ impl CodeService for Coder {
             .await
             .map_err(memory_error)?
             .into_inner();
-        if project.plan_markdown.trim().is_empty() {
-            return Err(Status::failed_precondition(
-                "el proyecto no tiene plan: escríbelo o usa el borrador del análisis",
+        if req.module_id.is_empty() {
+            return Err(Status::invalid_argument(
+                "module_id es obligatorio: el plan es de un módulo",
             ));
         }
+        let module_id = uuid(&req.module_id, "module_id")?;
+        let module = self
+            .ctx
+            .memory
+            .modules
+            .clone()
+            .get_module(GetModuleRequest {
+                module_id: req.module_id.clone(),
+            })
+            .await
+            .map_err(memory_error)?
+            .into_inner();
+        if module.project_id != req.project_id {
+            return Err(Status::invalid_argument("el módulo no es de este proyecto"));
+        }
+        if module.plan_markdown.trim().is_empty() {
+            return Err(Status::failed_precondition(
+                "el módulo no tiene plan: escríbelo antes de generar",
+            ));
+        }
+        let module_analysis = module
+            .analysis
+            .as_ref()
+            .map(myfactory_rpc::json::struct_to_json);
         // Copia de los ajustes de IA: el plan y sus tareas no cambian de modelo a mitad.
         let settings = self
             .ctx
@@ -113,22 +137,33 @@ impl CodeService for Coder {
         let (plan, created) = store::create_plan(
             &self.ctx.pool,
             project_id,
+            &store::PlanModule {
+                id: module_id,
+                name: &module.path,
+                analysis: module_analysis.as_ref(),
+            },
             &who(&req.requested_by),
-            &project.plan_markdown,
+            &module.plan_markdown,
             &project.head_commit,
             &effective,
         )
         .await
         .map_err(db)?;
         if created {
-            self.step(
+            // El primer paso del trabajo lleva el módulo: los demás lo heredan.
+            let mut step = tracker::step(
                 &req.project_id,
                 &plan.id.to_string(),
                 "plan.queued",
                 StepStatus::Started,
-                format!("Plan en cola (pedido por {})", who(&req.requested_by)),
-            )
-            .await;
+                format!(
+                    "Plan del módulo {} en cola (pedido por {})",
+                    module.name,
+                    who(&req.requested_by)
+                ),
+            );
+            step.module_id = req.module_id.clone();
+            tracker::record_best_effort(&self.ctx.tracker, step).await;
             self.ctx.wake.notify_waiters();
         }
         Ok(Response::new(plan.to_proto(Vec::new())))
@@ -149,7 +184,12 @@ impl CodeService for Coder {
             n if n <= 0 => 20,
             n => n.min(100),
         };
-        let plans = store::list_plans(&self.ctx.pool, project_id, limit.into())
+        let module_id = if req.module_id.is_empty() {
+            None
+        } else {
+            Some(uuid(&req.module_id, "module_id")?)
+        };
+        let plans = store::list_plans(&self.ctx.pool, project_id, module_id, limit.into())
             .await
             .map_err(db)?;
         Ok(Response::new(ListPlansResponse {

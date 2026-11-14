@@ -81,7 +81,8 @@ export function AnalysisReport({
 }: {
   report: Report;
   projectId: string;
-  onUsePlan: (markdown: string) => Promise<void>;
+  /** Sin esto no se muestra el borrador de plan (los planes van por módulo). */
+  onUsePlan?: (markdown: string) => Promise<void>;
 }) {
   const t = report.totals;
   const a = report.architecture;
@@ -126,14 +127,16 @@ export function AnalysisReport({
         </p>
         <p className="mt-3 text-sm">
           <Link to={`/p/${projectId}/code`} className="text-link hover:underline">
-            Ver el grafo de legacy →
+            Ver el grafo en Code →
           </Link>
         </p>
       </Card>
 
       <SecuritySection security={report.security} />
 
-      <PlanSection markdown={report.plan_markdown} onUse={() => onUsePlan(report.plan_markdown ?? "")} />
+      {onUsePlan && (
+        <PlanSection markdown={report.plan_markdown} onUse={() => onUsePlan(report.plan_markdown ?? "")} />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Lenguajes">

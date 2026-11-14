@@ -15,8 +15,9 @@ use crate::state::AppState;
 
 const TAG: &str = "analysis";
 
-/// Encola un análisis del código de `legacy/` en el commit actual. Si ya hay
-/// uno pendiente o en marcha, devuelve ese. El progreso llega por los pasos
+/// Encola un análisis de una carpeta (una importación de `legacy/` o la de
+/// un módulo) en el commit actual. Si esa carpeta ya tiene uno pendiente o
+/// en marcha, devuelve ese. El progreso llega por los pasos
 /// del proyecto (job_id = id del análisis).
 #[utoipa::path(post, path = "/api/projects/{project_id}/analyses", tag = TAG,
     request_body(content = Option<AnalysisIn>),
@@ -33,6 +34,7 @@ pub async fn start_analysis(
         .start_analysis(an::StartAnalysisRequest {
             project_id,
             requested_by: body.requested_by,
+            path: body.path,
         })
         .await?
         .into_inner();
@@ -118,7 +120,7 @@ pub async fn get_analysis_pdf(
 
 #[derive(Deserialize, IntoParams)]
 pub struct GraphQuery {
-    /// Carpeta (por defecto, legacy).
+    /// Carpeta: legacy/<importación> o la de un módulo (por defecto, legacy).
     prefix: Option<String>,
     /// Incluir los símbolos de cada fichero.
     #[serde(default)]

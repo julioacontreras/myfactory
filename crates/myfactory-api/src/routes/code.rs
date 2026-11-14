@@ -4,6 +4,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use myfactory_proto::code::v1 as code;
+use myfactory_proto::memory::v1 as mem;
 
 use crate::error::{ApiResult, ErrorBody};
 use crate::models::{ApproveIn, CodePlan, CodePlanList, CodeTask};
@@ -12,27 +13,68 @@ use crate::state::AppState;
 const TAG: &str = "code";
 const USER: &str = "usuario";
 
-/// Encola el planificador sobre el plan actual del proyecto. Las tareas
-/// quedan propuestas hasta que se aprueban.
-#[utoipa::path(post, path = "/api/projects/{project_id}/plans", tag = TAG,
-    responses((status = 202, body = CodePlan), (status = 409, body = ErrorBody)))]
+/// Encola el planificador sobre el plan actual del módulo. Las tareas
+/// quedan propuestas hasta que se aprueban, y solo escriben en su carpeta.
+#[utoipa::path(post, path = "/api/modules/{module_id}/plans", tag = TAG,
+    responses((status = 202, body = CodePlan), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
 pub async fn create_plan(
     State(s): State<AppState>,
-    Path(project_id): Path<String>,
+    Path(module_id): Path<String>,
 ) -> ApiResult<(StatusCode, Json<CodePlan>)> {
+    let module = s
+        .modules
+        .clone()
+        .get_module(mem::GetModuleRequest {
+            module_id: module_id.clone(),
+        })
+        .await?
+        .into_inner();
     let p = s
         .code
         .clone()
         .create_plan(code::CreatePlanRequest {
-            project_id,
+            project_id: module.project_id,
             requested_by: USER.into(),
+            module_id,
         })
         .await?
         .into_inner();
     Ok((StatusCode::ACCEPTED, Json(p.into())))
 }
 
-/// Planes del proyecto, del más reciente al más antiguo, sin tareas.
+/// Planes del módulo, del más reciente al más antiguo, sin tareas.
+#[utoipa::path(get, path = "/api/modules/{module_id}/plans", tag = TAG,
+    responses((status = 200, body = CodePlanList), (status = 404, body = ErrorBody)))]
+pub async fn list_module_plans(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+) -> ApiResult<Json<CodePlanList>> {
+    let module = s
+        .modules
+        .clone()
+        .get_module(mem::GetModuleRequest {
+            module_id: module_id.clone(),
+        })
+        .await?
+        .into_inner();
+    let r = s
+        .code
+        .clone()
+        .list_plans(code::ListPlansRequest {
+            project_id: module.project_id,
+            page_size: 20,
+            module_id,
+        })
+        .await?
+        .into_inner();
+    Ok(Json(CodePlanList {
+        plans: r.plans.into_iter().map(Into::into).collect(),
+    }))
+}
+
+/// Planes de todos los módulos del proyecto, del más reciente al más antiguo,
+/// sin tareas.
 #[utoipa::path(get, path = "/api/projects/{project_id}/plans", tag = TAG,
     responses((status = 200, body = CodePlanList)))]
 pub async fn list_plans(
@@ -45,6 +87,7 @@ pub async fn list_plans(
         .list_plans(code::ListPlansRequest {
             project_id,
             page_size: 20,
+            module_id: String::new(),
         })
         .await?
         .into_inner();

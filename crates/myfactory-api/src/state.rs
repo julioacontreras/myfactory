@@ -5,8 +5,9 @@ use std::sync::Arc;
 use myfactory_proto::analyzer::v1::analyzer_service_client::AnalyzerServiceClient;
 use myfactory_proto::code::v1::code_service_client::CodeServiceClient;
 use myfactory_proto::memory::v1::{
-    graph_service_client::GraphServiceClient, project_service_client::ProjectServiceClient,
-    value_service_client::ValueServiceClient, workspace_service_client::WorkspaceServiceClient,
+    graph_service_client::GraphServiceClient, module_service_client::ModuleServiceClient,
+    project_service_client::ProjectServiceClient, value_service_client::ValueServiceClient,
+    workspace_service_client::WorkspaceServiceClient,
 };
 use myfactory_proto::tracking::v1::tracking_service_client::TrackingServiceClient;
 use tonic::transport::Channel;
@@ -18,6 +19,7 @@ use crate::config::Config;
 pub struct AppState {
     pub config: Arc<Config>,
     pub projects: ProjectServiceClient<Channel>,
+    pub modules: ModuleServiceClient<Channel>,
     pub values: ValueServiceClient<Channel>,
     pub workspace: WorkspaceServiceClient<Channel>,
     pub tracking: TrackingServiceClient<Channel>,
@@ -53,6 +55,8 @@ impl AppState {
             graph: GraphServiceClient::new(memory.clone()).max_decoding_message_size(MAX_MESSAGE),
             analyzer: AnalyzerServiceClient::new(analyzer).max_decoding_message_size(MAX_MESSAGE),
             projects: ProjectServiceClient::new(memory.clone())
+                .max_decoding_message_size(MAX_MESSAGE),
+            modules: ModuleServiceClient::new(memory.clone())
                 .max_decoding_message_size(MAX_MESSAGE),
             values: ValueServiceClient::new(memory.clone()),
             workspace: WorkspaceServiceClient::new(memory).max_decoding_message_size(MAX_MESSAGE),

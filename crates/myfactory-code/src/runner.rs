@@ -16,8 +16,8 @@ use std::time::Duration;
 use myfactory_llm::Message;
 use myfactory_llm::settings::LlmSettings;
 use myfactory_proto::memory::v1::{
-    AcquireWorktreeRequest, GetProjectRequest, IntegrateRequest, ListFilesRequest,
-    ReleaseWorktreeRequest, WorktreeMode, integrate_response::Result as IntegrateResult,
+    AcquireWorktreeRequest, IntegrateRequest, ListFilesRequest, ReleaseWorktreeRequest,
+    WorktreeMode, integrate_response::Result as IntegrateResult,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use tokio::task::JoinSet;
@@ -87,16 +87,8 @@ async fn run_plan(ctx: &Arc<Ctx>, plan: PlanRow) -> anyhow::Result<()> {
     let result = async {
         let settings = LlmSettings::from_json(&plan.llm_settings)
             .map_err(|e| CallError::Other(anyhow::anyhow!("ajustes de IA no válidos: {e}")))?;
-        let p = ctx
-            .memory
-            .projects
-            .clone()
-            .get_project(GetProjectRequest {
-                project_id: project.clone(),
-            })
-            .await
-            .map_err(|s| CallError::Other(anyhow::anyhow!("myfactory-memory: {}", s.message())))?
-            .into_inner();
+        // El planificador ve los ficheros de su módulo; el resto del
+        // repositorio lo consultan los programadores con sus herramientas.
         let files = ctx
             .memory
             .workspace
@@ -104,7 +96,7 @@ async fn run_plan(ctx: &Arc<Ctx>, plan: PlanRow) -> anyhow::Result<()> {
             .list_files(ListFilesRequest {
                 project_id: project.clone(),
                 commit: plan.base_commit.clone(),
-                prefix: String::new(),
+                prefix: plan.module_name.clone(),
                 recursive: true,
             })
             .await
@@ -117,10 +109,9 @@ async fn run_plan(ctx: &Arc<Ctx>, plan: PlanRow) -> anyhow::Result<()> {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let analysis = p
-            .analysis
-            .as_ref()
-            .map(myfactory_rpc::json::struct_to_json)
+        let analysis = plan
+            .module_analysis
+            .clone()
             .unwrap_or(serde_json::Value::Null);
         let choice = settings.choose("plan")?;
         let mut caller = Caller {
@@ -131,8 +122,12 @@ async fn run_plan(ctx: &Arc<Ctx>, plan: PlanRow) -> anyhow::Result<()> {
             spent_micros: 0,
             settings,
         };
-        let prompt = agents::planner_prompt(&plan.plan_markdown, &analysis, &files);
-        agents::plan(&mut caller, &choice, prompt).await
+        let prompt =
+            agents::planner_prompt(&plan.module_name, &plan.plan_markdown, &analysis, &files);
+        let tasks = agents::plan(&mut caller, &choice, prompt).await?;
+        agents::check_module_files(&tasks, &plan.module_name)
+            .map_err(|e| CallError::Other(anyhow::anyhow!(e)))?;
+        Ok::<_, CallError>(tasks)
     }
     .await;
     match result {
@@ -289,8 +284,8 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     let mut choice = settings.choose(&format!("code_{}", task.complexity))?;
     let review_choice = settings.choose("review")?;
     store::set_task_model(&ctx.pool, task.id, &choice.profile, &choice.model).await?;
-    record(
-        ctx,
+    // El primer paso de la tarea lleva el módulo: los demás lo heredan.
+    let mut start = tracker::step(
         &project,
         &job,
         "task.start",
@@ -299,9 +294,9 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             "Tarea {}: {} ({}, {})",
             task.seq, task.title, choice.profile, choice.model
         ),
-        "",
-    )
-    .await;
+    );
+    start.module_id = plan.module_id.map(|m| m.to_string()).unwrap_or_default();
+    tracker::record_best_effort(&ctx.tracker, start).await;
 
     let timeout = Duration::from_secs(u64::from(limits.task_timeout_minutes) * 60);
     let wt = ctx
@@ -347,6 +342,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         settings: settings.clone(),
     };
     let brief = agents::task_brief(
+        &plan.module_name,
         &task.title,
         &task.description,
         &task.files,
@@ -356,7 +352,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         ctx: ctx.clone(),
         project_id: project.clone(),
         task_id: job.clone(),
-        workspace: Workspace::new(&wt.path),
+        workspace: Workspace::new(&wt.path).writable_in(&plan.module_name),
     };
     let mut conversation = vec![Message::user_text(brief.clone())];
     let deadline = tokio::time::Instant::now() + timeout;

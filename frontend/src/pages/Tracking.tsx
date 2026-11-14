@@ -12,8 +12,12 @@ import { formatDate, shortCommit, STATUS_LABEL, STATUS_STYLE } from "../lib/form
 const HEAD_ACTIONS = new Set(["workspace.import", "workspace.integrate", "workspace.rollback"]);
 
 export function Tracking() {
-  const { project, reload } = useOutletContext<ProjectContext>();
-  const { steps, live, error, hasMore, loadMore } = useSteps(project.id);
+  const { project, reload, modules, module } = useOutletContext<ProjectContext>();
+  const { steps: all, live, error, hasMore, loadMore } = useSteps(project.id);
+  // Todo el proyecto, o solo los pasos del módulo elegido.
+  const [onlyModule, setOnlyModule] = useState(false);
+  const steps = onlyModule && module ? all.filter((s) => s.module_id === module.id) : all;
+  const moduleName = (id?: string | null) => modules.find((m) => m.id === id)?.name;
   const [actionError, setActionError] = useState<string | null>(null);
 
   const rollback = async (step: Step) => {
@@ -34,10 +38,18 @@ export function Tracking() {
       <PageHeader title="Tracking" description="Todo lo que ha pasado en el proyecto." />
       <Card
         actions={
-          <span className={`flex items-center gap-2 text-xs ${live ? "text-ok" : "text-muted"}`}>
-            <span className={`h-2 w-2 rounded-full ${live ? "bg-ok" : "bg-muted/50"}`} />
-            {live ? "En vivo" : "Reconectando…"}
-          </span>
+          <div className="flex items-center gap-4">
+            {module && (
+              <label className="flex items-center gap-2 text-xs text-muted">
+                <input type="checkbox" checked={onlyModule} onChange={(e) => setOnlyModule(e.target.checked)} />
+                Solo el módulo {module.name}
+              </label>
+            )}
+            <span className={`flex items-center gap-2 text-xs ${live ? "text-ok" : "text-muted"}`}>
+              <span className={`h-2 w-2 rounded-full ${live ? "bg-ok" : "bg-muted/50"}`} />
+              {live ? "En vivo" : "Reconectando…"}
+            </span>
+          </div>
         }
       >
         <ErrorText error={error ?? actionError} />
@@ -54,6 +66,9 @@ export function Tracking() {
                     </span>
                     <span className="font-mono text-xs text-muted">{s.action}</span>
                     <span className="text-xs text-muted/70">{s.service}</span>
+                    {moduleName(s.module_id) && (
+                      <span className="rounded bg-elevated px-1.5 py-0.5 font-mono text-xs">{moduleName(s.module_id)}</span>
+                    )}
                   </div>
                   <p className="mt-1 text-sm">{s.message}</p>
                   <p className="mt-0.5 text-xs text-muted">
