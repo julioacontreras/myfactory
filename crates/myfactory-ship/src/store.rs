@@ -239,3 +239,195 @@ pub async fn list(pool: &PgPool, project_id: Uuid, limit: i64) -> sqlx::Result<V
     .map(RunRow::from_row)
     .collect()
 }
+
+// --- Despliegues -----------------------------------------------------------------
+
+pub struct DeployRow {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub status: String,
+    pub requested_by: String,
+    pub error: String,
+    pub commit: String,
+    pub host: String,
+    pub release: String,
+    pub log: String,
+    pub warnings: Vec<String>,
+    pub created_at: DateTime<Utc>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+const DEPLOY_COLUMNS: &str = "id, project_id, status, requested_by, error, commit, host, release, \
+    log, warnings, created_at, started_at, finished_at";
+const DEPLOY_COLUMNS_NO_LOG: &str = "id, project_id, status, requested_by, error, commit, host, \
+    release, '' AS log, warnings, created_at, started_at, finished_at";
+
+impl DeployRow {
+    fn from_row(r: &PgRow) -> sqlx::Result<Self> {
+        let warnings: serde_json::Value = r.try_get("warnings")?;
+        Ok(Self {
+            id: r.try_get("id")?,
+            project_id: r.try_get("project_id")?,
+            status: r.try_get("status")?,
+            requested_by: r.try_get("requested_by")?,
+            error: r.try_get("error")?,
+            commit: r.try_get("commit")?,
+            host: r.try_get("host")?,
+            release: r.try_get("release")?,
+            log: r.try_get("log")?,
+            warnings: serde_json::from_value(warnings).unwrap_or_default(),
+            created_at: r.try_get("created_at")?,
+            started_at: r.try_get("started_at")?,
+            finished_at: r.try_get("finished_at")?,
+        })
+    }
+
+    pub fn to_proto(&self) -> myfactory_proto::ship::v1::Deploy {
+        myfactory_proto::ship::v1::Deploy {
+            id: self.id.to_string(),
+            project_id: self.project_id.to_string(),
+            status: match self.status.as_str() {
+                "queued" => ShipStatus::Queued,
+                "running" => ShipStatus::Running,
+                "succeeded" => ShipStatus::Succeeded,
+                "failed" => ShipStatus::Failed,
+                _ => ShipStatus::Unspecified,
+            } as i32,
+            error: self.error.clone(),
+            requested_by: self.requested_by.clone(),
+            commit: self.commit.clone(),
+            host: self.host.clone(),
+            release: self.release.clone(),
+            log: self.log.clone(),
+            warnings: self.warnings.clone(),
+            created_at: Some(timestamp(self.created_at)),
+            started_at: self.started_at.map(timestamp),
+            finished_at: self.finished_at.map(timestamp),
+        }
+    }
+}
+
+/// Encola un despliegue. Si el proyecto ya tiene uno pendiente o en marcha,
+/// devuelve ese (y `false`).
+pub async fn enqueue_deploy(
+    pool: &PgPool,
+    project_id: Uuid,
+    requested_by: &str,
+) -> sqlx::Result<(DeployRow, bool)> {
+    let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO deploys (id, project_id, status, requested_by) VALUES ($1, $2, 'queued', $3) \
+         ON CONFLICT (project_id) WHERE status IN ('queued', 'running') DO NOTHING \
+         RETURNING {DEPLOY_COLUMNS}"
+    )))
+    .bind(Uuid::now_v7())
+    .bind(project_id)
+    .bind(requested_by)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(r) = inserted {
+        return Ok((DeployRow::from_row(&r)?, true));
+    }
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {DEPLOY_COLUMNS} FROM deploys WHERE project_id = $1 AND status IN ('queued', 'running')"
+    )))
+    .bind(project_id)
+    .fetch_one(pool)
+    .await?;
+    Ok((DeployRow::from_row(&r)?, false))
+}
+
+pub async fn claim_deploy(pool: &PgPool) -> sqlx::Result<Option<DeployRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE deploys SET status = 'running', started_at = now() \
+         WHERE id = (SELECT id FROM deploys WHERE status = 'queued' \
+                     ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) \
+         RETURNING {DEPLOY_COLUMNS}"
+    )))
+    .fetch_optional(pool)
+    .await?
+    .map(|r| DeployRow::from_row(&r))
+    .transpose()
+}
+
+/// Servidor, commit y release, en cuanto se conocen.
+pub async fn set_deploy_target(
+    pool: &PgPool,
+    id: Uuid,
+    host: &str,
+    commit: &str,
+    release: &str,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE deploys SET host = $2, commit = $3, release = $4 WHERE id = $1")
+        .bind(id)
+        .bind(host)
+        .bind(commit)
+        .bind(release)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn finish_deploy(
+    pool: &PgPool,
+    id: Uuid,
+    ok: bool,
+    error: &str,
+    log: &str,
+    warnings: &[String],
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE deploys SET status = $2, error = $3, log = $4, warnings = $5, finished_at = now() \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(if ok { "succeeded" } else { "failed" })
+    .bind(error)
+    .bind(log)
+    .bind(serde_json::to_value(warnings).expect("serializable"))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Un despliegue cortado por un reinicio no se repite solo (puede haber
+/// dejado el servidor a medias): se marca como fallido.
+pub async fn fail_running_deploys(pool: &PgPool) -> sqlx::Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE deploys SET status = 'failed', \
+         error = 'Se interrumpió por un reinicio de myfactory-ship: vuelve a desplegar', \
+         finished_at = now() WHERE status = 'running'",
+    )
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
+pub async fn get_deploy(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<DeployRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {DEPLOY_COLUMNS} FROM deploys WHERE id = $1"
+    )))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .map(|r| DeployRow::from_row(&r))
+    .transpose()
+}
+
+pub async fn list_deploys(
+    pool: &PgPool,
+    project_id: Uuid,
+    limit: i64,
+) -> sqlx::Result<Vec<DeployRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {DEPLOY_COLUMNS_NO_LOG} FROM deploys WHERE project_id = $1 \
+         ORDER BY created_at DESC LIMIT $2"
+    )))
+    .bind(project_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(DeployRow::from_row)
+    .collect()
+}

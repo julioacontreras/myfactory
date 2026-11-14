@@ -732,3 +732,58 @@ impl From<myfactory_proto::ship::v1::ShipRun> for ShipRun {
 pub struct ShipRunList {
     pub runs: Vec<ShipRun>,
 }
+
+#[derive(Serialize, ToSchema)]
+pub struct Deploy {
+    pub id: String,
+    pub project_id: String,
+    /// queued, running, succeeded o failed.
+    pub status: String,
+    pub error: String,
+    pub requested_by: String,
+    /// Commit desplegado.
+    pub commit: String,
+    /// Servidor.
+    pub host: String,
+    /// Carpeta de la release en el servidor.
+    pub release: String,
+    /// Salida de las órdenes remotas (vacío en los listados).
+    pub log: String,
+    pub warnings: Vec<String>,
+    pub created_at: Option<DateTime<Utc>>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+impl From<myfactory_proto::ship::v1::Deploy> for Deploy {
+    fn from(d: myfactory_proto::ship::v1::Deploy) -> Self {
+        use myfactory_proto::ship::v1::ShipStatus as S;
+        let status = match d.status() {
+            S::Queued => "queued",
+            S::Running => "running",
+            S::Succeeded => "succeeded",
+            S::Failed => "failed",
+            S::Unspecified => "unknown",
+        };
+        Self {
+            status: status.to_owned(),
+            created_at: ts(d.created_at),
+            started_at: ts(d.started_at),
+            finished_at: ts(d.finished_at),
+            id: d.id,
+            project_id: d.project_id,
+            error: d.error,
+            requested_by: d.requested_by,
+            commit: d.commit,
+            host: d.host,
+            release: d.release,
+            log: d.log,
+            warnings: d.warnings,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DeployList {
+    pub deploys: Vec<Deploy>,
+}

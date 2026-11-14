@@ -1,12 +1,13 @@
 // Ship: genera los ficheros de despliegue de cada módulo (Dockerfile por
 // módulo, Docker Compose, la pasarela de NGINX y el workflow de GitHub
-// Actions). Todavía no despliega.
+// Actions) y despliega en el servidor del proyecto.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useOutletContext } from "react-router";
 
 import { api, type ShipModule, type ShipRun } from "../api/client";
+import { DeployCard } from "../components/DeployCard";
 import type { ProjectContext } from "../components/Layout";
-import { Button, Card, ErrorText, PageHeader, Pending } from "../components/ui";
+import { Button, Card, ErrorText, PageHeader } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
 import { formatDate, shortCommit } from "../lib/format";
 import { MODULE_KIND_LABEL } from "../lib/report";
@@ -125,7 +126,7 @@ export function Ship() {
     <>
       <PageHeader
         title="Ship"
-        description="Ficheros de despliegue de cada módulo: Dockerfile, Docker Compose, NGINX y GitHub Actions."
+        description="Ficheros de despliegue de cada módulo (Dockerfile, Docker Compose, NGINX y GitHub Actions) y despliegue en tu servidor."
       />
       <div className="space-y-6">
         <Card
@@ -218,12 +219,11 @@ export function Ship() {
           </>
         )}
 
-        <Card actions={<Button disabled title="Disponible en una fase posterior">Publish</Button>}>
-          <Pending phase="Más adelante">
-            Desplegar en AWS con estos ficheros. Necesitará las credenciales de AWS y de GitHub como secretos del
-            proyecto (Settings → Valores).
-          </Pending>
-        </Card>
+        <DeployCard
+          projectId={project.id}
+          steps={steps}
+          canDeploy={latest?.status === "succeeded" && latest.files.length > 0}
+        />
       </div>
     </>
   );
