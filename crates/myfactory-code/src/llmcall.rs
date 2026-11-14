@@ -1,7 +1,8 @@
 //! Llamadas al modelo con control de presupuesto y registro en Tracking.
 //!
 //! Cada llamada:
-//! - comprueba el límite de coste del trabajo y el presupuesto del proyecto;
+//! - comprueba el límite de coste del trabajo y el presupuesto del proyecto
+//!   (el gasto de todos los servicios, que suma myfactory-tracking);
 //! - registra un paso con el propósito, el perfil, el modelo, los tokens y el
 //!   coste (así se pueden ajustar los perfiles con datos reales);
 //! - suma el coste a la tarea o al plan.
@@ -53,6 +54,23 @@ pub struct Caller {
     pub spent_micros: i64,
 }
 
+/// Gasto de IA del proyecto: el de todos los servicios, según
+/// myfactory-tracking. Si no responde, el de myfactory-code (lo que se sabe
+/// seguro), para no dejar de controlar el presupuesto.
+pub async fn project_spend(ctx: &Ctx, project_id: Uuid) -> Result<i64, CallError> {
+    let local = store::project_spend(&ctx.pool, project_id)
+        .await
+        .map_err(anyhow::Error::from)?;
+    match ctx.tracker.llm_spend(&project_id.to_string()).await {
+        // Tracking puede ir un paso por detrás de lo que ya se guardó aquí.
+        Ok(all) => Ok(all.max(local)),
+        Err(e) => {
+            tracing::warn!(error = %e, "myfactory-tracking no responde: se usa el gasto de myfactory-code");
+            Ok(local)
+        }
+    }
+}
+
 impl Caller {
     pub async fn call(&mut self, choice: &Choice, request: Request) -> Result<Response, CallError> {
         let limits = &self.settings.limits;
@@ -63,9 +81,7 @@ impl Caller {
             )));
         }
         let budget = (limits.project_budget_usd * 1e6) as i64;
-        let spent = store::project_spend(&self.ctx.pool, self.project_id)
-            .await
-            .map_err(anyhow::Error::from)?;
+        let spent = project_spend(&self.ctx, self.project_id).await?;
         if budget > 0 && spent >= budget {
             return Err(CallError::Limit(format!(
                 "se agotó el presupuesto del proyecto (${:.2})",

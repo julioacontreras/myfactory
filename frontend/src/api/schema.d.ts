@@ -118,7 +118,10 @@ export interface paths {
         get: operations["get_module"];
         put?: never;
         post?: never;
-        /** Borra el módulo y su carpeta, en un commit (se puede deshacer con un rollback). */
+        /**
+         * Borra el módulo y su carpeta, en un commit (se puede deshacer con un
+         *     rollback). Sus planes, tickets y despliegues anteriores quedan como historial.
+         */
         delete: operations["delete_module"];
         options?: never;
         head?: never;
@@ -141,6 +144,27 @@ export interface paths {
          *     quedan propuestas hasta que se aprueban, y solo escriben en su carpeta.
          */
         post: operations["create_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/{module_id}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cambia el nombre del módulo y mueve su carpeta, en un commit. Las tareas
+         *     futuras escriben en la carpeta nueva. Vuelve a generar los ficheros de
+         *     despliegue después (Ship).
+         */
+        post: operations["rename_module"];
         delete?: never;
         options?: never;
         head?: never;
@@ -417,6 +441,26 @@ export interface paths {
         };
         get: operations["get_llm_settings"];
         put: operations["update_llm_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/settings/llm/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gasto real de IA del proyecto (todas las llamadas a modelos de todos los
+         *     servicios, según myfactory-tracking). Es lo que cuenta para el presupuesto.
+         */
+        get: operations["get_llm_usage"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -833,6 +877,15 @@ export interface components {
             provider: string;
             purpose: string;
         };
+        /** @description Gasto real de IA de un proyecto. */
+        LlmUsageSummary: {
+            /** @description De más a menos gasto. */
+            by_service: components["schemas"]["ServiceUsage"][];
+            /** Format: int64 */
+            calls: number;
+            /** Format: double */
+            cost_usd: number;
+        };
         Module: {
             /** @description Parte del informe del análisis que le corresponde. */
             analysis?: {
@@ -882,6 +935,10 @@ export interface components {
             kind?: string | null;
             plan_markdown?: string | null;
         };
+        ModuleRename: {
+            /** @description Minúsculas, números y guiones; empieza por una letra. No puede ser `legacy`. */
+            name: string;
+        };
         ModulesIn: {
             /** @description Análisis cuyas propuestas se confirman. */
             analysis_id?: string | null;
@@ -923,6 +980,13 @@ export interface components {
         RollbackIn: {
             reason?: string;
             target_commit: string;
+        };
+        ServiceUsage: {
+            /** Format: int64 */
+            calls: number;
+            /** Format: double */
+            cost_usd: number;
+            service: string;
         };
         ShipModule: {
             /** @description node, python, go, rust o '' si no se reconoce. */
@@ -1256,6 +1320,14 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     update_module: {
@@ -1340,6 +1412,47 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rename_module: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleRename"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Module"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1982,6 +2095,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_llm_usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmUsageSummary"];
                 };
             };
         };

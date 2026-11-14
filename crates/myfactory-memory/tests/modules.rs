@@ -7,9 +7,9 @@ use std::io::Write;
 use myfactory_proto::memory::v1::{
     CreateModulesRequest, CreateProjectRequest, DeleteModuleRequest, GetModuleRequest,
     GetProjectRequest, ImportZipChunk, ImportZipMetadata, ListFilesRequest, ListModulesRequest,
-    ModuleKind, NewModule, ReadFilesRequest, UpdateModuleRequest, import_zip_chunk::Payload,
-    module_service_client::ModuleServiceClient, project_service_client::ProjectServiceClient,
-    workspace_service_client::WorkspaceServiceClient,
+    ModuleKind, NewModule, ReadFilesRequest, RenameModuleRequest, UpdateModuleRequest,
+    import_zip_chunk::Payload, module_service_client::ModuleServiceClient,
+    project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
 use myfactory_rpc::json::{json_to_struct, struct_to_json};
 use serde_json::json;
@@ -226,6 +226,54 @@ async fn module_lifecycle() {
     assert_eq!(only_plan.kind(), ModuleKind::Api);
     assert_eq!(only_plan.plan_markdown, "");
 
+    // Renombrar mueve la carpeta en un commit; el resto no cambia.
+    let renamed = modules
+        .rename_module(RenameModuleRequest {
+            module_id: created.modules[1].id.clone(),
+            name: "cobros".into(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let cobros = renamed.module.unwrap();
+    assert_eq!(
+        (cobros.name.as_str(), cobros.path.as_str()),
+        ("cobros", "cobros")
+    );
+    assert_eq!(cobros.kind(), ModuleKind::Api);
+    let all = files(&mut ws, &p.id).await;
+    assert!(all.contains(&"cobros/main.go".to_owned()), "{all:?}");
+    assert!(!all.iter().any(|f| f.starts_with("pagos-api/")), "{all:?}");
+    assert!(all.contains(&"legacy/shop/api/main.go".to_owned()));
+    let rename_step = h
+        .tracker
+        .steps
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|s| s.action == "module.rename")
+        .cloned()
+        .unwrap();
+    assert_eq!(rename_step.commit, renamed.commit);
+    for (name, code) in [
+        ("cobros", Code::InvalidArgument),
+        ("web", Code::AlreadyExists),
+        ("legacy", Code::InvalidArgument),
+        ("Mal Nombre", Code::InvalidArgument),
+    ] {
+        let e = modules
+            .rename_module(RenameModuleRequest {
+                module_id: cobros.id.clone(),
+                name: name.into(),
+                requested_by: "test".into(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), code, "{name}: {}", e.message());
+    }
+
     // Borrar quita la fila y la carpeta, en un commit.
     let worker = created.modules[2].id.clone();
     let deleted = modules
@@ -254,7 +302,7 @@ async fn module_lifecycle() {
         .unwrap()
         .into_inner();
     let names: Vec<_> = list.modules.iter().map(|m| m.name.as_str()).collect();
-    assert_eq!(names, ["web", "pagos-api"]);
+    assert_eq!(names, ["web", "cobros"]);
 
     h.stop().await;
 }

@@ -152,6 +152,13 @@ pub struct ModulesIn {
 }
 
 #[derive(Deserialize, ToSchema)]
+pub struct ModuleRename {
+    /// Minúsculas, números y guiones; empieza por una letra. No puede ser `legacy`.
+    #[schema(min_length = 1, max_length = 40, pattern = "^[a-z][a-z0-9-]*$")]
+    pub name: String,
+}
+
+#[derive(Deserialize, ToSchema)]
 pub struct ModulePatch {
     /// frontend, api o service.
     pub kind: Option<String>,
@@ -177,6 +184,40 @@ impl From<mem::LlmSettings> for LlmSettings {
         Self {
             effective: object(s.effective.as_ref()),
             overrides: object(s.overrides.as_ref()),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ServiceUsage {
+    pub service: String,
+    pub cost_usd: f64,
+    pub calls: i64,
+}
+
+/// Gasto real de IA de un proyecto.
+#[derive(Serialize, ToSchema)]
+pub struct LlmUsageSummary {
+    pub cost_usd: f64,
+    pub calls: i64,
+    /// De más a menos gasto.
+    pub by_service: Vec<ServiceUsage>,
+}
+
+impl From<myfactory_proto::tracking::v1::LlmUsageSummary> for LlmUsageSummary {
+    fn from(u: myfactory_proto::tracking::v1::LlmUsageSummary) -> Self {
+        Self {
+            cost_usd: u.cost_micros_usd as f64 / 1e6,
+            calls: u.calls,
+            by_service: u
+                .by_service
+                .into_iter()
+                .map(|s| ServiceUsage {
+                    service: s.service,
+                    cost_usd: s.cost_micros_usd as f64 / 1e6,
+                    calls: s.calls,
+                })
+                .collect(),
         }
     }
 }

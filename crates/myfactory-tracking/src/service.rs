@@ -3,8 +3,8 @@
 use std::pin::Pin;
 
 use myfactory_proto::tracking::v1::{
-    ListStepsRequest, ListStepsResponse, RecordStepRequest, Step, StepStatus, SubscribeRequest,
-    tracking_service_server::TrackingService,
+    GetLlmUsageRequest, ListStepsRequest, ListStepsResponse, LlmUsageSummary, RecordStepRequest,
+    ServiceUsage, Step, StepStatus, SubscribeRequest, tracking_service_server::TrackingService,
 };
 use tokio::sync::{broadcast, watch};
 use tokio_stream::Stream;
@@ -91,6 +91,29 @@ impl TrackingService for Tracking {
         Ok(Response::new(ListStepsResponse {
             steps,
             next_before_id,
+        }))
+    }
+
+    async fn get_llm_usage(
+        &self,
+        request: Request<GetLlmUsageRequest>,
+    ) -> Result<Response<LlmUsageSummary>, Status> {
+        let req = request.into_inner();
+        let project_id = parse_optional_uuid(&req.project_id, "project_id")?
+            .ok_or_else(|| Status::invalid_argument("project_id es obligatorio"))?;
+        let rows = self.store.llm_usage(project_id).await.map_err(db_error)?;
+        Ok(Response::new(LlmUsageSummary {
+            project_id: req.project_id,
+            cost_micros_usd: rows.iter().map(|r| r.1).sum(),
+            calls: rows.iter().map(|r| r.2).sum(),
+            by_service: rows
+                .into_iter()
+                .map(|(service, cost_micros_usd, calls)| ServiceUsage {
+                    service,
+                    cost_micros_usd,
+                    calls,
+                })
+                .collect(),
         }))
     }
 

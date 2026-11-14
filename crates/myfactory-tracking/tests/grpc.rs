@@ -321,3 +321,90 @@ async fn module_is_inherited_by_job_and_filters() {
 
     h.stop().await;
 }
+
+/// El gasto de IA del proyecto suma las llamadas de todos los servicios.
+#[tokio::test]
+async fn llm_usage_sums_every_service() {
+    let Some(mut h) = start().await else {
+        return;
+    };
+    let project = uuid::Uuid::new_v4().to_string();
+    let usage = |cost: i64| LlmUsage {
+        purpose: "x".into(),
+        profile: "standard".into(),
+        provider: "claude".into(),
+        model: "claude-sonnet-5-5".into(),
+        cost_micros_usd: cost,
+        ..Default::default()
+    };
+    for (service, cost) in [
+        ("myfactory-code", 1_000),
+        ("myfactory-code", 2_500),
+        ("myfactory-ship", 400),
+    ] {
+        h.client
+            .record_step(RecordStepRequest {
+                service: service.into(),
+                llm_usage: Some(usage(cost)),
+                ..step(&project, "llm.call", StepStatus::Progress)
+            })
+            .await
+            .unwrap();
+    }
+    // Pasos sin llamada a un modelo y de otro proyecto: no cuentan.
+    h.client
+        .record_step(step(&project, "task.start", StepStatus::Started))
+        .await
+        .unwrap();
+    h.client
+        .record_step(RecordStepRequest {
+            llm_usage: Some(usage(99_999)),
+            ..step(
+                &uuid::Uuid::new_v4().to_string(),
+                "llm.call",
+                StepStatus::Progress,
+            )
+        })
+        .await
+        .unwrap();
+
+    let u = h
+        .client
+        .get_llm_usage(myfactory_proto::tracking::v1::GetLlmUsageRequest {
+            project_id: project.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!((u.cost_micros_usd, u.calls), (3_900, 3));
+    let by: Vec<(String, i64, i64)> = u
+        .by_service
+        .iter()
+        .map(|s| (s.service.clone(), s.cost_micros_usd, s.calls))
+        .collect();
+    assert_eq!(
+        by,
+        [
+            ("myfactory-code".to_owned(), 3_500, 2),
+            ("myfactory-ship".to_owned(), 400, 1)
+        ]
+    );
+    let empty = h
+        .client
+        .get_llm_usage(myfactory_proto::tracking::v1::GetLlmUsageRequest {
+            project_id: uuid::Uuid::new_v4().to_string(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!((empty.cost_micros_usd, empty.by_service.len()), (0, 0));
+    let bad = h
+        .client
+        .get_llm_usage(myfactory_proto::tracking::v1::GetLlmUsageRequest {
+            project_id: String::new(),
+        })
+        .await;
+    assert_eq!(bad.unwrap_err().code(), Code::InvalidArgument);
+
+    h.stop().await;
+}

@@ -10,6 +10,7 @@ export type ModuleIn = S["ModuleIn"];
 export type ModuleList = S["ModuleList"];
 export type ModuleKind = "frontend" | "api" | "service";
 export type LlmSettings = S["LlmSettings"];
+export type LlmUsage = S["LlmUsageSummary"];
 export type Value = S["ProjectValue"];
 export type ValueIn = S["ValueIn"];
 export type FileList = S["FileList"];
@@ -88,8 +89,10 @@ export const api = {
   updateModule: (moduleId: string, patch: { kind?: ModuleKind; plan_markdown?: string }) =>
     request<Module>("PATCH", `${m(moduleId)}`, patch),
   deleteModule: (moduleId: string) => request<void>("DELETE", m(moduleId)),
+  renameModule: (moduleId: string, name: string) => request<Module>("POST", `${m(moduleId)}/rename`, { name }),
 
   getLlmSettings: (id: string) => request<LlmSettings>("GET", `${p(id)}/settings/llm`),
+  getLlmUsage: (id: string) => request<LlmUsage>("GET", `${p(id)}/settings/llm/usage`),
   updateLlmSettings: (id: string, overrides: Record<string, unknown>) =>
     request<LlmSettings>("PUT", `${p(id)}/settings/llm`, { overrides }),
 

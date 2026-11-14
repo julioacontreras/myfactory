@@ -58,10 +58,34 @@ export function Modules() {
     }
   };
 
+  const rename = async (m: Module) => {
+    const name = prompt(
+      `Nombre nuevo para ${m.name}. Su carpeta se mueve en un commit y las tareas siguientes escriben en la nueva.`,
+      m.name,
+    );
+    if (name === null || name.trim() === m.name) return;
+    const problem = moduleNameError(
+      name.trim(),
+      modules.filter((x) => x.id !== m.id).map((x) => x.name),
+    );
+    if (problem) {
+      setError(`${name.trim()}: ${problem}`);
+      return;
+    }
+    setError(null);
+    try {
+      await api.renameModule(m.id, name.trim());
+      await refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
   const remove = async (m: Module) => {
     if (
       !confirm(
         `¿Borrar el módulo ${m.name}? Se borra su carpeta ${m.path}/ y su plan. ` +
+          "Sus planes, tickets y despliegues anteriores quedan como historial. " +
           "Queda un commit: se puede volver atrás desde Tracking.",
       )
     )
@@ -104,7 +128,7 @@ export function Modules() {
                 onChange={(e) => setName(e.target.value.toLowerCase())}
               />
               <p className={`mt-1 text-xs ${nameError ? "text-danger" : "text-muted"}`}>
-                {nameError || "Es también el nombre de su carpeta y no se puede cambiar después."}
+                {nameError || "Es también el nombre de su carpeta. Si lo cambias después, la carpeta se mueve."}
               </p>
             </div>
             <div>
@@ -185,6 +209,9 @@ export function Modules() {
                     </select>
                     <Button variant="secondary" onClick={() => selectModule(m.id)} disabled={module?.id === m.id}>
                       Elegir
+                    </Button>
+                    <Button variant="secondary" onClick={() => rename(m)}>
+                      Renombrar
                     </Button>
                     <Button variant="secondary" onClick={() => remove(m)}>
                       Borrar
