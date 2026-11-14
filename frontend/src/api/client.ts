@@ -28,6 +28,9 @@ export type CodeTask = S["CodeTask"];
 export type ShipRun = S["ShipRun"];
 export type ShipModule = S["ShipModule"];
 export type Deploy = S["Deploy"];
+export type Ticket = S["Ticket"];
+export type TicketList = S["TicketList"];
+export type JiraCheck = S["JiraCheck"];
 
 /** Error de la API, con el mensaje de `detail`. */
 export class ApiError extends Error {
@@ -133,6 +136,9 @@ export const api = {
   listDeploys: (id: string) => request<{ deploys: Deploy[] }>("GET", `${p(id)}/deploys`),
   getDeploy: (deployId: string) => request<Deploy>("GET", `/api/deploys/${enc(deployId)}`),
   rollbackDeploy: (deployId: string) => request<Deploy>("POST", `/api/deploys/${enc(deployId)}/rollback`),
+
+  listTickets: (id: string, planId = "") => request<TicketList>("GET", `${p(id)}/tickets${qs({ plan_id: planId })}`),
+  checkJira: (id: string) => request<JiraCheck>("POST", `${p(id)}/tickets/check`),
 
   listSteps: (id: string, before_id = 0) => request<StepPage>("GET", `${p(id)}/steps${qs({ before_id: before_id || undefined })}`),
   eventsUrl: (id: string) => `${p(id)}/events`,

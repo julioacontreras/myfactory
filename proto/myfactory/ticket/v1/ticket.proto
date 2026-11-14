@@ -1,0 +1,52 @@
+// Contratos de myfactory-ticket: los tickets de Jira de las tareas de
+// myfactory-code.
+//
+// myfactory-ticket escucha myfactory-tracking: al aprobarse un plan crea un
+// ticket por tarea aprobada (con su módulo como etiqueta) y, según avanza
+// cada tarea, mueve su tarjeta y comenta. Un proyecto sin valores JIRA_* no
+// usa Jira.
+syntax = "proto3";
+
+package myfactory.ticket.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service TicketService {
+  // Tickets del proyecto (de un plan, si se indica).
+  rpc ListTickets(ListTicketsRequest) returns (ListTicketsResponse);
+  // Comprueba los valores JIRA_* del proyecto contra Jira (credenciales y
+  // proyecto), sin cambiar nada.
+  rpc CheckJira(CheckJiraRequest) returns (CheckJiraResponse);
+}
+
+message Ticket {
+  string task_id = 1;
+  string plan_id = 2;
+  string module_id = 3;
+  string issue_key = 4;                   // PROY-123 ('' hasta que se crea)
+  string url = 5;
+  string state = 6;                       // pending, created, failed
+  string error = 7;                       // último error con Jira
+  google.protobuf.Timestamp updated_at = 8;
+}
+
+message ListTicketsRequest {
+  string project_id = 1;
+  string plan_id = 2;                     // filtro opcional
+}
+
+message ListTicketsResponse {
+  repeated Ticket tickets = 1;
+  bool configured = 2;                    // el proyecto tiene los valores JIRA_*
+  int32 pending_actions = 3;              // acciones con Jira por hacer (reintentos incluidos)
+  string last_error = 4;                  // último error de una acción con Jira
+}
+
+message CheckJiraRequest {
+  string project_id = 1;
+}
+
+message CheckJiraResponse {
+  bool ok = 1;
+  string message = 2;                     // con quién se conectó, o el problema
+}

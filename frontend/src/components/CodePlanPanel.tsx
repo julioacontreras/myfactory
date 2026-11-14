@@ -1,8 +1,8 @@
 // Generación de código: tareas del plan (propuestas, en marcha y terminadas).
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
-import { api, type CodePlan, type CodeTask } from "../api/client";
+import { api, type CodePlan, type CodeTask, type Ticket } from "../api/client";
 import { formatDate, shortCommit } from "../lib/format";
 import {
   canCancel,
@@ -21,6 +21,29 @@ function Badge({ map, value }: { map: Record<string, { label: string; style: str
   return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${s.style}`}>{s.label}</span>;
 }
 
+/** Enlace al ticket de Jira de la tarea, o el error de crearlo. */
+function TicketLink({ ticket }: { ticket?: Ticket }) {
+  if (!ticket) return null;
+  if (ticket.state === "created") {
+    return (
+      <a
+        href={ticket.url}
+        target="_blank"
+        rel="noreferrer"
+        title={ticket.error ? `Último error con Jira: ${ticket.error}` : "Ticket en Jira"}
+        className={`rounded px-1.5 py-0.5 font-mono text-xs hover:underline ${ticket.error ? "bg-warn/15 text-warn" : "bg-primary/15 text-link"}`}
+      >
+        {ticket.issue_key}
+      </a>
+    );
+  }
+  return (
+    <span title={ticket.error} className="rounded bg-danger/15 px-1.5 py-0.5 text-xs text-danger">
+      Sin ticket de Jira
+    </span>
+  );
+}
+
 function TaskRow({
   task,
   tasks,
@@ -29,7 +52,9 @@ function TaskRow({
   selected,
   onToggle,
   onChanged,
+  ticket,
 }: {
+  ticket?: Ticket;
   task: CodeTask;
   tasks: CodeTask[];
   projectId: string;
@@ -69,6 +94,7 @@ function TaskRow({
               {task.title}
             </button>
             <Badge map={TASK_STATUS} value={task.status} />
+            <TicketLink ticket={ticket} />
             <span className="text-xs text-muted">Complejidad {COMPLEXITY_LABEL[task.complexity] ?? task.complexity}</span>
             {task.depends_on.length > 0 && (
               <span className="text-xs text-muted">· depende de {task.depends_on.join(", ")}</span>
@@ -148,6 +174,21 @@ export function CodePlanPanel({ plan, projectId, onChanged }: { plan: CodePlan; 
   const [busy, setBusy] = useState(false);
   const counts = tasks.reduce<Record<string, number>>((acc, t) => ({ ...acc, [t.status]: (acc[t.status] ?? 0) + 1 }), {});
 
+  // Tickets de Jira (si el proyecto lo usa). Se recargan cuando cambia el plan.
+  const [tickets, setTickets] = useState<Map<string, Ticket>>(new Map());
+  const [jiraError, setJiraError] = useState("");
+  const stamp = tasks.map((t) => t.status).join();
+  useEffect(() => {
+    if (proposed) return;
+    api
+      .listTickets(projectId, plan.id)
+      .then((r) => {
+        setTickets(new Map(r.tickets.map((t) => [t.task_id, t])));
+        setJiraError(r.configured ? r.last_error : "");
+      })
+      .catch(() => setTickets(new Map()));
+  }, [projectId, plan.id, proposed, stamp]);
+
   const approve = async () => {
     setBusy(true);
     setError(null);
@@ -191,6 +232,14 @@ export function CodePlanPanel({ plan, projectId, onChanged }: { plan: CodePlan; 
         </div>
       )}
       <ErrorText error={error} />
+      {jiraError && (
+        <p className="mb-2 rounded border border-warn/30 bg-warn/10 px-2 py-1 text-xs text-warn">
+          Jira: {jiraError}{" "}
+          <Link to={`/p/${projectId}/settings`} className="text-link hover:underline">
+            Revisa Settings
+          </Link>
+        </p>
+      )}
       {tasks.length > 0 && (
         <ol className="divide-y divide-line/60">
           {tasks.map((t) => (
@@ -203,6 +252,7 @@ export function CodePlanPanel({ plan, projectId, onChanged }: { plan: CodePlan; 
               selected={selected.has(t.seq)}
               onToggle={() => setSelected((s) => toggleSelection(tasks, s, t.seq))}
               onChanged={onChanged}
+              ticket={tickets.get(t.id)}
             />
           ))}
         </ol>

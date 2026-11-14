@@ -143,6 +143,32 @@ async fn start() -> Option<Env> {
     tokio::spawn(async move { myfactory_ship::serve(ship_ctx, &s, never()).await });
     wait_for(&ship_socket).await;
 
+    // myfactory-ticket (sin myfactory-code: los tickets no lo necesitan).
+    let ticket_pool = pool(&url, "api_ticket").await;
+    myfactory_ticket::MIGRATOR.run(&ticket_pool).await.unwrap();
+    let ticket_ctx = Arc::new(myfactory_ticket::Ctx {
+        pool: ticket_pool,
+        config: myfactory_ticket::Config::default(),
+        memory: myfactory_ticket::Memory::new(myfactory_rpc::uds::channel(&mem_socket).unwrap()),
+        code: myfactory_proto::code::v1::code_service_client::CodeServiceClient::new(
+            myfactory_rpc::uds::channel(socket_dir.join("myfactory-code.sock")).unwrap(),
+        ),
+        tracking:
+            myfactory_proto::tracking::v1::tracking_service_client::TrackingServiceClient::new(
+                myfactory_rpc::uds::channel(&trk_socket).unwrap(),
+            ),
+        tracker: Arc::new(myfactory_ticket::tracker::GrpcTracker::new(
+            myfactory_rpc::uds::channel(&trk_socket).unwrap(),
+        )),
+        jira: Arc::new(myfactory_ticket::jira::HttpJira::new().unwrap()),
+        identity: None,
+        wake: tokio::sync::Notify::new(),
+    });
+    let ticket_socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-ticket");
+    let s = ticket_socket.clone();
+    tokio::spawn(async move { myfactory_ticket::serve(ticket_ctx, &s, never()).await });
+    wait_for(&ticket_socket).await;
+
     // myfactory-api
     let identity = age::x25519::Identity::generate();
     let config = myfactory_api::Config {
@@ -214,7 +240,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 31);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 33);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -1013,4 +1039,59 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         .await
         .unwrap();
     assert_eq!(list["runs"].as_array().unwrap().len(), 1);
+}
+
+/// Un proyecto sin valores JIRA_* no usa Jira; con valores a medias, se dice
+/// cuál falta.
+#[tokio::test]
+async fn jira_status_and_check() {
+    let Some(env) = start().await else { return };
+    let p = env.new_project().await;
+    let pid = p["id"].as_str().unwrap();
+    let list: Value = env
+        .http
+        .get(env.url(&format!("/api/projects/{pid}/tickets")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["configured"], false);
+    assert_eq!(list["tickets"].as_array().unwrap().len(), 0);
+    let check: Value = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/tickets/check")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(check["ok"], false);
+    assert!(check["message"].as_str().unwrap().contains("JIRA_URL"));
+
+    let r = env
+        .http
+        .put(env.url(&format!("/api/projects/{pid}/values/JIRA_URL")))
+        .json(&json!({"value": "https://empresa.atlassian.net"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success());
+    let check: Value = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/tickets/check")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(check["ok"], false);
+    let msg = check["message"].as_str().unwrap();
+    assert!(
+        msg.contains("faltan valores de Jira") && msg.contains("JIRA_API_TOKEN"),
+        "{msg}"
+    );
 }
