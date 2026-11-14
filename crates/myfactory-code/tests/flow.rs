@@ -494,6 +494,49 @@ async fn plan_approve_program_verify_integrate() {
     assert_eq!(plan2.tasks[0].status(), TaskStatus::Blocked);
     assert!(plan2.tasks[0].status_reason.contains("cyber"));
 
+    // El presupuesto del proyecto es común: lo que gasta myfactory-ship con el
+    // LLM también cuenta, y el planificador ya no llama al modelo.
+    projects
+        .update_llm_settings(UpdateLlmSettingsRequest {
+            project_id: p.id.clone(),
+            overrides: myfactory_rpc::json::json_to_struct(
+                &json!({"limits": {"cycles_per_task": 2, "project_budget_usd": 1.0}}),
+            ),
+        })
+        .await
+        .unwrap();
+    tracker
+        .steps
+        .lock()
+        .unwrap()
+        .push(myfactory_proto::tracking::v1::RecordStepRequest {
+            project_id: p.id.clone(),
+            service: "myfactory-ship".into(),
+            action: "llm.call".into(),
+            llm_usage: Some(myfactory_proto::tracking::v1::LlmUsage {
+                cost_micros_usd: 1_000_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    let pending_before = llm.remaining();
+    let plan3 = code
+        .create_plan(CreatePlanRequest {
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+            module_id: module.id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let plan3 = wait(&mut code, &plan3.id, |pl| pl.status() == PlanStatus::Failed).await;
+    assert!(
+        plan3.error.contains("presupuesto del proyecto"),
+        "{}",
+        plan3.error
+    );
+    assert_eq!(llm.remaining(), pending_before, "no se llamó al modelo");
+
     let _ = stop.send(());
     server.await.unwrap().unwrap();
     let _ = mem_stop.send(());

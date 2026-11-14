@@ -392,6 +392,41 @@ async fn generates_deploy_files_for_each_module() {
     assert_eq!(list.runs.len(), 2);
     assert!(list.runs.iter().all(|r| r.modules.is_empty()));
 
+    // --- Presupuesto del proyecto agotado -----------------------------------
+    // Las dos ejecuciones gastaron 3000 millonésimas (lo suma Tracking).
+    // Con un presupuesto menor, los huecos no se preguntan al LLM.
+    ProjectServiceClient::new(mem_channel.clone())
+        .update_llm_settings(myfactory_proto::memory::v1::UpdateLlmSettingsRequest {
+            project_id: p.id.clone(),
+            overrides: myfactory_rpc::json::json_to_struct(
+                &json!({"limits": {"project_budget_usd": 0.002}}),
+            ),
+        })
+        .await
+        .unwrap();
+    let requests_before = llm.requests.lock().unwrap().len();
+    let run3 = ship
+        .start_ship(StartShipRequest {
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let done3 = wait_done(&mut ship, &run3.id).await;
+    assert_eq!(done3.status(), ShipStatus::Succeeded, "{}", done3.error);
+    let pagos3 = done3.modules.iter().find(|m| m.name == "pagos").unwrap();
+    assert!(!pagos3.used_llm);
+    assert!(
+        pagos3
+            .warnings
+            .iter()
+            .any(|w| w.contains("presupuesto de IA del proyecto")),
+        "{:?}",
+        pagos3.warnings
+    );
+    assert_eq!(llm.requests.lock().unwrap().len(), requests_before);
+
     let _ = stop.send(());
     server.await.unwrap().unwrap();
     let _ = mem_stop.send(());

@@ -424,6 +424,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/settings/llm/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gasto real de IA del proyecto (todas las llamadas a modelos de todos los
+         *     servicios, según myfactory-tracking). Es lo que cuenta para el presupuesto.
+         */
+        get: operations["get_llm_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/ship": {
         parameters: {
             query?: never;
@@ -833,6 +853,15 @@ export interface components {
             provider: string;
             purpose: string;
         };
+        /** @description Gasto real de IA de un proyecto. */
+        LlmUsageSummary: {
+            /** @description De más a menos gasto. */
+            by_service: components["schemas"]["ServiceUsage"][];
+            /** Format: int64 */
+            calls: number;
+            /** Format: double */
+            cost_usd: number;
+        };
         Module: {
             /** @description Parte del informe del análisis que le corresponde. */
             analysis?: {
@@ -923,6 +952,13 @@ export interface components {
         RollbackIn: {
             reason?: string;
             target_commit: string;
+        };
+        ServiceUsage: {
+            /** Format: int64 */
+            calls: number;
+            /** Format: double */
+            cost_usd: number;
+            service: string;
         };
         ShipModule: {
             /** @description node, python, go, rust o '' si no se reconoce. */
@@ -1982,6 +2018,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_llm_usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmUsageSummary"];
                 };
             };
         };

@@ -8,7 +8,9 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 
 use crate::error::{ApiResult, ErrorBody};
-use crate::models::{LlmSettings, LlmSettingsIn, Project, ProjectIn, ProjectPage, to_struct};
+use crate::models::{
+    LlmSettings, LlmSettingsIn, LlmUsageSummary, Project, ProjectIn, ProjectPage, to_struct,
+};
 use crate::state::AppState;
 
 const TAG: &str = "projects";
@@ -114,6 +116,23 @@ pub async fn update_llm_settings(
             project_id,
             overrides: Some(to_struct(&body.overrides)),
         })
+        .await?
+        .into_inner();
+    Ok(Json(r.into()))
+}
+
+/// Gasto real de IA del proyecto (todas las llamadas a modelos de todos los
+/// servicios, según myfactory-tracking). Es lo que cuenta para el presupuesto.
+#[utoipa::path(get, path = "/api/projects/{project_id}/settings/llm/usage", tag = TAG,
+    responses((status = 200, body = LlmUsageSummary)))]
+pub async fn get_llm_usage(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+) -> ApiResult<Json<LlmUsageSummary>> {
+    let r = s
+        .tracking
+        .clone()
+        .get_llm_usage(myfactory_proto::tracking::v1::GetLlmUsageRequest { project_id })
         .await?
         .into_inner();
     Ok(Json(r.into()))

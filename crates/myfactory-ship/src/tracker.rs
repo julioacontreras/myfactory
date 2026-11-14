@@ -13,6 +13,9 @@ pub const SERVICE: &str = "myfactory-ship";
 #[tonic::async_trait]
 pub trait Tracker: Send + Sync + 'static {
     async fn record(&self, step: RecordStepRequest) -> anyhow::Result<()>;
+    /// Gasto de IA del proyecto en millonésimas de dólar, de todos los
+    /// servicios (lo suma myfactory-tracking).
+    async fn llm_spend(&self, project_id: &str) -> anyhow::Result<i64>;
 }
 
 /// Envía los pasos a myfactory-tracking por gRPC.
@@ -34,6 +37,18 @@ impl Tracker for GrpcTracker {
         self.client.clone().record_step(step).await?;
         Ok(())
     }
+
+    async fn llm_spend(&self, project_id: &str) -> anyhow::Result<i64> {
+        Ok(self
+            .client
+            .clone()
+            .get_llm_usage(myfactory_proto::tracking::v1::GetLlmUsageRequest {
+                project_id: project_id.to_owned(),
+            })
+            .await?
+            .into_inner()
+            .cost_micros_usd)
+    }
 }
 
 /// Guarda los pasos en memoria (pruebas).
@@ -47,6 +62,18 @@ impl Tracker for MemoryTracker {
     async fn record(&self, step: RecordStepRequest) -> anyhow::Result<()> {
         self.steps.lock().unwrap().push(step);
         Ok(())
+    }
+
+    async fn llm_spend(&self, project_id: &str) -> anyhow::Result<i64> {
+        Ok(self
+            .steps
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.project_id == project_id)
+            .filter_map(|s| s.llm_usage.as_ref())
+            .map(|u| u.cost_micros_usd)
+            .sum())
     }
 }
 

@@ -51,6 +51,7 @@ fn api_router() -> OpenApiRouter<AppState> {
             projects::get_llm_settings,
             projects::update_llm_settings
         ))
+        .routes(routes!(projects::get_llm_usage))
         .routes(routes!(values::list_values))
         .routes(routes!(values::set_value, values::delete_value))
         .routes(routes!(workspace::import_zip))

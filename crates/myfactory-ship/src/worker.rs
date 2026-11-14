@@ -259,10 +259,22 @@ async fn generate(
 ) -> anyhow::Result<RunResult> {
     let (project, id) = (job.project_id.to_string(), job.id.to_string());
     let choice = settings.and_then(|s| s.choose("ship").ok());
+    // Límite de la ejecución (el coste máximo por tarea) y presupuesto del
+    // proyecto (el gasto de todos los servicios, según myfactory-tracking).
     let budget = settings
         .map(|s| (s.limits.task_cost_usd * 1e6) as i64)
         .unwrap_or(0);
+    let project_budget = settings
+        .map(|s| (s.limits.project_budget_usd * 1e6) as i64)
+        .unwrap_or(0);
     let mut spent = job.cost_micros;
+    let mut project_spent = match ctx.tracker.llm_spend(&project).await {
+        Ok(s) => Some(s),
+        Err(e) => {
+            tracing::warn!(error = %e, "myfactory-tracking no responde: no se sabe el gasto del proyecto");
+            None
+        }
+    };
 
     let mut infos = Vec::with_capacity(modules.len());
     let mut results = Vec::with_capacity(modules.len());
@@ -299,9 +311,21 @@ async fn generate(
                      preguntan al LLM."
                         .into(),
                 ),
+                Some(_)
+                    if project_budget > 0 && project_spent.is_some_and(|s| s >= project_budget) =>
+                {
+                    warnings.push(
+                        "Se agotó el presupuesto de IA del proyecto: los datos que faltan no se \
+                         preguntan al LLM."
+                            .into(),
+                    )
+                }
                 Some(choice) => match ask(ctx, job, m, choice, &dir, kind, &spec).await {
                     Ok((answer, cost)) => {
                         spent += cost;
+                        if let Some(p) = project_spent.as_mut() {
+                            *p += cost;
+                        }
                         result.used_llm = true;
                         warnings.extend(fill::apply(&mut spec, &answer));
                     }

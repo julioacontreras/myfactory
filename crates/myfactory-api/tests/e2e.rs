@@ -240,7 +240,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 33);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 34);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -1094,4 +1094,50 @@ async fn jira_status_and_check() {
         msg.contains("faltan valores de Jira") && msg.contains("JIRA_API_TOKEN"),
         "{msg}"
     );
+}
+
+/// Gasto de IA del proyecto: lo que suma myfactory-tracking.
+#[tokio::test]
+async fn llm_usage_of_a_project() {
+    let Some(env) = start().await else { return };
+    let p = env.new_project().await;
+    let pid = p["id"].as_str().unwrap();
+    let mut tracking =
+        myfactory_proto::tracking::v1::tracking_service_client::TrackingServiceClient::new(
+            myfactory_rpc::uds::channel(myfactory_rpc::uds::socket_path(
+                &env.socket_dir,
+                "myfactory-tracking",
+            ))
+            .unwrap(),
+        );
+    for (service, cost) in [("myfactory-code", 250_000), ("myfactory-ship", 50_000)] {
+        tracking
+            .record_step(myfactory_proto::tracking::v1::RecordStepRequest {
+                project_id: pid.into(),
+                service: service.into(),
+                action: "llm.call".into(),
+                status: myfactory_proto::tracking::v1::StepStatus::Progress as i32,
+                llm_usage: Some(myfactory_proto::tracking::v1::LlmUsage {
+                    model: "claude-sonnet-5-5".into(),
+                    cost_micros_usd: cost,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    let u: Value = env
+        .http
+        .get(env.url(&format!("/api/projects/{pid}/settings/llm/usage")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(u["cost_usd"], 0.3);
+    assert_eq!(u["calls"], 2);
+    assert_eq!(u["by_service"][0]["service"], "myfactory-code");
+    assert_eq!(u["by_service"][1]["cost_usd"], 0.05);
 }

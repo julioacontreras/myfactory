@@ -14,6 +14,9 @@ service TrackingService {
   // Envía los pasos nuevos según se registran. Con after_id se reanuda
   // desde el último paso recibido (lo usa el Last-Event-ID de SSE).
   rpc Subscribe(SubscribeRequest) returns (stream Step);
+  // Gasto de IA de un proyecto: la suma de las llamadas a modelos que
+  // registraron todos los servicios. Es la base del presupuesto del proyecto.
+  rpc GetLlmUsage(GetLlmUsageRequest) returns (LlmUsageSummary);
 }
 
 enum StepStatus {
@@ -87,4 +90,21 @@ message ListStepsResponse {
 message SubscribeRequest {
   string project_id = 1;                  // vacío = todos los proyectos
   int64 after_id = 2;                     // 0 = solo los pasos nuevos
+}
+
+message GetLlmUsageRequest {
+  string project_id = 1;
+}
+
+message ServiceUsage {
+  string service = 1;
+  int64 cost_micros_usd = 2;
+  int64 calls = 3;
+}
+
+message LlmUsageSummary {
+  string project_id = 1;
+  int64 cost_micros_usd = 2;              // total del proyecto
+  int64 calls = 3;
+  repeated ServiceUsage by_service = 4;   // de más a menos gasto
 }

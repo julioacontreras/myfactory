@@ -1347,6 +1347,36 @@
         }
       }
     },
+    "/api/projects/{project_id}/settings/llm/usage": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Gasto real de IA del proyecto (todas las llamadas a modelos de todos los\nservicios, según myfactory-tracking). Es lo que cuenta para el presupuesto.",
+        "operationId": "get_llm_usage",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmUsageSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/ship": {
       "get": {
         "tags": [
@@ -2589,6 +2619,32 @@
           }
         }
       },
+      "LlmUsageSummary": {
+        "type": "object",
+        "description": "Gasto real de IA de un proyecto.",
+        "required": [
+          "cost_usd",
+          "calls",
+          "by_service"
+        ],
+        "properties": {
+          "by_service": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceUsage"
+            },
+            "description": "De más a menos gasto."
+          },
+          "calls": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cost_usd": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
       "Module": {
         "type": "object",
         "required": [
@@ -2917,6 +2973,27 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 4
+          }
+        }
+      },
+      "ServiceUsage": {
+        "type": "object",
+        "required": [
+          "service",
+          "cost_usd",
+          "calls"
+        ],
+        "properties": {
+          "calls": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cost_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "service": {
+            "type": "string"
           }
         }
       },
