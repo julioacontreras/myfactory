@@ -10,6 +10,14 @@
 //! 4. Comprueba que los contenedores siguen en marcha y que la pasarela
 //!    responde, y borra las releases antiguas (se conservan 5).
 //!
+//! Variables de entorno de los módulos: los valores del proyecto con destino
+//! `deploy`. `NOMBRE` va a todos los módulos y `<módulo>.NOMBRE` solo a ese
+//! (y manda sobre la global). Van en `deploy/compose.env.yaml` (0600) dentro
+//! de la release, nunca en el repositorio ni en el registro.
+//!
+//! Volver atrás: repite la release de un despliegue correcto que sigue en el
+//! servidor (`docker compose up -d --build` en su carpeta) y mueve `current`.
+//!
 //! Los despliegues se registran en myfactory-tracking con su id como job_id.
 
 use std::collections::BTreeMap;
@@ -45,6 +53,118 @@ pub const HOST_KEY: &str = "DEPLOY_HOST_KEY";
 pub const USER: &str = "DEPLOY_USER";
 pub const PORT: &str = "DEPLOY_PORT";
 pub const PATH: &str = "DEPLOY_PATH";
+
+/// Destino de los valores del proyecto que son variables de entorno.
+pub const ENV_DESTINATION: &str = "deploy";
+/// Fichero de las variables de entorno dentro de la release.
+pub const ENV_FILE: &str = "deploy/compose.env.yaml";
+
+/// Servicios de un docker compose generado (claves de `services:` con dos
+/// espacios de sangría).
+pub fn services_of(compose: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in compose.lines() {
+        if line.starts_with("services:") {
+            inside = true;
+            continue;
+        }
+        if inside && !line.is_empty() && !line.starts_with(' ') && !line.starts_with('#') {
+            inside = false;
+        }
+        if inside
+            && let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+            && !name.starts_with(' ')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            out.push(name.to_owned());
+        }
+    }
+    out
+}
+
+fn valid_env_name(n: &str) -> bool {
+    let mut chars = n.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Variables de entorno de cada servicio. `values` son (nombre, valor) de los
+/// valores con destino `deploy`. Devuelve las variables y los avisos.
+pub fn module_env(
+    values: &[(String, String)],
+    services: &[String],
+) -> (BTreeMap<String, BTreeMap<String, String>>, Vec<String>) {
+    let mut global = BTreeMap::new();
+    let mut per_module: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let mut warnings = Vec::new();
+    for (name, value) in values {
+        if name.starts_with("DEPLOY_") {
+            continue;
+        }
+        let (module, var) = match name.split_once('.') {
+            Some((m, v)) => (Some(m), v),
+            None => (None, name.as_str()),
+        };
+        if !valid_env_name(var) {
+            warnings.push(format!(
+                "{name}: el nombre de la variable no es válido (letras, números y _); no se usa."
+            ));
+            continue;
+        }
+        if value.contains('\0') {
+            warnings.push(format!(
+                "{name}: el valor tiene un carácter nulo; no se usa."
+            ));
+            continue;
+        }
+        match module {
+            None => {
+                global.insert(var.to_owned(), value.clone());
+            }
+            Some(m) if services.iter().any(|s| s == m) => {
+                per_module
+                    .entry(m.to_owned())
+                    .or_default()
+                    .insert(var.to_owned(), value.clone());
+            }
+            Some(m) => warnings.push(format!(
+                "{name}: no hay un módulo desplegado que se llame {m}; no se usa."
+            )),
+        }
+    }
+    let mut out = BTreeMap::new();
+    for s in services.iter().filter(|s| *s != "gateway") {
+        let mut env = global.clone();
+        env.extend(per_module.remove(s).unwrap_or_default());
+        if !env.is_empty() {
+            out.insert(s.clone(), env);
+        }
+    }
+    (out, warnings)
+}
+
+/// Fichero de Compose que añade las variables a cada servicio. Los valores
+/// van como cadenas de JSON (YAML válido) y con `$` escapado como `$$`, así
+/// Compose no interpreta nada.
+pub fn env_yaml(env: &BTreeMap<String, BTreeMap<String, String>>) -> String {
+    let q = |s: &str| serde_json::to_string(s).expect("una cadena siempre se serializa");
+    let mut y = String::from(
+        "# Variables de entorno de los módulos (valores del proyecto con destino deploy).\n\
+         # Lo escribe myfactory-ship en cada despliegue: no lo edites.\nservices:\n",
+    );
+    for (service, vars) in env {
+        y.push_str(&format!("  {}:\n    environment:\n", q(service)));
+        for (k, v) in vars {
+            y.push_str(&format!("      {}: {}\n", q(k), q(&v.replace('$', "$$"))));
+        }
+    }
+    y
+}
 
 /// Servidor y carpeta, ya validados.
 #[derive(Debug)]
@@ -114,11 +234,27 @@ pub fn decrypt(identity: &age::x25519::Identity, sealed: &[u8]) -> anyhow::Resul
     String::from_utf8(out).context("el secreto no es texto")
 }
 
-/// Paquete .tar.gz de lo que se despliega. Devuelve los bytes y los avisos.
-pub fn bundle(root: &Path) -> anyhow::Result<(Vec<u8>, Vec<String>)> {
+/// Fichero que se añade al paquete sin estar en el repositorio.
+pub struct Extra {
+    pub path: String,
+    pub content: Vec<u8>,
+    pub mode: u32,
+}
+
+/// Paquete .tar.gz de lo que se despliega, más `extra`. Devuelve los bytes y
+/// los avisos.
+pub fn bundle(root: &Path, extra: &[Extra]) -> anyhow::Result<(Vec<u8>, Vec<String>)> {
     let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     let mut tar = tar::Builder::new(gz);
     tar.follow_symlinks(false);
+    for e in extra {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(e.content.len() as u64);
+        header.set_mode(e.mode);
+        header.set_mtime(chrono::Utc::now().timestamp().max(0) as u64);
+        header.set_cksum();
+        tar.append_data(&mut header, &e.path, &e.content[..])?;
+    }
     let mut size = 0u64;
     let mut skipped_links = 0usize;
     let mut stack = vec![(root.to_path_buf(), String::new())];
@@ -135,6 +271,7 @@ pub fn bundle(root: &Path) -> anyhow::Result<(Vec<u8>, Vec<String>)> {
             };
             if (rel.is_empty() && SKIP_TOP.contains(&name.as_str()))
                 || SKIP_ANY.contains(&name.as_str())
+                || extra.iter().any(|x| x.path == path)
             {
                 continue;
             }
@@ -184,9 +321,21 @@ pub mod script {
         )
     }
 
+    /// Ficheros de Compose de la release: el generado y, si está, el de las
+    /// variables de entorno.
+    const FILES: &str = "f='-f deploy/compose.yaml'; [ -f deploy/compose.env.yaml ] && f=\"$f -f deploy/compose.env.yaml\"";
+
+    /// Comprueba que la release sigue en el servidor (volver atrás).
+    pub fn exists(base: &str, release: &str) -> String {
+        format!(
+            "test -f {}/deploy/compose.yaml && echo existe",
+            sh_quote(&format!("{base}/releases/{release}"))
+        )
+    }
+
     pub fn up(base: &str, release: &str, project: &str) -> String {
         format!(
-            "set -eu; cd {dir}; docker compose -p {project} -f deploy/compose.yaml up -d --build --remove-orphans 2>&1; \
+            "set -eu; cd {dir}; {FILES}; docker compose -p {project} $f up -d --build --remove-orphans 2>&1; \
              ln -sfn {target} {current}",
             dir = sh_quote(&format!("{base}/releases/{release}")),
             project = sh_quote(project),
@@ -197,9 +346,9 @@ pub mod script {
 
     pub fn status(base: &str, release: &str, project: &str) -> String {
         format!(
-            "docker compose -p {project} -f {file} ps --all --format json",
+            "cd {dir}; {FILES}; docker compose -p {project} $f ps --all --format json",
+            dir = sh_quote(&format!("{base}/releases/{release}")),
             project = sh_quote(project),
-            file = sh_quote(&format!("{base}/releases/{release}/deploy/compose.yaml")),
         )
     }
 
@@ -275,6 +424,8 @@ pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>
 struct Log {
     text: String,
     warnings: Vec<String>,
+    /// Nombres de las variables de entorno por módulo.
+    env: BTreeMap<String, Vec<String>>,
 }
 
 impl Log {
@@ -319,8 +470,16 @@ async fn process(ctx: &Arc<Ctx>, job: DeployRow) {
             )
         }
     };
-    if let Err(e) =
-        store::finish_deploy(&ctx.pool, job.id, ok, &error, &log.text, &log.warnings).await
+    if let Err(e) = store::finish_deploy(
+        &ctx.pool,
+        job.id,
+        ok,
+        &error,
+        &log.text,
+        &log.warnings,
+        &log.env,
+    )
+    .await
     {
         tracing::error!(error = %e, "no se pudo guardar el despliegue");
     }
@@ -353,8 +512,12 @@ async fn progress(ctx: &Ctx, job: &DeployRow, message: impl Into<String>) {
     .await;
 }
 
-/// Valores del proyecto en claro. Los secretos se descifran aquí.
-async fn values(ctx: &Ctx, project: &str) -> anyhow::Result<BTreeMap<String, String>> {
+/// Valores del proyecto en claro: los `DEPLOY_*` y las variables de entorno
+/// (destino `deploy`). Los secretos se descifran aquí.
+async fn values(
+    ctx: &Ctx,
+    project: &str,
+) -> anyhow::Result<(BTreeMap<String, String>, Vec<(String, String)>)> {
     let list = ctx
         .memory
         .values
@@ -366,8 +529,13 @@ async fn values(ctx: &Ctx, project: &str) -> anyhow::Result<BTreeMap<String, Str
         .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
         .into_inner()
         .values;
-    let mut out = BTreeMap::new();
-    for v in list.into_iter().filter(|v| v.name.starts_with("DEPLOY_")) {
+    let mut deploy = BTreeMap::new();
+    let mut env = Vec::new();
+    for v in list {
+        let is_deploy = v.name.starts_with("DEPLOY_");
+        if !is_deploy && v.destination.trim() != ENV_DESTINATION {
+            continue;
+        }
         if v.name == SSH_KEY && !v.is_secret {
             anyhow::bail!("{SSH_KEY} debe guardarse como secreto (Settings → Valores)");
         }
@@ -392,12 +560,16 @@ async fn values(ctx: &Ctx, project: &str) -> anyhow::Result<BTreeMap<String, Str
         } else {
             v.plain_value.unwrap_or_default()
         };
-        out.insert(v.name, value);
+        if is_deploy {
+            deploy.insert(v.name, value);
+        } else {
+            env.push((v.name, value));
+        }
     }
-    Ok(out)
+    Ok((deploy, env))
 }
 
-/// Despliega. Devuelve el servidor y el commit.
+/// Despliega (o vuelve a una release anterior). Devuelve el servidor y el commit.
 async fn execute(
     ctx: &Arc<Ctx>,
     job: &DeployRow,
@@ -415,52 +587,10 @@ async fn execute(
         .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
         .into_inner();
     let slug = worker::slug(&p.name);
-    let values = values(ctx, &project).await?;
-    let cfg = config(&values, &slug).map_err(|e| anyhow::anyhow!(e))?;
-    drop(values);
+    let (deploy_values, env_values) = values(ctx, &project).await?;
+    let cfg = config(&deploy_values, &slug).map_err(|e| anyhow::anyhow!(e))?;
+    drop(deploy_values);
     let target = &cfg.target;
-    let release = release_name(&p.head_commit, chrono::Utc::now());
-    store::set_deploy_target(&ctx.pool, job.id, &target.host, &p.head_commit, &release).await?;
-
-    // Paquete del commit actual, desde un worktree de lectura.
-    let wt = ctx
-        .memory
-        .workspace
-        .clone()
-        .acquire_worktree(AcquireWorktreeRequest {
-            project_id: project.clone(),
-            mode: WorktreeMode::Read as i32,
-            base_commit: p.head_commit.clone(),
-            holder: tracker::SERVICE.to_owned(),
-            job_id: job.id.to_string(),
-            ttl_seconds: 600,
-        })
-        .await
-        .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
-        .into_inner();
-    let root = std::path::PathBuf::from(&wt.path);
-    let packed = tokio::task::spawn_blocking(move || {
-        let compose = std::fs::read_to_string(root.join("deploy/compose.yaml")).ok();
-        bundle(&root).map(|b| (b, compose))
-    })
-    .await;
-    if let Err(e) = ctx
-        .memory
-        .workspace
-        .clone()
-        .release_worktree(ReleaseWorktreeRequest {
-            worktree_id: wt.id.clone(),
-        })
-        .await
-    {
-        tracing::warn!(error = %e.message(), "no se pudo devolver el worktree");
-    }
-    let ((bundle, warnings), compose) = packed.context("la tarea de empaquetado falló")??;
-    log.warnings.extend(warnings);
-    let compose = compose.context(
-        "main no tiene deploy/compose.yaml: genera primero los ficheros de despliegue (Ship → Generar)",
-    )?;
-    let has_gateway = compose.lines().any(|l| l == "  gateway:");
 
     let remote = &ctx.remote;
     let short = Duration::from_secs(60);
@@ -472,44 +602,89 @@ async fn execute(
         }
         Ok::<_, anyhow::Error>(out)
     };
-    progress(
-        ctx,
-        job,
-        format!("Conectando con {}@{}", target.user, target.host),
-    )
-    .await;
-    let out = run(script::check(), None, short).await?;
-    log.add("docker compose version", &out.text);
-    if !out.ok {
-        anyhow::bail!(
-            "el servidor no tiene Docker con el plugin compose, o {} no puede usarlo: {}",
-            target.user,
-            out.text.trim()
-        );
-    }
 
-    progress(
-        ctx,
-        job,
-        format!(
-            "Subiendo la release {release} ({} KiB)",
-            bundle.len() / 1024
-        ),
-    )
-    .await;
-    let out = run(
-        script::upload(&cfg.path, &release),
-        Some(bundle),
-        ctx.config.upload_timeout,
-    )
-    .await?;
-    log.add(
-        &format!("subir a {}/releases/{release}", cfg.path),
-        &out.text,
-    );
-    if !out.ok {
-        anyhow::bail!("no se pudo subir la release: {}", out.text.trim());
-    }
+    // Release que se arranca: una nueva con el commit actual, o la de un
+    // despliegue anterior.
+    let (release, commit, has_gateway) = match job.rollback_of {
+        Some(previous) => {
+            drop(env_values);
+            let prev = store::get_deploy(&ctx.pool, previous)
+                .await?
+                .context("el despliegue al que volver ya no existe")?;
+            log.env = prev.env.clone();
+            store::set_deploy_target(&ctx.pool, job.id, &target.host, &prev.commit, &prev.release)
+                .await?;
+            progress(
+                ctx,
+                job,
+                format!(
+                    "Volviendo a la release {} en {}@{}",
+                    prev.release, target.user, target.host
+                ),
+            )
+            .await;
+            let out = run(script::exists(&cfg.path, &prev.release), None, short).await?;
+            log.add(
+                &format!("comprobar {}/releases/{}", cfg.path, prev.release),
+                &out.text,
+            );
+            if !out.ok {
+                anyhow::bail!(
+                    "la release {} ya no está en el servidor (se conservan las {KEEP_RELEASES} últimas)",
+                    prev.release
+                );
+            }
+            // La pasarela: el compose de esa release es el que manda; se mira
+            // con el estado de los contenedores.
+            (prev.release, prev.commit, None)
+        }
+        None => {
+            let release = release_name(&p.head_commit, chrono::Utc::now());
+            store::set_deploy_target(&ctx.pool, job.id, &target.host, &p.head_commit, &release)
+                .await?;
+            let (bundle, has_gateway) =
+                pack(ctx, job, &project, &p.head_commit, &env_values, log).await?;
+            drop(env_values);
+            progress(
+                ctx,
+                job,
+                format!("Conectando con {}@{}", target.user, target.host),
+            )
+            .await;
+            let out = run(script::check(), None, short).await?;
+            log.add("docker compose version", &out.text);
+            if !out.ok {
+                anyhow::bail!(
+                    "el servidor no tiene Docker con el plugin compose, o {} no puede usarlo: {}",
+                    target.user,
+                    out.text.trim()
+                );
+            }
+            progress(
+                ctx,
+                job,
+                format!(
+                    "Subiendo la release {release} ({} KiB)",
+                    bundle.len() / 1024
+                ),
+            )
+            .await;
+            let out = run(
+                script::upload(&cfg.path, &release),
+                Some(bundle),
+                ctx.config.upload_timeout,
+            )
+            .await?;
+            log.add(
+                &format!("subir a {}/releases/{release}", cfg.path),
+                &out.text,
+            );
+            if !out.ok {
+                anyhow::bail!("no se pudo subir la release: {}", out.text.trim());
+            }
+            (release, p.head_commit.clone(), Some(has_gateway))
+        }
+    };
 
     progress(ctx, job, "Construyendo y arrancando los contenedores").await;
     let out = run(
@@ -551,7 +726,7 @@ async fn execute(
         anyhow::bail!("contenedores que no siguen en marcha: {}", down.join(", "));
     }
 
-    if has_gateway {
+    if has_gateway.unwrap_or_else(|| states.contains_key("gateway")) {
         let out = run(script::gateway(), None, short).await?;
         let code: u16 = out.text.trim().parse().unwrap_or(0);
         log.add("pasarela http://127.0.0.1:8080/", &out.text);
@@ -571,12 +746,84 @@ async fn execute(
         ));
     }
 
-    let out = run(script::prune(&cfg.path), None, short).await?;
-    if !out.ok {
-        log.warnings
-            .push("No se pudieron borrar las releases antiguas del servidor.".into());
+    if job.rollback_of.is_none() {
+        let out = run(script::prune(&cfg.path), None, short).await?;
+        if !out.ok {
+            log.warnings
+                .push("No se pudieron borrar las releases antiguas del servidor.".into());
+        }
     }
-    Ok((target.host.clone(), p.head_commit))
+    Ok((target.host.clone(), commit))
+}
+
+/// Empaqueta `commit` (desde un worktree de lectura) con el fichero de las
+/// variables de entorno. Devuelve el paquete y si hay pasarela.
+async fn pack(
+    ctx: &Ctx,
+    job: &DeployRow,
+    project: &str,
+    commit: &str,
+    env_values: &[(String, String)],
+    log: &mut Log,
+) -> anyhow::Result<(Vec<u8>, bool)> {
+    let wt = ctx
+        .memory
+        .workspace
+        .clone()
+        .acquire_worktree(AcquireWorktreeRequest {
+            project_id: project.to_owned(),
+            mode: WorktreeMode::Read as i32,
+            base_commit: commit.to_owned(),
+            holder: tracker::SERVICE.to_owned(),
+            job_id: job.id.to_string(),
+            ttl_seconds: 600,
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
+        .into_inner();
+    let root = std::path::PathBuf::from(&wt.path);
+    let compose = std::fs::read_to_string(root.join("deploy/compose.yaml")).ok();
+    let packed = match &compose {
+        None => None,
+        Some(compose) => {
+            let (env, warnings) = module_env(env_values, &services_of(compose));
+            log.warnings.extend(warnings);
+            log.env = env
+                .iter()
+                .map(|(m, vars)| (m.clone(), vars.keys().cloned().collect()))
+                .collect();
+            let extra: Vec<Extra> = if env.is_empty() {
+                Vec::new()
+            } else {
+                vec![Extra {
+                    path: ENV_FILE.into(),
+                    content: env_yaml(&env).into_bytes(),
+                    mode: 0o600,
+                }]
+            };
+            let root = root.clone();
+            Some(tokio::task::spawn_blocking(move || bundle(&root, &extra)).await)
+        }
+    };
+    if let Err(e) = ctx
+        .memory
+        .workspace
+        .clone()
+        .release_worktree(ReleaseWorktreeRequest {
+            worktree_id: wt.id.clone(),
+        })
+        .await
+    {
+        tracing::warn!(error = %e.message(), "no se pudo devolver el worktree");
+    }
+    let compose = compose.context(
+        "main no tiene deploy/compose.yaml: genera primero los ficheros de despliegue (Ship → Generar)",
+    )?;
+    let (bytes, warnings) = packed
+        .expect("hay compose")
+        .context("la tarea de empaquetado falló")??;
+    log.warnings.extend(warnings);
+    Ok((bytes, compose.lines().any(|l| l == "  gateway:")))
 }
 
 #[cfg(test)]
@@ -685,14 +932,35 @@ mod tests {
         w("deploy/compose.yaml");
         w(".git");
         std::os::unix::fs::symlink("/etc/passwd", d.path().join("web/enlace")).unwrap();
-        let (bytes, warnings) = bundle(d.path()).unwrap();
-        let mut names: Vec<String> = tar::Archive::new(flate2::read::GzDecoder::new(&bytes[..]))
-            .entries()
-            .unwrap()
-            .map(|e| e.unwrap().path().unwrap().to_string_lossy().into_owned())
-            .collect();
+        let extra = [Extra {
+            path: ENV_FILE.into(),
+            content: b"services: {}\n".to_vec(),
+            mode: 0o600,
+        }];
+        let (bytes, warnings) = bundle(d.path(), &extra).unwrap();
+        let mut names: Vec<(String, u32)> =
+            tar::Archive::new(flate2::read::GzDecoder::new(&bytes[..]))
+                .entries()
+                .unwrap()
+                .map(|e| {
+                    let e = e.unwrap();
+                    (
+                        e.path().unwrap().to_string_lossy().into_owned(),
+                        e.header().mode().unwrap() & 0o777,
+                    )
+                })
+                .collect();
         names.sort();
-        assert_eq!(names, ["deploy/compose.yaml", "web/package.json"]);
+        let paths: Vec<&str> = names.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "deploy/compose.env.yaml",
+                "deploy/compose.yaml",
+                "web/package.json"
+            ]
+        );
+        assert_eq!(names[0].1, 0o600, "las variables solo las lee su dueño");
         assert!(warnings[0].contains("enlaces simbólicos"));
     }
 
@@ -705,9 +973,76 @@ mod tests {
              mv 'myfactory/tienda/releases/20261114-abc.tmp' 'myfactory/tienda/releases/20261114-abc'; echo subido"
         );
         let up = script::up("/srv/t", "r1", "tienda");
-        assert!(up.contains("cd '/srv/t/releases/r1'; docker compose -p 'tienda' -f deploy/compose.yaml up -d --build"));
+        assert!(up.contains("cd '/srv/t/releases/r1'; f='-f deploy/compose.yaml'; [ -f deploy/compose.env.yaml ] && f=\"$f -f deploy/compose.env.yaml\"; docker compose -p 'tienda' $f up -d --build"), "{up}");
         assert!(up.ends_with("ln -sfn 'releases/r1' '/srv/t/current'"));
         assert!(script::prune("p").contains("tail -n +6"));
+    }
+
+    #[test]
+    fn services_of_generated_compose() {
+        let compose = "# x\nname: \"t\"\n\nservices:\n  web:\n    build:\n      context: \"../web\"\n  api:\n    expose:\n      - \"3000\"\n  gateway:\n    image: x\n";
+        assert_eq!(services_of(compose), ["web", "api", "gateway"]);
+        assert!(services_of("name: x\n").is_empty());
+    }
+
+    #[test]
+    fn env_per_module() {
+        let services: Vec<String> = ["web", "api", "gateway"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let values: Vec<(String, String)> = [
+            ("LOG_LEVEL", "info"),
+            ("api.DATABASE_URL", "postgres://u:p$x@db/app"),
+            ("api.LOG_LEVEL", "debug"),
+            ("otro.X", "1"),
+            ("api.mal-nombre", "1"),
+            ("DEPLOY_HOST", "1.2.3.4"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let (env, warnings) = module_env(&values, &services);
+        assert_eq!(
+            env.keys().collect::<Vec<_>>(),
+            ["api", "web"],
+            "la pasarela no recibe variables"
+        );
+        assert_eq!(env["web"]["LOG_LEVEL"], "info");
+        assert_eq!(env["api"]["LOG_LEVEL"], "debug", "la del módulo manda");
+        assert_eq!(env["api"]["DATABASE_URL"], "postgres://u:p$x@db/app");
+        assert!(!env["api"].contains_key("DEPLOY_HOST"));
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.contains("otro")));
+
+        let y = env_yaml(&env);
+        assert!(
+            y.contains("      \"DATABASE_URL\": \"postgres://u:p$$x@db/app\"\n"),
+            "{y}"
+        );
+        assert!(y.starts_with("# Variables"));
+    }
+
+    #[test]
+    fn env_yaml_survives_any_value() {
+        let mut env = BTreeMap::new();
+        env.insert(
+            "api".to_string(),
+            BTreeMap::from([(
+                "RARO".to_string(),
+                "a\"b'c\nd: e # f ${HOME} \\".to_string(),
+            )]),
+        );
+        let y = env_yaml(&env);
+        let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(&y).unwrap();
+        // Compose convierte $$ en $: el valor llega tal cual.
+        assert_eq!(
+            v["services"]["api"]["environment"]["RARO"]
+                .as_str()
+                .unwrap()
+                .replace("$$", "$"),
+            "a\"b'c\nd: e # f ${HOME} \\"
+        );
     }
 
     #[test]

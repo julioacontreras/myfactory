@@ -55,6 +55,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/deploys/{deploy_id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Vuelve a la release de un despliegue correcto que sigue en el servidor:
+         *     la reconstruye y la arranca con las variables de entonces.
+         */
+        post: operations["rollback_deploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -650,6 +670,8 @@ export interface components {
             commit: string;
             /** Format: date-time */
             created_at?: string | null;
+            /** @description Variables de entorno de cada módulo: solo los nombres. */
+            env: components["schemas"]["ModuleEnv"][];
             error: string;
             /** Format: date-time */
             finished_at?: string | null;
@@ -662,6 +684,8 @@ export interface components {
             /** @description Carpeta de la release en el servidor. */
             release: string;
             requested_by: string;
+            /** @description Despliegue cuya release se repitió (vuelta atrás). */
+            rollback_of?: string | null;
             /** Format: date-time */
             started_at?: string | null;
             /** @description queued, running, succeeded o failed. */
@@ -790,6 +814,10 @@ export interface components {
             source_path: string;
             /** Format: date-time */
             updated_at?: string | null;
+        };
+        ModuleEnv: {
+            module: string;
+            names: string[];
         };
         ModuleIn: {
             /** @description Usa el plan anterior a los módulos del proyecto. */
@@ -1022,6 +1050,43 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rollback_deploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deploy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deploy"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -132,6 +132,7 @@ export const api = {
   startDeploy: (id: string) => request<Deploy>("POST", `${p(id)}/deploys`),
   listDeploys: (id: string) => request<{ deploys: Deploy[] }>("GET", `${p(id)}/deploys`),
   getDeploy: (deployId: string) => request<Deploy>("GET", `/api/deploys/${enc(deployId)}`),
+  rollbackDeploy: (deployId: string) => request<Deploy>("POST", `/api/deploys/${enc(deployId)}/rollback`),
 
   listSteps: (id: string, before_id = 0) => request<StepPage>("GET", `${p(id)}/steps${qs({ before_id: before_id || undefined })}`),
   eventsUrl: (id: string) => `${p(id)}/events`,

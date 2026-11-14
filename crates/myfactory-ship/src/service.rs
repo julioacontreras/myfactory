@@ -128,9 +128,30 @@ impl ShipService for Shipper {
             ));
         }
         let requested_by = who(&req.requested_by);
-        let (row, created) = store::enqueue_deploy(&self.ctx.pool, project_id, &requested_by)
-            .await
-            .map_err(db)?;
+        let rollback_of = if req.rollback_to.is_empty() {
+            None
+        } else {
+            let to = uuid(&req.rollback_to, "rollback_to")?;
+            let previous = store::get_deploy(&self.ctx.pool, to)
+                .await
+                .map_err(db)?
+                .ok_or_else(|| Status::not_found("el despliegue al que volver no existe"))?;
+            if previous.project_id != project_id {
+                return Err(Status::invalid_argument(
+                    "el despliegue al que volver es de otro proyecto",
+                ));
+            }
+            if previous.status != "succeeded" || previous.release.is_empty() {
+                return Err(Status::failed_precondition(
+                    "solo se puede volver a un despliegue que terminó bien",
+                ));
+            }
+            Some(to)
+        };
+        let (row, created) =
+            store::enqueue_deploy(&self.ctx.pool, project_id, &requested_by, rollback_of)
+                .await
+                .map_err(db)?;
         if created {
             tracker::record_best_effort(
                 &self.ctx.tracker,
@@ -139,7 +160,11 @@ impl ShipService for Shipper {
                     &row.id.to_string(),
                     "deploy.queued",
                     StepStatus::Started,
-                    format!("Despliegue en cola (pedido por {requested_by})"),
+                    if rollback_of.is_some() {
+                        format!("Vuelta a una release anterior en cola (pedida por {requested_by})")
+                    } else {
+                        format!("Despliegue en cola (pedido por {requested_by})")
+                    },
                 ),
             )
             .await;
