@@ -1475,6 +1475,84 @@
         }
       }
     },
+    "/api/projects/{project_id}/tickets": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Tickets de Jira del proyecto: uno por tarea aprobada, si el proyecto\ntiene los valores JIRA_*.",
+        "operationId": "list_tickets",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "query",
+            "description": "Solo los tickets de este plan.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/tickets/check": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Comprueba los valores JIRA_* contra Jira, sin cambiar nada.",
+        "operationId": "check_jira",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JiraCheck"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/values": {
       "get": {
         "tags": [
@@ -2415,6 +2493,21 @@
           }
         }
       },
+      "JiraCheck": {
+        "type": "object",
+        "required": [
+          "ok",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
       "LlmSettings": {
         "type": "object",
         "required": [
@@ -3091,6 +3184,83 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Step"
+            }
+          }
+        }
+      },
+      "Ticket": {
+        "type": "object",
+        "required": [
+          "task_id",
+          "plan_id",
+          "issue_key",
+          "url",
+          "state",
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Último error con Jira."
+          },
+          "issue_key": {
+            "type": "string",
+            "description": "PROY-123 (vacío si no se pudo crear)."
+          },
+          "module_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plan_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "pending, created o failed."
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "TicketList": {
+        "type": "object",
+        "required": [
+          "tickets",
+          "configured",
+          "pending_actions",
+          "last_error"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "El proyecto tiene los valores JIRA_*."
+          },
+          "last_error": {
+            "type": "string",
+            "description": "Último error de una acción con Jira."
+          },
+          "pending_actions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Acciones con Jira por hacer (reintentos incluidos)."
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Ticket"
             }
           }
         }

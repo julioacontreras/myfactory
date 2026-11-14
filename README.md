@@ -19,6 +19,11 @@ Fase 5 terminada: `myfactory-ship` genera los ficheros de despliegue de cada mó
 Variables de entorno de los módulos: valores del proyecto con destino `deploy`. `NOMBRE` va a todos los módulos y `<módulo>.NOMBRE` solo a ese; pueden ser secretos. Desde el historial de despliegues se puede volver a cualquiera de las 5 últimas releases.
 
 `myfactory-ship` descifra la clave SSH con `secrets/age.key`. En Linux, el contenedor (UID 10001) debe poder leerla: `sudo chown 10001 secrets/age.key`.
+Fase 6 terminada: `myfactory-ticket` lleva las tareas de `myfactory-code` a Jira: un ticket por tarea aprobada, que se mueve y se comenta según avanza la tarea.
+
+## Jira
+
+En Settings → Valores del proyecto: `JIRA_URL` (`https://<empresa>.atlassian.net`), `JIRA_EMAIL`, `JIRA_API_TOKEN` (marcado como secreto; se crea en id.atlassian.com → Seguridad → API tokens) y `JIRA_PROJECT_KEY`. El botón «Probar conexión» de Settings comprueba las credenciales y el proyecto. Instalaciones existentes: ejecuta `scripts/setup.sh` (añade `TICKET_DB_PASSWORD`) y crea el rol con `docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh`.
 
 ## Proyectos y módulos
 
@@ -37,6 +42,7 @@ Un módulo se crea desde Analyze (el análisis lo propone y la persona pone el n
 | `crates/myfactory-code` | Cola de planes y tareas, por módulo: el planificador divide el plan del módulo en tareas que una persona aprueba; un programador por tarea en su worktree (herramientas confinadas, sin terminal ni red); el verificador ejecuta build y tests en el sandbox y revisa el diff; myfactory-memory integra en main |
 | `crates/myfactory-llm` | Trait `LlmProvider` con tipos neutrales y el adaptador de Claude (API HTTP de Messages): precios, coste por llamada y elección del modelo por propósito |
 | `crates/myfactory-ship` | Despliegue por SSH en una EC2 (releases, `docker compose up`, comprobación de los contenedores) y cola de generación de los ficheros de despliegue: Dockerfile por módulo según su tipo y su ecosistema (plantillas fijas; el LLM solo completa los datos que no se deducen), Docker Compose con una pasarela de NGINX y un workflow de GitHub Actions que construye las imágenes; no toca los ficheros que una persona editó |
+| `crates/myfactory-ticket` | Tickets de Jira de las tareas: escucha Tracking, crea un ticket por tarea aprobada con su módulo como etiqueta, y lo mueve y comenta según avanza; cola con reintentos y en orden por proyecto |
 | `crates/myfactory-sandbox-proxy` | Único servicio con el socket de Docker: solo deja crear contenedores de sandbox sin privilegios, sin red (salvo la instalación de dependencias con órdenes fijas) y con límites |
 | `crates/myfactory-api` | API REST (axum) para el frontend, con OpenAPI en `/api/openapi.json` y progreso por SSE |
 | `crates/myfactory-proto`, `crates/myfactory-rpc` | Contratos gRPC (`proto/`) y utilidades comunes de gRPC sobre UDS |

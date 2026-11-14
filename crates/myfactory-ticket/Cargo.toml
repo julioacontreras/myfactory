@@ -1,0 +1,42 @@
+[package]
+name = "myfactory-ticket"
+description = "Tickets de Jira de las tareas de myfactory-code: crea, mueve y comenta según avanzan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "myfactory-ticket"
+path = "src/main.rs"
+
+[dependencies]
+myfactory-proto.workspace = true
+myfactory-rpc.workspace = true
+tonic.workspace = true
+tonic-health.workspace = true
+prost-types.workspace = true
+tokio = { workspace = true, features = ["time", "sync"] }
+tokio-stream.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+regex.workspace = true
+reqwest = { workspace = true, features = ["json", "rustls"] }
+age = { workspace = true, features = ["armor"] }
+base64 = "0.22"
+
+[dev-dependencies]
+myfactory-memory = { path = "../myfactory-memory" }
+myfactory-tracking = { path = "../myfactory-tracking" }
+axum.workspace = true
+tempfile.workspace = true

@@ -806,3 +806,61 @@ impl From<myfactory_proto::ship::v1::Deploy> for Deploy {
 pub struct DeployList {
     pub deploys: Vec<Deploy>,
 }
+
+// --- Tickets de Jira ----------------------------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct Ticket {
+    pub task_id: String,
+    pub plan_id: String,
+    pub module_id: Option<String>,
+    /// PROY-123 (vacío si no se pudo crear).
+    pub issue_key: String,
+    pub url: String,
+    /// pending, created o failed.
+    pub state: String,
+    /// Último error con Jira.
+    pub error: String,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TicketList {
+    pub tickets: Vec<Ticket>,
+    /// El proyecto tiene los valores JIRA_*.
+    pub configured: bool,
+    /// Acciones con Jira por hacer (reintentos incluidos).
+    pub pending_actions: i32,
+    /// Último error de una acción con Jira.
+    pub last_error: String,
+}
+
+impl From<myfactory_proto::ticket::v1::ListTicketsResponse> for TicketList {
+    fn from(r: myfactory_proto::ticket::v1::ListTicketsResponse) -> Self {
+        Self {
+            tickets: r
+                .tickets
+                .into_iter()
+                .map(|t| Ticket {
+                    updated_at: ts(t.updated_at),
+                    task_id: t.task_id,
+                    plan_id: t.plan_id,
+                    module_id: (!t.module_id.is_empty()).then_some(t.module_id),
+                    issue_key: t.issue_key,
+                    url: t.url,
+                    state: t.state,
+                    error: t.error,
+                })
+                .collect(),
+            configured: r.configured,
+            pending_actions: r.pending_actions,
+            last_error: r.last_error,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct JiraCheck {
+    pub ok: bool,
+    pub message: String,
+}
