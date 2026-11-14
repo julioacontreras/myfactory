@@ -87,6 +87,7 @@ pub async fn start_deploy(
         .start_deploy(ship::StartDeployRequest {
             project_id,
             requested_by: USER.into(),
+            rollback_to: String::new(),
         })
         .await?
         .into_inner();
@@ -128,4 +129,34 @@ pub async fn get_deploy(
         .await?
         .into_inner();
     Ok(Json(d.into()))
+}
+
+/// Vuelve a la release de un despliegue correcto que sigue en el servidor:
+/// la reconstruye y la arranca con las variables de entonces.
+#[utoipa::path(post, path = "/api/deploys/{deploy_id}/rollback", tag = TAG,
+    responses((status = 202, body = Deploy), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn rollback_deploy(
+    State(s): State<AppState>,
+    Path(deploy_id): Path<String>,
+) -> ApiResult<(StatusCode, Json<Deploy>)> {
+    let previous = s
+        .ship
+        .clone()
+        .get_deploy(ship::GetDeployRequest {
+            deploy_id: deploy_id.clone(),
+        })
+        .await?
+        .into_inner();
+    let d = s
+        .ship
+        .clone()
+        .start_deploy(ship::StartDeployRequest {
+            project_id: previous.project_id,
+            requested_by: USER.into(),
+            rollback_to: deploy_id,
+        })
+        .await?
+        .into_inner();
+    Ok((StatusCode::ACCEPTED, Json(d.into())))
 }
