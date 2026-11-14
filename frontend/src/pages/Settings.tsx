@@ -26,6 +26,7 @@ const PURPOSE_LABEL: Record<string, string> = {
   review: "Revisar un diff",
   plan: "Planificar",
   split_monolith: "Decidir si un monolito se divide",
+  ship: "Completar los Dockerfile (Ship)",
 };
 
 const LIMIT_LABEL: Record<string, string> = {

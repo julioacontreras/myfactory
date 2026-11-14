@@ -1872,9 +1872,11 @@ dependencies = [
  "chrono",
  "futures-util",
  "myfactory-analyzer",
+ "myfactory-llm",
  "myfactory-memory",
  "myfactory-proto",
  "myfactory-rpc",
+ "myfactory-ship",
  "myfactory-tracking",
  "prost-types",
  "reqwest",
@@ -2011,6 +2013,34 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "myfactory-ship"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "myfactory-llm",
+ "myfactory-memory",
+ "myfactory-proto",
+ "myfactory-rpc",
+ "prost-types",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "toml 0.9.12+spec-1.1.0",
+ "tonic",
+ "tonic-health",
+ "tracing",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -3005,6 +3035,19 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "serde_yaml_ng"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b4db627b98b36d4203a7b458cf3573730f2bb591b28871d916dfa9efabfd41f"
+dependencies = [
+ "indexmap",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml",
 ]
 
 [[package]]
@@ -4004,6 +4047,12 @@ dependencies = [
  "crypto-common 0.1.6",
  "subtle",
 ]
+
+[[package]]
+name = "unsafe-libyaml"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "untrusted"

@@ -14,11 +14,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked \
         -p myfactory-tracking -p myfactory-memory -p myfactory-api -p myfactory-analyzer \
-        -p myfactory-code -p myfactory-sandbox-proxy \
+        -p myfactory-code -p myfactory-sandbox-proxy -p myfactory-ship \
  && mkdir -p /out \
  && cp target/release/myfactory-tracking target/release/myfactory-memory \
        target/release/myfactory-api target/release/myfactory-analyzer \
-       target/release/myfactory-code target/release/myfactory-sandbox-proxy /out/
+       target/release/myfactory-code target/release/myfactory-sandbox-proxy \
+       target/release/myfactory-ship /out/
 
 # --- base de ejecución -------------------------------------------------------
 # Mismo usuario (UID 10001) en todos los contenedores, para no tener problemas
@@ -95,6 +96,13 @@ FROM runtime AS myfactory-code
 COPY --from=build /out/myfactory-code /usr/local/bin/app
 USER 10001:10001
 ENV SANDBOX_ROOT=/workspaces/sandbox
+ENTRYPOINT ["/usr/local/bin/app"]
+
+# myfactory-ship: escribe los ficheros de despliegue en su worktree. No
+# ejecuta nada del proyecto ni despliega.
+FROM runtime AS myfactory-ship
+COPY --from=build /out/myfactory-ship /usr/local/bin/app
+USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/app"]
 
 # Único contenedor con el socket de Docker. En Compose se le añade el grupo
