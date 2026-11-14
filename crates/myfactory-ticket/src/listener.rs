@@ -73,7 +73,13 @@ pub fn actions(step: &Step) -> Vec<NewAction> {
             Kind::Comment,
             "MyFactory: la tarea se canceló.".to_owned(),
         )],
-        "task.retry" => vec![action(Kind::Transition, TODO.into())],
+        "task.retry" => vec![
+            action(Kind::Transition, TODO.into()),
+            action(
+                Kind::Comment,
+                format!("MyFactory: la tarea vuelve a la cola.\n\n{}", step.message),
+            ),
+        ],
         _ => Vec::new(),
     }
 }
@@ -184,6 +190,9 @@ mod tests {
         assert!(integrated[0].1.contains("commit 01234567"));
         assert_eq!(integrated[1], ("transition".to_owned(), "done".to_owned()));
         assert!(kinds("task.blocked")[0].1.contains("bloqueada"));
+        let retry = kinds("task.retry");
+        assert_eq!(retry[0], ("transition".to_owned(), "new".to_owned()));
+        assert!(retry[1].1.contains("vuelve a la cola") && retry[1].1.contains("detalle"));
         assert!(kinds("llm.call").is_empty());
         assert!(kinds("task.review").is_empty());
 

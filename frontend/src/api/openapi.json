@@ -3377,7 +3377,7 @@
           },
           "state": {
             "type": "string",
-            "description": "pending, created o failed."
+            "description": "pending, created, failed o deleted (borrado en Jira)."
           },
           "task_id": {
             "type": "string"
