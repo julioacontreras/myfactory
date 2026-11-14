@@ -11,7 +11,6 @@ import { inputClass } from "./ui";
 const PAGES = [
   { to: "analyze", label: "Analyze" },
   { to: "modules", label: "Modules" },
-  { to: "plan", label: "Plan" },
   { to: "code", label: "Code" },
   { to: "ship", label: "Ship" },
   { to: "tracking", label: "Tracking" },
@@ -23,6 +22,8 @@ export type ProjectContext = {
   reload: () => Promise<void>;
   /** Módulos del proyecto, por orden de creación. */
   modules: Module[];
+  /** Si la lista de módulos ya se ha cargado al menos una vez. */
+  modulesLoaded: boolean;
   /** Módulo elegido en el selector (null si el proyecto no tiene módulos). */
   module: Module | null;
   selectModule: (id: string) => void;
@@ -35,6 +36,7 @@ export function Layout() {
   const { projectId = "" } = useParams();
   const [project, setProject] = useState<Project | null>(null);
   const [modules, setModules] = useState<Module[]>([]);
+  const [modulesLoaded, setModulesLoaded] = useState(false);
   const [moduleId, setModuleId] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
 
@@ -50,6 +52,7 @@ export function Layout() {
     try {
       const { modules } = await api.listModules(projectId);
       setModules(modules);
+      setModulesLoaded(true);
       return modules;
     } catch (e) {
       setError((e as Error).message);
@@ -60,6 +63,7 @@ export function Layout() {
   useEffect(() => {
     setProject(null);
     setModules([]);
+    setModulesLoaded(false);
     setModuleId(localStorage.getItem(storageKey(projectId)) ?? "");
     void reload();
     void reloadModules();
@@ -130,7 +134,7 @@ export function Layout() {
         {error && <p className="text-danger">{error}</p>}
         {project && (
           <Outlet
-            context={{ project, reload, modules, module, selectModule, reloadModules } satisfies ProjectContext}
+            context={{ project, reload, modules, modulesLoaded, module, selectModule, reloadModules } satisfies ProjectContext}
           />
         )}
       </main>
