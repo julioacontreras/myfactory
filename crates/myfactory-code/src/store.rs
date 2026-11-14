@@ -232,6 +232,16 @@ pub async fn create_plan(
     Ok((PlanRow::from_row(&r)?, false))
 }
 
+/// Nombre actual del módulo del plan (cambia si se renombra).
+pub async fn set_plan_module_name(pool: &PgPool, id: Uuid, name: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE plans SET module_name = $2 WHERE id = $1")
+        .bind(id)
+        .bind(name)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn get_plan(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<PlanRow>> {
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {PLAN_COLUMNS} FROM plans WHERE id = $1"

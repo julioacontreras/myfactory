@@ -11,7 +11,8 @@ use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
     CreateModulesRequest, CreateModulesResponse, DeleteModuleRequest, DeleteModuleResponse,
     GetModuleRequest, ListModulesRequest, ListModulesResponse, Module, ModuleKind, NewModule,
-    UpdateModuleRequest, module_service_server::ModuleService,
+    RenameModuleRequest, RenameModuleResponse, UpdateModuleRequest,
+    module_service_server::ModuleService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use myfactory_rpc::json::{json_to_struct, struct_to_json};
@@ -429,6 +430,95 @@ impl Modules {
         Ok(row.to_proto())
     }
 
+    /// Cambia el nombre y mueve la carpeta en un commit (copia a la carpeta
+    /// nueva y quita la vieja, sin ficheros en disco).
+    async fn rename(&self, req: RenameModuleRequest) -> Result<RenameModuleResponse> {
+        let id = parse_uuid(&req.module_id, "module_id")?;
+        let name = validate_name(&req.name)?;
+        let module = load_module(&self.ctx.pool, id).await?;
+        let mut tx = lock::project(&self.ctx.pool, module.project_id).await?;
+        let project = load(&mut *tx, module.project_id).await?;
+        let module = load_module(&mut *tx, id).await?;
+        if module.name == name {
+            return Err(invalid("el módulo ya se llama así"));
+        }
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let taken = git::run_raw(&repo, ["cat-file", "-e", &format!("{main}:{name}")], None)
+            .await?
+            .status
+            == 0;
+        if taken {
+            return Err(Error::AlreadyExists(format!(
+                "ya existe {name}/ en el repositorio"
+            )));
+        }
+        let updated = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE modules SET name = $2, updated_at = now() WHERE id = $1 RETURNING {COLUMNS}"
+        )))
+        .bind(id)
+        .bind(&name)
+        .fetch_one(&mut *tx)
+        .await;
+        let row = match updated {
+            Ok(r) => ModuleRow::from_row(&r)?,
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+                return Err(Error::AlreadyExists(format!(
+                    "ya existe un módulo llamado {name}"
+                )));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        // Si la carpeta no está en el repositorio (no debería pasar), solo
+        // cambia el nombre.
+        let has_dir = git::ls_tree(&repo, &main, &module.name, false)
+            .await?
+            .is_some();
+        let ops = if has_dir {
+            vec![
+                git::TreeOp::CopyTree {
+                    from: module.name.clone(),
+                    to: name.clone(),
+                },
+                git::TreeOp::Remove {
+                    path: module.name.clone(),
+                },
+            ]
+        } else {
+            vec![git::TreeOp::EmptyDir { path: name.clone() }]
+        };
+        let commit = self
+            .commit_ops(
+                &repo,
+                &main,
+                &ops,
+                &format!("Módulo {} renombrado a {name}", module.name),
+            )
+            .await?;
+        let changed = git::changed_paths(&repo, &main, &commit).await?;
+        tx.commit().await?;
+
+        let who = if req.requested_by.trim().is_empty() {
+            "usuario"
+        } else {
+            req.requested_by.trim()
+        };
+        let mut step = tracker::step(
+            &module.project_id.to_string(),
+            "module.rename",
+            StepStatus::Succeeded,
+            format!("Módulo {} renombrado a {name} por {who}", module.name),
+        );
+        step.module_id = module.id.to_string();
+        step.commit = commit.clone();
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+        sync_graph(&self.ctx, &project, &main, &commit, &changed).await;
+        Ok(RenameModuleResponse {
+            module: Some(row.to_proto()),
+            commit,
+        })
+    }
+
     async fn delete(&self, req: DeleteModuleRequest) -> Result<DeleteModuleResponse> {
         let id = parse_uuid(&req.module_id, "module_id")?;
         let module = load_module(&self.ctx.pool, id).await?;
@@ -512,6 +602,13 @@ impl ModuleService for Modules {
         r: Request<DeleteModuleRequest>,
     ) -> std::result::Result<Response<DeleteModuleResponse>, Status> {
         Ok(Response::new(self.delete(r.into_inner()).await?))
+    }
+
+    async fn rename_module(
+        &self,
+        r: Request<RenameModuleRequest>,
+    ) -> std::result::Result<Response<RenameModuleResponse>, Status> {
+        Ok(Response::new(self.rename(r.into_inner()).await?))
     }
 }
 

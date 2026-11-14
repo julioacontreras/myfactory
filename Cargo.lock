@@ -1900,6 +1900,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "myfactory-analyzer",
+ "myfactory-code",
  "myfactory-llm",
  "myfactory-memory",
  "myfactory-proto",

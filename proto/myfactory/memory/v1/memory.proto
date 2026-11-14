@@ -96,6 +96,8 @@ service ModuleService {
   rpc UpdateModule(UpdateModuleRequest) returns (Module);
   // Borra el módulo y su carpeta (en un commit: se puede deshacer con un rollback).
   rpc DeleteModule(DeleteModuleRequest) returns (DeleteModuleResponse);
+  // Cambia el nombre del módulo y mueve su carpeta, en un commit.
+  rpc RenameModule(RenameModuleRequest) returns (RenameModuleResponse);
 }
 
 enum ModuleKind {
@@ -168,6 +170,17 @@ message DeleteModuleRequest {
 
 message DeleteModuleResponse {
   string commit = 1;                      // commit que borra la carpeta
+}
+
+message RenameModuleRequest {
+  string module_id = 1;
+  string name = 2;                        // nombre nuevo; es también la carpeta
+  string requested_by = 3;
+}
+
+message RenameModuleResponse {
+  Module module = 1;
+  string commit = 2;                      // commit que mueve la carpeta
 }
 
 // ---------------------------------------------------------------------------

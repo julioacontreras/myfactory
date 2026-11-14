@@ -15,6 +15,8 @@ struct Env {
     base: String,
     http: reqwest::Client,
     socket_dir: std::path::PathBuf,
+    /// Esquema de myfactory-code (para simular una generación en marcha).
+    code_pool: sqlx::PgPool,
     identity: age::x25519::Identity,
     _dir: tempfile::TempDir,
 }
@@ -56,8 +58,10 @@ async fn pool(url: &str, prefix: &str) -> sqlx::PgPool {
         .unwrap()
 }
 
+/// Espera a que un servicio cree su socket (hasta 15 s: las pruebas levantan
+/// todos los servicios a la vez).
 async fn wait_for(path: &std::path::Path) {
-    for _ in 0..200 {
+    for _ in 0..750 {
         if path.exists() {
             return;
         }
@@ -143,7 +147,29 @@ async fn start() -> Option<Env> {
     tokio::spawn(async move { myfactory_ship::serve(ship_ctx, &s, never()).await });
     wait_for(&ship_socket).await;
 
-    // myfactory-ticket (sin myfactory-code: los tickets no lo necesitan).
+    // myfactory-code, sin modelos ni sandbox: basta para sus planes.
+    let code_pool = pool(&url, "api_code").await;
+    myfactory_code::MIGRATOR.run(&code_pool).await.unwrap();
+    let code_ctx = Arc::new(myfactory_code::Ctx {
+        pool: code_pool.clone(),
+        config: myfactory_code::Config {
+            sandbox_root: dir.path().join("sandbox"),
+            ..Default::default()
+        },
+        memory: myfactory_code::Memory::new(myfactory_rpc::uds::channel(&mem_socket).unwrap()),
+        tracker: Arc::new(myfactory_code::tracker::GrpcTracker::new(
+            myfactory_rpc::uds::channel(&trk_socket).unwrap(),
+        )),
+        providers: myfactory_llm::Providers::new(),
+        sandbox: Arc::new(myfactory_code::sandbox::NoSandbox),
+        wake: tokio::sync::Notify::new(),
+    });
+    let code_socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-code");
+    let s = code_socket.clone();
+    tokio::spawn(async move { myfactory_code::serve(code_ctx, &s, never()).await });
+    wait_for(&code_socket).await;
+
+    // myfactory-ticket.
     let ticket_pool = pool(&url, "api_ticket").await;
     myfactory_ticket::MIGRATOR.run(&ticket_pool).await.unwrap();
     let ticket_ctx = Arc::new(myfactory_ticket::Ctx {
@@ -151,7 +177,7 @@ async fn start() -> Option<Env> {
         config: myfactory_ticket::Config::default(),
         memory: myfactory_ticket::Memory::new(myfactory_rpc::uds::channel(&mem_socket).unwrap()),
         code: myfactory_proto::code::v1::code_service_client::CodeServiceClient::new(
-            myfactory_rpc::uds::channel(socket_dir.join("myfactory-code.sock")).unwrap(),
+            myfactory_rpc::uds::channel(&code_socket).unwrap(),
         ),
         tracking:
             myfactory_proto::tracking::v1::tracking_service_client::TrackingServiceClient::new(
@@ -183,6 +209,7 @@ async fn start() -> Option<Env> {
     tokio::spawn(async move { myfactory_api::serve(listener, state, never()).await });
 
     Some(Env {
+        code_pool,
         base,
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
@@ -240,7 +267,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 34);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 35);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -1140,4 +1167,98 @@ async fn llm_usage_of_a_project() {
     assert_eq!(u["calls"], 2);
     assert_eq!(u["by_service"][0]["service"], "myfactory-code");
     assert_eq!(u["by_service"][1]["cost_usd"], 0.05);
+}
+
+/// Renombrar mueve la carpeta; con una generación de código en marcha en el
+/// módulo no se puede renombrar ni borrar.
+#[tokio::test]
+async fn rename_and_guard_modules() {
+    let Some(env) = start().await else { return };
+    let p = env.new_project().await;
+    let pid = p["id"].as_str().unwrap();
+    let created: Value = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/modules")))
+        .json(&json!({"modules": [{"name": "web", "kind": "frontend"}]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mid = created["modules"][0]["id"].as_str().unwrap().to_owned();
+    let rename = |name: &str| {
+        env.http
+            .post(env.url(&format!("/api/modules/{mid}/rename")))
+            .json(&json!({ "name": name }))
+            .send()
+    };
+
+    let r = rename("tienda").await.unwrap();
+    assert_eq!(r.status(), 200);
+    let m: Value = r.json().await.unwrap();
+    assert_eq!(
+        (m["name"].as_str(), m["path"].as_str()),
+        (Some("tienda"), Some("tienda"))
+    );
+    let files: Value = env
+        .http
+        .get(env.url(&format!("/api/projects/{pid}/files?recursive=true")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let paths: Vec<&str> = files["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["is_dir"] == false)
+        .map(|e| e["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["tienda/.gitkeep"]);
+    assert_eq!(rename("Mal Nombre").await.unwrap().status(), 400);
+
+    // Un plan del módulo en marcha: ni renombrar ni borrar.
+    sqlx::query(
+        "INSERT INTO plans (id, project_id, module_id, module_name, status) \
+         VALUES ($1, $2::uuid, $3::uuid, 'tienda', 'running')",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(pid)
+    .bind(&mid)
+    .execute(&env.code_pool)
+    .await
+    .unwrap();
+    let r = rename("otra").await.unwrap();
+    assert_eq!(r.status(), 409);
+    let body: Value = r.json().await.unwrap();
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("se genera código"),
+        "{body}"
+    );
+    let r = env
+        .http
+        .delete(env.url(&format!("/api/modules/{mid}")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409);
+
+    // Terminado, sí.
+    sqlx::query("UPDATE plans SET status = 'done'")
+        .execute(&env.code_pool)
+        .await
+        .unwrap();
+    let r = env
+        .http
+        .delete(env.url(&format!("/api/modules/{mid}")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
 }

@@ -118,7 +118,10 @@ export interface paths {
         get: operations["get_module"];
         put?: never;
         post?: never;
-        /** Borra el módulo y su carpeta, en un commit (se puede deshacer con un rollback). */
+        /**
+         * Borra el módulo y su carpeta, en un commit (se puede deshacer con un
+         *     rollback). Sus planes, tickets y despliegues anteriores quedan como historial.
+         */
         delete: operations["delete_module"];
         options?: never;
         head?: never;
@@ -141,6 +144,27 @@ export interface paths {
          *     quedan propuestas hasta que se aprueban, y solo escriben en su carpeta.
          */
         post: operations["create_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/{module_id}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cambia el nombre del módulo y mueve su carpeta, en un commit. Las tareas
+         *     futuras escriben en la carpeta nueva. Vuelve a generar los ficheros de
+         *     despliegue después (Ship).
+         */
+        post: operations["rename_module"];
         delete?: never;
         options?: never;
         head?: never;
@@ -911,6 +935,10 @@ export interface components {
             kind?: string | null;
             plan_markdown?: string | null;
         };
+        ModuleRename: {
+            /** @description Minúsculas, números y guiones; empieza por una letra. No puede ser `legacy`. */
+            name: string;
+        };
         ModulesIn: {
             /** @description Análisis cuyas propuestas se confirman. */
             analysis_id?: string | null;
@@ -1292,6 +1320,14 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     update_module: {
@@ -1376,6 +1412,47 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rename_module: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleRename"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Module"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
