@@ -9,8 +9,8 @@ import "./index.css";
 import { Layout } from "./components/Layout";
 import { Analyze } from "./pages/Analyze";
 import { Code } from "./pages/Code";
+import { ModulePage, PlanRedirect } from "./pages/ModulePlan";
 import { Modules } from "./pages/Modules";
-import { Plan } from "./pages/Plan";
 import { Projects } from "./pages/Projects";
 import { Settings } from "./pages/Settings";
 import { Ship } from "./pages/Ship";
@@ -25,7 +25,9 @@ const router = createBrowserRouter([
       { index: true, element: <Navigate to="analyze" replace /> },
       { path: "analyze", element: <Analyze /> },
       { path: "modules", element: <Modules /> },
-      { path: "plan", element: <Plan /> },
+      { path: "modules/:moduleId", element: <ModulePage /> },
+      // Ruta antigua: el plan ahora vive dentro de cada módulo.
+      { path: "plan", element: <PlanRedirect /> },
       { path: "code", element: <Code /> },
       { path: "ship", element: <Ship /> },
       { path: "tracking", element: <Tracking /> },

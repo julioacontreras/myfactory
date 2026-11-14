@@ -1,9 +1,9 @@
-// Plan: ver y editar el plan del módulo elegido, en markdown, y generar su
-// código con agentes.
+// Plan de un módulo: cada módulo tiene su página, con su plan en markdown, y
+// genera su código por separado de los demás.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Link, useOutletContext } from "react-router";
+import { Link, Navigate, useOutletContext, useParams } from "react-router";
 
 import { api, type CodePlan, type Module } from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
@@ -11,23 +11,32 @@ import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass, PageHeader } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
 
-export function Plan() {
+/** Ruta antigua `plan`: lleva al plan del módulo elegido, o a la lista si no hay. */
+export function PlanRedirect() {
   const { module } = useOutletContext<ProjectContext>();
+  return <Navigate to={module ? `../modules/${module.id}` : "../modules"} replace />;
+}
+
+export function ModulePage() {
+  const { moduleId = "" } = useParams();
+  const { modules, modulesLoaded, module: selected, selectModule } = useOutletContext<ProjectContext>();
+  const module = modules.find((m) => m.id === moduleId) ?? null;
+
+  // Entrar en un módulo lo elige también para Code, Ship y Tracking.
+  useEffect(() => {
+    if (module && selected?.id !== module.id) selectModule(module.id);
+  }, [module, selected?.id, selectModule]);
+
   if (!module) {
     return (
       <>
-        <PageHeader title="Plan" description="Cada módulo tiene su propio plan." />
+        <PageHeader title="Módulo" />
         <Card>
           <p className="text-sm text-muted">
-            El proyecto todavía no tiene módulos.{" "}
-            <Link to="../analyze" className="text-link hover:underline">
-              Importa un zip en Analyze
-            </Link>{" "}
-            para que el análisis los proponga, o{" "}
-            <Link to="../modules" className="text-link hover:underline">
-              crea uno a mano
+            {modulesLoaded ? "Este módulo no existe o se ha borrado." : "Cargando…"}{" "}
+            <Link to=".." relative="path" className="text-link hover:underline">
+              Ver los módulos
             </Link>
-            .
           </p>
         </Card>
       </>
@@ -85,11 +94,17 @@ function ModulePlan({ module }: { module: Module }) {
 
   return (
     <>
+      <p className="mb-2 text-sm">
+        <Link to=".." relative="path" className="text-link hover:underline">
+          ← Modules
+        </Link>
+      </p>
       <PageHeader
-        title="Plan"
-        description={`Plan del módulo ${module.name}. Las tareas solo escriben en ${module.path}/.`}
+        title={module.name}
+        description={`Plan del módulo. Se genera por separado de los demás módulos y sus tareas solo escriben en ${module.path}/.`}
       />
       <Card
+        title="Plan"
         actions={
           <div className="flex gap-2">
             {editing ? (
