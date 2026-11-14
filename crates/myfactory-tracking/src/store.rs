@@ -124,6 +124,29 @@ impl Store {
         rows.iter().map(row_to_step).collect()
     }
 
+    /// Gasto de IA de un proyecto por servicio: (servicio, coste, llamadas),
+    /// de más a menos gasto.
+    pub async fn llm_usage(&self, project_id: Uuid) -> sqlx::Result<Vec<(String, i64, i64)>> {
+        let rows = sqlx::query(
+            "SELECT service, COALESCE(SUM(llm_cost_micros_usd), 0)::bigint AS cost, \
+             COUNT(*)::bigint AS calls FROM steps \
+             WHERE project_id = $1 AND llm_model IS NOT NULL \
+             GROUP BY service ORDER BY cost DESC, service",
+        )
+        .bind(project_id)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|r| {
+                Ok((
+                    r.try_get("service")?,
+                    r.try_get("cost")?,
+                    r.try_get("calls")?,
+                ))
+            })
+            .collect()
+    }
+
     /// Comprueba que un paso padre existe.
     pub async fn exists(&self, id: i64) -> sqlx::Result<bool> {
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM steps WHERE id = $1)")
