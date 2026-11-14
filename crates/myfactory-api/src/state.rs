@@ -10,6 +10,7 @@ use myfactory_proto::memory::v1::{
     workspace_service_client::WorkspaceServiceClient,
 };
 use myfactory_proto::ship::v1::ship_service_client::ShipServiceClient;
+use myfactory_proto::ticket::v1::ticket_service_client::TicketServiceClient;
 use myfactory_proto::tracking::v1::tracking_service_client::TrackingServiceClient;
 use tonic::transport::Channel;
 
@@ -28,6 +29,7 @@ pub struct AppState {
     pub analyzer: AnalyzerServiceClient<Channel>,
     pub code: CodeServiceClient<Channel>,
     pub ship: ShipServiceClient<Channel>,
+    pub tickets: TicketServiceClient<Channel>,
 }
 
 /// Mensajes gRPC de hasta 64 MiB (la lectura directa de ficheros).
@@ -55,7 +57,12 @@ impl AppState {
             &config.socket_dir,
             "myfactory-ship",
         ))?;
+        let tickets = myfactory_rpc::uds::channel(myfactory_rpc::uds::socket_path(
+            &config.socket_dir,
+            "myfactory-ticket",
+        ))?;
         Ok(Self {
+            tickets: TicketServiceClient::new(tickets),
             ship: ShipServiceClient::new(ship),
             config: Arc::new(config),
             code: CodeServiceClient::new(code),

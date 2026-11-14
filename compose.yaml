@@ -28,6 +28,7 @@ services:
       ANALYZER_DB_PASSWORD: ${ANALYZER_DB_PASSWORD:?ejecuta scripts/setup.sh}
       CODE_DB_PASSWORD: ${CODE_DB_PASSWORD:?ejecuta scripts/setup.sh}
       SHIP_DB_PASSWORD: ${SHIP_DB_PASSWORD:?ejecuta scripts/setup.sh}
+      TICKET_DB_PASSWORD: ${TICKET_DB_PASSWORD:?ejecuta scripts/setup.sh}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -206,6 +207,31 @@ services:
         condition: service_healthy
     healthcheck: *grpc-health
 
+  # Tickets de Jira de las tareas de myfactory-code: escucha Tracking, crea un
+  # ticket por tarea aprobada y lo mueve y comenta según avanza. Tiene la
+  # clave privada age para descifrar el token de Jira de cada proyecto.
+  myfactory-ticket:
+    <<: *service
+    build:
+      <<: *rust-build
+      target: myfactory-ticket
+    image: myfactory/ticket:dev
+    environment:
+      DATABASE_URL: postgres://myfactory_ticket:${TICKET_DB_PASSWORD}@postgres:5432/myfactory
+      AGE_PRIVATE_KEY_FILE: /run/secrets/age_private_key
+    secrets:
+      - age_private_key
+    depends_on:
+      postgres:
+        condition: service_healthy
+      myfactory-tracking:
+        condition: service_healthy
+      myfactory-memory:
+        condition: service_healthy
+      myfactory-code:
+        condition: service_healthy
+    healthcheck: *grpc-health
+
   myfactory-api:
     <<: *service
     build:
@@ -225,6 +251,8 @@ services:
         condition: service_healthy
       myfactory-ship:
         condition: service_healthy
+      myfactory-ticket:
+        condition: service_healthy
     healthcheck: *grpc-health
 
   frontend:
@@ -243,8 +271,8 @@ secrets:
   # Solo la clave pública: myfactory-api cifra, pero no descifra.
   age_public_key:
     file: ./secrets/age.pub
-  # La privada solo la monta myfactory-ship (descifra los secretos de
-  # despliegue). En Linux, el contenedor (UID 10001) debe poder leerla:
+  # La privada solo la montan myfactory-ship (secretos de despliegue) y
+  # myfactory-ticket (token de Jira). En Linux, el contenedor (UID 10001) debe poder leerla:
   #   sudo chown 10001 secrets/age.key
   age_private_key:
     file: ./secrets/age.key

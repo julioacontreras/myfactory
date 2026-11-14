@@ -6,6 +6,7 @@ import { api, type LlmSettings, type Value } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass, PageHeader } from "../components/ui";
 import { formatDate } from "../lib/format";
+import { JiraCard } from "../components/JiraCard";
 
 type Profile = { provider: string; model: string };
 type Settings = {
@@ -193,12 +194,19 @@ function LlmCard({ projectId }: { projectId: string }) {
   );
 }
 
-function ValuesCard({ projectId }: { projectId: string }) {
+function ValuesCard({ projectId, onValues }: { projectId: string; onValues: (v: Value[]) => void }) {
   const [values, setValues] = useState<Value[]>([]);
   const [form, setForm] = useState({ name: "", value: "", is_secret: false, destination: "", environment: "" });
   const [error, setError] = useState<string | null>(null);
 
-  const load = () => api.listValues(projectId).then(setValues).catch((e: Error) => setError(e.message));
+  const load = () =>
+    api
+      .listValues(projectId)
+      .then((v) => {
+        setValues(v);
+        onValues(v);
+      })
+      .catch((e: Error) => setError(e.message));
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -293,12 +301,14 @@ function ValuesCard({ projectId }: { projectId: string }) {
 
 export function Settings() {
   const { project } = useOutletContext<ProjectContext>();
+  const [values, setValues] = useState<Value[]>([]);
   return (
     <>
       <PageHeader title="Settings" description="Ajustes del proyecto." />
       <div className="space-y-6">
         <LlmCard projectId={project.id} />
-        <ValuesCard projectId={project.id} />
+        <ValuesCard projectId={project.id} onValues={setValues} />
+        <JiraCard projectId={project.id} values={values} />
       </div>
     </>
   );
