@@ -242,9 +242,35 @@ pub trait Jira: Send + Sync + 'static {
     /// indeterminate o done) si no está ya en ella. Devuelve si lo movió.
     async fn move_to(&self, cfg: &Config, key: &str, category: &str) -> Result<bool, JiraError>;
     async fn comment(&self, cfg: &Config, key: &str, text: &str) -> Result<(), JiraError>;
+    /// Categoría de estado de cada ticket (como mucho 100 claves). Los que no
+    /// devuelve Jira (borrados o sin permiso) no aparecen.
+    async fn statuses(
+        &self,
+        cfg: &Config,
+        keys: &[String],
+    ) -> Result<BTreeMap<String, String>, JiraError>;
+    /// Si el ticket existe. `false` solo si Jira responde 404.
+    async fn exists(&self, cfg: &Config, key: &str) -> Result<bool, JiraError>;
     /// Comprueba las credenciales y el proyecto. Devuelve el nombre de la
     /// cuenta y el del proyecto.
     async fn check(&self, cfg: &Config) -> Result<(String, String), JiraError>;
+}
+
+/// Claves por petición de `POST /rest/api/3/issue/bulkfetch`.
+pub const BULK_MAX: usize = 100;
+
+/// Clave → categoría de estado, de la respuesta de `bulkfetch`.
+pub fn categories(v: &Value) -> BTreeMap<String, String> {
+    v["issues"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let key = i["key"].as_str()?;
+            let cat = i["fields"]["status"]["statusCategory"]["key"].as_str()?;
+            Some((key.to_owned(), cat.to_owned()))
+        })
+        .collect()
 }
 
 pub fn issue_url(cfg: &Config, key: &str) -> String {
@@ -302,8 +328,13 @@ impl HttpJira {
                 serde_json::from_str(&text).unwrap_or(Value::Null)
             });
         }
+        Err(Self::error(status, &text))
+    }
+
+    /// Error de una respuesta de Jira que no fue bien.
+    fn error(status: reqwest::StatusCode, text: &str) -> JiraError {
         // Mensajes de error de Jira: errorMessages y errors.
-        let detail = serde_json::from_str::<Value>(&text)
+        let detail = serde_json::from_str::<Value>(text)
             .ok()
             .map(|v| {
                 let mut parts: Vec<String> = v["errorMessages"]
@@ -331,9 +362,9 @@ impl HttpJira {
             _ => format!("Jira respondió {status}: {detail}"),
         };
         if status.as_u16() == 429 || status.is_server_error() {
-            Err(JiraError::Retry(msg))
+            JiraError::Retry(msg)
         } else {
-            Err(JiraError::Permanent(msg))
+            JiraError::Permanent(msg)
         }
     }
 }
@@ -418,6 +449,58 @@ impl Jira for HttpJira {
         )
         .await?;
         Ok(())
+    }
+
+    async fn statuses(
+        &self,
+        cfg: &Config,
+        keys: &[String],
+    ) -> Result<BTreeMap<String, String>, JiraError> {
+        let keys: Vec<&String> = keys
+            .iter()
+            .filter(|k| valid_issue_key(k))
+            .take(BULK_MAX)
+            .collect();
+        if keys.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let v = self
+            .send(
+                cfg,
+                reqwest::Method::POST,
+                "/rest/api/3/issue/bulkfetch",
+                Some(&json!({"issueIdsOrKeys": keys, "fields": ["status"]})),
+            )
+            .await?;
+        Ok(categories(&v))
+    }
+
+    async fn exists(&self, cfg: &Config, key: &str) -> Result<bool, JiraError> {
+        if !valid_issue_key(key) {
+            return Err(JiraError::Permanent(format!(
+                "clave de ticket no válida: {key}"
+            )));
+        }
+        let resp = self
+            .client
+            .get(format!(
+                "{}/rest/api/3/issue/{key}?fields=status",
+                cfg.base_url
+            ))
+            .header("Authorization", Self::auth(cfg))
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .map_err(|e| JiraError::Retry(format!("no se pudo conectar con Jira: {e}")))?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(true);
+        }
+        if status.as_u16() == 404 {
+            return Ok(false);
+        }
+        let text = resp.text().await.unwrap_or_default();
+        Err(Self::error(status, &text))
     }
 
     async fn check(&self, cfg: &Config) -> Result<(String, String), JiraError> {
