@@ -1,0 +1,527 @@
+//! Los tres roles: planificador, programador y verificador.
+
+use std::sync::Arc;
+
+use myfactory_llm::settings::Choice;
+use myfactory_llm::{Block, Effort, Message, Request, Role, StopReason};
+use myfactory_proto::memory::v1::FindSymbolsRequest;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::Ctx;
+use crate::llmcall::{CallError, Caller};
+use crate::sandbox::{CheckReport, CheckRequest};
+use crate::store::NewTask;
+use crate::tools::{self, Workspace};
+
+// --- Planificador ----------------------------------------------------------------
+
+pub const PLANNER_SYSTEM: &str = "Eres el planificador de una fábrica de software. Conviertes \
+el plan de un proyecto en tareas que programarán agentes, cada una en su propia rama y sin \
+ver el trabajo de las demás hasta que se integren.
+
+Reglas para las tareas:
+- Cada tarea es un cambio coherente y verificable que deja el código compilando y con los \
+tests pasando. Ni tan grande que no se pueda revisar de una vez, ni tan pequeña que no \
+aporte nada por sí sola.
+- `files` lista los ficheros que la tarea creará o modificará, con rutas relativas a la raíz \
+del repositorio (el código importado está en legacy/). Dos tareas que tocan los mismos \
+ficheros no pueden ir en paralelo: si una necesita el resultado de otra, ponla en \
+`depends_on`.
+- `acceptance_criteria` son comprobaciones concretas que un revisor puede verificar leyendo \
+el diff o ejecutando los tests.
+- `complexity`: low (cambio local y mecánico), medium (varios ficheros o lógica nueva) o high \
+(diseño, concurrencia, seguridad o cambios transversales).
+- `depends_on` solo puede citar tareas anteriores de la lista (por su número).
+- Escribe títulos, descripciones y criterios en español.
+- Si una parte del plan necesita una decisión humana que no está tomada, no la inventes: \
+crea una tarea que deje el código preparado y explica la decisión pendiente en su descripción.";
+
+#[derive(Deserialize, Debug)]
+struct PlannedTask {
+    title: String,
+    description: String,
+    files: Vec<String>,
+    acceptance_criteria: Vec<String>,
+    complexity: String,
+    depends_on: Vec<i64>,
+}
+
+#[derive(Deserialize, Debug)]
+struct PlannerOutput {
+    tasks: Vec<PlannedTask>,
+}
+
+pub fn planner_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "tasks": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "files": {"type": "array", "items": {"type": "string"}},
+                        "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+                        "complexity": {"type": "string", "enum": ["low", "medium", "high"]},
+                        "depends_on": {"type": "array", "items": {"type": "integer"}}
+                    },
+                    "required": ["title", "description", "files", "acceptance_criteria", "complexity", "depends_on"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["tasks"],
+        "additionalProperties": false
+    })
+}
+
+/// Máximo de tareas por plan.
+pub const MAX_TASKS: usize = 60;
+
+/// Valida la salida del planificador y la convierte en tareas.
+pub fn parse_plan(text: &str) -> Result<Vec<NewTask>, String> {
+    let out: PlannerOutput =
+        serde_json::from_str(text).map_err(|e| format!("respuesta no válida: {e}"))?;
+    if out.tasks.is_empty() {
+        return Err("el planificador no propuso ninguna tarea".into());
+    }
+    if out.tasks.len() > MAX_TASKS {
+        return Err(format!(
+            "demasiadas tareas ({}); el máximo es {MAX_TASKS}",
+            out.tasks.len()
+        ));
+    }
+    let mut tasks = Vec::new();
+    for (i, t) in out.tasks.into_iter().enumerate() {
+        let seq = i as i32 + 1;
+        if t.title.trim().is_empty() {
+            return Err(format!("la tarea {seq} no tiene título"));
+        }
+        let mut files = Vec::new();
+        for f in t.files {
+            match tools::clean_path(&f) {
+                Ok(p) if !p.is_empty() => files.push(p),
+                _ => return Err(format!("la tarea {seq} tiene una ruta no válida: {f}")),
+            }
+        }
+        let mut deps: Vec<i32> = t.depends_on.iter().map(|d| *d as i32).collect();
+        deps.sort();
+        deps.dedup();
+        if let Some(d) = deps.iter().find(|d| **d < 1 || **d >= seq) {
+            return Err(format!("la tarea {seq} depende de {d}, que no es anterior"));
+        }
+        if !["low", "medium", "high"].contains(&t.complexity.as_str()) {
+            return Err(format!("complejidad no válida en la tarea {seq}"));
+        }
+        tasks.push(NewTask {
+            seq,
+            title: t.title.trim().chars().take(200).collect(),
+            description: t.description.trim().to_owned(),
+            files,
+            acceptance: t
+                .acceptance_criteria
+                .into_iter()
+                .map(|c| c.trim().to_owned())
+                .filter(|c| !c.is_empty())
+                .collect(),
+            complexity: t.complexity,
+            depends_on: deps,
+        });
+    }
+    Ok(tasks)
+}
+
+/// Contexto del planificador: plan, análisis y ficheros del repositorio.
+pub fn planner_prompt(plan_markdown: &str, analysis: &Value, files: &[String]) -> String {
+    let mut listing = files
+        .iter()
+        .take(1500)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if files.len() > 1500 {
+        listing.push_str(&format!("\n[{} ficheros más]", files.len() - 1500));
+    }
+    format!(
+        "<plan>\n{plan_markdown}\n</plan>\n\n<analisis>\n{}\n</analisis>\n\n<ficheros>\n{listing}\n</ficheros>\n\n\
+         Divide el plan en tareas siguiendo las reglas.",
+        serde_json::to_string_pretty(analysis).unwrap_or_default()
+    )
+}
+
+pub async fn plan(
+    caller: &mut Caller,
+    choice: &Choice,
+    prompt: String,
+) -> Result<Vec<NewTask>, CallError> {
+    let mut req = Request::new(&choice.model, PLANNER_SYSTEM);
+    req.messages.push(Message::user_text(prompt));
+    req.max_tokens = 32_000;
+    req.effort = Some(Effort::High);
+    req.json_schema = Some(planner_schema());
+    let resp = caller.call(choice, req).await?;
+    match resp.stop_reason {
+        StopReason::Refusal { category } => {
+            return Err(CallError::Limit(format!(
+                "el modelo rechazó planificar ({})",
+                category.unwrap_or_else(|| "sin categoría".into())
+            )));
+        }
+        StopReason::MaxTokens => {
+            return Err(CallError::Limit(
+                "el plan es demasiado largo para una respuesta: divídelo".into(),
+            ));
+        }
+        _ => {}
+    }
+    parse_plan(&resp.text()).map_err(|e| CallError::Other(anyhow::anyhow!(e)))
+}
+
+// --- Programador ------------------------------------------------------------------
+
+pub const PROGRAMMER_SYSTEM: &str = "Eres un programador de una fábrica de software. Trabajas \
+en una copia del repositorio para una sola tarea. Solo puedes actuar con las herramientas: no \
+hay terminal, ni git, ni red.
+
+Cómo trabajar:
+- Antes de cambiar nada, entiende el código: lista, busca y lee los ficheros relacionados.
+- Cambia solo lo que pide la tarea. Respeta el estilo, la estructura y las convenciones del \
+código existente. No reformatees ni reorganices lo que no tocas.
+- Lee un fichero antes de editarlo. Para cambios pequeños usa edit_file; write_file para \
+ficheros nuevos o reescrituras completas.
+- Añade o actualiza tests cuando el proyecto los tenga.
+- Cuando creas que has terminado, ejecuta run_checks y corrige lo que falle.
+- Termina con un resumen breve de lo que cambiaste y por qué, sin llamar a más herramientas.
+- Si la tarea es imposible o necesita una decisión que no puedes tomar, dilo en el resumen \
+en vez de inventar.";
+
+/// Mensaje inicial del programador.
+pub fn task_brief(
+    title: &str,
+    description: &str,
+    files: &[String],
+    acceptance: &[String],
+) -> String {
+    let list = |xs: &[String]| {
+        if xs.is_empty() {
+            "- (sin especificar)".to_owned()
+        } else {
+            xs.iter()
+                .map(|x| format!("- {x}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+    };
+    format!(
+        "<tarea>\n# {title}\n\n{description}\n\nFicheros previstos:\n{}\n\nCriterios de aceptación:\n{}\n</tarea>",
+        list(files),
+        list(acceptance)
+    )
+}
+
+/// Cómo acabó un intento del programador.
+#[derive(Debug, PartialEq)]
+pub enum Attempt {
+    /// Terminó con un resumen.
+    Done(String),
+    /// Se agotó un límite o el modelo se negó: bloquear.
+    Blocked(String),
+    Cancelled,
+}
+
+/// Contexto de las herramientas del programador.
+pub struct ToolCtx {
+    pub ctx: Arc<Ctx>,
+    pub project_id: String,
+    pub task_id: String,
+    pub workspace: Workspace,
+}
+
+impl ToolCtx {
+    /// Ejecuta una herramienta. Los errores vuelven al modelo como texto.
+    pub async fn run(&mut self, name: &str, input: &Value) -> (String, bool) {
+        let s = |k: &str| input[k].as_str().unwrap_or("");
+        let n = |k: &str| input[k].as_i64().unwrap_or(0);
+        let r = match name {
+            "list_files" => self
+                .workspace
+                .list(s("path"), input["recursive"].as_bool().unwrap_or(false)),
+            "read_file" => self
+                .workspace
+                .read(s("path"), n("start_line"), n("end_line")),
+            "search_code" => self.workspace.search(s("pattern"), s("path_prefix")),
+            "write_file" => self.workspace.write(s("path"), s("content")),
+            "edit_file" => self.workspace.edit(s("path"), s("old_text"), s("new_text")),
+            "delete_file" => self.workspace.delete(s("path")),
+            "find_symbols" => {
+                return self.find_symbols(s("query")).await;
+            }
+            "run_checks" => {
+                let report = self.checks().await;
+                return (report.render(), !report.passed);
+            }
+            other => Err(tools::ToolError(format!(
+                "herramienta desconocida: {other}"
+            ))),
+        };
+        match r {
+            Ok(text) => (text, false),
+            Err(e) => (e.0, true),
+        }
+    }
+
+    async fn find_symbols(&self, query: &str) -> (String, bool) {
+        let r = self
+            .ctx
+            .memory
+            .graph
+            .clone()
+            .find_symbols(FindSymbolsRequest {
+                project_id: self.project_id.clone(),
+                query: query.to_owned(),
+                limit: 30,
+            })
+            .await;
+        match r {
+            Ok(r) => {
+                let hits = r.into_inner().hits;
+                if hits.is_empty() {
+                    return ("Sin resultados en el grafo.".into(), false);
+                }
+                let lines: Vec<String> = hits
+                    .iter()
+                    .map(|h| {
+                        let by = if h.imported_by.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" (importado por: {})", h.imported_by.join(", "))
+                        };
+                        format!("{} {} — {}:{}{by}", h.kind, h.name, h.path, h.line)
+                    })
+                    .collect();
+                (lines.join("\n"), false)
+            }
+            Err(s) => (
+                format!("no se pudo buscar en el grafo: {}", s.message()),
+                true,
+            ),
+        }
+    }
+
+    pub async fn checks(&self) -> CheckReport {
+        let changed = self.workspace.changed();
+        self.ctx
+            .sandbox
+            .check(CheckRequest {
+                project_id: &self.project_id,
+                task_id: &self.task_id,
+                worktree: self.workspace.root(),
+                changed: &changed,
+            })
+            .await
+    }
+}
+
+/// Añade texto al último mensaje del usuario o abre uno nuevo (la
+/// conversación alterna usuario y asistente).
+pub fn push_user_text(conversation: &mut Vec<Message>, text: String) {
+    match conversation.last_mut() {
+        Some(m) if m.role == Role::User => m.content.push(Block::Text(text)),
+        _ => conversation.push(Message::user_text(text)),
+    }
+}
+
+/// Un intento del programador: el bucle de herramientas hasta que termina o
+/// agota sus turnos. La conversación sigue entre intentos (el historial solo
+/// crece).
+pub async fn program(
+    caller: &mut Caller,
+    choice: &Choice,
+    conversation: &mut Vec<Message>,
+    tools_ctx: &mut ToolCtx,
+    max_turns: u32,
+    deadline: tokio::time::Instant,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Attempt, CallError> {
+    let defs = tools::definitions();
+    let mut turns = 0;
+    loop {
+        if cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(Attempt::Cancelled);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(Attempt::Blocked("se agotó el tiempo de la tarea".into()));
+        }
+        let mut req = Request::new(&choice.model, PROGRAMMER_SYSTEM);
+        req.messages = conversation.clone();
+        req.tools = defs.clone();
+        req.max_tokens = 32_000;
+        req.effort = Some(Effort::High);
+        let resp = match caller.call(choice, req).await {
+            Err(CallError::Limit(reason)) => return Ok(Attempt::Blocked(reason)),
+            r => r?,
+        };
+        match &resp.stop_reason {
+            StopReason::Refusal { category } => {
+                // No se ejecuta nada de un turno rechazado ni se añade al historial.
+                return Ok(Attempt::Blocked(format!(
+                    "el modelo rechazó continuar ({})",
+                    category.clone().unwrap_or_else(|| "sin categoría".into())
+                )));
+            }
+            StopReason::PauseTurn => {
+                conversation.push(resp.message.clone());
+                continue;
+            }
+            StopReason::MaxTokens => {
+                conversation.push(resp.message.clone());
+                // Una llamada cortada puede traer argumentos incompletos: no se ejecuta.
+                let results: Vec<Block> = resp
+                    .tool_uses()
+                    .iter()
+                    .map(|(id, _, _)| Block::ToolResult {
+                        tool_use_id: id.to_string(),
+                        content: "La respuesta se cortó antes de terminar esta llamada. Repítela en partes más pequeñas.".into(),
+                        is_error: true,
+                    })
+                    .collect();
+                if results.is_empty() {
+                    push_user_text(
+                        conversation,
+                        "Tu respuesta se cortó. Sigue en pasos más pequeños.".into(),
+                    );
+                } else {
+                    conversation.push(Message::tool_results(results));
+                }
+            }
+            StopReason::ToolUse => {
+                conversation.push(resp.message.clone());
+                let mut results = Vec::new();
+                for (id, name, input) in resp.tool_uses() {
+                    let (content, is_error) = tools_ctx.run(name, input).await;
+                    results.push(Block::ToolResult {
+                        tool_use_id: id.to_owned(),
+                        content,
+                        is_error,
+                    });
+                }
+                conversation.push(Message::tool_results(results));
+                turns += 1;
+                if turns >= max_turns {
+                    return Ok(Attempt::Blocked(format!(
+                        "agotó los {max_turns} turnos de herramientas del intento"
+                    )));
+                }
+            }
+            StopReason::EndTurn | StopReason::Other(_) => {
+                conversation.push(resp.message.clone());
+                return Ok(Attempt::Done(resp.text()));
+            }
+        }
+    }
+}
+
+// --- Verificador ------------------------------------------------------------------
+
+pub const REVIEWER_SYSTEM: &str = "Eres el revisor de código de una fábrica de software. \
+Recibes una tarea, sus criterios de aceptación, el resultado de las comprobaciones automáticas \
+y el diff. Apruebas solo si se cumplen todos los criterios y no ves errores, regresiones, \
+problemas de seguridad ni código sin terminar. Si rechazas, cada problema debe decir dónde está \
+y qué hay que cambiar, para que el programador lo pueda corregir sin adivinar. No pidas \
+mejoras de estilo que la tarea no pide.";
+
+#[derive(Deserialize, Debug, PartialEq)]
+pub struct Review {
+    pub approved: bool,
+    pub issues: Vec<String>,
+    pub summary: String,
+}
+
+pub fn review_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "approved": {"type": "boolean"},
+            "issues": {"type": "array", "items": {"type": "string"}},
+            "summary": {"type": "string"}
+        },
+        "required": ["approved", "issues", "summary"],
+        "additionalProperties": false
+    })
+}
+
+pub async fn review(
+    caller: &mut Caller,
+    choice: &Choice,
+    brief: &str,
+    checks: &CheckReport,
+    diff: &str,
+) -> Result<Review, CallError> {
+    let mut req = Request::new(&choice.model, REVIEWER_SYSTEM);
+    req.messages.push(Message::user_text(format!(
+        "{brief}\n\n<comprobaciones>\n{}</comprobaciones>\n\n<diff>\n{diff}\n</diff>",
+        checks.render()
+    )));
+    req.max_tokens = 16_000;
+    req.effort = Some(Effort::Medium);
+    req.json_schema = Some(review_schema());
+    let resp = caller.call(choice, req).await?;
+    if let StopReason::Refusal { category } = resp.stop_reason {
+        return Err(CallError::Limit(format!(
+            "el modelo rechazó revisar ({})",
+            category.unwrap_or_else(|| "sin categoría".into())
+        )));
+    }
+    serde_json::from_str(&resp.text())
+        .map_err(|e| CallError::Other(anyhow::anyhow!("revisión no válida: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_validates_plans() {
+        let ok = json!({"tasks": [
+            {"title": "Actualizar fastify", "description": "x", "files": ["legacy/package.json"],
+             "acceptance_criteria": ["fastify >= 5.12.2"], "complexity": "low", "depends_on": []},
+            {"title": "Ajustar rutas", "description": "y", "files": ["./legacy/src/a.ts"],
+             "acceptance_criteria": [" ", "tests pasan"], "complexity": "medium", "depends_on": [1, 1]}
+        ]});
+        let t = parse_plan(&ok.to_string()).unwrap();
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[1].files, ["legacy/src/a.ts"]);
+        assert_eq!(t[1].depends_on, [1]);
+        assert_eq!(t[1].acceptance, ["tests pasan"]);
+
+        let bad = |tasks: Value| parse_plan(&json!({"tasks": tasks}).to_string()).unwrap_err();
+        assert!(bad(json!([])).contains("ninguna"));
+        assert!(
+            bad(json!([{"title": "a", "description": "", "files": ["../x"],
+            "acceptance_criteria": [], "complexity": "low", "depends_on": []}]))
+            .contains("ruta")
+        );
+        assert!(
+            bad(json!([{"title": "a", "description": "", "files": [],
+            "acceptance_criteria": [], "complexity": "low", "depends_on": [1]}]))
+            .contains("anterior")
+        );
+        assert!(parse_plan("no es json").is_err());
+    }
+
+    #[test]
+    fn user_text_alternates() {
+        let mut c = vec![Message::user_text("a")];
+        push_user_text(&mut c, "b".into());
+        assert_eq!(c.len(), 1);
+        c.push(Message {
+            role: Role::Assistant,
+            content: vec![],
+        });
+        push_user_text(&mut c, "c".into());
+        assert_eq!(c.len(), 3);
+    }
+}

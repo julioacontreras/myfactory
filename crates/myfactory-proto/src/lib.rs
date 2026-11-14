@@ -17,3 +17,9 @@ pub mod analyzer {
         tonic::include_proto!("myfactory.analyzer.v1");
     }
 }
+
+pub mod code {
+    pub mod v1 {
+        tonic::include_proto!("myfactory.code.v1");
+    }
+}

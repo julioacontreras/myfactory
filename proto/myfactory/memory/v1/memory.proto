@@ -257,6 +257,26 @@ service GraphService {
   rpc WriteCodeGraph(WriteCodeGraphRequest) returns (WriteCodeGraphResponse);
   // Vista del grafo bajo una carpeta, para dibujarla.
   rpc GetGraph(GetGraphRequest) returns (GetGraphResponse);
+  // Busca símbolos y endpoints por nombre o ruta (herramienta de los agentes).
+  rpc FindSymbols(FindSymbolsRequest) returns (FindSymbolsResponse);
+}
+
+message FindSymbolsRequest {
+  string project_id = 1;
+  string query = 2;                       // parte del nombre (sin distinguir mayúsculas)
+  int32 limit = 3;                        // 0 = 50
+}
+
+message SymbolHit {
+  string kind = 1;                        // function, class... o endpoint
+  string name = 2;                        // nombre o "GET /ruta"
+  string path = 3;                        // fichero
+  int32 line = 4;
+  repeated string imported_by = 5;        // ficheros que importan ese fichero (máx. 10)
+}
+
+message FindSymbolsResponse {
+  repeated SymbolHit hits = 1;
 }
 
 message CodeSymbol {

@@ -411,3 +411,125 @@ impl From<mem::GetGraphResponse> for Graph {
         }
     }
 }
+
+// --- Generación de código (myfactory-code) -------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct CodeTask {
+    pub id: String,
+    pub plan_id: String,
+    /// Orden en el plan (1, 2, 3...).
+    pub seq: i32,
+    pub title: String,
+    pub description: String,
+    pub files: Vec<String>,
+    pub acceptance_criteria: Vec<String>,
+    /// low, medium o high.
+    pub complexity: String,
+    pub depends_on: Vec<i32>,
+    /// proposed, queued, running, verifying, integrated, blocked, failed, cancelled o skipped.
+    pub status: String,
+    pub status_reason: String,
+    pub cycles: i32,
+    pub profile: String,
+    pub model: String,
+    pub cost_usd: f64,
+    pub commit: String,
+    pub changed_paths: Vec<String>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+impl From<myfactory_proto::code::v1::Task> for CodeTask {
+    fn from(t: myfactory_proto::code::v1::Task) -> Self {
+        use myfactory_proto::code::v1::TaskStatus as S;
+        let status = match t.status() {
+            S::Proposed => "proposed",
+            S::Queued => "queued",
+            S::Running => "running",
+            S::Verifying => "verifying",
+            S::Integrated => "integrated",
+            S::Blocked => "blocked",
+            S::Failed => "failed",
+            S::Cancelled => "cancelled",
+            S::Skipped => "skipped",
+            S::Unspecified => "unknown",
+        };
+        Self {
+            status: status.to_owned(),
+            cost_usd: t.cost_micros_usd as f64 / 1e6,
+            started_at: ts(t.started_at),
+            finished_at: ts(t.finished_at),
+            id: t.id,
+            plan_id: t.plan_id,
+            seq: t.seq,
+            title: t.title,
+            description: t.description,
+            files: t.files,
+            acceptance_criteria: t.acceptance_criteria,
+            complexity: t.complexity,
+            depends_on: t.depends_on,
+            status_reason: t.status_reason,
+            cycles: t.cycles,
+            profile: t.profile,
+            model: t.model,
+            commit: t.commit,
+            changed_paths: t.changed_paths,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CodePlan {
+    pub id: String,
+    pub project_id: String,
+    /// planning, proposed, running, done o failed.
+    pub status: String,
+    pub error: String,
+    pub base_commit: String,
+    pub requested_by: String,
+    /// Planificador y tareas.
+    pub cost_usd: f64,
+    /// Vacío en los listados.
+    pub tasks: Vec<CodeTask>,
+    pub created_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+impl From<myfactory_proto::code::v1::Plan> for CodePlan {
+    fn from(p: myfactory_proto::code::v1::Plan) -> Self {
+        use myfactory_proto::code::v1::PlanStatus as S;
+        let status = match p.status() {
+            S::Planning => "planning",
+            S::Proposed => "proposed",
+            S::Running => "running",
+            S::Done => "done",
+            S::Failed => "failed",
+            S::Unspecified => "unknown",
+        };
+        Self {
+            status: status.to_owned(),
+            cost_usd: p.cost_micros_usd as f64 / 1e6,
+            created_at: ts(p.created_at),
+            updated_at: ts(p.updated_at),
+            tasks: p.tasks.into_iter().map(Into::into).collect(),
+            id: p.id,
+            project_id: p.project_id,
+            error: p.error,
+            base_commit: p.base_commit,
+            requested_by: p.requested_by,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CodePlanList {
+    pub plans: Vec<CodePlan>,
+}
+
+#[derive(Deserialize, ToSchema, Default)]
+pub struct ApproveIn {
+    /// Tareas aprobadas (seq). Vacío = todas.
+    #[serde(default)]
+    pub approved_seqs: Vec<i32>,
+}

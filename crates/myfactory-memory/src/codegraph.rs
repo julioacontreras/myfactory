@@ -476,6 +476,97 @@ pub fn read(
     Ok(out)
 }
 
+/// Busca símbolos y endpoints cuyo nombre (o ruta, en los endpoints) contiene
+/// `query`, sin distinguir mayúsculas.
+pub fn find(
+    c: &mut Client,
+    database: &str,
+    query: &str,
+    limit: usize,
+) -> anyhow::Result<Vec<myfactory_proto::memory::v1::SymbolHit>> {
+    use myfactory_proto::memory::v1::SymbolHit;
+    c.use_database(database)?;
+    // Expresión regular sin metacaracteres del usuario: (?i).*<texto>.*
+    let pattern = format!("(?i).*{}.*", regex_escape(query));
+    let p = || params([("re", s(&pattern)), ("limit", Value::Integer(limit as i64))]);
+    let mut hits = Vec::new();
+    let r = c
+        .run_with(
+            "MATCH (x:Symbol) WHERE x.name =~ $re \
+             RETURN x.name AS name, x.kind AS kind, x.path AS path, x.line AS line \
+             ORDER BY path, line LIMIT $limit",
+            p(),
+        )
+        .context("falló la búsqueda de símbolos")?;
+    for rec in r.records() {
+        let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+        hits.push(SymbolHit {
+            kind: text(get("kind")),
+            name: text(get("name")),
+            path: text(get("path")),
+            line: int(get("line")),
+            imported_by: Vec::new(),
+        });
+    }
+    let r = c
+        .run_with(
+            "MATCH (e:Endpoint) WHERE e.route =~ $re \
+             RETURN e.method AS method, e.route AS route, e.path AS path, e.line AS line \
+             ORDER BY path, line LIMIT $limit",
+            p(),
+        )
+        .context("falló la búsqueda de endpoints")?;
+    for rec in r.records() {
+        let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+        hits.push(SymbolHit {
+            kind: "endpoint".into(),
+            name: format!("{} {}", text(get("method")), text(get("route"))),
+            path: text(get("path")),
+            line: int(get("line")),
+            imported_by: Vec::new(),
+        });
+    }
+    hits.truncate(limit);
+    // Quién importa cada fichero (para saber qué más puede romperse).
+    let mut files: Vec<String> = hits.iter().map(|h| h.path.clone()).collect();
+    files.sort();
+    files.dedup();
+    let r = c.run_with(
+        "UNWIND $rows AS p MATCH (a:File)-[:IMPORTS]->(b:File {path: p}) \
+         RETURN b.path AS target, a.path AS source ORDER BY source",
+        params([(
+            "rows",
+            Value::List(files.into_iter().map(Value::String).collect()),
+        )]),
+    )?;
+    let mut by_target: HashMap<String, Vec<String>> = HashMap::new();
+    for rec in r.records() {
+        let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+        by_target
+            .entry(text(get("target")))
+            .or_default()
+            .push(text(get("source")));
+    }
+    for h in &mut hits {
+        if let Some(v) = by_target.get(&h.path) {
+            h.imported_by = v.iter().take(10).cloned().collect();
+        }
+    }
+    Ok(hits)
+}
+
+/// Escapa los metacaracteres de una expresión regular.
+fn regex_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if "\\.+*?()|[]{}^$#&-~".contains(ch) {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

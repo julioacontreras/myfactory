@@ -1,12 +1,14 @@
-// Plan: ver y editar el plan en markdown.
-import { useState } from "react";
+// Plan: ver y editar el plan en markdown, y generar el código con agentes.
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useOutletContext } from "react-router";
 
-import { api } from "../api/client";
+import { api, type CodePlan } from "../api/client";
+import { CodePlanPanel } from "../components/CodePlanPanel";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass, PageHeader } from "../components/ui";
+import { useSteps } from "../hooks/useSteps";
 
 export function Plan() {
   const { project, reload } = useOutletContext<ProjectContext>();
@@ -14,6 +16,31 @@ export function Plan() {
   const [draft, setDraft] = useState(project.plan_markdown);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Último plan de generación y sus tareas, al día con los pasos en vivo.
+  const [codePlan, setCodePlan] = useState<CodePlan | null>(null);
+  const { steps } = useSteps(project.id);
+  const lastCodeStep = useMemo(() => steps.find((st) => st.service === "myfactory-code")?.id ?? 0, [steps]);
+  const loadCodePlan = useCallback(async () => {
+    const { plans } = await api.listCodePlans(project.id);
+    setCodePlan(plans[0] ? await api.getCodePlan(plans[0].id) : null);
+  }, [project.id]);
+  useEffect(() => {
+    loadCodePlan().catch((e: Error) => setError(e.message));
+  }, [loadCodePlan, lastCodeStep]);
+
+  const generate = async () => {
+    if (codePlan && ["planning", "proposed", "running"].includes(codePlan.status)) {
+      if (!confirm("Ya hay un plan en curso. ¿Planificar de nuevo con el plan actual?")) return;
+    }
+    setError(null);
+    try {
+      await api.createCodePlan(project.id);
+      await loadCodePlan();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
   const save = async () => {
     setBusy(true);
@@ -55,7 +82,11 @@ export function Plan() {
                 >
                   Editar
                 </Button>
-                <Button disabled title="Disponible en la fase 3 (myfactory-code)">
+                <Button
+                  onClick={generate}
+                  disabled={!project.plan_markdown.trim() || codePlan?.status === "planning"}
+                  title="El planificador divide el plan en tareas; después las apruebas"
+                >
                   Generar
                 </Button>
               </>
@@ -78,6 +109,13 @@ export function Plan() {
         )}
         <ErrorText error={error} />
       </Card>
+      {codePlan && (
+        <div className="mt-6">
+          <Card title="Generación de código">
+            <CodePlanPanel key={`${codePlan.id}-${codePlan.status}`} plan={codePlan} projectId={project.id} onChanged={loadCodePlan} />
+          </Card>
+        </div>
+      )}
     </>
   );
 }

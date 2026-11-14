@@ -1,0 +1,212 @@
+// Generación de código: tareas del plan (propuestas, en marcha y terminadas).
+import { useState } from "react";
+import { Link } from "react-router";
+
+import { api, type CodePlan, type CodeTask } from "../api/client";
+import { formatDate, shortCommit } from "../lib/format";
+import {
+  canCancel,
+  canRetry,
+  COMPLEXITY_LABEL,
+  formatUsd,
+  PLAN_STATUS,
+  TASK_STATUS,
+  toggleSelection,
+  waitingOn,
+} from "../lib/plan";
+import { Button, ErrorText } from "./ui";
+
+function Badge({ map, value }: { map: Record<string, { label: string; style: string }>; value: string }) {
+  const s = map[value] ?? { label: value, style: "bg-elevated text-muted" };
+  return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${s.style}`}>{s.label}</span>;
+}
+
+function TaskRow({
+  task,
+  tasks,
+  projectId,
+  selectable,
+  selected,
+  onToggle,
+  onChanged,
+}: {
+  task: CodeTask;
+  tasks: CodeTask[];
+  projectId: string;
+  selectable: boolean;
+  selected: boolean;
+  onToggle: () => void;
+  onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const waiting = waitingOn(task, tasks);
+  const act = async (f: () => Promise<unknown>) => {
+    setError(null);
+    try {
+      await f();
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <li className="py-3">
+      <div className="flex items-start gap-3">
+        {selectable && (
+          <input
+            type="checkbox"
+            className="mt-1 accent-primary"
+            checked={selected}
+            onChange={onToggle}
+            aria-label={`Aprobar la tarea ${task.seq}`}
+          />
+        )}
+        <span className="mt-0.5 w-6 shrink-0 text-right font-mono text-xs text-muted">{task.seq}</span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <button onClick={() => setOpen(!open)} className="text-left font-medium hover:underline">
+              {task.title}
+            </button>
+            <Badge map={TASK_STATUS} value={task.status} />
+            <span className="text-xs text-muted">Complejidad {COMPLEXITY_LABEL[task.complexity] ?? task.complexity}</span>
+            {task.depends_on.length > 0 && (
+              <span className="text-xs text-muted">· depende de {task.depends_on.join(", ")}</span>
+            )}
+          </div>
+          <p className="mt-0.5 text-xs text-muted">
+            {task.model && `${task.model} · `}
+            {task.cycles > 0 && `ciclo ${task.cycles} · `}
+            {task.cost_usd > 0 && `${formatUsd(task.cost_usd)} · `}
+            {task.commit && (
+              <>
+                commit <span className="font-mono">{shortCommit(task.commit)}</span> ·{" "}
+              </>
+            )}
+            {task.finished_at ? formatDate(task.finished_at) : task.started_at ? `desde ${formatDate(task.started_at)}` : ""}
+          </p>
+          {waiting.length > 0 && <p className="mt-1 text-xs text-muted">Espera a la tarea {waiting.join(", ")}.</p>}
+          {task.status_reason && (
+            <p className={`mt-1 text-sm ${task.status === "blocked" ? "text-warn" : task.status === "failed" ? "text-danger" : "text-muted"}`}>
+              {task.status_reason}
+            </p>
+          )}
+          {open && (
+            <div className="mt-2 space-y-2 rounded-lg border border-line bg-bg/40 p-3 text-sm">
+              {task.description && <p className="whitespace-pre-wrap text-fg/90">{task.description}</p>}
+              {task.acceptance_criteria.length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold text-muted">Criterios de aceptación</p>
+                  <ul className="ml-5 list-disc">
+                    {task.acceptance_criteria.map((c, i) => (
+                      <li key={i}>{c}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {(task.changed_paths.length > 0 ? task.changed_paths : task.files).length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold text-muted">
+                    {task.changed_paths.length > 0 ? "Ficheros cambiados" : "Ficheros previstos"}
+                  </p>
+                  <ul className="font-mono text-xs">
+                    {(task.changed_paths.length > 0 ? task.changed_paths : task.files).map((f) => (
+                      <li key={f}>{f}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <Link to={`/p/${projectId}/tracking`} className="text-xs text-link hover:underline">
+                Ver los pasos en Tracking →
+              </Link>
+            </div>
+          )}
+          <ErrorText error={error} />
+        </div>
+        <div className="flex shrink-0 gap-2">
+          {canRetry(task) && (
+            <Button variant="secondary" onClick={() => act(() => api.retryTask(task.id))}>
+              Reintentar
+            </Button>
+          )}
+          {canCancel(task) && (
+            <Button variant="secondary" onClick={() => act(() => api.cancelTask(task.id))}>
+              Cancelar
+            </Button>
+          )}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+export function CodePlanPanel({ plan, projectId, onChanged }: { plan: CodePlan; projectId: string; onChanged: () => void }) {
+  const tasks = plan.tasks;
+  const proposed = plan.status === "proposed";
+  const [selected, setSelected] = useState<Set<number>>(() => new Set(tasks.map((t) => t.seq)));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const counts = tasks.reduce<Record<string, number>>((acc, t) => ({ ...acc, [t.status]: (acc[t.status] ?? 0) + 1 }), {});
+
+  const approve = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.approveCodePlan(plan.id, [...selected]);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
+        <Badge map={PLAN_STATUS} value={plan.status} />
+        <span className="text-muted">
+          {formatDate(plan.created_at)} · commit <span className="font-mono">{shortCommit(plan.base_commit)}</span> · coste{" "}
+          {formatUsd(plan.cost_usd)}
+        </span>
+        {tasks.length > 0 && !proposed && (
+          <span className="text-muted">
+            {counts.integrated ?? 0}/{tasks.filter((t) => t.status !== "skipped").length} integradas
+            {counts.blocked ? ` · ${counts.blocked} bloqueadas` : ""}
+          </span>
+        )}
+      </div>
+      {plan.status === "planning" && <p className="text-sm text-muted">El planificador está dividiendo el plan en tareas…</p>}
+      {plan.status === "failed" && (
+        <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{plan.error}</p>
+      )}
+      {proposed && (
+        <div className="mb-2 flex items-center gap-3">
+          <Button onClick={approve} disabled={busy || selected.size === 0}>
+            Aprobar {selected.size} {selected.size === 1 ? "tarea" : "tareas"}
+          </Button>
+          <p className="text-xs text-muted">
+            Cada tarea aprobada se programa en su propia rama, se verifica (build, tests y revisión) y se integra en main.
+          </p>
+        </div>
+      )}
+      <ErrorText error={error} />
+      {tasks.length > 0 && (
+        <ol className="divide-y divide-line/60">
+          {tasks.map((t) => (
+            <TaskRow
+              key={t.id}
+              task={t}
+              tasks={tasks}
+              projectId={projectId}
+              selectable={proposed}
+              selected={selected.has(t.seq)}
+              onToggle={() => setSelected((s) => toggleSelection(tasks, s, t.seq))}
+              onChanged={onChanged}
+            />
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}

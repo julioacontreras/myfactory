@@ -170,7 +170,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 18);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 23);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 

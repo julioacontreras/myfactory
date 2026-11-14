@@ -14,9 +14,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked \
         -p myfactory-tracking -p myfactory-memory -p myfactory-api -p myfactory-analyzer \
+        -p myfactory-code -p myfactory-sandbox-proxy \
  && mkdir -p /out \
  && cp target/release/myfactory-tracking target/release/myfactory-memory \
-       target/release/myfactory-api target/release/myfactory-analyzer /out/
+       target/release/myfactory-api target/release/myfactory-analyzer \
+       target/release/myfactory-code target/release/myfactory-sandbox-proxy /out/
 
 # --- base de ejecución -------------------------------------------------------
 # Mismo usuario (UID 10001) en todos los contenedores, para no tener problemas
@@ -86,6 +88,20 @@ COPY --from=build /out/myfactory-analyzer /usr/local/bin/app
 RUN mkdir -p /var/cache/trivy && chown 10001:10001 /var/cache/trivy
 USER 10001:10001
 ENV TRIVY_CACHE_DIR=/var/cache/trivy
+ENTRYPOINT ["/usr/local/bin/app"]
+
+# myfactory-code: no ejecuta nada del proyecto (eso va al sandbox).
+FROM runtime AS myfactory-code
+COPY --from=build /out/myfactory-code /usr/local/bin/app
+USER 10001:10001
+ENV SANDBOX_ROOT=/workspaces/sandbox
+ENTRYPOINT ["/usr/local/bin/app"]
+
+# Único contenedor con el socket de Docker. En Compose se le añade el grupo
+# del socket, sin capacidades y con el sistema de ficheros de solo lectura.
+FROM runtime AS myfactory-sandbox-proxy
+COPY --from=build /out/myfactory-sandbox-proxy /usr/local/bin/app
+USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/app"]
 
 FROM runtime AS myfactory-api

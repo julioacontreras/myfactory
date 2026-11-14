@@ -300,6 +300,43 @@ async fn graph_follows_the_repository() {
     };
     assert!(has("CONTAINS", "dir:legacy", "dir:legacy/src"));
     assert!(has("USES", "file:legacy/src/main.rs", "package:tokio"));
+    // Búsqueda de símbolos y endpoints.
+    let found = graphs
+        .find_symbols(myfactory_proto::memory::v1::FindSymbolsRequest {
+            project_id: p.id.clone(),
+            query: "MAI".into(),
+            limit: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .hits;
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].name.as_str(), found[0].line), ("main", 1));
+    let found = graphs
+        .find_symbols(myfactory_proto::memory::v1::FindSymbolsRequest {
+            project_id: p.id.clone(),
+            query: "/health".into(),
+            limit: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .hits;
+    assert_eq!(found[0].name, "GET /health");
+    // Los metacaracteres se buscan como texto.
+    let none = graphs
+        .find_symbols(myfactory_proto::memory::v1::FindSymbolsRequest {
+            project_id: p.id.clone(),
+            query: ".*".into(),
+            limit: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .hits;
+    assert!(none.is_empty());
+
     // Límite de nodos.
     let small = graphs
         .get_graph(GetGraphRequest {

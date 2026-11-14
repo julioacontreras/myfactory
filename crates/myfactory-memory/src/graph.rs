@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Context;
-use myfactory_proto::memory::v1::{CodeFile, GetGraphResponse, WriteCodeGraphResponse};
+use myfactory_proto::memory::v1::{CodeFile, GetGraphResponse, SymbolHit, WriteCodeGraphResponse};
 use mygraph_client::{Client, ConnectOptions, PropertyMap, Value};
 
 use crate::codegraph;
@@ -58,6 +58,13 @@ pub trait Graph: Send + Sync + 'static {
         include_symbols: bool,
         max_nodes: usize,
     ) -> anyhow::Result<GetGraphResponse>;
+    /// Busca símbolos y endpoints por nombre.
+    async fn find(
+        &self,
+        database: &str,
+        query: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<SymbolHit>>;
 }
 
 /// Grafo desactivado (pruebas, o sin MyGraph configurado).
@@ -89,6 +96,10 @@ impl Graph for NoGraph {
 
     async fn read(&self, _: &str, _: &str, _: bool, _: usize) -> anyhow::Result<GetGraphResponse> {
         Ok(GetGraphResponse::default())
+    }
+
+    async fn find(&self, _: &str, _: &str, _: usize) -> anyhow::Result<Vec<SymbolHit>> {
+        Ok(Vec::new())
     }
 }
 
@@ -217,6 +228,17 @@ impl Graph for MyGraph {
             codegraph::read(c, &database, &prefix, include_symbols, max_nodes)
         })
         .await
+    }
+
+    async fn find(
+        &self,
+        database: &str,
+        query: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<SymbolHit>> {
+        let (database, query) = (database.to_owned(), query.to_owned());
+        self.with_client(move |c| codegraph::find(c, &database, &query, limit))
+            .await
     }
 }
 

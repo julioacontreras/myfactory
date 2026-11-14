@@ -7,6 +7,9 @@ members = [
     "crates/myfactory-memory",
     "crates/myfactory-tracking",
     "crates/myfactory-analyzer",
+    "crates/myfactory-llm",
+    "crates/myfactory-sandbox-proxy",
+    "crates/myfactory-code",
 ]
 
 [workspace.package]
@@ -19,6 +22,7 @@ license = "MIT"
 [workspace.dependencies]
 myfactory-proto = { path = "crates/myfactory-proto" }
 myfactory-rpc = { path = "crates/myfactory-rpc" }
+myfactory-llm = { path = "crates/myfactory-llm" }
 
 tonic = "0.14"
 tonic-prost = "0.14"

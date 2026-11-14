@@ -129,6 +129,109 @@
         }
       }
     },
+    "/api/plans/{plan_id}": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Un plan con sus tareas.",
+        "operationId": "get_plan",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodePlan"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/plans/{plan_id}/approve": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Aprueba las tareas propuestas (todas o algunas) y las pone en cola.",
+        "operationId": "approve_plan",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ApproveIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodePlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects": {
       "get": {
         "tags": [
@@ -661,6 +764,73 @@
         }
       }
     },
+    "/api/projects/{project_id}/plans": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Planes del proyecto, del más reciente al más antiguo, sin tareas.",
+        "operationId": "list_plans",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodePlanList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Encola el planificador sobre el plan actual del proyecto. Las tareas\nquedan propuestas hasta que se aprueban.",
+        "operationId": "create_plan",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodePlan"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/rollback": {
       "post": {
         "tags": [
@@ -1003,6 +1173,84 @@
           }
         }
       }
+    },
+    "/api/tasks/{task_id}/cancel": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Cancela una tarea (si está en marcha, se para en el siguiente turno).",
+        "operationId": "cancel_task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeTask"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{task_id}/retry": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Vuelve a encolar una tarea bloqueada, fallida o cancelada, con otro\npresupuesto de tarea.",
+        "operationId": "retry_task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeTask"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1097,6 +1345,201 @@
             "items": {
               "$ref": "#/components/schemas/Analysis"
             }
+          }
+        }
+      },
+      "ApproveIn": {
+        "type": "object",
+        "properties": {
+          "approved_seqs": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Tareas aprobadas (seq). Vacío = todas."
+          }
+        }
+      },
+      "CodePlan": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "status",
+          "error",
+          "base_commit",
+          "requested_by",
+          "cost_usd",
+          "tasks"
+        ],
+        "properties": {
+          "base_commit": {
+            "type": "string"
+          },
+          "cost_usd": {
+            "type": "number",
+            "format": "double",
+            "description": "Planificador y tareas."
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "error": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "planning, proposed, running, done o failed."
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeTask"
+            },
+            "description": "Vacío en los listados."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "CodePlanList": {
+        "type": "object",
+        "required": [
+          "plans"
+        ],
+        "properties": {
+          "plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodePlan"
+            }
+          }
+        }
+      },
+      "CodeTask": {
+        "type": "object",
+        "required": [
+          "id",
+          "plan_id",
+          "seq",
+          "title",
+          "description",
+          "files",
+          "acceptance_criteria",
+          "complexity",
+          "depends_on",
+          "status",
+          "status_reason",
+          "cycles",
+          "profile",
+          "model",
+          "cost_usd",
+          "commit",
+          "changed_paths"
+        ],
+        "properties": {
+          "acceptance_criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changed_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "commit": {
+            "type": "string"
+          },
+          "complexity": {
+            "type": "string",
+            "description": "low, medium o high."
+          },
+          "cost_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "cycles": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "description": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Orden en el plan (1, 2, 3...)."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "proposed, queued, running, verifying, integrated, blocked, failed, cancelled o skipped."
+          },
+          "status_reason": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },

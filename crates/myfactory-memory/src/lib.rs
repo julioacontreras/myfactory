@@ -43,6 +43,11 @@ pub struct Ctx {
 pub async fn prepare(config: &Config) -> anyhow::Result<()> {
     tokio::fs::create_dir_all(&config.repos_dir).await?;
     tokio::fs::create_dir_all(&config.worktrees_dir).await?;
+    // Copias del sandbox de myfactory-code (Docker necesita que la carpeta
+    // exista para montarla como subcarpeta del volumen).
+    if let Some(root) = config.worktrees_dir.parent() {
+        tokio::fs::create_dir_all(root.join("sandbox")).await?;
+    }
     Ok(())
 }
 

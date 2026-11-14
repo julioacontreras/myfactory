@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use myfactory_proto::analyzer::v1::analyzer_service_client::AnalyzerServiceClient;
+use myfactory_proto::code::v1::code_service_client::CodeServiceClient;
 use myfactory_proto::memory::v1::{
     graph_service_client::GraphServiceClient, project_service_client::ProjectServiceClient,
     value_service_client::ValueServiceClient, workspace_service_client::WorkspaceServiceClient,
@@ -22,6 +23,7 @@ pub struct AppState {
     pub tracking: TrackingServiceClient<Channel>,
     pub graph: GraphServiceClient<Channel>,
     pub analyzer: AnalyzerServiceClient<Channel>,
+    pub code: CodeServiceClient<Channel>,
 }
 
 /// Mensajes gRPC de hasta 64 MiB (la lectura directa de ficheros).
@@ -41,8 +43,13 @@ impl AppState {
             &config.socket_dir,
             "myfactory-analyzer",
         ))?;
+        let code = myfactory_rpc::uds::channel(myfactory_rpc::uds::socket_path(
+            &config.socket_dir,
+            "myfactory-code",
+        ))?;
         Ok(Self {
             config: Arc::new(config),
+            code: CodeServiceClient::new(code),
             graph: GraphServiceClient::new(memory.clone()).max_decoding_message_size(MAX_MESSAGE),
             analyzer: AnalyzerServiceClient::new(analyzer).max_decoding_message_size(MAX_MESSAGE),
             projects: ProjectServiceClient::new(memory.clone())

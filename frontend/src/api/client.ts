@@ -19,6 +19,8 @@ export type Analysis = S["Analysis"];
 export type Graph = S["Graph"];
 export type GraphNode = S["GraphNode"];
 export type GraphEdge = S["GraphEdge"];
+export type CodePlan = S["CodePlan"];
+export type CodeTask = S["CodeTask"];
 
 /** Error de la API, con el mensaje de `detail`. */
 export class ApiError extends Error {
@@ -98,6 +100,14 @@ export const api = {
       "GET",
       `${p(id)}/graph${qs({ prefix: opts.prefix, symbols: opts.symbols || undefined, max_nodes: opts.maxNodes })}`,
     ),
+
+  createCodePlan: (id: string) => request<CodePlan>("POST", `${p(id)}/plans`),
+  listCodePlans: (id: string) => request<{ plans: CodePlan[] }>("GET", `${p(id)}/plans`),
+  getCodePlan: (planId: string) => request<CodePlan>("GET", `/api/plans/${enc(planId)}`),
+  approveCodePlan: (planId: string, approved_seqs: number[]) =>
+    request<CodePlan>("POST", `/api/plans/${enc(planId)}/approve`, { approved_seqs }),
+  retryTask: (taskId: string) => request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/retry`),
+  cancelTask: (taskId: string) => request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cancel`),
 
   listSteps: (id: string, before_id = 0) => request<StepPage>("GET", `${p(id)}/steps${qs({ before_id: before_id || undefined })}`),
   eventsUrl: (id: string) => `${p(id)}/events`,

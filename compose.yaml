@@ -26,6 +26,7 @@ services:
       MEMORY_DB_PASSWORD: ${MEMORY_DB_PASSWORD:?ejecuta scripts/setup.sh}
       TRACKING_DB_PASSWORD: ${TRACKING_DB_PASSWORD:?ejecuta scripts/setup.sh}
       ANALYZER_DB_PASSWORD: ${ANALYZER_DB_PASSWORD:?ejecuta scripts/setup.sh}
+      CODE_DB_PASSWORD: ${CODE_DB_PASSWORD:?ejecuta scripts/setup.sh}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -109,6 +110,69 @@ services:
         condition: service_healthy
     healthcheck: *grpc-health
 
+  # Único servicio con el socket de Docker: valida cada petición de los
+  # contenedores de sandbox (ver crates/myfactory-sandbox-proxy).
+  myfactory-sandbox-proxy:
+    build:
+      <<: *rust-build
+      target: myfactory-sandbox-proxy
+    image: myfactory/sandbox-proxy:dev
+    restart: unless-stopped
+    # Mismo usuario que los demás; el grupo 0 da acceso al socket de Docker
+    # (root:root, 660) sin ser root ni tener capacidades.
+    user: "10001:10001"
+    group_add: ["0"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      SANDBOX_VOLUME: myfactory_workspaces
+      SANDBOX_EGRESS_NETWORK: myfactory_sandbox-egress
+    volumes:
+      - sockets:/run/myfactory
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Agentes: planificador, programador y verificador. Escribe en los
+  # worktrees y en sandbox/; nunca ve el socket de Docker.
+  myfactory-code:
+    <<: *service
+    build:
+      <<: *rust-build
+      target: myfactory-code
+    image: myfactory/code:dev
+    environment:
+      DATABASE_URL: postgres://myfactory_code:${CODE_DB_PASSWORD}@postgres:5432/myfactory
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+      SANDBOX: docker
+      SANDBOX_VOLUME: myfactory_workspaces
+    secrets:
+      - anthropic_api_key
+    volumes:
+      - sockets:/run/myfactory
+      - type: volume
+        source: workspaces
+        target: /workspaces/worktrees
+        volume:
+          subpath: worktrees
+      - type: volume
+        source: workspaces
+        target: /workspaces/sandbox
+        volume:
+          subpath: sandbox
+    depends_on:
+      postgres:
+        condition: service_healthy
+      myfactory-memory:
+        condition: service_healthy
+      myfactory-sandbox-proxy:
+        condition: service_healthy
+    healthcheck: *grpc-health
+
   myfactory-api:
     <<: *service
     build:
@@ -123,6 +187,8 @@ services:
       myfactory-memory:
         condition: service_healthy
       myfactory-analyzer:
+        condition: service_healthy
+      myfactory-code:
         condition: service_healthy
     healthcheck: *grpc-health
 
@@ -143,10 +209,15 @@ secrets:
   # (secrets/age.key) la montarán los servicios que usen secretos (fase 3 y 4).
   age_public_key:
     file: ./secrets/age.pub
+  # Clave global de Claude (scripts/setup.sh crea el fichero vacío).
+  anthropic_api_key:
+    file: ./secrets/anthropic_api_key
 
 volumes:
   pgdata:
   graphdata:
   sockets:
+  # Nombre fijo: el proxy del sandbox lo valida y monta sus subcarpetas.
   workspaces:
+    name: myfactory_workspaces
   trivycache:
