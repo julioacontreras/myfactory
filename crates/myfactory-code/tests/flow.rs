@@ -428,8 +428,19 @@ async fn plan_approve_program_verify_integrate() {
             .any(|s| s.action == "task.integrated" && !s.commit.is_empty())
     );
 
+    // Mientras la tarea 2 espera, el módulo se renombra: al reintentarla
+    // escribe en la carpeta nueva.
+    modules
+        .rename_module(myfactory_proto::memory::v1::RenameModuleRequest {
+            module_id: module.id.clone(),
+            name: "tienda".into(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap();
+
     // Reintentar la bloqueada: vuelve a la cola con más presupuesto y el plan se reabre.
-    llm.push(scripted::tool_calls(SONNET, &[("t9", "write_file", json!({"path": "web/src/resta.ts", "content": "export const resta = (a: number, b: number) => a - b;\n"}))], 1_000));
+    llm.push(scripted::tool_calls(SONNET, &[("t9", "write_file", json!({"path": "tienda/src/resta.ts", "content": "export const resta = (a: number, b: number) => a - b;\n"}))], 1_000));
     llm.push(scripted::text(SONNET, "Ahora es una función.", 1_000));
     llm.push(review(true, &[]));
     code.retry_task(RetryTaskRequest {
@@ -442,7 +453,11 @@ async fn plan_approve_program_verify_integrate() {
         pl.status() == PlanStatus::Done && pl.tasks[1].status() == TaskStatus::Integrated
     })
     .await;
-    assert_eq!(plan.tasks[1].changed_paths, ["web/src/resta.ts"]);
+    assert_eq!(plan.tasks[1].changed_paths, ["tienda/src/resta.ts"]);
+    assert_eq!(
+        plan.module_name, "tienda",
+        "la copia del plan sigue al módulo"
+    );
 
     // Refusal: la tarea queda bloqueada y no se ejecuta nada de ese turno.
     let refusal = myfactory_llm::scripted::response(
@@ -464,7 +479,7 @@ async fn plan_approve_program_verify_integrate() {
         .unwrap();
     llm.push(scripted::text(
         OPUS,
-        &json!({"tasks": [{"title": "X", "description": "", "files": ["web/x.ts"],
+        &json!({"tasks": [{"title": "X", "description": "", "files": ["tienda/x.ts"],
         "acceptance_criteria": [], "complexity": "medium", "depends_on": []}]})
         .to_string(),
         1_000,
@@ -493,6 +508,49 @@ async fn plan_approve_program_verify_integrate() {
     let plan2 = wait(&mut code, &plan2.id, |pl| pl.status() == PlanStatus::Done).await;
     assert_eq!(plan2.tasks[0].status(), TaskStatus::Blocked);
     assert!(plan2.tasks[0].status_reason.contains("cyber"));
+
+    // El presupuesto del proyecto es común: lo que gasta myfactory-ship con el
+    // LLM también cuenta, y el planificador ya no llama al modelo.
+    projects
+        .update_llm_settings(UpdateLlmSettingsRequest {
+            project_id: p.id.clone(),
+            overrides: myfactory_rpc::json::json_to_struct(
+                &json!({"limits": {"cycles_per_task": 2, "project_budget_usd": 1.0}}),
+            ),
+        })
+        .await
+        .unwrap();
+    tracker
+        .steps
+        .lock()
+        .unwrap()
+        .push(myfactory_proto::tracking::v1::RecordStepRequest {
+            project_id: p.id.clone(),
+            service: "myfactory-ship".into(),
+            action: "llm.call".into(),
+            llm_usage: Some(myfactory_proto::tracking::v1::LlmUsage {
+                cost_micros_usd: 1_000_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    let pending_before = llm.remaining();
+    let plan3 = code
+        .create_plan(CreatePlanRequest {
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+            module_id: module.id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let plan3 = wait(&mut code, &plan3.id, |pl| pl.status() == PlanStatus::Failed).await;
+    assert!(
+        plan3.error.contains("presupuesto del proyecto"),
+        "{}",
+        plan3.error
+    );
+    assert_eq!(llm.remaining(), pending_before, "no se llamó al modelo");
 
     let _ = stop.send(());
     server.await.unwrap().unwrap();

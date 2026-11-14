@@ -257,7 +257,7 @@
         "tags": [
           "modules"
         ],
-        "summary": "Borra el módulo y su carpeta, en un commit (se puede deshacer con un rollback).",
+        "summary": "Borra el módulo y su carpeta, en un commit (se puede deshacer con un\nrollback). Sus planes, tickets y despliegues anteriores quedan como historial.",
         "operationId": "delete_module",
         "parameters": [
           {
@@ -272,6 +272,15 @@
         "responses": {
           "204": {},
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -395,6 +404,64 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/modules/{module_id}/rename": {
+      "post": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Cambia el nombre del módulo y mueve su carpeta, en un commit. Las tareas\nfuturas escriben en la carpeta nueva. Vuelve a generar los ficheros de\ndespliegue después (Ship).",
+        "operationId": "rename_module",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Module"
+                }
+              }
+            }
+          },
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1340,6 +1407,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/settings/llm/usage": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Gasto real de IA del proyecto (todas las llamadas a modelos de todos los\nservicios, según myfactory-tracking). Es lo que cuenta para el presupuesto.",
+        "operationId": "get_llm_usage",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmUsageSummary"
                 }
               }
             }
@@ -2589,6 +2686,32 @@
           }
         }
       },
+      "LlmUsageSummary": {
+        "type": "object",
+        "description": "Gasto real de IA de un proyecto.",
+        "required": [
+          "cost_usd",
+          "calls",
+          "by_service"
+        ],
+        "properties": {
+          "by_service": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceUsage"
+            },
+            "description": "De más a menos gasto."
+          },
+          "calls": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cost_usd": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
       "Module": {
         "type": "object",
         "required": [
@@ -2755,6 +2878,21 @@
           }
         }
       },
+      "ModuleRename": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Minúsculas, números y guiones; empieza por una letra. No puede ser `legacy`.",
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9-]*$"
+          }
+        }
+      },
       "ModulesIn": {
         "type": "object",
         "required": [
@@ -2917,6 +3055,27 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 4
+          }
+        }
+      },
+      "ServiceUsage": {
+        "type": "object",
+        "required": [
+          "service",
+          "cost_usd",
+          "calls"
+        ],
+        "properties": {
+          "calls": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cost_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "service": {
+            "type": "string"
           }
         }
       },

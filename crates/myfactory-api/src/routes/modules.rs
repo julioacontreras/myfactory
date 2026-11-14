@@ -6,11 +6,12 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use myfactory_proto::analyzer::v1 as an;
+use myfactory_proto::code::v1 as code;
 use myfactory_proto::memory::v1 as mem;
 use myfactory_rpc::json::{json_to_struct, struct_to_json};
 
 use crate::error::{ApiError, ApiResult, ErrorBody};
-use crate::models::{Module, ModuleList, ModulePatch, ModulesIn, kind_to_proto};
+use crate::models::{Module, ModuleList, ModulePatch, ModuleRename, ModulesIn, kind_to_proto};
 use crate::state::AppState;
 
 const TAG: &str = "modules";
@@ -197,13 +198,95 @@ pub async fn update_module(
     Ok(Json(m.into()))
 }
 
-/// Borra el módulo y su carpeta, en un commit (se puede deshacer con un rollback).
+/// Rechaza cambiar la carpeta del módulo mientras myfactory-code genera código
+/// en ella: sus tareas escribirían en la carpeta vieja. Si myfactory-code no
+/// responde, tampoco se cambia (no se puede saber).
+async fn ensure_idle(s: &AppState, module_id: &str, what: &str) -> ApiResult<()> {
+    let module = s
+        .modules
+        .clone()
+        .get_module(mem::GetModuleRequest {
+            module_id: module_id.to_owned(),
+        })
+        .await?
+        .into_inner();
+    let plans = s
+        .code
+        .clone()
+        .list_plans(code::ListPlansRequest {
+            project_id: module.project_id,
+            page_size: 100,
+            module_id: module_id.to_owned(),
+        })
+        .await
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "no se puede comprobar si hay una generación en marcha (myfactory-code: {}); \
+                     inténtalo más tarde",
+                    e.message()
+                ),
+            )
+        })?
+        .into_inner()
+        .plans;
+    let busy = plans.iter().any(|p| {
+        matches!(
+            p.status(),
+            code::PlanStatus::Planning | code::PlanStatus::Running
+        )
+    });
+    if busy {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!(
+                "no se puede {what} el módulo {} mientras se genera código en él: espera a que \
+                 terminen o cancela sus tareas",
+                module.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Cambia el nombre del módulo y mueve su carpeta, en un commit. Las tareas
+/// futuras escriben en la carpeta nueva. Vuelve a generar los ficheros de
+/// despliegue después (Ship).
+#[utoipa::path(post, path = "/api/modules/{module_id}/rename", tag = TAG, request_body = ModuleRename,
+    responses((status = 200, body = Module), (status = 400, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn rename_module(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+    Json(body): Json<ModuleRename>,
+) -> ApiResult<Json<Module>> {
+    ensure_idle(&s, &module_id, "renombrar").await?;
+    let r = s
+        .modules
+        .clone()
+        .rename_module(mem::RenameModuleRequest {
+            module_id,
+            name: body.name,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    let module = r
+        .module
+        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory no devolvió el módulo")))?;
+    Ok(Json(module.into()))
+}
+
+/// Borra el módulo y su carpeta, en un commit (se puede deshacer con un
+/// rollback). Sus planes, tickets y despliegues anteriores quedan como historial.
 #[utoipa::path(delete, path = "/api/modules/{module_id}", tag = TAG,
-    responses((status = 204), (status = 404, body = ErrorBody)))]
+    responses((status = 204), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
 pub async fn delete_module(
     State(s): State<AppState>,
     Path(module_id): Path<String>,
 ) -> ApiResult<StatusCode> {
+    ensure_idle(&s, &module_id, "borrar").await?;
     s.modules
         .clone()
         .delete_module(mem::DeleteModuleRequest {

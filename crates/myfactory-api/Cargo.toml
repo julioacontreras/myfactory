@@ -40,6 +40,7 @@ myfactory-analyzer = { path = "../myfactory-analyzer" }
 myfactory-memory = { path = "../myfactory-memory" }
 myfactory-ship = { path = "../myfactory-ship" }
 myfactory-ticket = { path = "../myfactory-ticket" }
+myfactory-code = { path = "../myfactory-code" }
 myfactory-llm.workspace = true
 myfactory-tracking = { path = "../myfactory-tracking" }
 reqwest.workspace = true

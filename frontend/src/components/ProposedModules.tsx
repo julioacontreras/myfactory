@@ -80,8 +80,8 @@ export function ProposedModules({
     >
       <p className="mb-4 text-sm text-muted">
         El análisis propone un módulo por cada parte que detecta. Pon el nombre de cada uno: será también el nombre de
-        su carpeta y no se puede cambiar después. Cada módulo empieza con una copia de su código de legacy/ y con su
-        propio plan.
+        su carpeta (se puede cambiar después en Modules). Cada módulo empieza con una copia de su código de legacy/ y
+        con su propio plan.
       </p>
       <ul className="space-y-4">
         {proposed.map((p) => {

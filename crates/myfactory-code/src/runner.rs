@@ -16,8 +16,8 @@ use std::time::Duration;
 use myfactory_llm::Message;
 use myfactory_llm::settings::LlmSettings;
 use myfactory_proto::memory::v1::{
-    AcquireWorktreeRequest, IntegrateRequest, ListFilesRequest, ReleaseWorktreeRequest,
-    WorktreeMode, integrate_response::Result as IntegrateResult,
+    AcquireWorktreeRequest, GetModuleRequest, IntegrateRequest, ListFilesRequest,
+    ReleaseWorktreeRequest, WorktreeMode, integrate_response::Result as IntegrateResult,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use tokio::task::JoinSet;
@@ -46,6 +46,33 @@ async fn record(
     tracker::record_best_effort(&ctx.tracker, step).await;
 }
 
+/// Carpeta actual del módulo del plan. El módulo puede haberse renombrado
+/// desde que se creó el plan: se pregunta a myfactory-memory y, si cambió, se
+/// actualiza la copia del plan.
+pub async fn module_dir(ctx: &Ctx, plan: &mut PlanRow) -> anyhow::Result<String> {
+    let Some(module_id) = plan.module_id else {
+        return Ok(plan.module_name.clone());
+    };
+    let module = ctx
+        .memory
+        .modules
+        .clone()
+        .get_module(GetModuleRequest {
+            module_id: module_id.to_string(),
+        })
+        .await
+        .map_err(|s| match s.code() {
+            tonic::Code::NotFound => anyhow::anyhow!("el módulo del plan ya no existe"),
+            _ => anyhow::anyhow!("myfactory-memory: {}", s.message()),
+        })?
+        .into_inner();
+    if module.path != plan.module_name {
+        store::set_plan_module_name(&ctx.pool, plan.id, &module.path).await?;
+        plan.module_name = module.path.clone();
+    }
+    Ok(module.path)
+}
+
 // --- Planificador ----------------------------------------------------------------
 
 pub async fn planner_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<bool>) {
@@ -72,7 +99,7 @@ pub async fn planner_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<
     }
 }
 
-async fn run_plan(ctx: &Arc<Ctx>, plan: PlanRow) -> anyhow::Result<()> {
+async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
     let (project, job) = (plan.project_id.to_string(), plan.id.to_string());
     record(
         ctx,
@@ -84,7 +111,9 @@ async fn run_plan(ctx: &Arc<Ctx>, plan: PlanRow) -> anyhow::Result<()> {
         &plan.base_commit,
     )
     .await;
+    let dir = module_dir(ctx, &mut plan).await.map_err(CallError::Other);
     let result = async {
+        dir?;
         let settings = LlmSettings::from_json(&plan.llm_settings)
             .map_err(|e| CallError::Other(anyhow::anyhow!("ajustes de IA no válidos: {e}")))?;
         // El planificador ve los ficheros de su módulo; el resto del
@@ -279,6 +308,9 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     let plan = store::get_plan(&ctx.pool, task.plan_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("el plan de la tarea no existe"))?;
+    // La carpeta en la que escribe la tarea es la actual del módulo.
+    let mut plan = plan;
+    module_dir(ctx, &mut plan).await?;
     let settings = LlmSettings::from_json(&plan.llm_settings)?;
     let limits = settings.limits.clone();
     let mut choice = settings.choose(&format!("code_{}", task.complexity))?;

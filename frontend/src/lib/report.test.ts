@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { countByEcosystem, moduleNameError, severityOf, type Dependency } from "./report";
 import type { Deploy, Value } from "../api/client";
 import { currentRelease, DEPLOY_VALUES, deployValueProblem } from "../components/DeployCard";
+import { budgetRatio } from "../pages/Settings";
 
 describe("report", () => {
   it("cuenta dependencias por ecosistema", () => {
@@ -59,5 +60,13 @@ describe("currentRelease", () => {
   it("es la del último despliegue que terminó bien", () => {
     expect(currentRelease([d("failed", "r3"), d("succeeded", "r1"), d("succeeded", "r2")])).toBe("r1");
     expect(currentRelease([d("failed", "r1")])).toBe("");
+  });
+});
+
+describe("budgetRatio", () => {
+  it("es la parte gastada, entre 0 y 1", () => {
+    expect(budgetRatio(50, 200)).toBe(0.25);
+    expect(budgetRatio(300, 200)).toBe(1);
+    expect(budgetRatio(5, 0)).toBe(0);
   });
 });
