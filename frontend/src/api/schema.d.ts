@@ -1069,7 +1069,7 @@ export interface components {
             issue_key: string;
             module_id?: string | null;
             plan_id: string;
-            /** @description pending, created o failed. */
+            /** @description pending, created, failed o deleted (borrado en Jira). */
             state: string;
             task_id: string;
             /** Format: date-time */

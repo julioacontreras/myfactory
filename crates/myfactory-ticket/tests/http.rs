@@ -69,6 +69,14 @@ async fn issue(
         .lock()
         .unwrap()
         .push((format!("GET issue {key}"), Value::Null));
+    if key == "TIENDA-404" {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(
+                json!({"errorMessages": ["Issue does not exist or you do not have permission to see it."]}),
+            ),
+        ));
+    }
     let cat = f.status.lock().unwrap().clone();
     Ok(Json(
         json!({"key": key, "fields": {"status": {"name": "x", "statusCategory": {"key": cat}}}}),
@@ -121,6 +129,35 @@ async fn comment(
     Ok((StatusCode::CREATED, Json(json!({"id": "1"}))))
 }
 
+/// Devuelve los que existen; los demás van en `issueErrors`.
+async fn bulkfetch(
+    State(f): State<S>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    authorized(&h, &f)?;
+    f.calls
+        .lock()
+        .unwrap()
+        .push(("POST bulkfetch".into(), body.clone()));
+    let cat = f.status.lock().unwrap().clone();
+    let keys: Vec<&str> = body["issueIdsOrKeys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k.as_str().unwrap())
+        .collect();
+    let issues: Vec<Value> = keys
+        .iter()
+        .filter(|k| **k != "TIENDA-404")
+        .map(|k| json!({"key": k, "fields": {"status": {"name": "x", "statusCategory": {"key": cat}}}}))
+        .collect();
+    Ok(Json(json!({
+        "issues": issues,
+        "issueErrors": [{"issueIdsOrKeys": ["TIENDA-404"], "status": 404}]
+    })))
+}
+
 async fn myself(
     State(f): State<S>,
     h: HeaderMap,
@@ -156,6 +193,7 @@ async fn start(fake: Fake) -> (S, jira::Config) {
             get(transitions).post(do_transition),
         )
         .route("/rest/api/3/issue/{key}/comment", post(comment))
+        .route("/rest/api/3/issue/bulkfetch", post(bulkfetch))
         .route("/rest/api/3/myself", get(myself))
         .route("/rest/api/3/project/{key}", get(project))
         .with_state(f.clone());
@@ -240,6 +278,47 @@ async fn creates_moves_and_comments() {
         (user.as_str(), project.as_str()),
         ("Dev Empresa", "Tienda online")
     );
+}
+
+#[tokio::test]
+async fn reads_statuses_and_missing_issues() {
+    let (f, cfg) = start(Fake {
+        status: Mutex::new("done".into()),
+        ..Default::default()
+    })
+    .await;
+    let client = HttpJira::new().unwrap();
+    let keys = vec![
+        "TIENDA-1".to_owned(),
+        "TIENDA-404".to_owned(),
+        "mal/../x".to_owned(),
+    ];
+    let found = client.statuses(&cfg, &keys).await.unwrap();
+    assert_eq!(
+        found.into_iter().collect::<Vec<_>>(),
+        [("TIENDA-1".to_owned(), "done".to_owned())]
+    );
+    // Solo las claves válidas llegan a Jira, y solo pide el estado.
+    let calls = f.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls[0].1,
+        json!({"issueIdsOrKeys": ["TIENDA-1", "TIENDA-404"], "fields": ["status"]})
+    );
+
+    assert!(client.exists(&cfg, "TIENDA-1").await.unwrap());
+    assert!(!client.exists(&cfg, "TIENDA-404").await.unwrap());
+    assert!(client.statuses(&cfg, &[]).await.unwrap().is_empty());
+
+    // Sin acceso no es «no existe».
+    let (_f, cfg) = start(Fake {
+        deny: true,
+        ..Default::default()
+    })
+    .await;
+    assert!(matches!(
+        client.exists(&cfg, "TIENDA-1").await,
+        Err(JiraError::Permanent(_))
+    ));
 }
 
 #[tokio::test]

@@ -7,6 +7,11 @@
 //! columnas se eligen por la categoría de estado de Jira, así sirve con
 //! cualquier flujo de trabajo.
 //!
+//! También lee Jira cada minuto: si una persona mueve a «por hacer» la
+//! tarjeta de una tarea bloqueada o fallida, la tarea se reintenta; si la
+//! mueve a «hecho» o borra el ticket de una tarea que no ha terminado, se
+//! cancela (módulo `sync`).
+//!
 //! Tiene su propia cola de acciones en el esquema `ticket`, con reintentos y
 //! en orden por proyecto. Un proyecto sin valores JIRA_* no usa Jira.
 
@@ -14,6 +19,7 @@ pub mod jira;
 pub mod listener;
 pub mod service;
 pub mod store;
+pub mod sync;
 pub mod tracker;
 pub mod worker;
 
@@ -35,6 +41,8 @@ pub struct Config {
     pub poll_interval: Duration,
     /// Espera antes de volver a suscribirse a myfactory-tracking.
     pub reconnect_delay: Duration,
+    /// Cada cuánto se leen en Jira los cambios hechos por personas.
+    pub sync_interval: Duration,
 }
 
 impl Default for Config {
@@ -42,6 +50,7 @@ impl Default for Config {
         Self {
             poll_interval: Duration::from_secs(5),
             reconnect_delay: listener::reconnect_default(),
+            sync_interval: Duration::from_secs(60),
         }
     }
 }
@@ -85,7 +94,8 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let listener = tokio::spawn(listener::run(ctx.clone(), stop_rx.clone()));
-    let worker = tokio::spawn(worker::run(ctx.clone(), stop_rx));
+    let worker = tokio::spawn(worker::run(ctx.clone(), stop_rx.clone()));
+    let sync = tokio::spawn(sync::run(ctx.clone(), stop_rx));
 
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
     health_reporter
@@ -103,6 +113,7 @@ pub async fn serve(
     let _ = stop_tx.send(true);
     listener.abort();
     worker.abort();
+    sync.abort();
     let _ = std::fs::remove_file(socket);
     tracing::info!("myfactory-ticket parado");
     Ok(())

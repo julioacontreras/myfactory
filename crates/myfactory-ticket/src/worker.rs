@@ -117,6 +117,19 @@ async fn execute(ctx: &Arc<Ctx>, a: &Action) -> Result<Outcome, JiraError> {
             if let Err(JiraError::Permanent(e)) = &r {
                 let _ = store::set_ticket_error(&ctx.pool, t.task_id, e).await;
             }
+            if r.is_ok() && a.kind == Kind::Transition {
+                // La categoría la ha puesto MyFactory: no es un cambio de una
+                // persona. Solo una tarea integrada va a «hecho», y una
+                // integrada ya no se sigue.
+                store::set_category(&ctx.pool, t.task_id, &a.payload)
+                    .await
+                    .map_err(retry("base de datos"))?;
+                if a.payload == crate::listener::DONE {
+                    store::stop_watching(&ctx.pool, t.task_id, None)
+                        .await
+                        .map_err(retry("base de datos"))?;
+                }
+            }
             r.map(|_| Outcome::Done)
         }
     }
@@ -190,6 +203,7 @@ async fn create_plan(ctx: &Arc<Ctx>, a: &Action, cfg: &Config) -> Result<Outcome
             url: String::new(),
             state: "pending".into(),
             error: String::new(),
+            category: crate::listener::TODO.into(),
             updated_at: chrono::Utc::now(),
         };
         match ctx.jira.create_issue(cfg, &issue).await {
