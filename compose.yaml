@@ -27,6 +27,7 @@ services:
       TRACKING_DB_PASSWORD: ${TRACKING_DB_PASSWORD:?ejecuta scripts/setup.sh}
       ANALYZER_DB_PASSWORD: ${ANALYZER_DB_PASSWORD:?ejecuta scripts/setup.sh}
       CODE_DB_PASSWORD: ${CODE_DB_PASSWORD:?ejecuta scripts/setup.sh}
+      SHIP_DB_PASSWORD: ${SHIP_DB_PASSWORD:?ejecuta scripts/setup.sh}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -173,6 +174,38 @@ services:
         condition: service_healthy
     healthcheck: *grpc-health
 
+  # Ficheros de despliegue de los módulos (Dockerfile, Compose, NGINX y
+  # GitHub Actions) y despliegue por SSH en el servidor del proyecto. Escribe
+  # en sus worktrees y no ve el socket de Docker. Tiene la clave privada age
+  # para descifrar los secretos de despliegue; la clave de Claude solo
+  # completa lo que las plantillas no deducen.
+  myfactory-ship:
+    <<: *service
+    build:
+      <<: *rust-build
+      target: myfactory-ship
+    image: myfactory/ship:dev
+    environment:
+      DATABASE_URL: postgres://myfactory_ship:${SHIP_DB_PASSWORD}@postgres:5432/myfactory
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+      AGE_PRIVATE_KEY_FILE: /run/secrets/age_private_key
+    secrets:
+      - anthropic_api_key
+      - age_private_key
+    volumes:
+      - sockets:/run/myfactory
+      - type: volume
+        source: workspaces
+        target: /workspaces/worktrees
+        volume:
+          subpath: worktrees
+    depends_on:
+      postgres:
+        condition: service_healthy
+      myfactory-memory:
+        condition: service_healthy
+    healthcheck: *grpc-health
+
   myfactory-api:
     <<: *service
     build:
@@ -190,6 +223,8 @@ services:
         condition: service_healthy
       myfactory-code:
         condition: service_healthy
+      myfactory-ship:
+        condition: service_healthy
     healthcheck: *grpc-health
 
   frontend:
@@ -205,10 +240,14 @@ services:
         condition: service_healthy
 
 secrets:
-  # Solo la clave pública: myfactory-api cifra, pero no descifra. La privada
-  # (secrets/age.key) la montarán los servicios que usen secretos (fase 3 y 4).
+  # Solo la clave pública: myfactory-api cifra, pero no descifra.
   age_public_key:
     file: ./secrets/age.pub
+  # La privada solo la monta myfactory-ship (descifra los secretos de
+  # despliegue). En Linux, el contenedor (UID 10001) debe poder leerla:
+  #   sudo chown 10001 secrets/age.key
+  age_private_key:
+    file: ./secrets/age.key
   # Clave global de Claude (scripts/setup.sh crea el fichero vacío).
   anthropic_api_key:
     file: ./secrets/anthropic_api_key
