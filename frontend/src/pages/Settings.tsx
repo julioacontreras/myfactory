@@ -1,5 +1,5 @@
 // Settings: ajustes de IA del proyecto y valores (incluidos los secretos).
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type CSSProperties } from "react";
 import { useOutletContext } from "react-router";
 
 import { api, type LlmSettings, type Value } from "../api/client";
@@ -26,6 +26,7 @@ const PURPOSE_LABEL: Record<string, string> = {
   review: "Revisar un diff",
   plan: "Planificar",
   split_monolith: "Decidir si un monolito se divide",
+  ship: "Completar los Dockerfile (Ship)",
 };
 
 const LIMIT_LABEL: Record<string, string> = {
@@ -258,13 +259,17 @@ function ValuesCard({ projectId }: { projectId: string }) {
           ))}
         </tbody>
       </table>
-      <form onSubmit={save} className="mt-4 grid gap-2 sm:grid-cols-[1fr_1.5fr_1fr_1fr_auto_auto]">
+      <form onSubmit={save} className="mt-4 grid items-start gap-2 sm:grid-cols-[1fr_1.5fr_1fr_1fr_auto_auto]">
         <input className={inputClass} placeholder="NOMBRE" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <input
-          className={inputClass}
-          type={form.is_secret ? "password" : "text"}
+        {/* Área de texto: una clave SSH o la salida de ssh-keyscan tienen varias líneas.
+            Si es secreto, el texto se oculta mientras se escribe. */}
+        <textarea
+          className={`${inputClass} min-h-9 font-mono`}
+          rows={form.value.includes("\n") ? 4 : 1}
           placeholder="Valor"
           autoComplete="off"
+          spellCheck={false}
+          style={form.is_secret ? ({ WebkitTextSecurity: "disc" } as CSSProperties) : undefined}
           value={form.value}
           onChange={(e) => setForm({ ...form, value: e.target.value })}
         />

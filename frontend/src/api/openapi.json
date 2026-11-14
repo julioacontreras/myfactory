@@ -93,6 +93,45 @@
         }
       }
     },
+    "/api/deploys/{deploy_id}": {
+      "get": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Un despliegue con su registro.",
+        "operationId": "get_deploy",
+        "parameters": [
+          {
+            "name": "deploy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deploy"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events": {
       "get": {
         "tags": [
@@ -662,6 +701,82 @@
         }
       }
     },
+    "/api/projects/{project_id}/deploys": {
+      "get": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Despliegues del proyecto, del más reciente al más antiguo, sin el registro.",
+        "operationId": "list_deploys",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Despliega el commit actual de main en el servidor del proyecto (valores\nDEPLOY_* en Settings). Si ya hay un despliegue en cola o en marcha,\ndevuelve ese.",
+        "operationId": "start_deploy",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deploy"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/events": {
       "get": {
         "tags": [
@@ -1184,6 +1299,73 @@
         }
       }
     },
+    "/api/projects/{project_id}/ship": {
+      "get": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Ejecuciones del proyecto, de la más reciente a la más antigua, sin el detalle.",
+        "operationId": "list_ships",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShipRunList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Encola la generación de los ficheros de despliegue de todos los módulos.\nSi ya hay una en cola o en marcha, devuelve esa. El progreso llega por los\npasos del proyecto (job_id = id de la ejecución).",
+        "operationId": "start_ship",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShipRun"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/steps": {
       "get": {
         "tags": [
@@ -1366,6 +1548,45 @@
         ],
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/api/ship/{ship_id}": {
+      "get": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Una ejecución con lo generado para cada módulo.",
+        "operationId": "get_ship",
+        "parameters": [
+          {
+            "name": "ship_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShipRun"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -1808,6 +2029,96 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "Deploy": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "status",
+          "error",
+          "requested_by",
+          "commit",
+          "host",
+          "release",
+          "log",
+          "warnings"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "Commit desplegado."
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "error": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "host": {
+            "type": "string",
+            "description": "Servidor."
+          },
+          "id": {
+            "type": "string"
+          },
+          "log": {
+            "type": "string",
+            "description": "Salida de las órdenes remotas (vacío en los listados)."
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "release": {
+            "type": "string",
+            "description": "Carpeta de la release en el servidor."
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "queued, running, succeeded o failed."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "DeployList": {
+        "type": "object",
+        "required": [
+          "deploys"
+        ],
+        "properties": {
+          "deploys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Deploy"
+            }
           }
         }
       },
@@ -2432,6 +2743,167 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 4
+          }
+        }
+      },
+      "ShipModule": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "name",
+          "kind",
+          "ecosystem",
+          "framework",
+          "port",
+          "route",
+          "files",
+          "kept",
+          "warnings",
+          "used_llm",
+          "skipped"
+        ],
+        "properties": {
+          "ecosystem": {
+            "type": "string",
+            "description": "node, python, go, rust o '' si no se reconoce."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ficheros escritos."
+          },
+          "framework": {
+            "type": "string"
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ficheros editados por una persona: no se tocan."
+          },
+          "kind": {
+            "type": "string",
+            "description": "frontend, api o service."
+          },
+          "module_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "route": {
+            "type": "string",
+            "description": "Ruta pública en la pasarela ('' = solo red interna)."
+          },
+          "skipped": {
+            "type": "boolean",
+            "description": "Sin plantilla para su ecosistema: no se genera."
+          },
+          "used_llm": {
+            "type": "boolean",
+            "description": "El LLM completó algún dato de la plantilla."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ShipRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "status",
+          "error",
+          "requested_by",
+          "commit",
+          "modules",
+          "files",
+          "cost_usd"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "Commit integrado (vacío hasta que termina)."
+          },
+          "cost_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "error": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ficheros del proyecto: Compose, NGINX y workflow."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShipModule"
+            },
+            "description": "Vacío en los listados."
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "queued, running, succeeded o failed."
+          }
+        }
+      },
+      "ShipRunList": {
+        "type": "object",
+        "required": [
+          "runs"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShipRun"
+            }
           }
         }
       },

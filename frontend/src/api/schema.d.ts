@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/deploys/{deploy_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Un despliegue con su registro. */
+        get: operations["get_deploy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -193,6 +210,28 @@ export interface paths {
          *     del proyecto (job_id = id del análisis).
          */
         post: operations["start_analysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/deploys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Despliegues del proyecto, del más reciente al más antiguo, sin el registro. */
+        get: operations["list_deploys"];
+        put?: never;
+        /**
+         * Despliega el commit actual de main en el servidor del proyecto (valores
+         *     DEPLOY_* en Settings). Si ya hay un despliegue en cola o en marcha,
+         *     devuelve ese.
+         */
+        post: operations["start_deploy"];
         delete?: never;
         options?: never;
         head?: never;
@@ -365,6 +404,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/ship": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ejecuciones del proyecto, de la más reciente a la más antigua, sin el detalle. */
+        get: operations["list_ships"];
+        put?: never;
+        /**
+         * Encola la generación de los ficheros de despliegue de todos los módulos.
+         *     Si ya hay una en cola o en marcha, devuelve esa. El progreso llega por los
+         *     pasos del proyecto (job_id = id de la ejecución).
+         */
+        post: operations["start_ship"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/steps": {
         parameters: {
             query?: never;
@@ -408,6 +469,23 @@ export interface paths {
         put: operations["set_value"];
         post?: never;
         delete: operations["delete_value"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ship/{ship_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Una ejecución con lo generado para cada módulo. */
+        get: operations["get_ship"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -566,6 +644,32 @@ export interface components {
             status: string;
             status_reason: string;
             title: string;
+        };
+        Deploy: {
+            /** @description Commit desplegado. */
+            commit: string;
+            /** Format: date-time */
+            created_at?: string | null;
+            error: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** @description Servidor. */
+            host: string;
+            id: string;
+            /** @description Salida de las órdenes remotas (vacío en los listados). */
+            log: string;
+            project_id: string;
+            /** @description Carpeta de la release en el servidor. */
+            release: string;
+            requested_by: string;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** @description queued, running, succeeded o failed. */
+            status: string;
+            warnings: string[];
+        };
+        DeployList: {
+            deploys: components["schemas"]["Deploy"][];
         };
         /** @description Cuerpo de los errores. */
         ErrorBody: {
@@ -751,6 +855,53 @@ export interface components {
             reason?: string;
             target_commit: string;
         };
+        ShipModule: {
+            /** @description node, python, go, rust o '' si no se reconoce. */
+            ecosystem: string;
+            /** @description Ficheros escritos. */
+            files: string[];
+            framework: string;
+            /** @description Ficheros editados por una persona: no se tocan. */
+            kept: string[];
+            /** @description frontend, api o service. */
+            kind: string;
+            module_id: string;
+            name: string;
+            /** Format: int32 */
+            port: number;
+            /** @description Ruta pública en la pasarela ('' = solo red interna). */
+            route: string;
+            /** @description Sin plantilla para su ecosistema: no se genera. */
+            skipped: boolean;
+            /** @description El LLM completó algún dato de la plantilla. */
+            used_llm: boolean;
+            warnings: string[];
+        };
+        ShipRun: {
+            /** @description Commit integrado (vacío hasta que termina). */
+            commit: string;
+            /** Format: double */
+            cost_usd: number;
+            /** Format: date-time */
+            created_at?: string | null;
+            error: string;
+            /** @description Ficheros del proyecto: Compose, NGINX y workflow. */
+            files: string[];
+            /** Format: date-time */
+            finished_at?: string | null;
+            id: string;
+            /** @description Vacío en los listados. */
+            modules: components["schemas"]["ShipModule"][];
+            project_id: string;
+            requested_by: string;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** @description queued, running, succeeded o failed. */
+            status: string;
+        };
+        ShipRunList: {
+            runs: components["schemas"]["ShipRun"][];
+        };
         Step: {
             action: string;
             commit?: string | null;
@@ -839,6 +990,35 @@ export interface operations {
                 };
                 content: {
                     "application/pdf": number[];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_deploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deploy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deploy"];
                 };
             };
             404: {
@@ -1274,6 +1454,64 @@ export interface operations {
             };
         };
     };
+    list_deploys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployList"];
+                };
+            };
+        };
+    };
+    start_deploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deploy"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     project_events: {
         parameters: {
             query?: never;
@@ -1616,6 +1854,56 @@ export interface operations {
             };
         };
     };
+    list_ships: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShipRunList"];
+                };
+            };
+        };
+    };
+    start_ship: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShipRun"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_project_steps: {
         parameters: {
             query?: {
@@ -1724,6 +2012,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_ship: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ship_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShipRun"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };

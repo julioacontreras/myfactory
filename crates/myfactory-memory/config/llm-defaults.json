@@ -19,7 +19,8 @@
     "code_high": "deep",
     "review": "standard",
     "plan": "deep",
-    "split_monolith": "deep"
+    "split_monolith": "deep",
+    "ship": "standard"
   },
   "limits": {
     "tool_turns_per_attempt": 30,

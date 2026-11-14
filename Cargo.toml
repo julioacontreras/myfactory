@@ -10,6 +10,7 @@ members = [
     "crates/myfactory-llm",
     "crates/myfactory-sandbox-proxy",
     "crates/myfactory-code",
+    "crates/myfactory-ship",
 ]
 
 [workspace.package]

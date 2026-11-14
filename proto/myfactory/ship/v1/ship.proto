@@ -1,0 +1,122 @@
+// Contratos de myfactory-ship: genera los ficheros de despliegue de los
+// módulos de un proyecto (Dockerfile por módulo, Docker Compose, NGINX y
+// GitHub Actions) y los despliega en un servidor con Docker Compose (una EC2)
+// por SSH.
+//
+// Una ejecución = un trabajo en la cola = un worktree = un commit integrado.
+// El progreso se registra en myfactory-tracking con el id de la ejecución
+// como job_id.
+syntax = "proto3";
+
+package myfactory.ship.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service ShipService {
+  // Encola la generación para todos los módulos del proyecto. Si ya hay una
+  // en cola o en marcha, devuelve esa.
+  rpc StartShip(StartShipRequest) returns (ShipRun);
+  rpc GetShip(GetShipRequest) returns (ShipRun);
+  // Ejecuciones del proyecto, de la más reciente a la más antigua.
+  rpc ListShips(ListShipsRequest) returns (ListShipsResponse);
+
+  // Encola un despliegue del commit actual de main en el servidor del
+  // proyecto (valores DEPLOY_*). Si ya hay uno en cola o en marcha, devuelve ese.
+  rpc StartDeploy(StartDeployRequest) returns (Deploy);
+  rpc GetDeploy(GetDeployRequest) returns (Deploy);
+  // Despliegues del proyecto, del más reciente al más antiguo, sin el registro.
+  rpc ListDeploys(ListDeploysRequest) returns (ListDeploysResponse);
+}
+
+enum ShipStatus {
+  SHIP_STATUS_UNSPECIFIED = 0;
+  SHIP_STATUS_QUEUED = 1;
+  SHIP_STATUS_RUNNING = 2;
+  SHIP_STATUS_SUCCEEDED = 3;
+  SHIP_STATUS_FAILED = 4;
+}
+
+// Lo generado para un módulo.
+message ShipModule {
+  string module_id = 1;
+  string name = 2;                        // también es su carpeta
+  string kind = 3;                        // frontend, api o service
+  string ecosystem = 4;                   // node, python, go, rust o '' si no se reconoce
+  string framework = 5;                   // vite, express, fastapi... ('' si no se sabe)
+  int32 port = 6;                         // puerto del contenedor
+  string route = 7;                       // ruta pública en la pasarela ('' = solo red interna)
+  repeated string files = 8;              // ficheros escritos
+  repeated string kept = 9;               // ficheros escritos por una persona: no se tocan
+  repeated string warnings = 10;
+  bool used_llm = 11;                     // el LLM completó algún dato de la plantilla
+  bool skipped = 12;                      // sin plantilla para su ecosistema: no se genera
+}
+
+message ShipRun {
+  string id = 1;                          // UUID; es el job_id en myfactory-tracking
+  string project_id = 2;
+  ShipStatus status = 3;
+  string error = 4;
+  string requested_by = 5;
+  string commit = 6;                      // commit integrado ('' hasta que termina)
+  repeated ShipModule modules = 7;
+  repeated string files = 8;              // ficheros del proyecto (Compose, NGINX, workflow)
+  int64 cost_micros_usd = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp started_at = 11;
+  google.protobuf.Timestamp finished_at = 12;
+}
+
+message StartShipRequest {
+  string project_id = 1;
+  string requested_by = 2;
+}
+
+message GetShipRequest {
+  string ship_id = 1;
+}
+
+message ListShipsRequest {
+  string project_id = 1;
+  int32 page_size = 2;                    // 0 = 20
+}
+
+message ListShipsResponse {
+  repeated ShipRun runs = 1;              // sin módulos ni ficheros
+}
+
+// --- Despliegues -----------------------------------------------------------
+
+message Deploy {
+  string id = 1;                          // UUID; es el job_id en myfactory-tracking
+  string project_id = 2;
+  ShipStatus status = 3;
+  string error = 4;
+  string requested_by = 5;
+  string commit = 6;                      // commit desplegado ('' hasta que empieza)
+  string host = 7;                        // servidor ('' hasta que empieza)
+  string release = 8;                     // carpeta de la release en el servidor
+  string log = 9;                         // salida de las órdenes remotas (solo en GetDeploy)
+  repeated string warnings = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp started_at = 12;
+  google.protobuf.Timestamp finished_at = 13;
+}
+
+message StartDeployRequest {
+  string project_id = 1;
+  string requested_by = 2;
+}
+
+message GetDeployRequest {
+  string deploy_id = 1;
+}
+
+message ListDeploysRequest {
+  string project_id = 1;
+  int32 page_size = 2;                    // 0 = 20
+}
+
+message ListDeploysResponse {
+  repeated Deploy deploys = 1;
+}
