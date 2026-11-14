@@ -40,6 +40,8 @@ struct FakeServer {
     calls: Mutex<Vec<Call>>,
     /// docker compose up falla.
     up_fails: bool,
+    /// Las releases anteriores ya no están (test -f falla).
+    missing_releases: bool,
 }
 
 #[tonic::async_trait]
@@ -58,7 +60,13 @@ impl Remote for FakeServer {
             script: script.to_owned(),
             stdin,
         });
-        let (ok, text) = if script.contains("docker compose version") {
+        let (ok, text) = if script.starts_with("test -f") {
+            if self.missing_releases {
+                (false, String::new())
+            } else {
+                (true, "existe".to_owned())
+            }
+        } else if script.contains("docker compose version") {
             (true, "Docker Compose version v2.29.0".to_owned())
         } else if script.contains("tar -xzf") {
             (true, "subido".to_owned())
@@ -275,6 +283,10 @@ async fn start(server: Arc<dyn Remote>, with_identity: bool) -> Option<Env> {
 
 impl Env {
     async fn set(&mut self, name: &str, value: &str, secret: bool) {
+        self.set_to(name, value, secret, "MyFactory").await;
+    }
+
+    async fn set_to(&mut self, name: &str, value: &str, secret: bool, destination: &str) {
         let value = if secret {
             age::encrypt(&self.public_key, value.as_bytes()).unwrap()
         } else {
@@ -286,7 +298,7 @@ impl Env {
                 name: name.into(),
                 is_secret: secret,
                 value,
-                destination: "MyFactory".into(),
+                destination: destination.into(),
                 environment: "deploy".into(),
                 requested_by: "test".into(),
             })
@@ -307,11 +319,16 @@ impl Env {
     }
 
     async fn deploy(&mut self) -> Deploy {
+        self.deploy_or_rollback("").await
+    }
+
+    async fn deploy_or_rollback(&mut self, rollback_to: &str) -> Deploy {
         let d = self
             .ship
             .start_deploy(StartDeployRequest {
                 project_id: self.project.clone(),
                 requested_by: "test".into(),
+                rollback_to: rollback_to.into(),
             })
             .await
             .unwrap()
@@ -343,9 +360,28 @@ async fn deploys_over_ssh() {
     );
 
     env.configure().await;
+    // Variables de entorno: una global en claro y una secreta solo para web.
+    env.set_to("LOG_LEVEL", "info", false, "deploy").await;
+    env.set_to("web.API_KEY", "sk-$ecreto", true, "deploy")
+        .await;
+    // Otro destino: no es una variable de entorno.
+    env.set_to("GITHUB_TOKEN", "x", true, "github").await;
     let d = env.deploy().await;
     assert_eq!(d.status(), ShipStatus::Succeeded, "{}", d.error);
     assert_eq!(d.host, "ec2-1-2-3-4.compute.amazonaws.com");
+    // Solo los nombres, y solo para los módulos desplegados (no la pasarela).
+    let env_names: Vec<(String, Vec<String>)> = d
+        .env
+        .iter()
+        .map(|e| (e.module.clone(), e.names.clone()))
+        .collect();
+    assert_eq!(
+        env_names,
+        [(
+            "web".to_owned(),
+            vec!["API_KEY".to_owned(), "LOG_LEVEL".to_owned()]
+        )]
+    );
     assert_eq!(d.commit.len(), 40);
     assert!(d.release.ends_with(&d.commit[..12]), "{}", d.release);
 
@@ -353,7 +389,8 @@ async fn deploys_over_ssh() {
     let scripts: Vec<&str> = calls.iter().map(|c| c.script.as_str()).collect();
     assert!(scripts[0].contains("docker compose version"));
     assert!(scripts[1].contains(&format!("'myfactory/tienda/releases/{}.tmp'", d.release)));
-    assert!(scripts[2].contains("docker compose -p 'tienda' -f deploy/compose.yaml up -d --build"));
+    assert!(scripts[2].contains("[ -f deploy/compose.env.yaml ]"));
+    assert!(scripts[2].contains("docker compose -p 'tienda' $f up -d --build"));
     assert!(scripts[2].ends_with("'myfactory/tienda/current'"));
     assert!(scripts.iter().any(|s| s.contains("ps --all --format json")));
     assert!(scripts.iter().any(|s| s.contains("127.0.0.1:8080")));
@@ -371,6 +408,14 @@ async fn deploys_over_ssh() {
     for e in archive.entries().unwrap() {
         let mut e = e.unwrap();
         let name = e.path().unwrap().to_string_lossy().into_owned();
+        if name == "deploy/compose.env.yaml" {
+            assert_eq!(e.header().mode().unwrap() & 0o777, 0o600);
+            let mut s = String::new();
+            e.read_to_string(&mut s).unwrap();
+            assert!(s.contains("\"API_KEY\": \"sk-$$ecreto\""), "{s}");
+            assert!(s.contains("\"LOG_LEVEL\": \"info\""));
+            assert!(!s.contains("GITHUB_TOKEN"));
+        }
         if name == "web/index.html" {
             let mut s = String::new();
             e.read_to_string(&mut s).unwrap();
@@ -384,6 +429,7 @@ async fn deploys_over_ssh() {
         "{names:?}"
     );
     assert!(names.contains(&"web/Dockerfile".to_owned()));
+    assert!(names.contains(&"deploy/compose.env.yaml".to_owned()));
     assert!(names.iter().all(|n| !n.starts_with("legacy/")), "{names:?}");
 
     // Registro y avisos; nada secreto.
@@ -401,6 +447,10 @@ async fn deploys_over_ssh() {
         full.log
     );
     assert!(!full.log.contains("clave-de-prueba"));
+    assert!(
+        !full.log.contains("ecreto"),
+        "los valores no van al registro"
+    );
     assert!(full.warnings.iter().any(|w| w.contains("puerto 8080")));
     let steps = env.tracker.steps.lock().unwrap().clone();
     assert!(steps.iter().all(|s| !s.message.contains("clave-de-prueba")));
@@ -424,6 +474,76 @@ async fn deploys_over_ssh() {
     assert!(
         list.deploys.iter().all(|d| d.log.is_empty()),
         "sin registro en los listados"
+    );
+
+    // --- Otro despliegue y vuelta al primero ---------------------------------
+    let second = env.deploy().await;
+    assert_eq!(second.status(), ShipStatus::Succeeded, "{}", second.error);
+    server.calls.lock().unwrap().clear();
+    let back = env.deploy_or_rollback(&d.id).await;
+    assert_eq!(back.status(), ShipStatus::Succeeded, "{}", back.error);
+    assert_eq!(back.rollback_of, d.id);
+    assert_eq!(
+        (back.release.as_str(), back.commit.as_str()),
+        (d.release.as_str(), d.commit.as_str())
+    );
+    assert_eq!(back.env.len(), 1, "las variables de entonces");
+    let calls = server.calls.lock().unwrap().clone();
+    let scripts: Vec<&str> = calls.iter().map(|c| c.script.as_str()).collect();
+    assert!(scripts[0].starts_with("test -f"), "{scripts:?}");
+    assert!(scripts[0].contains(&d.release));
+    assert!(scripts[1].contains(&format!("cd 'myfactory/tienda/releases/{}'", d.release)));
+    assert!(scripts[1].contains("up -d --build"));
+    assert!(calls.iter().all(|c| c.stdin.is_none()), "no sube nada");
+    assert!(
+        scripts.iter().all(|s| !s.contains("tail -n +6")),
+        "no borra releases"
+    );
+
+    // No se puede volver a un despliegue fallido ni a uno de otro proyecto.
+    let failed = &list.deploys[2];
+    assert_eq!(failed.status(), ShipStatus::Failed);
+    let e = env
+        .ship
+        .start_deploy(StartDeployRequest {
+            project_id: env.project.clone(),
+            requested_by: String::new(),
+            rollback_to: failed.id.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), tonic::Code::FailedPrecondition);
+    let e = env
+        .ship
+        .start_deploy(StartDeployRequest {
+            project_id: uuid::Uuid::new_v4().to_string(),
+            requested_by: String::new(),
+            rollback_to: d.id.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), tonic::Code::NotFound, "el proyecto no existe");
+}
+
+/// La release a la que se vuelve ya no está en el servidor.
+#[tokio::test]
+async fn rollback_to_a_pruned_release_fails() {
+    let server = Arc::new(FakeServer {
+        missing_releases: true,
+        ..Default::default()
+    });
+    let Some(mut env) = start(server.clone(), true).await else {
+        return;
+    };
+    env.configure().await;
+    let d = env.deploy().await;
+    assert_eq!(d.status(), ShipStatus::Succeeded, "{}", d.error);
+    let back = env.deploy_or_rollback(&d.id).await;
+    assert_eq!(back.status(), ShipStatus::Failed);
+    assert!(
+        back.error.contains("ya no está en el servidor"),
+        "{}",
+        back.error
     );
 }
 
@@ -466,6 +586,7 @@ async fn needs_the_private_key() {
         .start_deploy(StartDeployRequest {
             project_id: env.project.clone(),
             requested_by: String::new(),
+            rollback_to: String::new(),
         })
         .await
         .unwrap_err();
@@ -536,4 +657,15 @@ async fn deploys_with_real_ssh() {
     );
     println!("{}", full.log);
     println!("avisos: {:?}", full.warnings);
+
+    // Variable secreta con caracteres que Compose y la shell interpretarían.
+    env.set_to("web.SALUDO", "hola $USER 'x' \"y\"", true, "deploy")
+        .await;
+    let second = env.deploy().await;
+    assert_eq!(second.status(), ShipStatus::Succeeded, "{}", second.error);
+    println!("primera release: {}", d.release);
+    println!("segunda release: {}", second.release);
+    let back = env.deploy_or_rollback(&d.id).await;
+    assert_eq!(back.status(), ShipStatus::Succeeded, "{}", back.error);
+    println!("vuelta a: {}", back.release);
 }

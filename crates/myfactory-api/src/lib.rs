@@ -71,6 +71,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(ship::get_ship))
         .routes(routes!(ship::start_deploy, ship::list_deploys))
         .routes(routes!(ship::get_deploy))
+        .routes(routes!(ship::rollback_deploy))
         .routes(routes!(tracking::list_all_steps))
         .routes(routes!(tracking::list_project_steps))
         .routes(routes!(tracking::all_events))

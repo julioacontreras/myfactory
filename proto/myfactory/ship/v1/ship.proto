@@ -21,7 +21,8 @@ service ShipService {
   rpc ListShips(ListShipsRequest) returns (ListShipsResponse);
 
   // Encola un despliegue del commit actual de main en el servidor del
-  // proyecto (valores DEPLOY_*). Si ya hay uno en cola o en marcha, devuelve ese.
+  // proyecto (valores DEPLOY_*), o la vuelta a la release de un despliegue
+  // anterior (rollback_to). Si ya hay uno en cola o en marcha, devuelve ese.
   rpc StartDeploy(StartDeployRequest) returns (Deploy);
   rpc GetDeploy(GetDeployRequest) returns (Deploy);
   // Despliegues del proyecto, del más reciente al más antiguo, sin el registro.
@@ -101,11 +102,21 @@ message Deploy {
   google.protobuf.Timestamp created_at = 11;
   google.protobuf.Timestamp started_at = 12;
   google.protobuf.Timestamp finished_at = 13;
+  string rollback_of = 14;                // despliegue cuya release se repite ('' = despliegue normal)
+  // Variables de entorno por módulo (solo los nombres, nunca los valores).
+  repeated ModuleEnv env = 15;
+}
+
+message ModuleEnv {
+  string module = 1;
+  repeated string names = 2;
 }
 
 message StartDeployRequest {
   string project_id = 1;
   string requested_by = 2;
+  // Vuelve a la release de este despliegue (correcto y del mismo proyecto).
+  string rollback_to = 3;
 }
 
 message GetDeployRequest {

@@ -753,6 +753,16 @@ pub struct Deploy {
     pub created_at: Option<DateTime<Utc>>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
+    /// Despliegue cuya release se repitió (vuelta atrás).
+    pub rollback_of: Option<String>,
+    /// Variables de entorno de cada módulo: solo los nombres.
+    pub env: Vec<ModuleEnv>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ModuleEnv {
+    pub module: String,
+    pub names: Vec<String>,
 }
 
 impl From<myfactory_proto::ship::v1::Deploy> for Deploy {
@@ -779,6 +789,15 @@ impl From<myfactory_proto::ship::v1::Deploy> for Deploy {
             release: d.release,
             log: d.log,
             warnings: d.warnings,
+            rollback_of: (!d.rollback_of.is_empty()).then_some(d.rollback_of),
+            env: d
+                .env
+                .into_iter()
+                .map(|e| ModuleEnv {
+                    module: e.module,
+                    names: e.names,
+                })
+                .collect(),
         }
     }
 }

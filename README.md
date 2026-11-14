@@ -16,6 +16,8 @@ Fase 5 terminada: `myfactory-ship` genera los ficheros de despliegue de cada mó
 2. En Settings → Valores del proyecto: `DEPLOY_HOST`, `DEPLOY_SSH_KEY` (marcado como secreto) y `DEPLOY_HOST_KEY` (la salida de `ssh-keyscan <servidor>`). Opcionales: `DEPLOY_USER` (ubuntu), `DEPLOY_PORT` (22) y `DEPLOY_PATH`.
 3. En Ship: Generar y después Publish. La aplicación queda en `http://<servidor>:8080/`.
 
+Variables de entorno de los módulos: valores del proyecto con destino `deploy`. `NOMBRE` va a todos los módulos y `<módulo>.NOMBRE` solo a ese; pueden ser secretos. Desde el historial de despliegues se puede volver a cualquiera de las 5 últimas releases.
+
 `myfactory-ship` descifra la clave SSH con `secrets/age.key`. En Linux, el contenedor (UID 10001) debe poder leerla: `sudo chown 10001 secrets/age.key`.
 
 ## Proyectos y módulos

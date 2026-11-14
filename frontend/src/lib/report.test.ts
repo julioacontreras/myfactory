@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { countByEcosystem, moduleNameError, severityOf, type Dependency } from "./report";
-import type { Value } from "../api/client";
-import { DEPLOY_VALUES, deployValueProblem } from "../components/DeployCard";
+import type { Deploy, Value } from "../api/client";
+import { currentRelease, DEPLOY_VALUES, deployValueProblem } from "../components/DeployCard";
 
 describe("report", () => {
   it("cuenta dependencias por ecosistema", () => {
@@ -50,5 +50,14 @@ describe("deployValueProblem", () => {
     expect(deployValueProblem(key!, value(true))).toBe("");
     const optional = DEPLOY_VALUES.find((d) => d.name === "DEPLOY_USER")!;
     expect(deployValueProblem(optional, undefined)).toBe("");
+  });
+});
+
+describe("currentRelease", () => {
+  const d = (status: string, release: string): Deploy =>
+    ({ status, release, id: release, env: [], warnings: [] }) as unknown as Deploy;
+  it("es la del último despliegue que terminó bien", () => {
+    expect(currentRelease([d("failed", "r3"), d("succeeded", "r1"), d("succeeded", "r2")])).toBe("r1");
+    expect(currentRelease([d("failed", "r1")])).toBe("");
   });
 });
