@@ -1127,6 +1127,8 @@ impl<'a> V<'a> {
                     name,
                     description,
                     errors: es,
+                    var,
+                    outputs,
                 } => {
                     if !SNAKE.is_match(name) || !calls.insert(name.clone()) {
                         self.err(
@@ -1138,6 +1140,18 @@ impl<'a> V<'a> {
                     self.text(f, &format!("{sp}.description"), description);
                     for e in es {
                         error(self, e);
+                    }
+                    for (j, a) in outputs.iter().enumerate() {
+                        self.attribute(f, &format!("{sp}.outputs[{j}]"), a);
+                    }
+                    match var {
+                        Some(v) => declare(self, &mut vars, v, None),
+                        None if !outputs.is_empty() => self.err(
+                            f,
+                            &format!("{sp}.as"),
+                            "con `outputs` hace falta `as`: la variable donde quedan",
+                        ),
+                        None => {}
                     }
                 }
                 FlowStep::Return { values } => {

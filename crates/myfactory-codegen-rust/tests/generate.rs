@@ -163,7 +163,8 @@ fn extra_rules() -> RuleSet {
         "id": "RegisterCustomer", "kind": "command", "description": "Da de alta un cliente.",
         "exposure": "internal",
         "input": [{"id": "email", "type": "string", "required": true}, tier],
-        "output": [{"id": "customer", "type": "ref", "ref": "customer", "required": true}],
+        "output": [{"id": "customer", "type": "ref", "ref": "customer", "required": true},
+                   {"id": "welcome_code", "type": "string", "required": true}],
         "errors": [{"id": "EMAIL_TAKEN", "description": "Ya hay un cliente con ese correo."}],
         "reads": ["customer"], "writes": ["customer"],
         "flow": [
@@ -172,7 +173,9 @@ fn extra_rules() -> RuleSet {
             {"step": "create", "as": "customer", "term": "customer", "values": {"email": "input.email", "tier": "input.tier"}},
             {"step": "call", "name": "normalize_email", "description": "Deja el correo en minúsculas.", "errors": ["EMAIL_TAKEN"]},
             {"step": "save", "var": "customer", "key": "customer.email"},
-            {"step": "return"}
+            {"step": "call", "name": "issue_welcome_code", "description": "Genera el código de bienvenida.",
+             "as": "welcome", "outputs": [{"id": "code", "type": "string", "required": true}]},
+            {"step": "return", "values": {"welcome_code": "welcome.code"}}
         ],
         "trace": [], "confidence": "high", "status": "edited"
     }));
@@ -203,8 +206,16 @@ fn extra_rules() -> RuleSet {
 const EXTRA_HOOK: &str = r#"
 use tonic::Status;
 
-use crate::generated::flows::RegisterCustomerFlow;
+use crate::generated::flows::{RegisterCustomerFlow, RegisterCustomerIssueWelcomeCodeOutput};
 use crate::state::AppState;
+
+/// Genera el código de bienvenida.
+pub async fn issue_welcome_code(state: &AppState, flow: &mut RegisterCustomerFlow) -> Result<(), Status> {
+    let _ = state;
+    let email = flow.customer.as_ref().map(|c| c.email.clone()).unwrap_or_default();
+    flow.welcome = Some(RegisterCustomerIssueWelcomeCodeOutput { code: format!("W-{email}") });
+    Ok(())
+}
 
 /// Deja el correo en minúsculas.
 pub async fn normalize_email(state: &AppState, flow: &mut RegisterCustomerFlow) -> Result<(), Status> {
@@ -229,7 +240,9 @@ async fn register_and_list() {
     use pb::register_customer_request::Tier;
     let state = AppState::default();
     let r = flows::register_customer(&state, register("Ana@Example.com", Tier::Gold)).await.unwrap();
-    let c = r.customer.unwrap();
+    let c = r.customer.clone().unwrap();
+    // Lo que produjo el segundo `call`, en la respuesta.
+    assert_eq!(r.welcome_code, "W-ana@example.com");
     // El paso `call` pasó el correo a minúsculas antes de guardar.
     assert_eq!(c.email, "ana@example.com");
     assert_eq!(c.tier, pb::customer::Tier::Gold as i32);
@@ -302,6 +315,12 @@ fn compiles_and_tests_pass() {
         .expect("el stub del paso call");
     assert!(
         hook.content.contains("pub async fn normalize_email("),
+        "{}",
+        hook.content
+    );
+    assert!(
+        hook.content
+            .contains("flow.welcome = Some(RegisterCustomerIssueWelcomeCodeOutput"),
         "{}",
         hook.content
     );

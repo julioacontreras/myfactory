@@ -465,7 +465,7 @@ const FLOW_GUIDE: &str = r#"Escribe el flujo de cada operación: los pasos que h
 - decide: {"step": "decide", "decision": "D-001", "as": "discount"}: sus salidas quedan como atributos (`discount.discount_rate`).
 - set: {"step": "set", "target": "order.status", "value": ""confirmed""}: un atributo de una variable (un nivel). Un ref se da con una variable entera ("value": "customer").
 - save / delete: {"step": "save", "var": "order"}: con la clave `key` (por defecto, su atributo `id`).
-- call: {"step": "call", "name": "hash_password", "description": "Calcula el hash de input.password y lo deja en user.password_hash.", "errors": ["..."]}: solo para lo que no se dice con reglas ni con los pasos anteriores (cifrar o verificar contraseñas, firmar o leer tokens, generar códigos o secretos, enviar correos, saber quién llama, otros sistemas). Lo escribirá un programador: describe qué lee y qué deja en las variables. Úsalo lo menos posible.
+- call: {"step": "call", "name": "hash_password", "description": "Calcula el hash de input.password y lo deja en user.password_hash.", "errors": ["..."]}: solo para lo que no se dice con reglas ni con los pasos anteriores (cifrar o verificar contraseñas, firmar o leer tokens, generar códigos o secretos, enviar correos, saber quién llama, otros sistemas). Lo escribirá un programador: describe qué lee y qué deja en las variables. Si produce valores nuevos (un token, un código), dales una variable: "as": "tokens", "outputs": [{"id": "access_token", "type": "string", "required": true}], y úsalos después como `tokens.access_token`. Usa `call` lo menos posible y solo con estos campos.
 - return: {"step": "return", "values": {"order": "order"}}: siempre el último. Cada campo de output toma la expresión de values o, si no está, la variable que se llama igual. Un ref de output se da con una variable; una lista de ref, con la de un `list`.
 Los errores son ids de `errors` de la operación; si necesitas otro (por ejemplo, un X_NOT_FOUND), añádelo en new_errors con su descripción. Usa las reglas y decisiones de la operación donde el legacy las aplica, sin inventar condiciones que no estén en las reglas (para eso, `fail` con una condición del vocabulario).
 
@@ -572,6 +572,69 @@ pub fn merge_flows(ops: &mut [Value], parts: &[Value]) {
                 }));
             }
         }
+    }
+}
+
+/// Campos de cada tipo de paso de un flujo.
+fn step_fields(step: &str) -> Option<&'static [&'static str]> {
+    Some(match step {
+        "load" => &["step", "as", "term", "key", "where", "error"],
+        "list" => &["step", "as", "term", "where"],
+        "create" => &["step", "as", "term", "values"],
+        "check" => &["step", "rule", "with", "error"],
+        "fail" => &["step", "when", "error"],
+        "derive" => &["step", "rule", "with"],
+        "decide" => &["step", "decision", "as", "with", "error"],
+        "set" => &["step", "target", "value"],
+        "save" | "delete" => &["step", "var", "key"],
+        "call" => &["step", "name", "description", "errors", "as", "outputs"],
+        "return" => &["step", "values"],
+        _ => return None,
+    })
+}
+
+/// Arregla lo que el modelo escribe de más en un flujo, para que un campo
+/// suelto no impida leer el fichero entero: quita los campos que no son de
+/// su paso y pasa a texto las expresiones que vienen como número o booleano.
+/// Con un tipo de paso que no existe, quita el flujo (la operación queda
+/// para el programador).
+pub fn normalize_flow(op: &mut Value) {
+    let Some(flow) = op.get_mut("flow").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut broken = false;
+    for st in flow.iter_mut() {
+        let Some(obj) = st.as_object_mut() else {
+            broken = true;
+            break;
+        };
+        let Some(fields) = obj
+            .get("step")
+            .and_then(Value::as_str)
+            .and_then(step_fields)
+        else {
+            broken = true;
+            break;
+        };
+        obj.retain(|k, _| fields.contains(&k.as_str()));
+        let text = |v: &mut Value| {
+            if v.is_number() || v.is_boolean() {
+                *v = Value::String(v.to_string());
+            }
+        };
+        for k in ["key", "when", "value"] {
+            if let Some(v) = obj.get_mut(k) {
+                text(v);
+            }
+        }
+        for k in ["where", "values", "with"] {
+            if let Some(m) = obj.get_mut(k).and_then(Value::as_object_mut) {
+                m.values_mut().for_each(text);
+            }
+        }
+    }
+    if broken && let Some(o) = op.as_object_mut() {
+        o.remove("flow");
     }
 }
 
@@ -882,6 +945,7 @@ pub fn normalize(files: &mut Files, kind: Kind, known_facts: &BTreeSet<String>) 
         for el in list.iter_mut() {
             if file == myfactory_rules::OPERATIONS {
                 el["exposure"] = Value::String(kind.exposure().into());
+                normalize_flow(el);
             }
             // Un frontend no tiene operaciones propias: una acción solo puede
             // citar la de otro módulo (`<módulo>/<Operación>`).
@@ -1615,6 +1679,26 @@ mod tests {
         let mut a: VecDeque<String> = shop_answers().into();
         a.push_back(flows_answer());
         a
+    }
+
+    #[test]
+    fn stray_fields_in_a_flow_are_cleaned() {
+        let mut op = json!({"id": "Login", "flow": [
+            {"step": "load", "as": "user", "term": "user", "where": {"is_active": true}, "note": "x"},
+            {"step": "call", "name": "issue", "description": "d", "as": "tokens", "outputs": []},
+            {"step": "set", "target": "user.attempts", "value": 0},
+            {"step": "return"}
+        ]});
+        normalize_flow(&mut op);
+        assert_eq!(op["flow"][0]["where"]["is_active"], "true");
+        assert!(op["flow"][0].get("note").is_none());
+        assert_eq!(op["flow"][1]["as"], "tokens");
+        assert_eq!(op["flow"][2]["value"], "0");
+        // Un paso que no existe: fuera el flujo, no la operación.
+        let mut op = json!({"id": "X", "flow": [{"step": "persist", "var": "x"}]});
+        normalize_flow(&mut op);
+        assert!(op.get("flow").is_none());
+        assert_eq!(op["id"], "X");
     }
 
     #[test]

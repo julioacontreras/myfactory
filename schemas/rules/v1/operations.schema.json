@@ -356,8 +356,15 @@
         },
         {
           "additionalProperties": false,
-          "description": "Algo que no se puede decir con reglas (cifrar, firmar un token,\nllamar a otro sistema): una función con este nombre (snake_case) que\nescribe el programador. Puede leer y cambiar las variables y terminar\ncon uno de `errors`.",
+          "description": "Algo que no se puede decir con reglas (cifrar, firmar un token,\nllamar a otro sistema): una función con este nombre (snake_case) que\nescribe el programador. Puede leer y cambiar las variables, dejar lo\nque produce en `as` (con los campos de `outputs`) y terminar con uno\nde `errors`.",
           "properties": {
+            "as": {
+              "description": "Variable donde deja lo que produce (`tokens`), con sus campos en\n`outputs` (`tokens.access_token`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "description": {
               "type": "string"
             },
@@ -369,6 +376,12 @@
             },
             "name": {
               "type": "string"
+            },
+            "outputs": {
+              "items": {
+                "$ref": "#/$defs/Attribute"
+              },
+              "type": "array"
             },
             "step": {
               "const": "call",

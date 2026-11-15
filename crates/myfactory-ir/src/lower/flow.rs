@@ -250,7 +250,7 @@ impl Lower<'_> {
     fn declare(&mut self, cx: &mut Cx, at: &str, name: &str, kind: VarKind) {
         let term = match &kind {
             VarKind::One(t) => self.set.term(t).cloned(),
-            VarKind::Many(_) => None,
+            VarKind::Many(_) | VarKind::Hook { .. } => None,
             VarKind::Decision { output_type, .. } => {
                 // Las salidas de la decisión, como atributos opcionales.
                 let d = cx.decisions.iter().find(|d| &d.output_type == output_type);
@@ -593,11 +593,53 @@ impl Lower<'_> {
                 name,
                 description,
                 errors,
+                var,
+                outputs,
             } => {
+                // Lo que produce: un tipo con sus campos (los enum, como
+                // texto) y una variable de ese tipo.
+                let as_text = |a: &Attribute| Attribute {
+                    value_type: if a.value_type == ValueType::Enum {
+                        ValueType::String
+                    } else {
+                        a.value_type
+                    },
+                    values: Vec::new(),
+                    ..a.clone()
+                };
+                let outputs: Vec<Attribute> = outputs.iter().map(as_text).collect();
+                let output = var.as_ref().map(|v| {
+                    let def = TypeDef {
+                        term: format!("{}_{name}", cx.owner),
+                        name: format!("{}{}Output", cx.op.id, pascal(name)),
+                        doc: format!("Lo que deja el paso `{name}` de {}.", cx.op.id),
+                        fields: outputs.iter().map(|a| field_def(cx.owner, a)).collect(),
+                    };
+                    (v.clone(), def)
+                });
+                if let Some((v, def)) = &output {
+                    if cx.var(v).is_some() {
+                        self.issue(
+                            OPERATIONS,
+                            &format!("{at}.as"),
+                            format!("la variable `{v}` ya existe"),
+                        );
+                        return None;
+                    }
+                    cx.scope
+                        .push((v.clone(), synthetic(&def.term, outputs.clone())));
+                    cx.vars.push(VarDef {
+                        name: v.clone(),
+                        kind: VarKind::Hook {
+                            type_name: def.name.clone(),
+                        },
+                    });
+                }
                 hooks.push(HookDef {
                     name: name.clone(),
                     description: description.clone(),
                     errors: errors.iter().map(|e| error_name(e)).collect(),
+                    output,
                 });
                 Some(StepIr::Call { name: name.clone() })
             }
@@ -628,7 +670,9 @@ impl Lower<'_> {
                                         VarKind::Many(t) => {
                                             format!("con la lista de `{t}` (`list`)")
                                         }
-                                        VarKind::Decision { .. } => String::new(),
+                                        VarKind::Decision { .. } | VarKind::Hook { .. } => {
+                                            String::new()
+                                        }
                                     };
                                     self.issue(
                                         OPERATIONS,

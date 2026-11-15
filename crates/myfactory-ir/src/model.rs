@@ -398,6 +398,8 @@ pub enum VarKind {
     Many(String),
     /// Resultado de una tabla de decisión (`D001Output`).
     Decision { output_type: String, collect: bool },
+    /// Lo que deja un paso `call` (`LoginIssueTokensOutput`).
+    Hook { type_name: String },
 }
 
 #[derive(Debug, Clone)]
@@ -406,6 +408,8 @@ pub struct HookDef {
     pub description: String,
     /// Nombres de `BusinessError` con los que puede terminar.
     pub errors: Vec<String>,
+    /// Variable donde deja lo que produce, con su tipo.
+    pub output: Option<(String, TypeDef)>,
 }
 
 /// Cómo se busca una entidad.
