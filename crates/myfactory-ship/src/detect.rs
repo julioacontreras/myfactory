@@ -141,6 +141,9 @@ pub struct Spec {
     /// (`../<módulo>/proto`). Su carpeta `proto/` entra en la build como un
     /// contexto más (`proto-<módulo>`).
     pub proto_deps: Vec<String>,
+    /// Guarda sus datos en Postgres (un servicio generado con sus tablas en
+    /// `src/generated/schema.sql`): necesita `DATABASE_URL`.
+    pub postgres: bool,
     /// Python: se instala con requirements.txt (si no, con pyproject.toml).
     pub python_requirements: bool,
     pub gaps: Vec<Gap>,
@@ -162,6 +165,7 @@ impl Spec {
             rust_bin: String::new(),
             rust_locked: false,
             proto_deps: Vec::new(),
+            postgres: false,
             python_requirements: false,
             gaps: Vec::new(),
             warnings: Vec::new(),
@@ -559,6 +563,7 @@ fn rust(dir: &Path) -> Spec {
         _ => {}
     }
     s.proto_deps = proto_deps(dir);
+    s.postgres = dir.join("src/generated/schema.sql").is_file();
     let deps = read(dir, "Cargo.toml").unwrap_or_default();
     s.framework = ["tonic", "axum", "actix-web", "rocket", "warp"]
         .iter()
