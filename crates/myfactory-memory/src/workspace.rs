@@ -10,12 +10,12 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
-    AcquireWorktreeRequest, FileContent, FileEntry, ImportZipChunk, ImportZipResponse,
-    IntegrateConflict, IntegrateRequest, IntegrateResponse, IntegrateSuccess, ListFilesRequest,
-    ListFilesResponse, ReadFilesRequest, ReadFilesResponse, ReleaseWorktreeRequest,
-    ReleaseWorktreeResponse, RenewWorktreeRequest, RollbackRequest, RollbackResponse, Worktree,
-    WorktreeMode, import_zip_chunk::Payload, integrate_response::Result as IntegrateResult,
-    workspace_service_server::WorkspaceService,
+    AcquireWorktreeRequest, ExportZipChunk, ExportZipRequest, FileContent, FileEntry,
+    ImportZipChunk, ImportZipResponse, IntegrateConflict, IntegrateRequest, IntegrateResponse,
+    IntegrateSuccess, ListFilesRequest, ListFilesResponse, ReadFilesRequest, ReadFilesResponse,
+    ReleaseWorktreeRequest, ReleaseWorktreeResponse, RenewWorktreeRequest, RollbackRequest,
+    RollbackResponse, Worktree, WorktreeMode, import_zip_chunk::Payload,
+    integrate_response::Result as IntegrateResult, workspace_service_server::WorkspaceService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use regex::Regex;
@@ -26,6 +26,9 @@ use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
 
 use crate::error::{Error, Result, invalid, not_found, parse_uuid};
+
+/// Tamaño de cada trozo de un zip exportado.
+const EXPORT_CHUNK: usize = 1024 * 1024;
 use crate::projects::{ProjectRow, load, timestamp};
 use crate::{Ctx, git, lock, tracker, zipimport};
 
@@ -650,6 +653,40 @@ impl Workspace {
         })
     }
 
+    /// Zip de una carpeta en un commit, en trozos de [`EXPORT_CHUNK`].
+    async fn export_zip(&self, req: ExportZipRequest) -> Result<Vec<ExportZipChunk>> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let prefix = validate_path(&req.prefix, "prefix")?;
+        if prefix.is_empty() {
+            return Err(invalid("prefix es obligatorio: la carpeta que se exporta"));
+        }
+        let project = load(&self.ctx.pool, project_id).await?;
+        let repo = project.repo();
+        let commit = resolve(&repo, &req.commit).await?;
+        if git::ls_tree(&repo, &commit, &prefix, false)
+            .await?
+            .is_none()
+        {
+            return Err(not_found(format!("la carpeta {prefix} no existe")));
+        }
+        let zip = git::archive_zip(&repo, &commit, &prefix).await?;
+        let mut chunks: Vec<ExportZipChunk> = zip
+            .chunks(EXPORT_CHUNK)
+            .map(|c| ExportZipChunk {
+                commit: String::new(),
+                data: c.to_vec(),
+            })
+            .collect();
+        match chunks.first_mut() {
+            Some(first) => first.commit = commit,
+            None => chunks.push(ExportZipChunk {
+                commit,
+                data: Vec::new(),
+            }),
+        }
+        Ok(chunks)
+    }
+
     async fn list_files(&self, req: ListFilesRequest) -> Result<ListFilesResponse> {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let prefix = validate_path(&req.prefix, "prefix")?;
@@ -816,6 +853,20 @@ impl WorkspaceService for Workspace {
         r: Request<RollbackRequest>,
     ) -> std::result::Result<Response<RollbackResponse>, Status> {
         Ok(Response::new(self.rollback(r.into_inner()).await?))
+    }
+
+    type ExportZipStream = std::pin::Pin<
+        Box<dyn tokio_stream::Stream<Item = std::result::Result<ExportZipChunk, Status>> + Send>,
+    >;
+
+    async fn export_zip(
+        &self,
+        r: Request<ExportZipRequest>,
+    ) -> std::result::Result<Response<Self::ExportZipStream>, Status> {
+        let chunks = self.export_zip(r.into_inner()).await?;
+        Ok(Response::new(Box::pin(tokio_stream::iter(
+            chunks.into_iter().map(Ok),
+        ))))
     }
 
     async fn list_files(

@@ -54,6 +54,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(modules::extract_module_rules))
         .routes(routes!(modules::approve_module_rules))
+        .routes(routes!(modules::export_module_zip))
         .routes(routes!(
             projects::get_llm_settings,
             projects::update_llm_settings
