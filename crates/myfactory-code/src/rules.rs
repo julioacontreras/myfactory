@@ -6,8 +6,10 @@
 //! generación:
 //! - el stack de cada tipo ([`stack`]);
 //! - las reglas para el planificador ([`load`], [`prompt`]);
-//! - el `.proto` de un `service`, generado sin LLM desde `operations.json`
-//!   antes de planificar ([`write_proto`]);
+//! - en un `service`, lo que sale de las reglas sin LLM (`.proto`, tipos,
+//!   reglas y decisiones compiladas, errores, repositorios, esqueleto
+//!   `tonic`), con `myfactory-codegen-rust`, antes de planificar
+//!   ([`write_generated`]);
 //! - las carpetas que los programadores no pueden tocar ([`protected`]);
 //! - la comprobación fija del verificador: cada regla o decisión que cita
 //!   una tarea aparece en el código del módulo, en sus tests ([`missing`]).
@@ -34,14 +36,26 @@ pub fn stack(kind: &str, module: &str) -> String {
     match kind {
         "service" => format!(
             "Servicio interno en Rust (edición 2024) que expone sus operaciones por gRPC con \
-             `tonic` y `prost`, sobre `tokio`.\n\
-             - El contrato es `{proto}`: se genera desde `rules/operations.json` y no se edita a \
-             mano. Compílalo en `build.rs` con `tonic-prost-build`; usa `protoc-bin-vendored` para \
-             protoc (en el contenedor de build no hay protoc).\n\
-             - Escucha por TCP en el puerto de la variable `PORT` (por defecto 50051).\n\
-             - Los errores de negocio son `tonic::Status` con el motivo de `ErrorReason` del \
-             .proto.\n\
-             - `Cargo.toml` en la raíz del módulo; `cargo build` y `cargo test` deben pasar."
+             `tonic` y `prost`, sobre `tokio`. Casi todo sale de las reglas sin LLM y ya está \
+             en el repositorio:\n\
+             - `{proto}`: el contrato gRPC. No se edita.\n\
+             - `{module}/src/generated/`: no se edita (se regenera cuando cambian las reglas). \
+             `types.rs` (structs y enums del vocabulario), `rules.rs` (cada regla compilada: \
+             `r_014(&order, &settings) -> bool`, las derivaciones devuelven el valor), \
+             `decisions.rs` (cada tabla: `d_001(..) -> Option<D001Output>`), `errors.rs` \
+             (`BusinessError`, con `.into()` a `tonic::Status` y su `ErrorReason`), `store.rs` \
+             (`Repository<T>` e `InMemory<T>`), `proto_conv.rs` (`From`/`TryFrom` entre \
+             `crate::pb` y los tipos) y `tests.rs` (tests de reglas y decisiones).\n\
+             - El esqueleto: `Cargo.toml`, `build.rs`, `src/main.rs` (puerto `PORT`, 50051), \
+             `src/lib.rs`, `src/state.rs` (`AppState` con un repositorio por término), \
+             `src/server.rs` (cada `rpc` llama a `crate::ops::<op>::handle`) y `src/ops/mod.rs`. \
+             Si hace falta cambiar uno (p. ej. una dependencia), se borra su primera línea, la \
+             marca \"Generado por myfactory-codegen\", para que no se regenere.\n\
+             - Lo que falta: el cuerpo de cada operación en `src/ops/<op>.rs` \
+             (`pub async fn handle(state: &AppState, request: pb::XRequest) -> \
+             Result<pb::XResponse, Status>`) y sus tests de integración en `tests/`. Las \
+             operaciones llaman a las reglas y decisiones generadas: no las reimplementan.\n\
+             - `cargo build` y `cargo test` deben pasar."
         ),
         "api" => "API pública en Rust (edición 2024) con `axum` sobre `tokio` y `utoipa` para el \
              OpenAPI (en `/openapi.json`).\n\
@@ -67,6 +81,16 @@ pub fn proto_path(module: &str) -> String {
 
 /// Carpetas del módulo que un programador no puede tocar.
 pub fn protected(module: &str) -> Vec<String> {
+    vec![
+        format!("{module}/rules"),
+        format!("{module}/proto"),
+        format!("{module}/src/generated"),
+    ]
+}
+
+/// Carpetas que no cuentan al buscar una regla en el código: las que solo la
+/// citan. El código generado sí cuenta: ahí está la regla compilada.
+fn not_code(module: &str) -> Vec<String> {
     vec![format!("{module}/rules"), format!("{module}/proto")]
 }
 
@@ -141,18 +165,19 @@ pub fn prompt(files: &BTreeMap<String, String>) -> String {
     }
 }
 
-/// Escribe el .proto de un `service` desde sus reglas y lo integra. Devuelve
-/// el commit de main después (el mismo si no cambió nada).
-pub async fn write_proto(
+/// Escribe lo que sale de las reglas de un `service` (con
+/// `myfactory-codegen-rust`) y lo integra en un solo commit. Devuelve el
+/// commit de main después (el mismo si no cambió nada) y cuántos ficheros
+/// se escribieron.
+pub async fn write_generated(
     ctx: &Ctx,
     project: &str,
     job: &str,
     module: &str,
     set: &RuleSet,
-) -> anyhow::Result<String> {
-    let proto = myfactory_rules::proto::generate(module, set)
-        .map_err(|e| anyhow::anyhow!("no se pudo generar el .proto: {e}"))?;
-    let path = proto_path(module);
+) -> anyhow::Result<(String, usize)> {
+    let files = myfactory_codegen_rust::generate(module, set)
+        .map_err(|e| anyhow::anyhow!("no se pudo generar el código desde las reglas: {e}"))?;
     for _ in 0..2 {
         let wt = ctx
             .memory
@@ -169,25 +194,23 @@ pub async fn write_proto(
             .await
             .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
             .into_inner();
-        let written = (|| {
-            let full = Path::new(&wt.path).join(&path);
-            std::fs::create_dir_all(full.parent().expect("tiene carpeta"))?;
-            std::fs::write(&full, &proto)
-        })();
+        let written = write_files(Path::new(&wt.path), &files);
         let result = match written {
-            Ok(()) => ctx
+            Ok(n) => ctx
                 .memory
                 .workspace
                 .clone()
                 .integrate(IntegrateRequest {
                     worktree_id: wt.id.clone(),
-                    commit_message: format!("proto: contrato de {module} desde sus reglas"),
+                    commit_message: format!("codegen: {module} desde sus reglas"),
                     job_id: job.to_owned(),
                 })
                 .await
-                .map(|r| r.into_inner().result)
-                .map_err(|s| anyhow::anyhow!("no se pudo integrar el .proto: {}", s.message())),
-            Err(e) => Err(anyhow::anyhow!("no se pudo escribir {path}: {e}")),
+                .map(|r| (r.into_inner().result, n))
+                .map_err(|s| {
+                    anyhow::anyhow!("no se pudo integrar el código generado: {}", s.message())
+                }),
+            Err(e) => Err(e),
         };
         let _ = ctx
             .memory
@@ -196,12 +219,44 @@ pub async fn write_proto(
             .release_worktree(ReleaseWorktreeRequest { worktree_id: wt.id })
             .await;
         match result? {
-            Some(integrate_response::Result::Success(s)) => return Ok(s.commit),
-            Some(integrate_response::Result::Conflict(_)) => continue,
-            None => anyhow::bail!("respuesta de integración vacía"),
+            (Some(integrate_response::Result::Success(s)), n) => return Ok((s.commit, n)),
+            (Some(integrate_response::Result::Conflict(_)), _) => continue,
+            (None, _) => anyhow::bail!("respuesta de integración vacía"),
         }
     }
-    anyhow::bail!("el .proto da conflicto con main dos veces seguidas")
+    anyhow::bail!("el código generado da conflicto con main dos veces seguidas")
+}
+
+/// Escribe los ficheros generados en `root` según su política (los de las
+/// operaciones solo si no existen; el esqueleto, si conserva la marca) y
+/// formatea los de Rust con `rustfmt` si está. Devuelve cuántos escribió.
+pub fn write_files(root: &Path, files: &[myfactory_codegen_rust::File]) -> anyhow::Result<usize> {
+    let mut rust = Vec::new();
+    let mut written = 0;
+    for f in files {
+        let full = root.join(&f.path);
+        let current = std::fs::read_to_string(&full).ok();
+        if !f.should_write(current.as_deref()) {
+            continue;
+        }
+        std::fs::create_dir_all(full.parent().expect("tiene carpeta"))
+            .and_then(|()| std::fs::write(&full, &f.content))
+            .map_err(|e| anyhow::anyhow!("no se pudo escribir {}: {e}", f.path))?;
+        written += 1;
+        if f.path.ends_with(".rs") {
+            rust.push(full);
+        }
+    }
+    if !rust.is_empty() {
+        // Sin rustfmt el código vale igual: solo se lee peor.
+        let _ = std::process::Command::new("rustfmt")
+            .args(["--edition", "2024"])
+            .args(&rust)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    Ok(written)
 }
 
 static RULE_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([RD])-([0-9]{3,})\b").unwrap());
@@ -233,7 +288,7 @@ pub fn missing(root: &Path, module: &str, ids: &[String]) -> Vec<String> {
         return Vec::new();
     }
     let mut pending: Vec<&String> = ids.iter().collect();
-    let skip = protected(module);
+    let skip = not_code(module);
     let mut stack = vec![root.join(module)];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -313,6 +368,59 @@ mod tests {
         assert_eq!(missing(d.path(), "orders", &ids), ["R-002"]);
         w("orders/tests/rules.rs", "// Prueba de R-002\n");
         assert!(missing(d.path(), "orders", &ids).is_empty());
+    }
+
+    #[test]
+    fn writes_generated_files_by_policy() {
+        let d = tempfile::tempdir().unwrap();
+        let mut files = std::collections::BTreeMap::new();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../myfactory-rules/tests/fixtures/shop/rules");
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            files.insert(
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read_to_string(e.path()).unwrap(),
+            );
+        }
+        let (set, _) = RuleSet::parse(&files);
+        let generated = myfactory_codegen_rust::generate("orders", &set).unwrap();
+        let n = write_files(d.path(), &generated).unwrap();
+        assert_eq!(n, generated.len());
+        let root = d.path().join("orders");
+        assert!(root.join("src/generated/rules.rs").exists());
+        assert!(root.join("proto/orders.proto").exists());
+        // La operación escrita y el lib.rs sin marca no se pisan; lo generado, sí.
+        std::fs::write(root.join("src/ops/get_order.rs"), "// mío\n").unwrap();
+        std::fs::write(root.join("src/lib.rs"), "// editado\n").unwrap();
+        std::fs::write(root.join("src/generated/rules.rs"), "// roto\n").unwrap();
+        let n = write_files(d.path(), &generated).unwrap();
+        let ops = generated
+            .iter()
+            .filter(|f| f.overwrite == myfactory_codegen_rust::Overwrite::IfMissing)
+            .count();
+        assert_eq!(n, generated.len() - 1 - ops);
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/ops/get_order.rs")).unwrap(),
+            "// mío\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/lib.rs")).unwrap(),
+            "// editado\n"
+        );
+        assert!(
+            std::fs::read_to_string(root.join("src/generated/rules.rs"))
+                .unwrap()
+                .contains("pub fn r_002")
+        );
+        // El código generado cuenta para la comprobación de reglas.
+        assert!(
+            missing(
+                d.path(),
+                "orders",
+                &["R-002".to_owned(), "D-001".to_owned()]
+            )
+            .is_empty()
+        );
     }
 
     #[test]

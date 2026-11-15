@@ -147,6 +147,8 @@ pub struct PathStep {
 pub enum FieldKind {
     /// Valor; `optional` si puede faltar.
     Scalar { optional: bool },
+    /// Lista de valores (`tags`, enum `many`).
+    ScalarMany,
     /// Otro término, que puede faltar.
     RefOne,
     /// Lista de otro término.

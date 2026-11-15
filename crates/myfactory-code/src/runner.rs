@@ -119,7 +119,8 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
         let settings = LlmSettings::from_json(&plan.llm_settings)
             .map_err(|e| CallError::Other(anyhow::anyhow!("ajustes de IA no válidos: {e}")))?;
         // Módulo escrito desde reglas: sus reglas, su stack y, en un
-        // `service`, su .proto generado antes de planificar.
+        // `service`, lo que sale de las reglas sin LLM (contrato, tipos,
+        // reglas compiladas, esqueleto), generado antes de planificar.
         let mut listing_commit = plan.base_commit.clone();
         let mut rules_context = String::new();
         if !plan.rules_commit.is_empty() {
@@ -127,18 +128,22 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                 .await
                 .map_err(CallError::Other)?;
             if plan.module_kind == "service" {
-                listing_commit = rules::write_proto(ctx, &project, &job, &plan.module_name, &set)
-                    .await
-                    .map_err(CallError::Other)?;
+                let (commit, written) =
+                    rules::write_generated(ctx, &project, &job, &plan.module_name, &set)
+                        .await
+                        .map_err(CallError::Other)?;
+                listing_commit = commit;
                 record(
                     ctx,
                     &project,
                     &job,
-                    "plan.proto",
+                    "plan.codegen",
                     StepStatus::Progress,
                     format!(
-                        "Contrato gRPC generado desde las reglas: {}",
-                        rules::proto_path(&plan.module_name)
+                        "Código generado desde las reglas ({written} ficheros): contrato {}, \
+                         tipos, reglas, decisiones y esqueleto en {}/src/generated",
+                        rules::proto_path(&plan.module_name),
+                        plan.module_name
                     ),
                     &listing_commit,
                 )

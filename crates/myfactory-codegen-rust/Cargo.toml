@@ -1,0 +1,16 @@
+[package]
+name = "myfactory-codegen-rust"
+description = "Generador de Rust (servicio gRPC con tonic) a partir de la IR de las reglas de un módulo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+myfactory-ir.workspace = true
+myfactory-rules.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

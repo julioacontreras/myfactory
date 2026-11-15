@@ -598,7 +598,10 @@ impl Modules {
         issues.append(&mut report.issues);
         // Si pasan el validador, también tienen que tener tipos coherentes
         // (los necesita el generador de código).
-        if issues.iter().all(|i| i.severity != myfactory_rules::Severity::Error) {
+        if issues
+            .iter()
+            .all(|i| i.severity != myfactory_rules::Severity::Error)
+        {
             issues.extend(myfactory_ir::type_issues(&module.name, &set));
         }
         let report = myfactory_rules::Report { issues };
@@ -710,7 +713,10 @@ impl Modules {
         issues.append(&mut report.issues);
         // Si pasan el validador, también tienen que tener tipos coherentes
         // (los necesita el generador de código).
-        if issues.iter().all(|i| i.severity != myfactory_rules::Severity::Error) {
+        if issues
+            .iter()
+            .all(|i| i.severity != myfactory_rules::Severity::Error)
+        {
             issues.extend(myfactory_ir::type_issues(&module.name, &set));
         }
         let report = myfactory_rules::Report { issues };
