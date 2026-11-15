@@ -590,16 +590,17 @@ pub async fn project_spend(pool: &PgPool, project_id: Uuid) -> sqlx::Result<i64>
     .try_get("total")
 }
 
-/// Cierra los planes aprobados que ya no tienen tareas pendientes.
-pub async fn finish_plans(pool: &PgPool) -> sqlx::Result<u64> {
-    let r = sqlx::query(
+/// Cierra los planes aprobados que ya no tienen tareas pendientes. Devuelve
+/// los que cerró.
+pub async fn finish_plans(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
         "UPDATE plans p SET status = 'done', updated_at = now() WHERE status = 'running' \
          AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.plan_id = p.id \
-                         AND t.status IN ('queued', 'running', 'verifying'))",
+                         AND t.status IN ('queued', 'running', 'verifying')) \
+         RETURNING id",
     )
-    .execute(pool)
-    .await?;
-    Ok(r.rows_affected())
+    .fetch_all(pool)
+    .await
 }
 
 /// Al arrancar: lo que estaba en marcha vuelve a la cola.

@@ -26,10 +26,10 @@ use uuid::Uuid;
 
 use crate::agents::{self, Attempt, ToolCtx};
 use crate::llmcall::{CallError, Caller, Job};
-use crate::rules;
 use crate::store::{self, PlanRow, TaskRow};
 use crate::tools::Workspace;
 use crate::{Ctx, sandbox, tracker};
+use crate::{readme, rules};
 
 /// Tamaño máximo del diff que ve el verificador.
 const MAX_DIFF: usize = 150_000;
@@ -236,6 +236,68 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Escribe el README.md del módulo de un plan terminado (sin LLM, desde el
+/// código integrado) y lo integra. Si alguien lo editó y quitó la marca, no
+/// lo toca.
+async fn write_readme(ctx: Arc<Ctx>, plan_id: Uuid) {
+    let mut plan = match store::get_plan(&ctx.pool, plan_id).await {
+        Ok(Some(p)) => p,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::warn!(error = %e, "no se pudo leer el plan para el README");
+            return;
+        }
+    };
+    let (project, job) = (plan.project_id.to_string(), plan.id.to_string());
+    let module = match module_dir(&ctx, &mut plan).await {
+        Ok(m) if !m.is_empty() => m,
+        Ok(_) => return,
+        Err(e) => {
+            tracing::warn!(
+                error = format!("{e:#}"),
+                "no se encontró el módulo para el README"
+            );
+            return;
+        }
+    };
+    let kind = plan.module_kind.clone();
+    let result = rules::commit_in_worktree(
+        &ctx,
+        &project,
+        &job,
+        &format!("docs: README.md de {module}"),
+        |root| readme::write(root, &module, &kind),
+    )
+    .await;
+    match result {
+        Ok((commit, 1)) => {
+            record(
+                &ctx,
+                &project,
+                &job,
+                "plan.readme",
+                StepStatus::Succeeded,
+                format!("README.md generado: {module}/README.md"),
+                &commit,
+            )
+            .await
+        }
+        Ok(_) => {}
+        Err(e) => {
+            record(
+                &ctx,
+                &project,
+                &job,
+                "plan.readme",
+                StepStatus::Failed,
+                format!("No se pudo generar el README.md: {e:#}"),
+                "",
+            )
+            .await
+        }
+    }
+}
+
 // --- Despacho de tareas ----------------------------------------------------------
 
 fn overlaps(a: &[String], b: &[String]) -> bool {
@@ -250,8 +312,14 @@ pub async fn dispatch_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver
     let mut settings_cache: HashMap<Uuid, u32> = HashMap::new();
     loop {
         while running.try_join_next().is_some() {}
-        if let Err(e) = store::finish_plans(&ctx.pool).await {
-            tracing::warn!(error = %e, "no se pudieron cerrar los planes terminados");
+        match store::finish_plans(&ctx.pool).await {
+            // Cada plan que termina deja el README.md de su módulo al día.
+            Ok(done) => {
+                for id in done {
+                    tokio::spawn(write_readme(ctx.clone(), id));
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "no se pudieron cerrar los planes terminados"),
         }
         let capacity = ctx
             .config
