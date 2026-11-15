@@ -1945,6 +1945,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "myfactory-codegen-rust",
  "myfactory-llm",
  "myfactory-memory",
  "myfactory-proto",
@@ -1967,6 +1968,16 @@ dependencies = [
  "tracing",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "myfactory-codegen-rust"
+version = "0.1.0"
+dependencies = [
+ "myfactory-ir",
+ "myfactory-rules",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

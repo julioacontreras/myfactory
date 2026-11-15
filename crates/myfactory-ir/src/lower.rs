@@ -216,6 +216,7 @@ impl Lower<'_> {
             let field = match (a.value_type, a.many) {
                 (ValueType::Ref, true) => FieldKind::RefMany,
                 (ValueType::Ref, false) => FieldKind::RefOne,
+                (_, true) => FieldKind::ScalarMany,
                 _ => FieldKind::Scalar {
                     optional: !a.required,
                 },

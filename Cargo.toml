@@ -14,6 +14,7 @@ members = [
     "crates/myfactory-ticket",
     "crates/myfactory-rules",
     "crates/myfactory-ir",
+    "crates/myfactory-codegen-rust",
 ]
 
 [workspace.package]
@@ -29,6 +30,7 @@ myfactory-rpc = { path = "crates/myfactory-rpc" }
 myfactory-llm = { path = "crates/myfactory-llm" }
 myfactory-rules = { path = "crates/myfactory-rules" }
 myfactory-ir = { path = "crates/myfactory-ir" }
+myfactory-codegen-rust = { path = "crates/myfactory-codegen-rust" }
 
 tonic = "0.14"
 tonic-prost = "0.14"
