@@ -672,6 +672,14 @@ fn validate(files: &Files) -> myfactory_rules::Report {
     };
     let mut report = myfactory_rules::validate(&set, &opts);
     issues.append(&mut report.issues);
+    // Con el validador en verde, los tipos (los necesita el generador de
+    // código): sus problemas vuelven al modelo igual que los demás.
+    if issues
+        .iter()
+        .all(|i| i.severity != myfactory_rules::Severity::Error)
+    {
+        issues.extend(myfactory_ir::type_issues("module", &set));
+    }
     myfactory_rules::Report { issues }
 }
 

@@ -1,0 +1,948 @@
+//! Los ficheros del módulo, a partir de la IR.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::fmt::Write;
+
+use myfactory_ir::*;
+use myfactory_rules::proto::pascal;
+use myfactory_rules::{Exposure, HitPolicy, OperationKind, RuleKind};
+
+use crate::expr::{coerce, compile, compile_as};
+use crate::names::{crate_name, doc, field_type, ident, quoted, rust_type, variant};
+use crate::{File, MARK, Overwrite};
+
+/// Cabecera de los ficheros de Rust generados.
+fn header() -> String {
+    format!("// {MARK} desde rules/. No se edita: se cambian las reglas y se vuelve a generar.\n")
+}
+
+/// Cabecera de los ficheros que se crean una vez y se pueden editar.
+fn scaffold_header() -> String {
+    format!("// {MARK}. Si lo editas, borra esta línea para que no se vuelva a generar.\n")
+}
+
+const PRELUDE: &str = "#![allow(unused_imports, unused_variables, unused_mut, dead_code, clippy::all)]\n\n\
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};\n\
+use rust_decimal::Decimal;\n\
+use rust_decimal::prelude::ToPrimitive;\n\n\
+use super::feel;\n\
+use super::types::*;\n";
+
+pub fn files(ir: &Ir, proto: &str) -> Vec<File> {
+    let g = |path: &str, content: String| File {
+        path: format!("{}/{path}", ir.module),
+        content,
+        overwrite: Overwrite::Always,
+    };
+    let s = |path: &str, content: String| File {
+        path: format!("{}/{path}", ir.module),
+        content,
+        overwrite: Overwrite::IfGenerated,
+    };
+    let mut out = vec![
+        g(
+            &format!("proto/{}.proto", crate_name(&ir.module)),
+            proto.to_owned(),
+        ),
+        g("src/generated/mod.rs", generated_mod()),
+        g(
+            "src/generated/feel.rs",
+            include_str!("../runtime/feel.rs").to_owned(),
+        ),
+        g("src/generated/types.rs", types(ir)),
+        g("src/generated/rules.rs", rules(ir)),
+        g("src/generated/decisions.rs", decisions(ir)),
+        g("src/generated/errors.rs", errors(ir)),
+        g("src/generated/store.rs", store()),
+        g("src/generated/proto_conv.rs", proto_conv(ir)),
+        g("src/generated/tests.rs", tests(ir)),
+        s("Cargo.toml", cargo_toml(ir)),
+        s("build.rs", build_rs(ir)),
+        s("src/main.rs", main_rs(ir)),
+        s("src/lib.rs", lib_rs(ir)),
+        s("src/state.rs", state_rs(ir)),
+        s("src/server.rs", server_rs(ir)),
+        s("src/ops/mod.rs", ops_mod(ir)),
+    ];
+    for op in rpcs(ir) {
+        out.push(File {
+            path: format!("{}/src/ops/{}.rs", ir.module, op.fn_name),
+            content: op_stub(op),
+            overwrite: Overwrite::IfMissing,
+        });
+    }
+    out
+}
+
+/// Operaciones que son un `rpc` (internas y que no son eventos).
+fn rpcs(ir: &Ir) -> impl Iterator<Item = &OperationIr> {
+    ir.operations
+        .iter()
+        .filter(|o| o.exposure == Exposure::Internal && o.kind != OperationKind::Event)
+}
+
+fn generated_mod() -> String {
+    let mut s = header();
+    s.push_str(
+        "//! Lo que sale de las reglas sin LLM: tipos, reglas, decisiones, errores,\n\
+         //! repositorios y conversiones con el .proto. Las operaciones (`crate::ops`)\n\
+         //! lo usan.\n\n\
+         pub mod decisions;\npub mod errors;\npub mod feel;\npub mod proto_conv;\npub mod rules;\npub mod store;\npub mod types;\n\n\
+         #[cfg(test)]\nmod tests;\n",
+    );
+    s
+}
+
+// --- Tipos -----------------------------------------------------------------
+
+fn types(ir: &Ir) -> String {
+    let mut s = header();
+    s.push_str("//! Tipos del dominio, de `rules/vocabulary.json`.\n");
+    s.push_str("#![allow(unused_imports, clippy::all)]\n\nuse chrono::{DateTime, NaiveDate, TimeDelta, Utc};\nuse rust_decimal::Decimal;\n");
+    for e in &ir.enums {
+        let _ = writeln!(
+            s,
+            "\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]"
+        );
+        let _ = writeln!(s, "pub enum {} {{", e.name);
+        for (i, v) in e.values.iter().enumerate() {
+            if i == 0 {
+                s.push_str("    #[default]\n");
+            }
+            let _ = writeln!(s, "    {},", variant(v));
+        }
+        s.push_str("}\n");
+        let _ = writeln!(s, "\nimpl {} {{", e.name);
+        s.push_str("    /// Valor tal como está en las reglas.\n    pub fn as_str(&self) -> &'static str {\n        match self {\n");
+        for v in &e.values {
+            let _ = writeln!(s, "            Self::{} => {},", variant(v), quoted(v));
+        }
+        s.push_str(
+            "        }\n    }\n\n    pub fn parse(s: &str) -> Option<Self> {\n        match s {\n",
+        );
+        for v in &e.values {
+            let _ = writeln!(
+                s,
+                "            {} => Some(Self::{}),",
+                quoted(v),
+                variant(v)
+            );
+        }
+        s.push_str("            _ => None,\n        }\n    }\n}\n");
+    }
+    for t in &ir.types {
+        s.push('\n');
+        s.push_str(&doc("", &t.doc));
+        s.push_str("#[derive(Debug, Clone, PartialEq, Default)]\n");
+        let _ = writeln!(s, "pub struct {} {{", t.name);
+        for f in &t.fields {
+            s.push_str(&doc("    ", &f.doc));
+            let _ = writeln!(s, "    pub {}: {},", ident(&f.name), field_type(f));
+        }
+        s.push_str("}\n");
+    }
+    s
+}
+
+// --- Reglas ----------------------------------------------------------------
+
+fn kind_name(k: RuleKind) -> &'static str {
+    match k {
+        RuleKind::Definition => "definición",
+        RuleKind::Derivation => "derivación",
+        RuleKind::Obligation => "obligación",
+        RuleKind::Prohibition => "prohibición",
+        RuleKind::Permission => "permiso",
+    }
+}
+
+fn params(ir: &Ir, roots: &[String]) -> String {
+    roots
+        .iter()
+        .map(|r| {
+            let ty = ir
+                .type_def(r)
+                .map(|t| t.name.clone())
+                .unwrap_or_else(|| pascal(r));
+            format!("{}: &{ty}", ident(r))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn rules(ir: &Ir) -> String {
+    let mut s = header();
+    s.push_str("//! Reglas de negocio, de `rules/rules.json`: una función por regla.\n//! Devuelven `true` si la regla se cumple (null no se cumple).\n");
+    s.push_str(PRELUDE);
+    for r in &ir.rules {
+        s.push('\n');
+        let text = format!("{} · {}: {}", r.id, kind_name(r.kind), r.statement);
+        if matches!(r.body, RuleBody::None) {
+            // Sin condición no hay función: un comentario normal.
+            s.push_str(&doc("", &text).replacen("///", "//", 1));
+            continue;
+        }
+        s.push_str(&doc("", &text));
+        let p = params(ir, &r.params);
+        match &r.body {
+            RuleBody::Condition(c) => {
+                let check = match r.kind {
+                    RuleKind::Prohibition => "!feel::is_true(condition)",
+                    _ => "feel::is_true(condition)",
+                };
+                let _ = writeln!(
+                    s,
+                    "pub fn {}({p}) -> bool {{\n    let condition: Option<bool> = {};\n    {check}\n}}",
+                    r.fn_name,
+                    compile(c)
+                );
+            }
+            RuleBody::Derivation {
+                target,
+                value,
+                guard,
+            } => {
+                let ty = rust_type(&target.ty);
+                let ret = if target.ty.is_list() {
+                    ty.clone()
+                } else {
+                    format!("Option<{ty}>")
+                };
+                let _ = writeln!(s, "/// Calcula el valor del atributo que deriva.");
+                let _ = writeln!(s, "pub fn {}({p}) -> {ret} {{", r.fn_name);
+                if let Some(g) = guard {
+                    let empty = if target.ty.is_list() {
+                        "Vec::new()"
+                    } else {
+                        "None"
+                    };
+                    let _ = writeln!(
+                        s,
+                        "    if !feel::is_true({}) {{\n        return {empty};\n    }}",
+                        compile(g)
+                    );
+                }
+                let _ = writeln!(s, "    {}\n}}", compile_as(value, &target.ty));
+            }
+            RuleBody::None => unreachable!(),
+        }
+    }
+    s
+}
+
+// --- Decisiones ------------------------------------------------------------
+
+fn decisions(ir: &Ir) -> String {
+    let mut s = header();
+    s.push_str("//! Tablas de decisión, de `rules/decisions.json`: una función por tabla.\n");
+    s.push_str(PRELUDE);
+    for d in &ir.decisions {
+        let policy = match d.hit_policy {
+            HitPolicy::Unique => "unique",
+            HitPolicy::First => "first",
+            HitPolicy::Any => "any",
+            HitPolicy::Collect => "collect",
+        };
+        let _ = write!(
+            s,
+            "\n/// Salida de {} ({}).\n#[derive(Debug, Clone, PartialEq)]\npub struct {} {{\n",
+            d.id, d.name, d.output_type
+        );
+        for o in &d.outputs {
+            s.push_str(&doc("    ", &o.doc));
+            let _ = writeln!(
+                s,
+                "    pub {}: Option<{}>,",
+                ident(&o.name),
+                rust_type(&o.ty)
+            );
+        }
+        s.push_str("}\n\n");
+        s.push_str(&doc(
+            "",
+            &format!("{} · {} (política {policy}).", d.id, d.name),
+        ));
+        let ret = if d.hit_policy == HitPolicy::Collect {
+            format!("Vec<{}>", d.output_type)
+        } else {
+            format!("Option<{}>", d.output_type)
+        };
+        let _ = writeln!(
+            s,
+            "pub fn {}({}) -> {ret} {{",
+            d.fn_name,
+            params(ir, &d.params)
+        );
+        // Entradas: los números se comparan como decimales.
+        let mut input_types = Vec::new();
+        for (name, x) in &d.inputs {
+            let t = if x.ty.is_numeric() {
+                IrType::Decimal
+            } else {
+                x.ty.clone()
+            };
+            let _ = writeln!(
+                s,
+                "    let in_{} = {};",
+                name,
+                coerce(&compile(x), &x.ty, &t)
+            );
+            input_types.push(t);
+        }
+        if d.hit_policy == HitPolicy::Collect {
+            s.push_str("    let mut out = Vec::new();\n");
+        }
+        for (r, row) in d.rows.iter().enumerate() {
+            let conds: Vec<String> = row
+                .cells
+                .iter()
+                .zip(&d.inputs)
+                .zip(&input_types)
+                .map(|((cell, (name, _)), t)| cell_code(cell, &format!("in_{name}"), t))
+                .collect();
+            let fields: Vec<String> = row
+                .outputs
+                .iter()
+                .zip(&d.outputs)
+                .map(|(x, o)| format!("{}: {}", ident(&o.name), compile_as(x, &o.ty)))
+                .collect();
+            let value = format!("{} {{ {} }}", d.output_type, fields.join(", "));
+            if let Some(desc) = &row.description {
+                s.push_str(&format!(
+                    "    // Fila {}: {}\n",
+                    r + 1,
+                    desc.replace('\n', " ")
+                ));
+            } else {
+                s.push_str(&format!("    // Fila {}\n", r + 1));
+            }
+            let cond = if conds.is_empty() {
+                "true".to_owned()
+            } else {
+                conds.join(" && ")
+            };
+            if d.hit_policy == HitPolicy::Collect {
+                let _ = writeln!(s, "    if {cond} {{\n        out.push({value});\n    }}");
+            } else {
+                let _ = writeln!(s, "    if {cond} {{\n        return Some({value});\n    }}");
+            }
+        }
+        s.push_str(if d.hit_policy == HitPolicy::Collect {
+            "    out\n}\n"
+        } else {
+            "    None\n}\n"
+        });
+    }
+    s
+}
+
+fn cell_code(cell: &TCell, var: &str, ty: &IrType) -> String {
+    match cell {
+        TCell::Any => "true".into(),
+        TCell::Tests { negated, tests } => {
+            let parts: Vec<String> = tests
+                .iter()
+                .map(|t| match t {
+                    TTest::Eq(e) => format!(
+                        "feel::is_true(feel::cmp({var}.clone(), {}, feel::Cmp::Eq))",
+                        compile_as(e, ty)
+                    ),
+                    TTest::Cmp(op, e) => {
+                        let op = match op {
+                            CmpOp::Eq => "Eq",
+                            CmpOp::Ne => "Ne",
+                            CmpOp::Lt => "Lt",
+                            CmpOp::Le => "Le",
+                            CmpOp::Gt => "Gt",
+                            CmpOp::Ge => "Ge",
+                        };
+                        format!(
+                            "feel::is_true(feel::cmp({var}.clone(), {}, feel::Cmp::{op}))",
+                            compile_as(e, ty)
+                        )
+                    }
+                    TTest::Range(r) => format!(
+                        "feel::is_true(feel::in_range({var}.clone(), {}, {}, {}, {}))",
+                        compile_as(&r.low, ty),
+                        r.low_inclusive,
+                        compile_as(&r.high, ty),
+                        r.high_inclusive
+                    ),
+                })
+                .collect();
+            let any = format!("({})", parts.join(" || "));
+            if *negated { format!("!{any}") } else { any }
+        }
+    }
+}
+
+// --- Errores ---------------------------------------------------------------
+
+fn errors(ir: &Ir) -> String {
+    let mut s = header();
+    s.push_str("//! Errores de negocio de las operaciones, con su motivo del .proto\n//! (`ErrorReason`).\n#![allow(clippy::all)]\n\n");
+    s.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum BusinessError {\n");
+    for e in &ir.errors {
+        s.push_str(&doc("    ", &e.description));
+        let _ = writeln!(s, "    {},", e.name);
+    }
+    s.push_str("}\n\nimpl BusinessError {\n    /// Motivo (`ORDER_BELOW_MINIMUM`).\n    pub fn reason(&self) -> &'static str {\n        match *self {\n");
+    for e in &ir.errors {
+        let _ = writeln!(s, "            Self::{} => {},", e.name, quoted(&e.id));
+    }
+    s.push_str("        }\n    }\n\n    pub fn description(&self) -> &'static str {\n        match *self {\n");
+    for e in &ir.errors {
+        let _ = writeln!(
+            s,
+            "            Self::{} => {},",
+            e.name,
+            quoted(&e.description)
+        );
+    }
+    s.push_str("        }\n    }\n\n    /// El motivo como valor del enum `ErrorReason` del .proto.\n    pub fn proto(&self) -> crate::pb::ErrorReason {\n        match *self {\n");
+    for e in &ir.errors {
+        let _ = writeln!(
+            s,
+            "            Self::{n} => crate::pb::ErrorReason::{n},",
+            n = e.name
+        );
+    }
+    s.push_str(
+        "        }\n    }\n}\n\n\
+         impl std::fmt::Display for BusinessError {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        write!(f, \"{}: {}\", self.reason(), self.description())\n    }\n}\n\n\
+         impl std::error::Error for BusinessError {}\n\n\
+         /// Un error de negocio es `FAILED_PRECONDITION`, con el motivo delante.\n\
+         impl From<BusinessError> for tonic::Status {\n    fn from(e: BusinessError) -> Self {\n        tonic::Status::failed_precondition(e.to_string())\n    }\n}\n",
+    );
+    s
+}
+
+// --- Repositorios ------------------------------------------------------------
+
+fn store() -> String {
+    let mut s = header();
+    s.push_str(
+        "//! Repositorios: un trait común y una implementación en memoria. La\n\
+         //! persistencia real se pone detrás del mismo trait.\n\
+         #![allow(clippy::all)]\n\n\
+         use std::collections::BTreeMap;\nuse std::future::Future;\n\n\
+         pub trait Repository<T>: Send + Sync {\n\
+         \x20   fn get(&self, id: &str) -> impl Future<Output = Option<T>> + Send;\n\
+         \x20   fn list(&self) -> impl Future<Output = Vec<T>> + Send;\n\
+         \x20   fn save(&self, id: &str, value: T) -> impl Future<Output = ()> + Send;\n\
+         \x20   /// `true` si existía.\n\
+         \x20   fn delete(&self, id: &str) -> impl Future<Output = bool> + Send;\n\
+         }\n\n\
+         /// En memoria, por id.\n\
+         pub struct InMemory<T> {\n    items: tokio::sync::RwLock<BTreeMap<String, T>>,\n}\n\n\
+         impl<T> Default for InMemory<T> {\n    fn default() -> Self {\n        Self { items: tokio::sync::RwLock::new(BTreeMap::new()) }\n    }\n}\n\n\
+         impl<T: Clone + Send + Sync> Repository<T> for InMemory<T> {\n\
+         \x20   async fn get(&self, id: &str) -> Option<T> {\n        self.items.read().await.get(id).cloned()\n    }\n\n\
+         \x20   async fn list(&self) -> Vec<T> {\n        self.items.read().await.values().cloned().collect()\n    }\n\n\
+         \x20   async fn save(&self, id: &str, value: T) {\n        self.items.write().await.insert(id.to_owned(), value);\n    }\n\n\
+         \x20   async fn delete(&self, id: &str) -> bool {\n        self.items.write().await.remove(id).is_some()\n    }\n}\n",
+    );
+    s
+}
+
+// --- Conversiones con el .proto ---------------------------------------------
+
+/// Términos que están en el .proto: los que alcanzan los campos de las
+/// operaciones internas (igual que `myfactory_rules::proto`).
+fn proto_terms(ir: &Ir) -> Vec<&TypeDef> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    let mut queue: VecDeque<String> = ir
+        .operations
+        .iter()
+        .filter(|o| o.exposure == Exposure::Internal)
+        .flat_map(|o| o.input.iter().chain(&o.output))
+        .filter_map(|f| ref_of(&f.ty))
+        .collect();
+    while let Some(t) = queue.pop_front() {
+        if !seen.insert(t.clone()) {
+            continue;
+        }
+        if let Some(td) = ir.type_def(&t) {
+            queue.extend(td.fields.iter().filter_map(|f| ref_of(&f.ty)));
+            out.push(td);
+        }
+    }
+    out
+}
+
+fn ref_of(ty: &IrType) -> Option<String> {
+    match ty {
+        IrType::Ref(t) => Some(t.clone()),
+        IrType::List(inner) => ref_of(inner),
+        _ => None,
+    }
+}
+
+/// Enum anidado de prost: `pb::order::Status`.
+fn pb_enum(term: &str, attr: &str) -> String {
+    format!("pb::{}::{}", term, pascal(attr))
+}
+
+fn proto_conv(ir: &Ir) -> String {
+    let mut s = header();
+    s.push_str(
+        "//! Conversiones entre los mensajes del .proto (`crate::pb`) y los tipos\n\
+         //! del dominio. Decimales y fechas viajan como texto; las fechas y horas,\n\
+         //! como `Timestamp`.\n\
+         #![allow(unused_imports, clippy::all)]\n\n\
+         use chrono::{DateTime, NaiveDate, Utc};\nuse rust_decimal::Decimal;\nuse tonic::Status;\n\n\
+         use super::feel;\nuse super::types::*;\nuse crate::pb;\n\n\
+         fn bad(field: &str, value: &str) -> Status {\n    Status::invalid_argument(format!(\"{field}: valor no válido: {value}\"))\n}\n\n\
+         fn ts(v: &DateTime<Utc>) -> prost_types::Timestamp {\n    prost_types::Timestamp { seconds: v.timestamp(), nanos: v.timestamp_subsec_nanos() as i32 }\n}\n\n\
+         fn from_ts(field: &str, v: &prost_types::Timestamp) -> Result<DateTime<Utc>, Status> {\n    DateTime::from_timestamp(v.seconds, v.nanos.max(0) as u32).ok_or_else(|| bad(field, &format!(\"{v:?}\")))\n}\n",
+    );
+    for t in proto_terms(ir) {
+        // Enums de los atributos: de un lado a otro.
+        for f in &t.fields {
+            let IrType::Enum(name) = scalar_of(&f.ty) else {
+                continue;
+            };
+            let Some(e) = ir.enum_def(name) else { continue };
+            let pe = pb_enum(&t.term, &f.name);
+            let _ = write!(
+                s,
+                "\nfn {term}_{attr}_to_pb(v: {name}) -> i32 {{\n    match v {{\n",
+                term = t.term,
+                attr = f.name
+            );
+            for v in &e.values {
+                let _ = writeln!(
+                    s,
+                    "        {name}::{v} => {pe}::{v} as i32,",
+                    v = variant(v)
+                );
+            }
+            s.push_str("    }\n}\n");
+            let _ = write!(
+                s,
+                "\nfn {term}_{attr}_from_pb(v: i32) -> Option<{name}> {{\n    match {pe}::try_from(v).ok()? {{\n",
+                term = t.term,
+                attr = f.name
+            );
+            for v in &e.values {
+                let _ = writeln!(s, "        {pe}::{v} => Some({name}::{v}),", v = variant(v));
+            }
+            let _ = write!(s, "        {pe}::Unspecified => None,\n    }}\n}}\n");
+        }
+        // Dominio → .proto.
+        let _ = write!(
+            s,
+            "\nimpl From<&{n}> for pb::{n} {{\n    fn from(v: &{n}) -> Self {{\n        Self {{\n",
+            n = t.name
+        );
+        for f in &t.fields {
+            let _ = writeln!(s, "            {}: {},", ident(&f.name), to_pb(t, f));
+        }
+        s.push_str("        }\n    }\n}\n");
+        // .proto → dominio.
+        let _ = write!(
+            s,
+            "\nimpl TryFrom<pb::{n}> for {n} {{\n    type Error = Status;\n\n    fn try_from(v: pb::{n}) -> Result<Self, Status> {{\n        Ok(Self {{\n",
+            n = t.name
+        );
+        for f in &t.fields {
+            let _ = writeln!(s, "            {}: {},", ident(&f.name), from_pb(t, f));
+        }
+        s.push_str("        })\n    }\n}\n");
+    }
+    s
+}
+
+fn scalar_of(ty: &IrType) -> &IrType {
+    match ty {
+        IrType::List(inner) => inner,
+        t => t,
+    }
+}
+
+/// Campo del dominio → campo de prost.
+fn to_pb(t: &TypeDef, f: &FieldDef) -> String {
+    let v = format!("v.{}", ident(&f.name));
+    let one = |x: &str, ty: &IrType| -> String {
+        match ty {
+            IrType::Decimal | IrType::Date => format!("{x}.to_string()"),
+            IrType::DateTime => format!("ts(&{x})"),
+            IrType::Enum(_) => format!("{}_{}_to_pb({x})", t.term, f.name),
+            IrType::Ref(r) => format!("pb::{}::from({x}.as_ref())", pascal(r)),
+            IrType::String => format!("{x}.clone()"),
+            _ => x.to_owned(),
+        }
+    };
+    match &f.ty {
+        IrType::List(inner) => {
+            let body = match &**inner {
+                IrType::Ref(r) => format!("pb::{}::from(x)", pascal(r)),
+                other => one("(*x)", other).replace("(*x).clone()", "x.clone()"),
+            };
+            format!("{v}.iter().map(|x| {body}).collect()")
+        }
+        IrType::Ref(r) => format!("{v}.as_deref().map(|x| pb::{}::from(x).into())", pascal(r)),
+        IrType::DateTime => {
+            if f.optional {
+                format!("{v}.as_ref().map(ts)")
+            } else {
+                format!("Some(ts(&{v}))")
+            }
+        }
+        ty if f.optional => format!(
+            "{v}.clone().map(|x| {})",
+            one("x", ty).replace("x.clone()", "x")
+        ),
+        ty => one(&v, ty),
+    }
+}
+
+/// Campo de prost → campo del dominio (con errores de valores no válidos).
+fn from_pb(t: &TypeDef, f: &FieldDef) -> String {
+    let name = &f.name;
+    let v = format!("v.{}", ident(name));
+    let parse = |x: &str, ty: &IrType| -> String {
+        match ty {
+            IrType::Decimal => format!(
+                "feel::dec(&{x}).ok_or_else(|| bad({}, &{x}))?",
+                quoted(name)
+            ),
+            IrType::Date => format!(
+                "feel::date(&{x}).ok_or_else(|| bad({}, &{x}))?",
+                quoted(name)
+            ),
+            IrType::DateTime => format!("from_ts({}, &{x})?", quoted(name)),
+            IrType::Enum(_) => format!(
+                "{}_{}_from_pb({x}).ok_or_else(|| bad({}, &{x}.to_string()))?",
+                t.term,
+                name,
+                quoted(name)
+            ),
+            IrType::Ref(r) => format!("{}::try_from({x})?", pascal(r)),
+            _ => x.to_owned(),
+        }
+    };
+    match &f.ty {
+        IrType::List(inner) => format!(
+            "{v}.into_iter().map(|x| Ok({})).collect::<Result<Vec<_>, Status>>()?",
+            parse("x", inner)
+        ),
+        // Un mensaje anidado puede venir en Box (si es recursivo): Box::from vale para los dos.
+        IrType::Ref(r) => format!(
+            "{v}.map(|x| -> Result<Box<{n}>, Status> {{ Ok(Box::new({n}::try_from(*Box::<pb::{n}>::from(x))?)) }}).transpose()?",
+            n = pascal(r)
+        ),
+        IrType::DateTime => {
+            if f.optional {
+                format!(
+                    "{v}.as_ref().map(|x| from_ts({}, x)).transpose()?",
+                    quoted(name)
+                )
+            } else {
+                format!(
+                    "from_ts({q}, &{v}.ok_or_else(|| bad({q}, \"falta\"))?)?",
+                    q = quoted(name)
+                )
+            }
+        }
+        ty if f.optional => match ty {
+            IrType::String | IrType::Integer | IrType::Boolean => v,
+            _ => format!(
+                "{v}.map(|x| -> Result<_, Status> {{ Ok({}) }}).transpose()?",
+                parse("x", ty)
+            ),
+        },
+        ty => parse(&v, ty),
+    }
+}
+
+// --- Tests -----------------------------------------------------------------
+
+/// Valor de un literal para un campo del tipo `ty` (sin `Option`).
+fn lit_value(l: &Lit, ty: &IrType) -> String {
+    match (l, ty) {
+        (Lit::Number(n), IrType::Integer) => n.clone(),
+        (Lit::Number(n), _) => format!("feel::dec({}).unwrap()", quoted(n)),
+        (Lit::String(s), IrType::Enum(e)) => format!("{e}::{}", variant(s)),
+        (Lit::String(s), _) => format!("String::from({})", quoted(s)),
+        (Lit::Bool(b), _) => b.to_string(),
+        (Lit::Temporal(t), IrType::DateTime) => format!("feel::datetime({}).unwrap()", quoted(t)),
+        (Lit::Temporal(t), _) => format!("feel::date({}).unwrap()", quoted(t)),
+        (Lit::Null, _) => "Default::default()".into(),
+    }
+}
+
+/// Sentencias que dan el valor `l` a la ruta `path` (`order.customer.tier`).
+fn setter(ir: &Ir, path: &str, l: &Lit) -> Option<String> {
+    let parts: Vec<&str> = path.split('.').collect();
+    let mut term = ir.type_def(parts[0])?;
+    let mut target = ident(parts[0]);
+    let mut lines = String::new();
+    for (i, seg) in parts.iter().enumerate().skip(1) {
+        let f = term.field(seg)?;
+        let last = i == parts.len() - 1;
+        match (&f.ty, last) {
+            (IrType::Ref(r), false) => {
+                target = format!(
+                    "{target}.{}.get_or_insert_with(Default::default)",
+                    ident(seg)
+                );
+                term = ir.type_def(r)?;
+            }
+            (IrType::List(inner), false) => {
+                let IrType::Ref(r) = &**inner else {
+                    return None;
+                };
+                let _ = writeln!(
+                    lines,
+                    "    {target}.{}.push(Default::default());",
+                    ident(seg)
+                );
+                target = format!("{target}.{}.last_mut().unwrap()", ident(seg));
+                term = ir.type_def(r)?;
+            }
+            (IrType::List(inner), true) => {
+                let _ = writeln!(
+                    lines,
+                    "    {target}.{}.push({});",
+                    ident(seg),
+                    lit_value(l, inner)
+                );
+            }
+            (ty, true) => {
+                let value = lit_value(l, ty);
+                let value = if f.optional {
+                    format!("Some({value})")
+                } else {
+                    value
+                };
+                let _ = writeln!(lines, "    {target}.{} = {value};", ident(seg));
+            }
+            _ => return None,
+        }
+    }
+    Some(lines)
+}
+
+fn tests(ir: &Ir) -> String {
+    let mut s = header();
+    s.push_str(
+        "//! Tests que salen de las reglas: una fila de cada tabla de decisión y\n//! los valores frontera de las reglas que comparan.\n",
+    );
+    s.push_str(PRELUDE);
+    s.push_str("use super::decisions::*;\nuse super::rules::*;\n");
+    for c in &ir.cases {
+        let (roots, call) = if let Some(r) = ir.rules.iter().find(|r| r.id == c.subject) {
+            (
+                &r.params,
+                format!(
+                    "{}({})",
+                    r.fn_name,
+                    r.params
+                        .iter()
+                        .map(|p| format!("&{}", ident(p)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+        } else if let Some(d) = ir.decisions.iter().find(|d| d.id == c.subject) {
+            (
+                &d.params,
+                format!(
+                    "{}({})",
+                    d.fn_name,
+                    d.params
+                        .iter()
+                        .map(|p| format!("&{}", ident(p)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+        } else {
+            continue;
+        };
+        let mut body = String::new();
+        for r in roots {
+            let Some(t) = ir.type_def(r) else { continue };
+            let _ = writeln!(body, "    let mut {} = {}::default();", ident(r), t.name);
+        }
+        let mut ok = true;
+        for (path, l) in &c.inputs {
+            match setter(ir, path, l) {
+                Some(lines) => body.push_str(&lines),
+                None => ok = false,
+            }
+        }
+        if !ok {
+            continue;
+        }
+        match &c.expected {
+            Expected::Holds(true) => {
+                let _ = writeln!(body, "    assert!({call});");
+            }
+            Expected::Holds(false) => {
+                let _ = writeln!(body, "    assert!(!{call});");
+            }
+            Expected::Row(None) => {
+                let _ = writeln!(body, "    assert_eq!({call}, None);");
+            }
+            Expected::Row(Some(outs)) => {
+                let Some(d) = ir.decisions.iter().find(|d| d.id == c.subject) else {
+                    continue;
+                };
+                let fields: Vec<String> = d
+                    .outputs
+                    .iter()
+                    .zip(outs)
+                    .map(|(o, l)| {
+                        let v = match l {
+                            Lit::Null => "None".to_owned(),
+                            Lit::Number(n) if o.ty == IrType::Decimal => {
+                                format!("feel::dec({})", quoted(n))
+                            }
+                            l => format!("Some({})", lit_value(l, &o.ty)),
+                        };
+                        format!("{}: {v}", ident(&o.name))
+                    })
+                    .collect();
+                let _ = writeln!(
+                    body,
+                    "    assert_eq!({call}, Some({} {{ {} }}));",
+                    d.output_type,
+                    fields.join(", ")
+                );
+            }
+        }
+        let _ = write!(s, "\n#[test]\nfn {}() {{\n{body}}}\n", c.name);
+    }
+    s
+}
+
+// --- Esqueleto ---------------------------------------------------------------
+
+fn cargo_toml(ir: &Ir) -> String {
+    format!(
+        "# {MARK}. Si lo editas, borra esta línea para que no se vuelva a generar.\n\
+         [package]\nname = {name}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\n\
+         chrono = {{ version = \"0.4\", default-features = false, features = [\"clock\", \"std\"] }}\n\
+         prost = \"0.14\"\nprost-types = \"0.14\"\nrust_decimal = \"1\"\n\
+         tokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\", \"net\", \"sync\"] }}\n\
+         tonic = \"0.14\"\ntonic-prost = \"0.14\"\n\n\
+         [build-dependencies]\nprotoc-bin-vendored = \"3\"\ntonic-prost-build = \"0.14\"\n",
+        name = quoted(&ir.module)
+    )
+}
+
+fn build_rs(ir: &Ir) -> String {
+    format!(
+        "{}// Compila el contrato gRPC con el protoc incluido (en el contenedor de build no hay protoc).\n\
+         fn main() -> Result<(), Box<dyn std::error::Error>> {{\n\
+         \x20   // SAFETY: build.rs es de un solo hilo.\n\
+         \x20   unsafe {{ std::env::set_var(\"PROTOC\", protoc_bin_vendored::protoc_bin_path()?) }};\n\
+         \x20   let include = protoc_bin_vendored::include_path()?;\n\
+         \x20   tonic_prost_build::configure().compile_protos(\n        &[std::path::PathBuf::from(\"proto/{proto}.proto\")],\n        &[std::path::PathBuf::from(\"proto\"), include],\n    )?;\n\
+         \x20   println!(\"cargo:rerun-if-changed=proto\");\n    Ok(())\n}}\n",
+        scaffold_header(),
+        proto = crate_name(&ir.module)
+    )
+}
+
+fn main_rs(ir: &Ir) -> String {
+    format!(
+        "{}//! Servidor gRPC de {module}. Escucha en `PORT` (por defecto 50051).\n\n\
+         #[tokio::main]\nasync fn main() -> Result<(), Box<dyn std::error::Error>> {{\n\
+         \x20   let port: u16 = std::env::var(\"PORT\").ok().and_then(|p| p.parse().ok()).unwrap_or(50051);\n\
+         \x20   let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));\n\
+         \x20   let state = std::sync::Arc::new({krate}::state::AppState::default());\n\
+         \x20   println!(\"{module} escuchando en {{addr}}\");\n\
+         \x20   tonic::transport::Server::builder()\n        .add_service({krate}::server::service(state))\n        .serve(addr)\n        .await?;\n    Ok(())\n}}\n",
+        scaffold_header(),
+        module = ir.module,
+        krate = crate_name(&ir.module)
+    )
+}
+
+fn lib_rs(ir: &Ir) -> String {
+    format!(
+        "{}//! {module}: servicio gRPC escrito desde sus reglas (`rules/`).\n//! `generated` sale de las reglas sin LLM; `ops` son las operaciones.\n\n\
+         pub mod generated;\npub mod ops;\npub mod server;\npub mod state;\n\n\
+         /// Código generado desde `proto/{proto}.proto`.\npub mod pb {{\n    tonic::include_proto!({pkg});\n}}\n",
+        scaffold_header(),
+        module = ir.module,
+        proto = crate_name(&ir.module),
+        pkg = quoted(&ir.proto_package)
+    )
+}
+
+fn state_rs(ir: &Ir) -> String {
+    let mut s = scaffold_header();
+    s.push_str("//! Estado del servicio: un repositorio por término (en memoria).\n\nuse crate::generated::store::InMemory;\nuse crate::generated::types::*;\n\n#[derive(Default)]\npub struct AppState {\n");
+    for t in &ir.types {
+        let _ = writeln!(s, "    pub {}: InMemory<{}>,", ident(&t.term), t.name);
+    }
+    s.push_str("}\n");
+    s
+}
+
+fn server_rs(ir: &Ir) -> String {
+    let svc = &ir.service;
+    let svc_mod = myfactory_ir::snake(svc);
+    let mut s = scaffold_header();
+    let _ = write!(
+        s,
+        "//! El servicio gRPC: cada `rpc` llama a su operación en `crate::ops`.\n\n\
+         use std::sync::Arc;\n\nuse tonic::{{Request, Response, Status}};\n\n\
+         use crate::pb;\nuse crate::pb::{svc_mod}_server::{{{svc}, {svc}Server}};\nuse crate::state::AppState;\n\n\
+         pub struct Server {{\n    state: Arc<AppState>,\n}}\n\n\
+         pub fn service(state: Arc<AppState>) -> {svc}Server<Server> {{\n    {svc}Server::new(Server {{ state }})\n}}\n\n\
+         #[tonic::async_trait]\nimpl {svc} for Server {{\n"
+    );
+    for op in rpcs(ir) {
+        let _ = write!(
+            s,
+            "    async fn {f}(&self, request: Request<pb::{id}Request>) -> Result<Response<pb::{id}Response>, Status> {{\n        crate::ops::{f}::handle(&self.state, request.into_inner()).await.map(Response::new)\n    }}\n\n",
+            f = op.fn_name,
+            id = op.id
+        );
+    }
+    s.push_str("}\n");
+    s
+}
+
+fn ops_mod(ir: &Ir) -> String {
+    let mut s = scaffold_header();
+    s.push_str("//! Operaciones del servicio: una por `rpc`. Las escribe el programador con\n//! lo que hay en `crate::generated`.\n\n");
+    for op in rpcs(ir) {
+        let _ = writeln!(s, "pub mod {};", op.fn_name);
+    }
+    s
+}
+
+fn op_stub(op: &OperationIr) -> String {
+    let list = |xs: &[String]| {
+        if xs.is_empty() {
+            "ninguna".to_owned()
+        } else {
+            xs.join(", ")
+        }
+    };
+    format!(
+        "//! {id}: {desc}\n//!\n//! Reglas: {rules}. Decisiones: {decisions}. Errores: {errors}.\n\
+         //! Usa `crate::generated`: tipos, reglas y decisiones compiladas, `BusinessError`,\n\
+         //! repositorios (`state`) y conversiones con el .proto.\n\n\
+         use tonic::Status;\n\nuse crate::pb;\nuse crate::state::AppState;\n\n\
+         pub async fn handle(state: &AppState, request: pb::{id}Request) -> Result<pb::{id}Response, Status> {{\n\
+         \x20   let _ = (state, request);\n    Err(Status::unimplemented(\"{id} todavía no está implementada\"))\n}}\n",
+        id = op.id,
+        desc = op
+            .description
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        rules = list(&op.rules),
+        decisions = list(&op.decisions),
+        errors = list(&op.errors),
+    )
+}

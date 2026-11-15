@@ -37,7 +37,7 @@ pub enum ProtoError {
 }
 
 /// `order-service` → `OrderService`; `order_line` → `OrderLine`.
-fn pascal(s: &str) -> String {
+pub fn pascal(s: &str) -> String {
     s.split(['-', '_'])
         .filter(|p| !p.is_empty())
         .map(|p| {
@@ -50,7 +50,7 @@ fn pascal(s: &str) -> String {
 }
 
 /// `OrderStatus` → `ORDER_STATUS`; `order_line` → `ORDER_LINE`.
-fn screaming(s: &str) -> String {
+pub fn screaming(s: &str) -> String {
     let mut out = String::new();
     let mut prev_lower = false;
     for c in s.chars() {

@@ -19,6 +19,7 @@ myfactory-proto.workspace = true
 myfactory-rpc.workspace = true
 myfactory-llm.workspace = true
 myfactory-rules.workspace = true
+myfactory-ir.workspace = true
 tonic.workspace = true
 tonic-health.workspace = true
 prost-types.workspace = true

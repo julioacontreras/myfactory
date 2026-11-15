@@ -44,14 +44,20 @@ crea una tarea que deje el código preparado y explica la decisión pendiente en
 
 Si el módulo tiene reglas (<reglas>), se escribe desde cero a partir de ellas y con el stack \
 indicado (<stack>), aunque el legacy esté en otro lenguaje:
-- La primera tarea crea el esqueleto del proyecto con ese stack, de modo que compile y pasen \
-los tests. Las demás dependen de ella.
-- Cada tarea dice en su descripción los ids que implementa: operaciones (ConfirmOrder), \
-reglas (R-001) y decisiones (D-001). Entre todas las tareas se cubren todas las reglas, \
-decisiones y operaciones.
-- Cada regla y cada fila de decisión tiene al menos un test con su id en el nombre \
-(r_001_..., d_001_...): ponlo en los criterios de aceptación de la tarea que la implementa.
-- rules/ y proto/ del módulo no se tocan: no las pongas en `files`.
+- Si el stack dice que el esqueleto, los tipos y las reglas ya están generados (un \
+`service`), no hay tarea de esqueleto ni de tipos ni de reglas: cada tarea escribe una \
+operación, o unas pocas relacionadas, en `src/ops/<op>.rs` con sus tests de integración en \
+`tests/`, usando las funciones generadas. Las tareas pueden ir en paralelo si no comparten \
+ficheros.
+- Si no, la primera tarea crea el esqueleto del proyecto con ese stack, de modo que compile y \
+pasen los tests. Las demás dependen de ella.
+- Cada tarea dice en su descripción los ids que implementa o usa: operaciones (ConfirmOrder), \
+reglas (R-001) y decisiones (D-001). Entre todas las tareas se cubren todas las \
+operaciones, y las reglas y decisiones que no estén ya generadas.
+- Cada regla y cada fila de decisión que implementa una tarea tiene al menos un test con su id \
+en el nombre (r_001_..., d_001_...): ponlo en sus criterios de aceptación. Las generadas ya \
+tienen tests.
+- rules/, proto/ y src/generated/ del módulo no se tocan: no las pongas en `files`.
 - legacy/ solo sirve para entender un caso: no se copia ni se traduce línea a línea.";
 
 #[derive(Deserialize, Debug)]
