@@ -270,7 +270,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 35);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 38);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -932,7 +932,8 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
     assert_eq!(pedidos["plan_markdown"], api_plan);
     assert_eq!(pedidos["analysis"]["totals"]["endpoints"], 2);
 
-    // Cada módulo tiene su copia; legacy/ queda igual.
+    // Cada módulo tiene su carpeta, vacía (el legacy no se copia); legacy/
+    // queda igual.
     let files: Value = env
         .http
         .get(env.url(&format!("/api/projects/{pid}/files?recursive=true")))
@@ -956,15 +957,14 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
             "legacy/shop/api/src/app.js",
             "legacy/shop/web/package.json",
             "legacy/shop/web/src/App.jsx",
-            "pedidos/package.json",
-            "pedidos/src/app.js",
-            "tienda/package.json",
-            "tienda/src/App.jsx",
+            "pedidos/.gitkeep",
+            "tienda/.gitkeep",
         ]
     );
 
-    // Se encola un análisis de la carpeta de cada módulo (para su grafo), y
-    // su resumen queda en el módulo.
+    // Se encola la extracción de las reglas de cada módulo (no un análisis
+    // de su carpeta, que está vacía). Sin proveedor de IA queda bloqueada
+    // con el motivo.
     let list: Value = env
         .http
         .get(env.url(&format!("/api/projects/{pid}/analyses?limit=10")))
@@ -974,29 +974,112 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         .json()
         .await
         .unwrap();
-    let mut roots: Vec<_> = list["analyses"]
+    let roots: Vec<_> = list["analyses"]
         .as_array()
         .unwrap()
         .iter()
         .map(|a| a["path"].as_str().unwrap().to_owned())
         .collect();
-    roots.sort();
-    assert_eq!(roots, ["legacy/shop", "pedidos", "tienda"]);
-    for a in list["analyses"].as_array().unwrap() {
-        let done = wait_analysis(&env, a["id"].as_str().unwrap()).await;
-        assert_eq!(done["status"], "succeeded", "{}", done["error"]);
+    assert_eq!(roots, ["legacy/shop"]);
+    let pedidos_id = pedidos["id"].as_str().unwrap().to_owned();
+    let mut rules = Value::Null;
+    for _ in 0..200 {
+        rules = env
+            .http
+            .get(env.url(&format!("/api/modules/{pedidos_id}/rules")))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let st = rules["extraction"]["status"].as_str().unwrap_or("");
+        if !["", "queued", "running"].contains(&st) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let pedidos: Value = env
+    assert_eq!(rules["extraction"]["status"], "blocked", "{rules}");
+    assert!(
+        rules["extraction"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("proveedor"),
+        "{rules}"
+    );
+    assert_eq!(rules["approved"], false);
+    assert_eq!(rules["files"], json!({}));
+    // Sin reglas no hay nada que aprobar.
+    let r = env
         .http
-        .get(env.url(&format!("/api/modules/{}", pedidos["id"].as_str().unwrap())))
+        .post(env.url(&format!("/api/modules/{pedidos_id}/rules/approve")))
         .send()
         .await
-        .unwrap()
-        .json()
+        .unwrap();
+    assert_eq!(r.status(), 409);
+    // Se puede volver a pedir la extracción.
+    let r = env
+        .http
+        .post(env.url(&format!("/api/modules/{pedidos_id}/rules/extract")))
+        .send()
         .await
         .unwrap();
-    assert_eq!(pedidos["analysis"]["root"], "pedidos");
-    assert_eq!(pedidos["analysis"]["totals"]["files"], 2);
+    assert_eq!(r.status(), 202);
+
+    // Ship trabaja sobre el código de cada módulo, que se escribe después
+    // (desde sus reglas). Aquí se le da a cada uno el código que tendría,
+    // con una integración, para generar sus ficheros de despliegue.
+    {
+        use myfactory_proto::memory::v1::{
+            AcquireWorktreeRequest, IntegrateRequest, WorktreeMode,
+            workspace_service_client::WorkspaceServiceClient,
+        };
+        let channel = myfactory_rpc::uds::channel(myfactory_rpc::uds::socket_path(
+            &env.socket_dir,
+            "myfactory-memory",
+        ))
+        .unwrap();
+        let mut ws = WorkspaceServiceClient::new(channel);
+        let w = ws
+            .acquire_worktree(AcquireWorktreeRequest {
+                project_id: pid.to_owned(),
+                mode: WorktreeMode::Write as i32,
+                base_commit: String::new(),
+                holder: "test".into(),
+                job_id: String::new(),
+                ttl_seconds: 0,
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        let root = std::path::Path::new(&w.path);
+        for (path, content) in [
+            (
+                "tienda/package.json",
+                r#"{"name":"shop-web","dependencies":{"react":"18","react-dom":"18"}}"#,
+            ),
+            ("tienda/src/App.jsx", "export const App = () => null;\n"),
+            (
+                "pedidos/package.json",
+                r#"{"name":"shop-api","dependencies":{"express":"4"}}"#,
+            ),
+            (
+                "pedidos/src/app.js",
+                "const app = require('express')();\napp.get('/orders', h);\n",
+            ),
+        ] {
+            let p = root.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, content).unwrap();
+        }
+        ws.integrate(IntegrateRequest {
+            worktree_id: w.id,
+            commit_message: "Código de los módulos".into(),
+            job_id: String::new(),
+        })
+        .await
+        .unwrap();
+    }
 
     // Ficheros de despliegue de los dos módulos.
     let run: Value = env

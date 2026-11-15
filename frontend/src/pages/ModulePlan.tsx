@@ -5,11 +5,13 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Link, Navigate, useOutletContext, useParams } from "react-router";
 
-import { api, type CodePlan, type Module } from "../api/client";
+import { api, type CodePlan, type Module, type ModuleRules } from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
+import { ModuleRulesCard } from "../components/ModuleRules";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
+import { extracting, needsApproval } from "../lib/rules";
 
 /** Ruta antigua `plan`: lleva al plan del módulo elegido, o a la lista si no hay. */
 export function PlanRedirect() {
@@ -74,6 +76,45 @@ function ModulePlan({ module }: { module: Module }) {
     loadCodePlan().catch((e: Error) => setError(e.message));
   }, [loadCodePlan, lastCodeStep]);
 
+  // Reglas del módulo: se recargan con cada paso de la extracción
+  // (myfactory-analyzer) o de la aprobación (myfactory-memory).
+  const [rules, setRules] = useState<ModuleRules | null>(null);
+  const [rulesError, setRulesError] = useState<string | null>(null);
+  const [rulesBusy, setRulesBusy] = useState(false);
+  const lastRulesStep = useMemo(
+    () =>
+      steps.find(
+        (st) =>
+          st.service === "myfactory-analyzer" ||
+          (st.service === "myfactory-memory" && st.action.startsWith("module.rules")),
+      )?.id ?? 0,
+    [steps],
+  );
+  const loadRules = useCallback(async () => setRules(await api.getModuleRules(module.id)), [module.id]);
+  useEffect(() => {
+    loadRules().catch((e: Error) => setRulesError(e.message));
+  }, [loadRules, lastRulesStep]);
+  const rulesAction = async (action: () => Promise<unknown>) => {
+    setRulesBusy(true);
+    setRulesError(null);
+    try {
+      await action();
+      await Promise.all([loadRules(), reloadModules()]);
+    } catch (e) {
+      setRulesError((e as Error).message);
+    } finally {
+      setRulesBusy(false);
+    }
+  };
+  const extractRules = () => {
+    if (needsApproval(rules) || rules?.approved) {
+      if (!confirm(`Se sustituirán las reglas de ${module.name} y habrá que aprobarlas otra vez. ¿Seguir?`)) return;
+    }
+    void rulesAction(() => api.extractModuleRules(module.id));
+  };
+  const showRules = !!module.source_path || Object.keys(rules?.files ?? {}).length > 0;
+  const blockedByRules = needsApproval(rules) || extracting(rules);
+
   const generate = async () => {
     if (codePlan && ["planning", "proposed", "running"].includes(codePlan.status)) {
       if (!confirm(`Ya hay un plan en curso para ${module.name}. ¿Planificar de nuevo con el plan actual?`)) return;
@@ -114,6 +155,18 @@ function ModulePlan({ module }: { module: Module }) {
           Plan del módulo. Se genera por separado de los demás módulos y sus tareas solo escriben en {module.path}/.
         </p>
       </div>
+      {showRules && (
+        <div className="mb-6">
+          <ModuleRulesCard
+            projectId={project.id}
+            rules={rules}
+            error={rulesError}
+            busy={rulesBusy}
+            onExtract={extractRules}
+            onApprove={() => void rulesAction(() => api.approveModuleRules(module.id))}
+          />
+        </div>
+      )}
       <Card
         title="Plan"
         actions={
@@ -140,8 +193,12 @@ function ModulePlan({ module }: { module: Module }) {
                 </Button>
                 <Button
                   onClick={generate}
-                  disabled={!module.plan_markdown.trim() || codePlan?.status === "planning"}
-                  title="El planificador divide el plan en tareas; después las apruebas"
+                  disabled={!module.plan_markdown.trim() || codePlan?.status === "planning" || blockedByRules}
+                  title={
+                    blockedByRules
+                      ? "Aprueba las reglas del módulo antes de generar"
+                      : "El planificador divide el plan en tareas; después las apruebas"
+                  }
                 >
                   Generar
                 </Button>

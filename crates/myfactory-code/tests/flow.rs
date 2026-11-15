@@ -17,10 +17,11 @@ use myfactory_proto::code::v1::{
     TaskStatus, code_service_client::CodeServiceClient,
 };
 use myfactory_proto::memory::v1::{
-    CreateModulesRequest, CreateProjectRequest, ImportZipChunk, ImportZipMetadata, ModuleKind,
-    NewModule, ReadFilesRequest, UpdateLlmSettingsRequest, UpdateModuleRequest,
-    import_zip_chunk::Payload, module_service_client::ModuleServiceClient,
-    project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
+    AcquireWorktreeRequest, CreateModulesRequest, CreateProjectRequest, ImportZipChunk,
+    ImportZipMetadata, IntegrateRequest, ModuleKind, NewModule, ReadFilesRequest,
+    UpdateLlmSettingsRequest, UpdateModuleRequest, WorktreeMode, import_zip_chunk::Payload,
+    module_service_client::ModuleServiceClient, project_service_client::ProjectServiceClient,
+    workspace_service_client::WorkspaceServiceClient,
 };
 use serde_json::json;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -198,6 +199,42 @@ async fn plan_approve_program_verify_integrate() {
         .into_inner()
         .modules
         .remove(0);
+    // El módulo empieza vacío (el legacy no se copia): esta prueba parte de
+    // un módulo que ya tiene código, así que se lo pone una integración.
+    {
+        let mut ws = WorkspaceServiceClient::new(mem_channel.clone());
+        let w = ws
+            .acquire_worktree(AcquireWorktreeRequest {
+                project_id: p.id.clone(),
+                mode: WorktreeMode::Write as i32,
+                base_commit: String::new(),
+                holder: "test".into(),
+                job_id: String::new(),
+                ttl_seconds: 0,
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        let root = std::path::Path::new(&w.path).join("web");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","scripts":{"test":"jest"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("src/suma.ts"),
+            "export const suma = (a: number, b: number) => a - b;\n",
+        )
+        .unwrap();
+        ws.integrate(IntegrateRequest {
+            worktree_id: w.id,
+            commit_message: "Código de partida del módulo".into(),
+            job_id: String::new(),
+        })
+        .await
+        .unwrap();
+    }
     // Límites pequeños para probar el bloqueo.
     projects
         .update_llm_settings(UpdateLlmSettingsRequest {

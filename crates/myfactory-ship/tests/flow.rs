@@ -165,7 +165,7 @@ async fn generates_deploy_files_for_each_module() {
         .await
         .unwrap()
         .into_inner();
-    let bytes = zip(&[
+    let code = [
         (
             "web/package.json",
             r#"{"scripts":{"build":"vite build"},"devDependencies":{"vite":"5"}}"#,
@@ -177,7 +177,8 @@ async fn generates_deploy_files_for_each_module() {
         ("pagos/server.js", "new Koa().listen(4000)"),
         // Sin ecosistema reconocible: sin plantilla.
         ("motor/main.c", "int main(){}"),
-    ]);
+    ];
+    let bytes = zip(&code);
     let mut ws = WorkspaceServiceClient::new(mem_channel.clone());
     ws.import_zip(tokio_stream::iter(vec![
         ImportZipChunk {
@@ -212,6 +213,7 @@ async fn generates_deploy_files_for_each_module() {
         })
         .await
         .unwrap();
+    seed_modules(mem_channel.clone(), &p.id, &code).await;
 
     llm.push(scripted::text(
         SONNET,
@@ -494,4 +496,36 @@ async fn fails_without_modules() {
     let done = wait_done(&mut ship, &run.id).await;
     assert_eq!(done.status(), ShipStatus::Failed);
     assert!(done.error.contains("no tiene módulos"), "{}", done.error);
+}
+
+/// Pone código en las carpetas de los módulos con una integración. Los
+/// módulos empiezan vacíos (el legacy no se copia); en la realidad su código
+/// lo escribe la generación desde sus reglas.
+async fn seed_modules(channel: Channel, project: &str, files: &[(&str, &str)]) {
+    use myfactory_proto::memory::v1::{AcquireWorktreeRequest, IntegrateRequest, WorktreeMode};
+    let mut ws = WorkspaceServiceClient::new(channel);
+    let w = ws
+        .acquire_worktree(AcquireWorktreeRequest {
+            project_id: project.into(),
+            mode: WorktreeMode::Write as i32,
+            base_commit: String::new(),
+            holder: "test".into(),
+            job_id: String::new(),
+            ttl_seconds: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    for (path, content) in files {
+        let p = std::path::Path::new(&w.path).join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+    ws.integrate(IntegrateRequest {
+        worktree_id: w.id,
+        commit_message: "Código de los módulos".into(),
+        job_id: String::new(),
+    })
+    .await
+    .unwrap();
 }
