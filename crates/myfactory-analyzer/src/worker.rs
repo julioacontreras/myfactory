@@ -167,10 +167,15 @@ async fn analyze_worktree(
     // por un canal y se registran según pasan.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let walk_root = root.clone();
+    // Los ficheros se leen y se parsean una vez: las partes propuestas salen
+    // del mismo `Scan`.
     let task = tokio::task::spawn_blocking(move || {
-        analysis::analyze(&walk_root, |stage| {
+        let mut progress = |stage: &str| {
             let _ = tx.send(stage.to_owned());
-        })
+        };
+        let scan = analysis::scan(&walk_root, &mut progress)?;
+        let output = analysis::build(&scan, progress);
+        Ok::<_, std::io::Error>((Arc::new(scan), output))
     });
     let progress = |stage: String| {
         let mut step = tracker::step(
@@ -186,7 +191,7 @@ async fn analyze_worktree(
     while let Some(stage) = rx.recv().await {
         progress(stage).await;
     }
-    let output = task
+    let (scan, output) = task
         .await
         .context("la tarea de análisis falló")?
         .with_context(|| format!("no se pudo leer la carpeta {root_rel}/"))?;
@@ -236,7 +241,7 @@ async fn analyze_worktree(
     let proposed = if is_import {
         progress("Módulos propuestos".into()).await;
         let parts =
-            propose_modules(&root, root_rel, commit, report, &security, &output.facts).await;
+            propose_modules(&scan, root_rel, commit, report, &security, &output.facts).await;
         // Hechos de cada parte, con las rutas relativas al repositorio: son
         // la entrada de la extracción de reglas de su módulo.
         let mut proposed = Vec::with_capacity(parts.len());
@@ -435,7 +440,7 @@ pub fn suggest_kind(detected: &str, endpoints: usize) -> Option<&'static str> {
 /// plan y los hechos de cada parte salen del análisis de su carpeta; si esa
 /// carpeta es la raíz, son los del análisis completo (`root_facts`).
 async fn propose_modules(
-    root: &Path,
+    scan: &Arc<analysis::Scan>,
     root_rel: &str,
     commit: &str,
     report: &Report,
@@ -456,10 +461,12 @@ async fn propose_modules(
         let (part, part_facts) = if m.path.is_empty() {
             (report.clone(), root_facts.to_vec())
         } else {
-            let dir = root.join(&m.path);
-            match tokio::task::spawn_blocking(move || analysis::analyze(&dir, |_| {})).await {
-                Ok(Ok(o)) => (o.report, o.facts),
-                _ => {
+            let (scan, dir) = (Arc::clone(scan), m.path.clone());
+            match tokio::task::spawn_blocking(move || analysis::build(&scan.part(&dir), |_| {}))
+                .await
+            {
+                Ok(o) => (o.report, o.facts),
+                Err(_) => {
                     tracing::warn!(part = %m.path, "no se pudo analizar la parte: se omite");
                     continue;
                 }
@@ -622,10 +629,11 @@ mod tests {
             "api/src/app.js",
             "const app = require('express')();\napp.get('/orders', h);\napp.post('/orders', h);\n",
         );
-        let report = analysis::analyze(d.path(), |_| {}).unwrap().report;
+        let scan = Arc::new(analysis::scan(d.path(), |_| {}).unwrap());
+        let report = analysis::build(&scan, |_| {}).report;
         let security = Security::unavailable("trivy", "no instalado");
         let proposed: Vec<_> = propose_modules(
-            d.path(),
+            &scan,
             "legacy/shop",
             "0123456789abcdef",
             &report,
@@ -692,11 +700,12 @@ mod tests {
             "api/routes/api.php",
             "<?php\nRoute::post('/orders', [OrderController::class, 'store']);\n",
         );
-        let out = analysis::analyze(d.path(), |_| {}).unwrap();
+        let scan = Arc::new(analysis::scan(d.path(), |_| {}).unwrap());
+        let out = analysis::build(&scan, |_| {});
         assert!(out.report.totals.facts >= 3, "{:?}", out.report.facts);
         let security = Security::unavailable("trivy", "no instalado");
         let parts = propose_modules(
-            d.path(),
+            &scan,
             "legacy/shop",
             "c0ffee",
             &out.report,
