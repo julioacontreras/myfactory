@@ -877,6 +877,288 @@ impl<'a> V<'a> {
                     "una consulta (`query`) no escribe: es un `command`",
                 );
             }
+            self.flow(&p, o);
+        }
+    }
+
+    /// Estructura del flujo de una operación: variables declaradas antes de
+    /// usarse, referencias que existen y `return` al final. Los tipos de sus
+    /// expresiones los comprueba `myfactory-ir`.
+    fn flow(&mut self, p: &str, o: &Operation) {
+        let f = OPERATIONS;
+        if o.flow.is_empty() {
+            return;
+        }
+        if o.kind == OperationKind::Event {
+            self.err(f, &format!("{p}.flow"), "un evento no tiene flujo");
+            return;
+        }
+        let errors: BTreeSet<&str> = o.errors.iter().map(|e| e.id.as_str()).collect();
+        // Variable → término (las de una decisión, sin término).
+        let mut vars: BTreeMap<String, Option<String>> = BTreeMap::new();
+        let mut calls = BTreeSet::new();
+        let last = o.flow.len() - 1;
+        for (i, step) in o.flow.iter().enumerate() {
+            let sp = format!("{p}.flow[{i}]");
+            let error = |v: &mut Self, e: &str| {
+                if !errors.contains(e) {
+                    v.err(
+                        f,
+                        &sp,
+                        format!("el error `{e}` no está en `errors` de la operación"),
+                    );
+                }
+            };
+            let expr = |v: &mut Self, at: &str, src: &str| {
+                if let Err(e) = feel::parse_expr(src) {
+                    v.err(
+                        f,
+                        &format!("{sp}.{at}"),
+                        format!("expresión no válida: {e}"),
+                    );
+                }
+            };
+            let need_var = |v: &mut Self, vars: &BTreeMap<String, Option<String>>, name: &str| {
+                if !vars.contains_key(name) {
+                    v.err(
+                        f,
+                        &sp,
+                        format!("la variable `{name}` no existe en este punto del flujo"),
+                    );
+                }
+            };
+            let declare = |v: &mut Self,
+                           vars: &mut BTreeMap<String, Option<String>>,
+                           name: &str,
+                           term: Option<&str>| {
+                if !SNAKE.is_match(name) || name == "input" {
+                    v.err(
+                        f,
+                        &format!("{sp}.as"),
+                        format!("`{name}` no vale como variable: snake_case y no `input`"),
+                    );
+                } else if vars.contains_key(name) {
+                    v.err(
+                        f,
+                        &format!("{sp}.as"),
+                        format!("la variable `{name}` ya existe"),
+                    );
+                } else {
+                    vars.insert(name.to_owned(), term.map(str::to_owned));
+                }
+            };
+            let term = |v: &mut Self, t: &str| {
+                let ok = v.set.term(t).is_some();
+                if !ok {
+                    v.err(
+                        f,
+                        &format!("{sp}.term"),
+                        format!("`{t}` no es un término del vocabulario"),
+                    );
+                }
+                ok
+            };
+            match step {
+                FlowStep::Load {
+                    var,
+                    term: t,
+                    key,
+                    filter,
+                    error: e,
+                } => {
+                    if term(self, t) {
+                        for (attr, x) in filter {
+                            if !self
+                                .set
+                                .term(t)
+                                .is_some_and(|tt| tt.attributes.iter().any(|a| a.id == *attr))
+                            {
+                                self.err(
+                                    f,
+                                    &format!("{sp}.where"),
+                                    format!("`{t}` no tiene el atributo `{attr}`"),
+                                );
+                            }
+                            expr(self, &format!("where.{attr}"), x);
+                        }
+                    }
+                    if key.is_some() && !filter.is_empty() {
+                        self.err(f, &sp, "`key` o `where`, no los dos");
+                    }
+                    if let Some(k) = key {
+                        expr(self, "key", k);
+                    }
+                    if let Some(e) = e {
+                        error(self, e);
+                    }
+                    declare(self, &mut vars, var, Some(t));
+                }
+                FlowStep::List {
+                    var,
+                    term: t,
+                    filter,
+                } => {
+                    if term(self, t) {
+                        for (attr, x) in filter {
+                            if !self
+                                .set
+                                .term(t)
+                                .is_some_and(|tt| tt.attributes.iter().any(|a| a.id == *attr))
+                            {
+                                self.err(
+                                    f,
+                                    &format!("{sp}.where"),
+                                    format!("`{t}` no tiene el atributo `{attr}`"),
+                                );
+                            }
+                            expr(self, &format!("where.{attr}"), x);
+                        }
+                    }
+                    declare(self, &mut vars, var, Some(t));
+                }
+                FlowStep::Create {
+                    var,
+                    term: t,
+                    values,
+                } => {
+                    if term(self, t) {
+                        for (attr, x) in values {
+                            if !self
+                                .set
+                                .term(t)
+                                .is_some_and(|tt| tt.attributes.iter().any(|a| a.id == *attr))
+                            {
+                                self.err(
+                                    f,
+                                    &format!("{sp}.values"),
+                                    format!("`{t}` no tiene el atributo `{attr}`"),
+                                );
+                            }
+                            expr(self, &format!("values.{attr}"), x);
+                        }
+                    }
+                    declare(self, &mut vars, var, Some(t));
+                }
+                FlowStep::Check {
+                    rule,
+                    with,
+                    error: e,
+                } => {
+                    if self.set.rule(rule).is_none() {
+                        self.err(f, &sp, format!("la regla `{rule}` no existe"));
+                    }
+                    for v in with.values() {
+                        need_var(self, &vars, v);
+                    }
+                    error(self, e);
+                }
+                FlowStep::Fail { when, error: e } => {
+                    expr(self, "when", when);
+                    error(self, e);
+                }
+                FlowStep::Derive { rule, with } => {
+                    match self.set.rule(rule) {
+                        None => self.err(f, &sp, format!("la regla `{rule}` no existe")),
+                        Some(r) if r.kind != RuleKind::Derivation => {
+                            self.err(f, &sp, format!("`{rule}` no es una derivación"))
+                        }
+                        _ => {}
+                    }
+                    for v in with.values() {
+                        need_var(self, &vars, v);
+                    }
+                }
+                FlowStep::Decide {
+                    decision,
+                    var,
+                    with,
+                    error: e,
+                } => {
+                    if self.set.decision(decision).is_none() {
+                        self.err(f, &sp, format!("la decisión `{decision}` no existe"));
+                    }
+                    for v in with.values() {
+                        need_var(self, &vars, v);
+                    }
+                    if let Some(e) = e {
+                        error(self, e);
+                    }
+                    declare(self, &mut vars, var, None);
+                }
+                FlowStep::Set { target, value } => {
+                    match target.split_once('.') {
+                        Some((v, attr)) if !attr.contains('.') => {
+                            need_var(self, &vars, v);
+                            if let Some(Some(t)) = vars.get(v)
+                                && !self
+                                    .set
+                                    .term(t)
+                                    .is_some_and(|tt| tt.attributes.iter().any(|a| a.id == attr))
+                            {
+                                self.err(
+                                    f,
+                                    &format!("{sp}.target"),
+                                    format!("`{t}` no tiene el atributo `{attr}`"),
+                                );
+                            }
+                        }
+                        _ => self.err(
+                            f,
+                            &format!("{sp}.target"),
+                            "se escribe `variable.atributo` (un nivel)",
+                        ),
+                    }
+                    expr(self, "value", value);
+                }
+                FlowStep::Save { var, key } | FlowStep::Delete { var, key } => {
+                    need_var(self, &vars, var);
+                    if let Some(k) = key {
+                        expr(self, "key", k);
+                    } else if let Some(Some(t)) = vars.get(var.as_str())
+                        && !self
+                            .set
+                            .term(t)
+                            .is_some_and(|tt| tt.attributes.iter().any(|a| a.id == "id"))
+                    {
+                        self.err(f, &sp, format!("`{t}` no tiene atributo `id`: falta `key`"));
+                    }
+                }
+                FlowStep::Call {
+                    name,
+                    description,
+                    errors: es,
+                } => {
+                    if !SNAKE.is_match(name) || !calls.insert(name.clone()) {
+                        self.err(
+                            f,
+                            &format!("{sp}.name"),
+                            format!("`{name}`: snake_case y sin repetir"),
+                        );
+                    }
+                    self.text(f, &format!("{sp}.description"), description);
+                    for e in es {
+                        error(self, e);
+                    }
+                }
+                FlowStep::Return { values } => {
+                    if i != last {
+                        self.err(f, &sp, "`return` es el último paso");
+                    }
+                    for (field, x) in values {
+                        if !o.output.iter().any(|a| a.id == *field) {
+                            self.err(
+                                f,
+                                &format!("{sp}.values"),
+                                format!("`{field}` no está en `output`"),
+                            );
+                        }
+                        expr(self, &format!("values.{field}"), x);
+                    }
+                }
+            }
+        }
+        if !matches!(o.flow.last(), Some(FlowStep::Return { .. })) {
+            self.err(f, &format!("{p}.flow"), "el flujo termina con `return`");
         }
     }
 

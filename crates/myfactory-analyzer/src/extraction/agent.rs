@@ -454,6 +454,163 @@ pub fn vocabulary_summary(terms: &[Value]) -> String {
         .join("\n")
 }
 
+/// Cómo se escribe un flujo, para el agente.
+const FLOW_GUIDE: &str = r#"Escribe el flujo de cada operación: los pasos que hace, en orden, para generar su código sin programar. Las expresiones son FEEL sobre variables: `input` (los campos de input) y las que crean los pasos con `as`. Pasos ("step"):
+- load: {"step": "load", "as": "order", "term": "order", "key": "input.order_id", "error": "ORDER_NOT_FOUND"}. Busca por clave (`key`, texto), por atributos (`where`: {"email": "input.email"}) o, sin ninguno, la única entidad (configuración: `settings`). Con `error`, si no la encuentra termina con él; sin `error`, la variable queda nula.
+- list: {"step": "list", "as": "users", "term": "user", "where": {"is_active": "true"}} (where opcional).
+- create: {"step": "create", "as": "user", "term": "user", "values": {"email": "input.email"}}. Si el término tiene `id` y no lo das, se genera.
+- check: {"step": "check", "rule": "R-002", "error": "ORDER_BELOW_MINIMUM"}: comprueba una regla con condición (obligation, prohibition, permission); si no se cumple, termina con el error. Los términos de la regla son las variables que se llaman igual (o di cuáles en "with": {"user": "target"}).
+- fail: {"step": "fail", "when": "existing != null", "error": "EMAIL_ALREADY_REGISTERED"}: termina con el error si se cumple.
+- derive: {"step": "derive", "rule": "R-001"}: calcula el atributo de una regla derivation.
+- decide: {"step": "decide", "decision": "D-001", "as": "discount"}: sus salidas quedan como atributos (`discount.discount_rate`).
+- set: {"step": "set", "target": "order.status", "value": ""confirmed""}: un atributo de una variable (un nivel). Un ref se da con una variable entera ("value": "customer").
+- save / delete: {"step": "save", "var": "order"}: con la clave `key` (por defecto, su atributo `id`).
+- call: {"step": "call", "name": "hash_password", "description": "Calcula el hash de input.password y lo deja en user.password_hash.", "errors": ["..."]}: solo para lo que no se dice con reglas ni con los pasos anteriores (cifrar o verificar contraseñas, firmar o leer tokens, generar códigos o secretos, enviar correos, saber quién llama, otros sistemas). Lo escribirá un programador: describe qué lee y qué deja en las variables. Úsalo lo menos posible.
+- return: {"step": "return", "values": {"order": "order"}}: siempre el último. Cada campo de output toma la expresión de values o, si no está, la variable que se llama igual. Un ref de output se da con una variable; una lista de ref, con la de un `list`.
+Los errores son ids de `errors` de la operación; si necesitas otro (por ejemplo, un X_NOT_FOUND), añádelo en new_errors con su descripción. Usa las reglas y decisiones de la operación donde el legacy las aplica, sin inventar condiciones que no estén en las reglas (para eso, `fail` con una condición del vocabulario).
+
+Formato: {"flows": [{"operation": "ConfirmOrder", "new_errors": [{"id": "ORDER_NOT_FOUND", "description": "..."}], "flow": [{"step": "load", "as": "order", "term": "order", "key": "input.order_id", "error": "ORDER_NOT_FOUND"}, {"step": "load", "as": "settings", "term": "settings"}, {"step": "check", "rule": "R-002", "error": "ORDER_BELOW_MINIMUM"}, {"step": "set", "target": "order.status", "value": ""confirmed""}, {"step": "save", "var": "order", "key": "input.order_id"}, {"step": "return"}]}]}"#;
+
+/// Reglas para el paso de flujos: id, tipo, condición o cálculo y enunciado.
+pub fn rules_summary(rules: &[Value]) -> String {
+    if rules.is_empty() {
+        return "(ninguna)".into();
+    }
+    rules
+        .iter()
+        .map(|r| {
+            let what = match (
+                r["condition"].as_str(),
+                r["target"].as_str(),
+                r["value"].as_str(),
+            ) {
+                (Some(c), _, _) => format!(" `{c}`"),
+                (_, Some(t), Some(v)) => format!(" `{t} = {v}`"),
+                _ => String::new(),
+            };
+            format!(
+                "- {} ({}){what}: {}",
+                id_of(r),
+                r["kind"].as_str().unwrap_or("?"),
+                r["statement"].as_str().unwrap_or("")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Decisiones para el paso de flujos: entradas y salidas.
+pub fn decisions_summary(decisions: &[Value]) -> String {
+    if decisions.is_empty() {
+        return "(ninguna)".into();
+    }
+    decisions
+        .iter()
+        .map(|d| {
+            let inputs: Vec<String> = array(d, "inputs")
+                .iter()
+                .map(|i| {
+                    format!(
+                        "{} = {}",
+                        i["id"].as_str().unwrap_or("?"),
+                        i["expression"].as_str().unwrap_or("?")
+                    )
+                })
+                .collect();
+            let outputs: Vec<String> = array(d, "outputs")
+                .iter()
+                .map(|o| {
+                    format!(
+                        "{} ({})",
+                        o["id"].as_str().unwrap_or("?"),
+                        o["type"].as_str().unwrap_or("?")
+                    )
+                })
+                .collect();
+            format!(
+                "- {} ({}): {}. Entradas: {}. Salidas: {}.",
+                id_of(d),
+                d["hit_policy"].as_str().unwrap_or("?"),
+                d["name"].as_str().unwrap_or(""),
+                inputs.join(", "),
+                outputs.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Pone el flujo de cada operación y sus errores nuevos.
+pub fn merge_flows(ops: &mut [Value], parts: &[Value]) {
+    for item in parts.iter().flat_map(|p| array(p, "flows")) {
+        let Some(id) = item["operation"].as_str() else {
+            continue;
+        };
+        let Some(op) = ops.iter_mut().find(|o| o["id"] == id) else {
+            continue;
+        };
+        let Some(flow) = item["flow"].as_array().filter(|f| !f.is_empty()) else {
+            continue;
+        };
+        op["flow"] = Value::Array(flow.clone());
+        for e in array(&item, "new_errors") {
+            let Some(eid) = e["id"].as_str() else {
+                continue;
+            };
+            let errors = match op.get_mut("errors").and_then(Value::as_array_mut) {
+                Some(list) => list,
+                None => {
+                    op["errors"] = json!([]);
+                    op["errors"].as_array_mut().expect("recién creado")
+                }
+            };
+            if !errors.iter().any(|x| x["id"] == eid) {
+                errors.push(json!({
+                    "id": eid,
+                    "description": e["description"].as_str().unwrap_or(eid),
+                    "rules": []
+                }));
+            }
+        }
+    }
+}
+
+/// Quita el flujo de las operaciones cuyos únicos errores son de su flujo:
+/// sin flujo, la operación vale (la escribirá el programador). Devuelve lo
+/// quitado, como `discard`.
+fn drop_broken_flows(
+    files: &mut Files,
+    errors: &BTreeMap<(String, usize), Vec<String>>,
+) -> Vec<(String, String, Vec<String>)> {
+    let mut out = Vec::new();
+    let file = myfactory_rules::OPERATIONS;
+    let Some(list) = files.get_mut(file).and_then(|v| list_mut(v, "operations")) else {
+        return out;
+    };
+    for ((f, idx), msgs) in errors {
+        if f != file || *idx >= list.len() {
+            continue;
+        }
+        let only_flow = msgs
+            .iter()
+            .all(|m| m.starts_with(&format!("operations[{idx}].flow")));
+        if only_flow
+            && let Some(op) = list[*idx].as_object_mut()
+            && op.remove("flow").is_some()
+        {
+            out.push((
+                file.to_owned(),
+                format!(
+                    "{} (su flujo)",
+                    op.get("id").and_then(Value::as_str).unwrap_or("?")
+                ),
+                msgs.clone(),
+            ));
+        }
+    }
+    out
+}
+
 pub fn operations_summary(ops: &[Value]) -> String {
     if ops.is_empty() {
         return "(ninguna: este módulo no expone operaciones; deja applies_to vacío)".into();
@@ -1104,6 +1261,35 @@ pub async fn extract(
     };
     link_operations(&mut ops, &rules, &decisions, &links);
 
+    // 3b. Flujos (service): qué hace cada operación, paso a paso, para
+    // generar su código sin LLM.
+    if input.kind == Kind::Service && !ops.is_empty() {
+        progress("Reglas: flujos de las operaciones".into());
+        let vocab = vocabulary_summary(&terms);
+        let rules_text = rules_summary(&rules);
+        let decisions_text = decisions_summary(&decisions);
+        let lines: Vec<String> = ops
+            .iter()
+            .filter(|o| o["kind"] != "event")
+            .map(|o| {
+                let mut o = o.clone();
+                if let Some(m) = o.as_object_mut() {
+                    for k in ["trace", "confidence", "status", "flow"] {
+                        m.remove(k);
+                    }
+                }
+                o.to_string()
+            })
+            .collect();
+        let prompt = |chunk: &str, n: usize, total: usize| {
+            format!(
+                "{header}\nPaso de flujos (trozo {n} de {total}). Vocabulario:\n{vocab}\n\nReglas:\n{rules_text}\n\nDecisiones:\n{decisions_text}\n\n{FLOW_GUIDE}\n\nOperaciones (una por línea):\n{chunk}"
+            )
+        };
+        let parts = ask_chunks(ask, &lines, &prompt).await?;
+        merge_flows(&mut ops, &parts);
+    }
+
     // 4. Pantallas (frontend).
     let mut screens: Vec<Value> = Vec::new();
     if input.kind == Kind::Frontend {
@@ -1185,6 +1371,13 @@ pub async fn extract(
         let errors = errors_by_element(&report);
         if errors.is_empty() {
             break;
+        }
+        // Un flujo roto cuesta el flujo, no la operación.
+        let dropped = drop_broken_flows(&mut files, &errors);
+        if !dropped.is_empty() {
+            discarded.extend(dropped);
+            report = validate(&files);
+            continue;
         }
         discarded.extend(discard(&mut files, &errors));
         prune_references(&mut files);
@@ -1405,6 +1598,56 @@ mod tests {
         ]
     }
 
+    /// La respuesta del paso de flujos para la tienda.
+    pub fn flows_answer() -> String {
+        json!({"flows": [{"operation": "ConfirmOrder",
+            "new_errors": [{"id": "ORDER_NOT_FOUND", "description": "No hay ningún pedido con ese id."}],
+            "flow": [
+                {"step": "load", "as": "order", "term": "order", "key": "input.order_id", "error": "ORDER_NOT_FOUND"},
+                {"step": "load", "as": "settings", "term": "settings"},
+                {"step": "check", "rule": "R-001", "error": "ORDER_BELOW_MINIMUM"},
+                {"step": "return"}
+            ]}]}).to_string()
+    }
+
+    /// Las respuestas de un `service`: las de la tienda y su flujo.
+    pub fn service_answers() -> VecDeque<String> {
+        let mut a: VecDeque<String> = shop_answers().into();
+        a.push_back(flows_answer());
+        a
+    }
+
+    #[test]
+    fn a_broken_flow_costs_the_flow_not_the_operation() {
+        let mut files: Files = BTreeMap::new();
+        files.insert(
+            myfactory_rules::OPERATIONS.into(),
+            json!({"operations": [
+                {"id": "A", "flow": [{"step": "return"}]},
+                {"id": "B", "flow": [{"step": "return"}]}
+            ]}),
+        );
+        let mut errors = BTreeMap::new();
+        // A: solo errores de su flujo. B: también de la operación.
+        errors.insert(
+            (myfactory_rules::OPERATIONS.to_owned(), 0),
+            vec!["operations[0].flow[0]: `x` no es una variable del flujo".to_owned()],
+        );
+        errors.insert(
+            (myfactory_rules::OPERATIONS.to_owned(), 1),
+            vec![
+                "operations[1].flow[0]: mal".to_owned(),
+                "operations[1].id: id no válido".to_owned(),
+            ],
+        );
+        let dropped = drop_broken_flows(&mut files, &errors);
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].1, "A (su flujo)");
+        let ops = &files[myfactory_rules::OPERATIONS]["operations"];
+        assert!(ops[0].get("flow").is_none());
+        assert!(ops[1].get("flow").is_some(), "B se descarta entera después");
+    }
+
     #[test]
     fn reading_code_is_limited_to_the_source() {
         assert!(readable("legacy/shop", "legacy/shop/app/Order.php"));
@@ -1418,7 +1661,7 @@ mod tests {
     #[tokio::test]
     async fn the_model_can_ask_for_code() {
         let facts = shop_facts();
-        let mut answers: VecDeque<String> = shop_answers().into();
+        let mut answers: VecDeque<String> = service_answers();
         // Antes del vocabulario pide dos trozos: uno válido y otro fuera.
         answers.push_front(
             json!({"read": [
@@ -1507,7 +1750,7 @@ mod tests {
     #[tokio::test]
     async fn extracts_repairs_and_measures_coverage() {
         let facts = shop_facts();
-        let mut answers: VecDeque<String> = shop_answers().into();
+        let mut answers: VecDeque<String> = service_answers();
         // El validador rechaza R-002: el modelo la descarta.
         answers.push_back(
             json!({"fixes": [{"file": "rules.json", "index": 1, "element": null}]}).to_string(),
@@ -1530,8 +1773,8 @@ mod tests {
         assert!(fake.prompts.iter().all(|p| !p.contains("scripts/fix.php")));
         assert_eq!(
             fake.prompts.len(),
-            4,
-            "vocabulario, operaciones, reglas y una corrección"
+            5,
+            "vocabulario, operaciones, reglas, flujos y una corrección"
         );
         assert!(
             fake.prompts[3].contains("$user != null"),
@@ -1544,6 +1787,9 @@ mod tests {
         assert_eq!(op.exposure, myfactory_rules::Exposure::Internal);
         assert_eq!(op.rules, ["R-001"]);
         assert_eq!(op.errors[0].rules, ["R-001"]);
+        // Su flujo, con el error nuevo que pidió.
+        assert_eq!(op.flow.len(), 4);
+        assert!(op.errors.iter().any(|e| e.id == "ORDER_NOT_FOUND"));
         // settings tenía confianza media: queda para revisar.
         let settings = set.term("settings").unwrap();
         assert_eq!(settings.status, Status::NeedsReview);
@@ -1563,7 +1809,7 @@ mod tests {
         assert_eq!(r["coverage"]["total"], 2);
         assert_eq!(r["coverage"]["covered"], 1);
         assert_eq!(r["coverage"]["uncovered"][0]["id"], "branch:2");
-        assert_eq!(stages.lock().unwrap().len(), 5);
+        assert_eq!(stages.lock().unwrap().len(), 6);
     }
 
     #[tokio::test]

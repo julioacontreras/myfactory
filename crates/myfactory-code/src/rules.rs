@@ -51,10 +51,15 @@ pub fn stack(kind: &str, module: &str) -> String {
              `src/server.rs` (cada `rpc` llama a `crate::ops::<op>::handle`) y `src/ops/mod.rs`. \
              Si hace falta cambiar uno (p. ej. una dependencia), se borra su primera línea, la \
              marca \"Generado por myfactory-codegen\", para que no se regenere.\n\
-             - Lo que falta: el cuerpo de cada operación en `src/ops/<op>.rs` \
+             - `src/generated/flows.rs`: las operaciones con flujo en las reglas, ya \
+             escritas (cargar, comprobar reglas, decidir, guardar, responder). De ellas solo \
+             faltan sus pasos `call`: funciones en `src/ops/<op>.rs` con la firma \
+             `pub async fn paso(state: &AppState, flow: &mut XFlow) -> Result<(), Status>`, \
+             que leen y cambian las variables del flujo.\n\
+             - Las operaciones sin flujo se escriben enteras en `src/ops/<op>.rs` \
              (`pub async fn handle(state: &AppState, request: pb::XRequest) -> \
-             Result<pb::XResponse, Status>`) y sus tests de integración en `tests/`. Las \
-             operaciones llaman a las reglas y decisiones generadas: no las reimplementan.\n\
+             Result<pb::XResponse, Status>`), con sus tests de integración en `tests/`. \
+             Llaman a las reglas y decisiones generadas: no las reimplementan.\n\
              - `cargo build` y `cargo test` deben pasar."
         ),
         "api" => "API pública en Rust (edición 2024) con `axum` sobre `tokio` y `utoipa` para el \
@@ -264,6 +269,60 @@ pub fn write_files(root: &Path, files: &[myfactory_codegen_rust::File]) -> anyho
     Ok(written)
 }
 
+/// Lo que queda para el programador en un `service` tras generar su código.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    /// Una línea por operación, para el planificador.
+    pub text: String,
+    /// Todo sale de las reglas: no hace falta planificar.
+    pub nothing: bool,
+}
+
+/// Qué operaciones están generadas enteras, cuáles solo les faltan sus pasos
+/// `call` y cuáles se escriben a mano.
+pub fn pending(module: &str, set: &RuleSet) -> Option<Pending> {
+    use myfactory_rules::{Exposure, OperationKind};
+    let ir = myfactory_ir::lower(module, set).ok()?;
+    let mut text = String::new();
+    let mut nothing = true;
+    for op in ir
+        .operations
+        .iter()
+        .filter(|o| o.exposure == Exposure::Internal && o.kind != OperationKind::Event)
+    {
+        let file = format!("{module}/src/ops/{}.rs", op.fn_name);
+        let line = match &op.flow {
+            Some(f) if f.hooks.is_empty() => format!(
+                "- {}: generada entera desde su flujo (`src/generated/flows.rs`). No necesita tarea.",
+                op.id
+            ),
+            Some(f) => {
+                nothing = false;
+                let hooks: Vec<String> = f
+                    .hooks
+                    .iter()
+                    .map(|h| format!("`{}` ({})", h.name, h.description.trim_end_matches('.')))
+                    .collect();
+                format!(
+                    "- {}: generada desde su flujo; faltan sus pasos `call` en `{file}`, con la firma ya escrita: {}.",
+                    op.id,
+                    hooks.join(", ")
+                )
+            }
+            None => {
+                nothing = false;
+                format!(
+                    "- {}: sin flujo; se escribe entera en `{file}` (`handle`).",
+                    op.id
+                )
+            }
+        };
+        text.push_str(&line);
+        text.push('\n');
+    }
+    Some(Pending { text, nothing })
+}
+
 static RULE_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([RD])-([0-9]{3,})\b").unwrap());
 
 /// Ids de reglas y decisiones citados en un texto (`R-014`, `D-002`), sin
@@ -425,6 +484,38 @@ mod tests {
                 &["R-002".to_owned(), "D-001".to_owned()]
             )
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn pending_work_after_codegen() {
+        let mut files = std::collections::BTreeMap::new();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../myfactory-rules/tests/fixtures/shop/rules");
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            files.insert(
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read_to_string(e.path()).unwrap(),
+            );
+        }
+        // La tienda: sus dos operaciones tienen flujo completo.
+        let (set, _) = RuleSet::parse(&files);
+        let p = pending("pedidos", &set).unwrap();
+        assert!(p.nothing, "{}", p.text);
+        assert!(p.text.contains("- GetOrder: generada entera"), "{}", p.text);
+        // Sin el flujo de GetOrder, hay que escribirla.
+        let mut v: serde_json::Value = serde_json::from_str(&files["operations.json"]).unwrap();
+        v["operations"][1].as_object_mut().unwrap().remove("flow");
+        files.insert("operations.json".into(), v.to_string());
+        let (set, _) = RuleSet::parse(&files);
+        let p = pending("pedidos", &set).unwrap();
+        assert!(!p.nothing);
+        assert!(
+            p.text.contains(
+                "- GetOrder: sin flujo; se escribe entera en `pedidos/src/ops/get_order.rs`"
+            ),
+            "{}",
+            p.text
         );
     }
 

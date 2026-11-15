@@ -123,8 +123,15 @@ fn decisions_and_operations() {
         .find(|o| o.id == "ConfirmOrder")
         .unwrap();
     assert_eq!(op.fn_name, "confirm_order");
-    assert_eq!(op.errors, ["ORDER_BELOW_MINIMUM", "ORDER_WITHOUT_LINES"]);
-    let e = &ir.errors[0];
+    assert_eq!(
+        op.errors,
+        [
+            "ORDER_NOT_FOUND",
+            "ORDER_BELOW_MINIMUM",
+            "ORDER_WITHOUT_LINES"
+        ]
+    );
+    let e = &ir.errors[1];
     assert_eq!(
         (e.id.as_str(), e.name.as_str()),
         ("ORDER_BELOW_MINIMUM", "OrderBelowMinimum")
@@ -283,4 +290,85 @@ fn in_needs_a_list_attribute() {
             && e[0].message.contains("many: true"),
         "{e:?}"
     );
+}
+
+#[test]
+fn flow_of_confirm_order() {
+    let ir = shop();
+    let op = ir
+        .operations
+        .iter()
+        .find(|o| o.id == "ConfirmOrder")
+        .unwrap();
+    let flow = op.flow.as_ref().expect("tiene flujo");
+    assert_eq!(flow.request.name, "ConfirmOrderRequest");
+    let names: Vec<&str> = flow.vars.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names, ["order", "settings", "discount"]);
+    assert!(
+        matches!(&flow.steps[0], StepIr::Load { by: LoadBy::Key(_), error: Some(e), .. } if e == "OrderNotFound")
+    );
+    assert!(matches!(
+        &flow.steps[1],
+        StepIr::Load {
+            by: LoadBy::Single,
+            ..
+        }
+    ));
+    assert!(
+        matches!(&flow.steps[2], StepIr::Check { rule_fn, args, error } if rule_fn == "r_003" && args == &["order"] && error == "OrderWithoutLines")
+    );
+    assert!(
+        matches!(&flow.steps[5], StepIr::Derive { var, field, .. } if var == "order" && field.name == "total")
+    );
+    assert!(matches!(&flow.steps[6], StepIr::Check { args, .. } if args == &["order", "settings"]));
+    assert!(
+        matches!(flow.steps.last(), Some(StepIr::Return { fields }) if matches!(&fields[0].1, ReturnValue::Var(v) if v == "order"))
+    );
+    // GetOrder también; el evento, no.
+    assert!(
+        ir.operations
+            .iter()
+            .find(|o| o.id == "GetOrder")
+            .unwrap()
+            .flow
+            .is_some()
+    );
+    assert!(
+        ir.operations
+            .iter()
+            .find(|o| o.id == "OrderConfirmed")
+            .unwrap()
+            .flow
+            .is_none()
+    );
+}
+
+fn flow_issue(edit: impl FnOnce(&mut Value)) -> String {
+    let issues = with("operations.json", |v| edit(&mut v["operations"][0]["flow"])).unwrap_err();
+    issues
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn flow_type_errors() {
+    // Una variable que no existe.
+    let e = flow_issue(|f| f[7]["value"] = "customer.tier".into());
+    assert!(e.contains("`customer` no es una variable del flujo"), "{e}");
+    // Un valor de otro tipo.
+    let e = flow_issue(|f| f[7]["value"] = "order.total".into());
+    assert!(e.contains("`order.status` es"), "{e}");
+    // Un valor que no está en el enum.
+    let e = flow_issue(|f| f[7]["value"] = "\"shipped\"".into());
+    assert!(e.contains("`order.status`"), "{e}");
+    // La regla necesita `settings` y no está cargado.
+    let e = flow_issue(|f| {
+        f.as_array_mut().unwrap().remove(1);
+    });
+    assert!(e.contains("usa `settings` y no hay una variable"), "{e}");
+    // Una clave que no es texto.
+    let e = flow_issue(|f| f[0]["key"] = "1".into());
+    assert!(e.contains("una clave es texto"), "{e}");
 }

@@ -45,10 +45,12 @@ crea una tarea que deje el código preparado y explica la decisión pendiente en
 Si el módulo tiene reglas (<reglas>), se escribe desde cero a partir de ellas y con el stack \
 indicado (<stack>), aunque el legacy esté en otro lenguaje:
 - Si el stack dice que el esqueleto, los tipos y las reglas ya están generados (un \
-`service`), no hay tarea de esqueleto ni de tipos ni de reglas: cada tarea escribe una \
-operación, o unas pocas relacionadas, en `src/ops/<op>.rs` con sus tests de integración en \
-`tests/`, usando las funciones generadas. Las tareas pueden ir en paralelo si no comparten \
-ficheros.
+`service`), no hay tarea de esqueleto ni de tipos ni de reglas. <generado> dice qué queda \
+por operación: las generadas enteras no llevan tarea; para las que tienen pasos `call`, una \
+tarea escribe esas funciones en `src/ops/<op>.rs` (las firmas ya están) con sus tests; las \
+que no tienen flujo se escriben enteras en `src/ops/<op>.rs` con sus tests de integración en \
+`tests/`. Se pueden agrupar operaciones relacionadas, y las tareas pueden ir en paralelo si \
+no comparten ficheros.
 - Si no, la primera tarea crea el esqueleto del proyecto con ese stack, de modo que compile y \
 pasen los tests. Las demás dependen de ella.
 - Cada tarea dice en su descripción los ids que implementa o usa: operaciones (ConfirmOrder), \
