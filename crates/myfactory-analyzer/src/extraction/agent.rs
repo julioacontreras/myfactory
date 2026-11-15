@@ -460,7 +460,7 @@ pub fn vocabulary_summary(terms: &[Value]) -> String {
 }
 
 /// Cómo se escribe un flujo, para el agente.
-const FLOW_GUIDE: &str = r#"Escribe el flujo de cada operación: los pasos que hace, en orden, para generar su código sin programar. Las expresiones son FEEL sobre variables: `input` (los campos de input) y las que crean los pasos con `as`. Pasos ("step"):
+const FLOW_STEPS: &str = r#"Escribe el flujo de cada operación: los pasos que hace, en orden, para generar su código sin programar. Las expresiones son FEEL sobre variables: `input` (los campos de input) y las que crean los pasos con `as`. Pasos ("step"):
 - load: {"step": "load", "as": "order", "term": "order", "key": "input.order_id", "error": "ORDER_NOT_FOUND"}. Busca por clave (`key`, texto), por atributos (`where`: {"email": "input.email"}) o, sin ninguno, la única entidad (configuración: `settings`). Con `error`, si no la encuentra termina con él; sin `error`, la variable queda nula.
 - list: {"step": "list", "as": "users", "term": "user", "where": {"is_active": "true"}} (where opcional).
 - create: {"step": "create", "as": "user", "term": "user", "values": {"email": "input.email"}}. Si el término tiene `id` y no lo das, se genera.
@@ -468,14 +468,15 @@ const FLOW_GUIDE: &str = r#"Escribe el flujo de cada operación: los pasos que h
 - fail: {"step": "fail", "when": "existing != null", "error": "EMAIL_ALREADY_REGISTERED"}: termina con el error si se cumple.
 - derive: {"step": "derive", "rule": "R-001"}: calcula el atributo de una regla derivation.
 - decide: {"step": "decide", "decision": "D-001", "as": "discount"}: sus salidas quedan como atributos (`discount.discount_rate`).
-- set: {"step": "set", "target": "order.status", "value": ""confirmed""}: un atributo de una variable (un nivel). Un ref se da con una variable entera ("value": "customer").
+- set: {"step": "set", "target": "order.status", "value": "\"confirmed\""}: un atributo de una variable (un nivel). Un ref se da con una variable entera ("value": "customer").
 - append: {"step": "append", "target": "order.lines", "value": "line"}: añade un elemento a un atributo que es una lista (una variable entera si es una lista de ref, por ejemplo una creada con `create`).
 - save / delete: {"step": "save", "var": "order"}: con la clave `key` (por defecto, su atributo `id`).
 - call: {"step": "call", "name": "hash_password", "description": "Calcula el hash de input.password y lo deja en user.password_hash.", "errors": ["..."]}: solo para lo que no se dice con reglas ni con los pasos anteriores (cifrar o verificar contraseñas, firmar o leer tokens, generar códigos o secretos, enviar correos, saber quién llama, otros sistemas). Lo escribirá un programador: describe qué lee y qué deja en las variables. Si produce valores nuevos (un token, un código), dales una variable: "as": "tokens", "outputs": [{"id": "access_token", "type": "string", "required": true}], y úsalos después como `tokens.access_token`. Usa `call` lo menos posible y solo con estos campos.
 - return: {"step": "return", "values": {"order": "order"}}: siempre el último. Cada campo de output toma la expresión de values o, si no está, la variable que se llama igual. Un ref de output se da con una variable; una lista de ref, con la de un `list`.
-Los errores son ids de `errors` de la operación; si necesitas otro (por ejemplo, un X_NOT_FOUND), añádelo en new_errors con su descripción. Usa las reglas y decisiones de la operación donde el legacy las aplica, sin inventar condiciones que no estén en las reglas (para eso, `fail` con una condición del vocabulario).
+Los errores son ids de `errors` de la operación; si necesitas otro (por ejemplo, un X_NOT_FOUND), añádelo en new_errors con su descripción. Usa las reglas y decisiones de la operación donde el legacy las aplica, sin inventar condiciones que no estén en las reglas (para eso, `fail` con una condición del vocabulario)."#;
 
-Formato: {"flows": [{"operation": "ConfirmOrder", "new_errors": [{"id": "ORDER_NOT_FOUND", "description": "..."}], "flow": [{"step": "load", "as": "order", "term": "order", "key": "input.order_id", "error": "ORDER_NOT_FOUND"}, {"step": "load", "as": "settings", "term": "settings"}, {"step": "check", "rule": "R-002", "error": "ORDER_BELOW_MINIMUM"}, {"step": "set", "target": "order.status", "value": ""confirmed""}, {"step": "save", "var": "order", "key": "input.order_id"}, {"step": "return"}]}]}"#;
+/// Respuesta del paso de flujos.
+const FLOW_FORMAT: &str = r#"Formato: {"flows": [{"operation": "ConfirmOrder", "new_errors": [{"id": "ORDER_NOT_FOUND", "description": "..."}], "flow": [{"step": "load", "as": "order", "term": "order", "key": "input.order_id", "error": "ORDER_NOT_FOUND"}, {"step": "load", "as": "settings", "term": "settings"}, {"step": "check", "rule": "R-002", "error": "ORDER_BELOW_MINIMUM"}, {"step": "set", "target": "order.status", "value": "\"confirmed\""}, {"step": "save", "var": "order", "key": "input.order_id"}, {"step": "return"}]}]}"#;
 
 /// Reglas para el paso de flujos: id, tipo, condición o cálculo y enunciado.
 pub fn rules_summary(rules: &[Value]) -> String {
@@ -1175,8 +1176,28 @@ async fn repair(
                 .join("\n")
         ));
     }
+    // Para corregir un flujo hace falta saber qué reglas y decisiones existen
+    // (una puede haberse descartado) y cómo se escriben sus pasos.
+    let rules = files
+        .get(myfactory_rules::RULES)
+        .map(|v| array(v, "rules"))
+        .unwrap_or_default();
+    let decisions = files
+        .get(myfactory_rules::DECISIONS)
+        .map(|v| array(v, "decisions"))
+        .unwrap_or_default();
+    let flows = errors.values().flatten().any(|m| m.contains("].flow"));
+    let flow_help = if flows {
+        format!(
+            "\n\nReglas que existen:\n{}\n\nDecisiones que existen:\n{}\n\nSi un flujo cita una regla o decisión que no existe, usa una que exista o di esa condición con `fail` o ese cálculo con `set`.\n\n{FLOW_STEPS}",
+            rules_summary(&rules),
+            decisions_summary(&decisions)
+        )
+    } else {
+        String::new()
+    };
     let prompt = format!(
-        "El validador rechaza estos elementos de las reglas. Corrige cada uno con lo mínimo para que pase, sin cambiar su id ni su significado. Si no se puede corregir sin inventar, devuélvelo con \"element\": null y se descartará.\n\nVocabulario:\n{}\n\nOperaciones:\n{}\n\nElementos:\n{items}\nFormato: {{\"fixes\": [{{\"file\": \"rules.json\", \"index\": 3, \"element\": {{...}}}}]}}",
+        "El validador rechaza estos elementos de las reglas. Corrige cada uno con lo mínimo para que pase, sin cambiar su id ni su significado. Si no se puede corregir sin inventar, devuélvelo con \"element\": null y se descartará.\n\nVocabulario:\n{}\n\nOperaciones:\n{}{flow_help}\n\nElementos:\n{items}\nFormato: {{\"fixes\": [{{\"file\": \"rules.json\", \"index\": 3, \"element\": {{...}}}}]}}",
         vocabulary_summary(&terms),
         operations_summary(&ops),
     );
@@ -1477,7 +1498,7 @@ pub async fn extract(
             .collect();
         let prompt = |chunk: &str, n: usize, total: usize| {
             format!(
-                "{header}\nPaso de flujos (trozo {n} de {total}). Vocabulario:\n{vocab}\n\nReglas:\n{rules_text}\n\nDecisiones:\n{decisions_text}\n\n{FLOW_GUIDE}\n\nOperaciones (una por línea):\n{chunk}"
+                "{header}\nPaso de flujos (trozo {n} de {total}). Vocabulario:\n{vocab}\n\nReglas:\n{rules_text}\n\nDecisiones:\n{decisions_text}\n\n{FLOW_STEPS}\n\n{FLOW_FORMAT}\n\nOperaciones (una por línea):\n{chunk}"
             )
         };
         let parts = ask_chunks(ask, &lines, &prompt).await?;
