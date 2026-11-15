@@ -7,7 +7,9 @@ use myfactory_proto::code::v1::{
     ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetPlanRequest, ListPlansRequest,
     ListPlansResponse, Plan, RetryTaskRequest, Task, code_service_server::CodeService,
 };
-use myfactory_proto::memory::v1::{GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest};
+use myfactory_proto::memory::v1::{
+    GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest, ListFilesRequest, ModuleKind,
+};
 use myfactory_proto::tracking::v1::StepStatus;
 use tonic::{Code, Request, Response, Status};
 use uuid::Uuid;
@@ -113,6 +115,54 @@ impl CodeService for Coder {
                 "el módulo no tiene plan: escríbelo antes de generar",
             ));
         }
+        // Un módulo con reglas se escribe desde ellas: tienen que estar
+        // aprobadas. Uno que sale de un análisis y sigue vacío necesita
+        // primero sus reglas (el código legacy no se copia).
+        let files: Vec<String> = self
+            .ctx
+            .memory
+            .workspace
+            .clone()
+            .list_files(ListFilesRequest {
+                project_id: req.project_id.clone(),
+                commit: project.head_commit.clone(),
+                prefix: module.path.clone(),
+                recursive: true,
+            })
+            .await
+            .map_err(memory_error)?
+            .into_inner()
+            .entries
+            .into_iter()
+            .filter(|e| !e.is_dir)
+            .map(|e| e.path)
+            .collect();
+        let rules_dir = format!("{}/rules/", module.path);
+        let has_rules = files.iter().any(|f| f.starts_with(&rules_dir));
+        if has_rules && module.rules_commit.is_empty() {
+            return Err(Status::failed_precondition(format!(
+                "las reglas de {} no están aprobadas: revísalas y apruébalas antes de generar",
+                module.name
+            )));
+        }
+        let empty = files.iter().all(|f| f.ends_with("/.gitkeep"));
+        if !has_rules && empty && !module.source_path.is_empty() {
+            return Err(Status::failed_precondition(format!(
+                "el módulo {} aún no tiene reglas: extráelas de {} y apruébalas antes de generar",
+                module.name, module.source_path
+            )));
+        }
+        let kind = match ModuleKind::try_from(module.kind) {
+            Ok(ModuleKind::Frontend) => "frontend",
+            Ok(ModuleKind::Api) => "api",
+            Ok(ModuleKind::Service) => "service",
+            _ => "",
+        };
+        let rules_commit = if has_rules {
+            module.rules_commit.clone()
+        } else {
+            String::new()
+        };
         let module_analysis = module
             .analysis
             .as_ref()
@@ -141,6 +191,8 @@ impl CodeService for Coder {
                 id: module_id,
                 name: &module.path,
                 analysis: module_analysis.as_ref(),
+                kind,
+                rules_commit: &rules_commit,
             },
             &who(&req.requested_by),
             &module.plan_markdown,

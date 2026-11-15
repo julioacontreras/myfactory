@@ -76,6 +76,8 @@ pub struct Workspace {
     root: PathBuf,
     /// Carpeta del módulo: solo se escribe dentro de ella (`None` = sin límite).
     write_dir: Option<String>,
+    /// Carpetas de solo lectura dentro de la del módulo.
+    protected: Vec<String>,
     /// Ruta → contenido antes del primer cambio (`None` si no existía).
     originals: BTreeMap<String, Option<String>>,
 }
@@ -85,8 +87,18 @@ impl Workspace {
         Self {
             root: root.into(),
             write_dir: None,
+            protected: Vec::new(),
             originals: BTreeMap::new(),
         }
+    }
+
+    /// Carpetas dentro del módulo que no se pueden tocar (rules/, proto/).
+    pub fn protect(mut self, dirs: &[String]) -> Self {
+        self.protected = dirs
+            .iter()
+            .map(|d| d.trim_matches('/').to_owned())
+            .collect();
+        self
     }
 
     /// Limita la escritura a la carpeta `dir` (la del módulo de la tarea).
@@ -98,6 +110,16 @@ impl Workspace {
 
     /// Rechaza escribir fuera de la carpeta del módulo.
     fn check_writable(&self, rel: &str) -> Result<(), ToolError> {
+        if let Some(dir) = self
+            .protected
+            .iter()
+            .find(|d| rel == d.as_str() || rel.starts_with(&format!("{d}/")))
+        {
+            return Err(err(format!(
+                "{dir}/ es de solo lectura: sale de las reglas aprobadas del módulo. Si algo está \
+                 mal en ellas, dilo en tu resumen"
+            )));
+        }
         match &self.write_dir {
             Some(dir) if !rel.starts_with(&format!("{dir}/")) => Err(err(format!(
                 "solo puedes escribir dentro de {dir}/: {rel} está fuera de tu módulo \

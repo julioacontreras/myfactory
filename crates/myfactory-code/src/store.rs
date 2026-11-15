@@ -21,6 +21,11 @@ pub struct PlanRow {
     /// Nombre del módulo: también es su carpeta ('' si no hay módulo).
     pub module_name: String,
     pub module_analysis: Option<serde_json::Value>,
+    /// frontend, api o service ('' en los planes anteriores).
+    pub module_kind: String,
+    /// Commit de las reglas aprobadas del módulo ('' si no se escribe desde
+    /// reglas).
+    pub rules_commit: String,
     pub status: String,
     pub error: String,
     pub base_commit: String,
@@ -34,7 +39,7 @@ pub struct PlanRow {
 
 const PLAN_COLUMNS: &str = "id, project_id, module_id, module_name, module_analysis, status, \
     error, base_commit, requested_by, plan_markdown, llm_settings, cost_micros, created_at, \
-    updated_at";
+    updated_at, module_kind, rules_commit";
 
 impl PlanRow {
     fn from_row(r: &PgRow) -> sqlx::Result<Self> {
@@ -44,6 +49,8 @@ impl PlanRow {
             module_id: r.try_get("module_id")?,
             module_name: r.try_get("module_name")?,
             module_analysis: r.try_get("module_analysis")?,
+            module_kind: r.try_get("module_kind")?,
+            rules_commit: r.try_get("rules_commit")?,
             status: r.try_get("status")?,
             error: r.try_get("error")?,
             base_commit: r.try_get("base_commit")?,
@@ -191,6 +198,8 @@ pub struct PlanModule<'a> {
     pub id: Uuid,
     pub name: &'a str,
     pub analysis: Option<&'a serde_json::Value>,
+    pub kind: &'a str,
+    pub rules_commit: &'a str,
 }
 
 /// Encola un plan. Si el módulo ya tiene uno planificándose, devuelve ese.
@@ -205,8 +214,8 @@ pub async fn create_plan(
 ) -> sqlx::Result<(PlanRow, bool)> {
     let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO plans (id, project_id, status, requested_by, plan_markdown, base_commit, \
-         llm_settings, module_id, module_name, module_analysis) \
-         VALUES ($1, $2, 'planning', $3, $4, $5, $6, $7, $8, $9) \
+         llm_settings, module_id, module_name, module_analysis, module_kind, rules_commit) \
+         VALUES ($1, $2, 'planning', $3, $4, $5, $6, $7, $8, $9, $10, $11) \
          ON CONFLICT (module_id) WHERE status = 'planning' DO NOTHING RETURNING {PLAN_COLUMNS}"
     )))
     .bind(Uuid::now_v7())
@@ -218,6 +227,8 @@ pub async fn create_plan(
     .bind(module.id)
     .bind(module.name)
     .bind(module.analysis)
+    .bind(module.kind)
+    .bind(module.rules_commit)
     .fetch_optional(pool)
     .await?;
     if let Some(r) = inserted {
