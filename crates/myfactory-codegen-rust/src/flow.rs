@@ -230,6 +230,21 @@ fn step(ir: &Ir, op: &OperationIr, s: &StepIr) -> String {
             ident(var),
             assign("target", field)
         ),
+        StepIr::Append { var, field, value } => {
+            let elem = field.ty.element().cloned().unwrap_or(IrType::Null);
+            // Un `ref`: la variable entera; un valor: del tipo del elemento.
+            let code = match (&elem, &value.kind) {
+                (IrType::Ref(_), ExprKind::Path { root: r, steps }) if steps.is_empty() => {
+                    format!("{}.cloned()", root(r))
+                }
+                _ => compile_as(value, &elem),
+            };
+            format!(
+                "let value = {code};\nif let (Some(value), Some(target)) = (value, flow.{}.as_mut()) {{ target.{}.push(value); }}\n",
+                ident(var),
+                ident(&field.name)
+            )
+        }
         StepIr::Save { var, term, key } | StepIr::Delete { var, term, key } => {
             let v = ident(var);
             let action = match s {
@@ -302,6 +317,7 @@ fn step_doc(s: &StepIr) -> String {
         StepIr::Derive { rule_fn, .. } => format!("derive {rule_fn}"),
         StepIr::Decide { decision_fn, .. } => format!("decide {decision_fn}"),
         StepIr::Set { var, field, .. } => format!("set {var}.{}", field.name),
+        StepIr::Append { var, field, .. } => format!("append {var}.{}", field.name),
         StepIr::Save { var, .. } => format!("save {var}"),
         StepIr::Delete { var, .. } => format!("delete {var}"),
         StepIr::Call { name } => format!("call {name}"),

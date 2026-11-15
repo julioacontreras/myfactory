@@ -485,6 +485,12 @@ pub enum StepIr {
         field: FieldDef,
         value: TExpr,
     },
+    /// Añade `value` a la lista `field` de la variable.
+    Append {
+        var: String,
+        field: FieldDef,
+        value: TExpr,
+    },
     Save {
         var: String,
         term: String,
