@@ -1,0 +1,53 @@
+{
+  "version": "rules/v1",
+  "operations": [
+    {
+      "id": "ConfirmOrder",
+      "kind": "command",
+      "description": "Confirma un pedido en borrador y calcula su importe final.",
+      "exposure": "internal",
+      "input": [
+        { "id": "order_id", "type": "string", "required": true }
+      ],
+      "output": [
+        { "id": "order", "type": "ref", "ref": "order", "required": true }
+      ],
+      "errors": [
+        { "id": "ORDER_BELOW_MINIMUM", "description": "El importe no llega al mínimo de pedido.", "rules": ["R-002"] },
+        { "id": "ORDER_WITHOUT_LINES", "description": "El pedido no tiene líneas.", "rules": ["R-003"] }
+      ],
+      "rules": ["R-001", "R-002", "R-003"],
+      "decisions": ["D-001"],
+      "reads": ["order", "customer", "settings"],
+      "writes": ["order"],
+      "trace": [{ "file": "legacy/tienda/routes/api.php", "line": 31, "fact": "operation:5" }],
+      "confidence": "high",
+      "status": "extracted"
+    },
+    {
+      "id": "GetOrder",
+      "kind": "query",
+      "description": "Devuelve un pedido.",
+      "exposure": "internal",
+      "input": [{ "id": "order_id", "type": "string", "required": true }],
+      "output": [{ "id": "order", "type": "ref", "ref": "order", "required": true }],
+      "reads": ["order"],
+      "trace": [{ "file": "legacy/tienda/routes/api.php", "line": 30, "fact": "operation:4" }],
+      "confidence": "high",
+      "status": "extracted"
+    },
+    {
+      "id": "OrderConfirmed",
+      "kind": "event",
+      "description": "Un pedido se ha confirmado.",
+      "exposure": "internal",
+      "input": [
+        { "id": "order_id", "type": "string", "required": true },
+        { "id": "confirmed_at", "type": "datetime", "required": true }
+      ],
+      "trace": [{ "file": "legacy/tienda/app/Events/OrderConfirmed.php", "line": 7, "fact": "type:12" }],
+      "confidence": "high",
+      "status": "extracted"
+    }
+  ]
+}
