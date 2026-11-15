@@ -260,6 +260,14 @@ export function ModuleRulesCard({
               <Review status={o.status} />
               <Origin projectId={projectId} trace={o.trace} />
               <p className="text-muted">{o.description}</p>
+              <p className="text-xs text-muted">
+                {o.flow.length === 0
+                  ? "Sin flujo: su código lo escribe el programador."
+                  : `Flujo: ${o.flow.join(" → ")}. ` +
+                    (o.calls.length === 0
+                      ? "Su código se genera entero."
+                      : `Se genera; el programador escribe ${o.calls.join(", ")}.`)}
+              </p>
               {(o.rules.length > 0 || o.decisions.length > 0 || o.errors.length > 0) && (
                 <p className="text-xs text-muted">
                   {[...o.rules, ...o.decisions].join(", ")}
