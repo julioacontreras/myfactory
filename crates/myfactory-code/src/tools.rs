@@ -40,6 +40,19 @@ fn err(msg: impl Into<String>) -> ToolError {
     ToolError(msg.into())
 }
 
+/// Recorta `s` a como mucho `max` bytes sin partir un carácter (`String::truncate`
+/// entra en pánico si el corte cae dentro de una letra con tilde).
+pub fn truncate_bytes(s: &mut String, max: usize) {
+    if s.len() <= max {
+        return;
+    }
+    let mut cut = max;
+    while !s.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    s.truncate(cut);
+}
+
 /// Valida una ruta relativa y la normaliza (`a/./b` → `a/b`).
 pub fn clean_path(path: &str) -> Result<String, ToolError> {
     let p = path.trim();
@@ -187,7 +200,7 @@ impl Workspace {
                     .to_string(),
             );
             if out.len() > max_bytes {
-                out.truncate(max_bytes);
+                truncate_bytes(&mut out, max_bytes);
                 out.push_str("\n[diff cortado: demasiado grande]\n");
                 break;
             }
@@ -548,6 +561,16 @@ pub fn definitions() -> Vec<ToolDef> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncates_without_splitting_letters() {
+        let mut s = "acción".to_owned(); // la ó ocupa los bytes 4 y 5
+        truncate_bytes(&mut s, 5);
+        assert_eq!(s, "acci");
+        let mut s = "abc".to_owned();
+        truncate_bytes(&mut s, 10);
+        assert_eq!(s, "abc");
+    }
 
     fn ws() -> (tempfile::TempDir, Workspace) {
         let d = tempfile::tempdir().unwrap();
