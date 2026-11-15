@@ -178,6 +178,27 @@ pub async fn write_generated(
 ) -> anyhow::Result<(String, usize)> {
     let files = myfactory_codegen_rust::generate(module, set)
         .map_err(|e| anyhow::anyhow!("no se pudo generar el código desde las reglas: {e}"))?;
+    commit_in_worktree(
+        ctx,
+        project,
+        job,
+        &format!("codegen: {module} desde sus reglas"),
+        |root| write_files(root, &files),
+    )
+    .await
+}
+
+/// Pide un worktree sobre main, escribe con `write` y lo integra en un solo
+/// commit. Si da conflicto lo reintenta una vez sobre el main nuevo.
+/// Devuelve el commit de main después (el mismo si no cambió nada) y lo que
+/// devuelva `write` (cuántos ficheros escribió).
+pub async fn commit_in_worktree(
+    ctx: &Ctx,
+    project: &str,
+    job: &str,
+    message: &str,
+    write: impl Fn(&Path) -> anyhow::Result<usize>,
+) -> anyhow::Result<(String, usize)> {
     for _ in 0..2 {
         let wt = ctx
             .memory
@@ -194,22 +215,19 @@ pub async fn write_generated(
             .await
             .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
             .into_inner();
-        let written = write_files(Path::new(&wt.path), &files);
-        let result = match written {
+        let result = match write(Path::new(&wt.path)) {
             Ok(n) => ctx
                 .memory
                 .workspace
                 .clone()
                 .integrate(IntegrateRequest {
                     worktree_id: wt.id.clone(),
-                    commit_message: format!("codegen: {module} desde sus reglas"),
+                    commit_message: message.to_owned(),
                     job_id: job.to_owned(),
                 })
                 .await
                 .map(|r| (r.into_inner().result, n))
-                .map_err(|s| {
-                    anyhow::anyhow!("no se pudo integrar el código generado: {}", s.message())
-                }),
+                .map_err(|s| anyhow::anyhow!("no se pudo integrar ({message}): {}", s.message())),
             Err(e) => Err(e),
         };
         let _ = ctx
@@ -224,7 +242,7 @@ pub async fn write_generated(
             (None, _) => anyhow::bail!("respuesta de integración vacía"),
         }
     }
-    anyhow::bail!("el código generado da conflicto con main dos veces seguidas")
+    anyhow::bail!("da conflicto con main dos veces seguidas ({message})")
 }
 
 /// Escribe los ficheros generados en `root` según su política (los de las
