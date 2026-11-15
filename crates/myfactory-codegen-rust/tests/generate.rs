@@ -101,8 +101,8 @@ use order_service::{pb, state::AppState};
 
 fn order(amount: &str, tier: CustomerTier) -> Order {
     Order {
-        customer: Some(Box::new(Customer { email: "ana@example.com".into(), tier })),
-        lines: vec![OrderLine { product_code: "P-1".into(), quantity: 1, amount: feel::dec(amount).unwrap() }],
+        customer: Some(Box::new(Customer { email: "ana@example.com".into(), tier, ..Default::default() })),
+        lines: vec![OrderLine { product_code: "P-1".into(), quantity: 1, amount: feel::dec(amount).unwrap(), ..Default::default() }],
         status: OrderStatus::Draft,
         ..Default::default()
     }
@@ -110,7 +110,7 @@ fn order(amount: &str, tier: CustomerTier) -> Order {
 
 async fn state() -> AppState {
     let state = AppState::default();
-    state.settings.save("default", Settings { min_order_amount: feel::dec("50").unwrap() }).await;
+    state.settings.save("default", Settings { min_order_amount: feel::dec("50").unwrap(), ..Default::default() }).await.unwrap();
     state
 }
 
@@ -121,16 +121,59 @@ fn confirm(id: &str) -> pb::ConfirmOrderRequest {
 #[tokio::test]
 async fn confirm_order_applies_discount_and_saves() {
     let state = state().await;
-    state.order.save("o1", order("150", CustomerTier::Gold)).await;
+    state.order.save("o1", order("150", CustomerTier::Gold)).await.unwrap();
     let r = flows::confirm_order(&state, confirm("o1")).await.unwrap();
     let o = r.order.unwrap();
     // D-001: oro y 150 → 10 %; R-001: 150 - 15.
     assert_eq!(feel::dec(&o.total), feel::dec("135"));
     assert_eq!(o.discount.as_deref().and_then(feel::dec), feel::dec("15"));
     assert_eq!(o.status, pb::order::Status::Confirmed as i32);
-    assert_eq!(state.order.get("o1").await.unwrap().status, OrderStatus::Confirmed);
+    assert_eq!(state.order.get("o1").await.unwrap().unwrap().status, OrderStatus::Confirmed);
     let g = flows::get_order(&state, pb::GetOrderRequest { order_id: "o1".into() }).await.unwrap();
     assert_eq!(g.order.unwrap().status, pb::order::Status::Confirmed as i32);
+}
+
+/// El mismo flujo con los datos en Postgres (con `DATABASE_URL`).
+#[tokio::test]
+async fn confirm_order_in_postgres() {
+    let Some(url) = std::env::var("DATABASE_URL").ok().filter(|u| !u.is_empty()) else {
+        eprintln!("sin DATABASE_URL: prueba con Postgres saltada");
+        return;
+    };
+    let db = sqlx::PgPool::connect(&url).await.unwrap();
+    sqlx::query("DROP SCHEMA IF EXISTS order_service CASCADE").execute(&db).await.unwrap();
+    let state = AppState::postgres(&url).await.unwrap();
+    assert_eq!(state.store_name(), "postgres");
+    // Volver a conectar aplica otra vez schema.sql: es idempotente.
+    AppState::postgres(&url).await.unwrap();
+    state.settings.save("default", Settings { min_order_amount: feel::dec("50").unwrap(), ..Default::default() }).await.unwrap();
+    // El cliente es nuevo (sin clave): se guarda antes, con una; la línea va con el pedido.
+    state.order.save("o1", order("150", CustomerTier::Gold)).await.unwrap();
+    let r = flows::confirm_order(&state, confirm("o1")).await.unwrap();
+    assert_eq!(feel::dec(&r.order.unwrap().total), feel::dec("135"));
+    let saved = state.order.get("o1").await.unwrap().unwrap();
+    assert_eq!(saved.status, OrderStatus::Confirmed);
+    assert_eq!(saved.lines.len(), 1);
+    assert_eq!(saved.lines[0].amount, feel::dec("150").unwrap());
+    assert_eq!(saved.customer.as_ref().unwrap().tier, CustomerTier::Gold);
+    assert!(saved.customer.as_ref().unwrap().stored_key.is_some());
+    // En sus tablas, con columnas de verdad.
+    let status: String = sqlx::query_scalar("SELECT status FROM order_service.\"order\" WHERE _key = 'o1'")
+        .fetch_one(&db).await.unwrap();
+    assert_eq!(status, "confirmed");
+    let total: rust_decimal::Decimal = sqlx::query_scalar("SELECT total FROM order_service.\"order\" WHERE _key = 'o1'")
+        .fetch_one(&db).await.unwrap();
+    assert_eq!(total, feel::dec("135").unwrap());
+    let lines: i64 = sqlx::query_scalar("SELECT count(*) FROM order_service.order__lines WHERE parent_key = 'o1'")
+        .fetch_one(&db).await.unwrap();
+    assert_eq!(lines, 1);
+    // Un estado que no existe no entra: CHECK.
+    let bad = sqlx::query("UPDATE order_service.\"order\" SET status = 'shipped'").execute(&db).await;
+    assert!(bad.is_err());
+    // Borrar un pedido borra sus líneas de la tabla hija.
+    assert!(state.order.delete("o1").await.unwrap());
+    let lines: i64 = sqlx::query_scalar("SELECT count(*) FROM order_service.order__lines").fetch_one(&db).await.unwrap();
+    assert_eq!(lines, 0);
 }
 
 #[tokio::test]
@@ -138,16 +181,16 @@ async fn confirm_order_errors() {
     let state = state().await;
     let e = flows::confirm_order(&state, confirm("nope")).await.unwrap_err();
     assert!(e.message().starts_with("ORDER_NOT_FOUND"), "{e:?}");
-    state.order.save("o2", order("20", CustomerTier::Basic)).await;
+    state.order.save("o2", order("20", CustomerTier::Basic)).await.unwrap();
     let e = flows::confirm_order(&state, confirm("o2")).await.unwrap_err();
     assert!(e.message().starts_with("ORDER_BELOW_MINIMUM"), "{e:?}");
     let mut empty = order("0", CustomerTier::Basic);
     empty.lines.clear();
-    state.order.save("o3", empty).await;
+    state.order.save("o3", empty).await.unwrap();
     let e = flows::confirm_order(&state, confirm("o3")).await.unwrap_err();
     assert!(e.message().starts_with("ORDER_WITHOUT_LINES"), "{e:?}");
     // Nada se guardó confirmado.
-    assert_eq!(state.order.get("o2").await.unwrap().status, OrderStatus::Draft);
+    assert_eq!(state.order.get("o2").await.unwrap().unwrap().status, OrderStatus::Draft);
 }
 "#;
 
@@ -288,7 +331,7 @@ async fn add_line_appends_and_recalculates() {
     let state = AppState::default();
     // Con el descuento en null, el total también lo sería (FEEL): 0.
     let empty = Order { discount: shop_extra::generated::feel::dec("0"), ..Default::default() };
-    state.order.save("o1", empty).await;
+    state.order.save("o1", empty).await.unwrap();
     let line = |code: &str, amount: &str| pb::AddLineRequest {
         order_id: "o1".into(),
         product_code: code.into(),
@@ -303,7 +346,7 @@ async fn add_line_appends_and_recalculates() {
     // R-001 sobre las dos líneas; R-010 da el estado con un texto literal.
     assert_eq!(o.total, "42.5");
     assert_eq!(o.status, pb::order::Status::Confirmed as i32);
-    assert_eq!(state.order.get("o1").await.unwrap().lines.len(), 2);
+    assert_eq!(state.order.get("o1").await.unwrap().unwrap().lines.len(), 2);
 }
 
 #[tokio::test]
@@ -317,7 +360,7 @@ async fn register_and_list() {
     // El paso `call` pasó el correo a minúsculas antes de guardar.
     assert_eq!(c.email, "ana@example.com");
     assert_eq!(c.tier, pb::customer::Tier::Gold as i32);
-    let saved = state.customer.get("ana@example.com").await.unwrap();
+    let saved = state.customer.get("ana@example.com").await.unwrap().unwrap();
     assert_eq!(saved.tier, CustomerTier::Gold);
     // La lista literal y la de textos, como listas del enum ("x" no lo es).
     assert_eq!(saved.tags, vec![CustomerTags::New, CustomerTags::Loyal]);
@@ -356,6 +399,10 @@ fn cargo_test(module: &str, files: &[File], extra_test: Option<&str>) {
         .current_dir(&dir)
         .env("CARGO_TARGET_DIR", target)
         .env("RUSTFLAGS", "-D warnings")
+        .env(
+            "DATABASE_URL",
+            std::env::var("TEST_DATABASE_URL").unwrap_or_default(),
+        )
         .output()
         .unwrap();
     let text = format!(
