@@ -377,3 +377,165 @@ async fn graph_follows_the_repository() {
     );
     h.stop().await;
 }
+
+/// Integra `files` en main (un worktree de escritura y su integración).
+async fn integrate_files(
+    ws: &mut WorkspaceServiceClient<tonic::transport::Channel>,
+    project: &str,
+    files: &[(String, Option<String>)],
+) {
+    let w = ws
+        .acquire_worktree(AcquireWorktreeRequest {
+            project_id: project.into(),
+            mode: WorktreeMode::Write as i32,
+            base_commit: String::new(),
+            holder: "test".into(),
+            job_id: String::new(),
+            ttl_seconds: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    for (path, content) in files {
+        let p = Path::new(&w.path).join(path);
+        match content {
+            Some(c) => {
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, c).unwrap();
+            }
+            None => {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    ws.integrate(IntegrateRequest {
+        worktree_id: w.id,
+        commit_message: "test".into(),
+        job_id: String::new(),
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn module_rules_are_in_the_graph() {
+    let Ok(addr) = std::env::var("TEST_MYGRAPH_ADDR") else {
+        eprintln!("TEST_MYGRAPH_ADDR no definida: prueba saltada");
+        return;
+    };
+    let Some(h) = common::start_full(|_| {}, Arc::new(MyGraph::new(addr.clone()))).await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: format!("Reglas {}", uuid::Uuid::new_v4()),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let db = p.graph_database.clone();
+    let mut ws = WorkspaceServiceClient::new(h.channel.clone());
+
+    // El código legacy al que apuntan las reglas y las reglas del módulo.
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../myfactory-rules/tests/fixtures/shop/rules");
+    let mut files: Vec<(String, Option<String>)> = vec![
+        (
+            "legacy/tienda/app/Http/Controllers/OrderController.php".into(),
+            Some("<?php".into()),
+        ),
+        (
+            "legacy/tienda/app/Models/Order.php".into(),
+            Some("<?php".into()),
+        ),
+    ];
+    let mut rules_json = String::new();
+    for e in std::fs::read_dir(&fixture).unwrap() {
+        let e = e.unwrap();
+        let name = e.file_name().to_string_lossy().into_owned();
+        let content = std::fs::read_to_string(e.path()).unwrap();
+        if name == "rules.json" {
+            rules_json = content.clone();
+        }
+        files.push((format!("pedidos/rules/{name}"), Some(content)));
+    }
+    integrate_files(&mut ws, &p.id, &files).await;
+
+    let count = |q: &str| query(&addr, &db, q)[0].clone();
+    assert_eq!(count("MATCH (x:Rule) RETURN count(x) AS n"), "3");
+    assert_eq!(count("MATCH (x:Term) RETURN count(x) AS n"), "4");
+    assert_eq!(count("MATCH (x:Operation) RETURN count(x) AS n"), "3");
+    assert_eq!(
+        query(
+            &addr,
+            &db,
+            "MATCH (o:Operation {id: 'pedidos:ConfirmOrder'})-[:APPLIES]->(x) RETURN x.key AS k ORDER BY k"
+        ),
+        ["D-001", "R-001", "R-002", "R-003"]
+    );
+    // R-002 sale del controlador legacy.
+    assert_eq!(
+        query(
+            &addr,
+            &db,
+            "MATCH (r:Rule {id: 'pedidos:R-002'})-[:TRACES_TO]->(f:File) RETURN f.path AS p"
+        ),
+        ["legacy/tienda/app/Http/Controllers/OrderController.php"]
+    );
+    assert_eq!(
+        query(
+            &addr,
+            &db,
+            "MATCH (f:File {path: 'pedidos/rules/rules.json'})-[:DEFINES]->(r:Rule) RETURN count(r) AS n"
+        ),
+        ["3"]
+    );
+    // Los programadores encuentran las reglas como encuentran símbolos.
+    let hits = GraphServiceClient::new(h.channel.clone())
+        .find_symbols(myfactory_proto::memory::v1::FindSymbolsRequest {
+            project_id: p.id.clone(),
+            query: "R-002".into(),
+            limit: 10,
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .hits;
+    assert!(
+        hits.iter().any(|h| h.kind == "rule"
+            && h.name.starts_with("R-002: ")
+            && h.path == "pedidos/rules"),
+        "{hits:?}"
+    );
+
+    // Cambia rules.json: el grafo se rehace con lo nuevo.
+    let mut rules: serde_json::Value = serde_json::from_str(&rules_json).unwrap();
+    rules["rules"].as_array_mut().unwrap().truncate(1);
+    integrate_files(
+        &mut ws,
+        &p.id,
+        &[("pedidos/rules/rules.json".into(), Some(rules.to_string()))],
+    )
+    .await;
+    assert_eq!(count("MATCH (x:Rule) RETURN count(x) AS n"), "1");
+    assert_eq!(count("MATCH (x:Term) RETURN count(x) AS n"), "4");
+
+    // Sin reglas, no queda nada de ellas.
+    let gone: Vec<(String, Option<String>)> = std::fs::read_dir(&fixture)
+        .unwrap()
+        .map(|e| {
+            (
+                format!("pedidos/rules/{}", e.unwrap().file_name().to_string_lossy()),
+                None,
+            )
+        })
+        .collect();
+    integrate_files(&mut ws, &p.id, &gone).await;
+    for label in ["Rule", "Term", "Decision", "Operation"] {
+        assert_eq!(
+            count(&format!("MATCH (x:{label}) RETURN count(x) AS n")),
+            "0",
+            "{label}"
+        );
+    }
+}

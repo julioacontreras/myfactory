@@ -50,11 +50,11 @@ pub fn ensure_schema(c: &mut Client) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn s(v: impl Into<String>) -> Value {
+pub(crate) fn s(v: impl Into<String>) -> Value {
     Value::String(v.into())
 }
 
-fn map(entries: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
+pub(crate) fn map(entries: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
     Value::Map(
         entries
             .into_iter()
@@ -63,7 +63,7 @@ fn map(entries: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
     )
 }
 
-fn params(entries: impl IntoIterator<Item = (&'static str, Value)>) -> PropertyMap {
+pub(crate) fn params(entries: impl IntoIterator<Item = (&'static str, Value)>) -> PropertyMap {
     let mut p = PropertyMap::new();
     for (k, v) in entries {
         p.insert(k.into(), v);
@@ -81,7 +81,7 @@ fn dir_prefix(prefix: &str) -> String {
     }
 }
 
-fn run_batches(c: &mut Client, query: &str, rows: &[Value]) -> anyhow::Result<()> {
+pub(crate) fn run_batches(c: &mut Client, query: &str, rows: &[Value]) -> anyhow::Result<()> {
     for chunk in rows.chunks(BATCH) {
         c.run_with(query, params([("rows", Value::List(chunk.to_vec()))]))
             .with_context(|| format!("falló: {query}"))?;
@@ -250,7 +250,7 @@ pub fn delete_for_files(c: &mut Client, paths: &[Value]) -> anyhow::Result<()> {
     )
 }
 
-fn text(v: Option<&Value>) -> String {
+pub(crate) fn text(v: Option<&Value>) -> String {
     match v {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Integer(i)) => i.to_string(),
@@ -258,7 +258,7 @@ fn text(v: Option<&Value>) -> String {
     }
 }
 
-fn int(v: Option<&Value>) -> i32 {
+pub(crate) fn int(v: Option<&Value>) -> i32 {
     match v {
         Some(Value::Integer(i)) => *i as i32,
         _ => 0,
@@ -525,6 +525,32 @@ pub fn find(
             line: int(get("line")),
             imported_by: Vec::new(),
         });
+    }
+    // Reglas de los módulos (ver crate::rulesgraph): por id (R-014,
+    // ConfirmOrder) o por su texto.
+    for (label, kind) in [
+        ("Rule", "rule"),
+        ("Decision", "decision"),
+        ("Operation", "operation"),
+        ("Term", "term"),
+    ] {
+        let q = format!(
+            "MATCH (x:{label}) WHERE x.key =~ $re OR x.name =~ $re \
+             RETURN x.key AS key, x.name AS name, x.path AS path ORDER BY path, key LIMIT $limit"
+        );
+        let r = c
+            .run_with(&q, p())
+            .with_context(|| format!("falló la búsqueda de {kind}"))?;
+        for rec in r.records() {
+            let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+            hits.push(SymbolHit {
+                kind: kind.into(),
+                name: format!("{}: {}", text(get("key")), text(get("name"))),
+                path: text(get("path")),
+                line: 0,
+                imported_by: Vec::new(),
+            });
+        }
     }
     hits.truncate(limit);
     // Quién importa cada fichero (para saber qué más puede romperse).

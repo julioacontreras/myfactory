@@ -42,6 +42,8 @@ pub struct Caller {
     /// Coste acumulado de la extracción (millonésimas de dólar).
     pub spent_micros: i64,
     pub calls: u32,
+    /// Carpeta de `legacy/` que el agente puede leer (la de su parte).
+    pub read_prefix: String,
 }
 
 impl Caller {
@@ -60,6 +62,7 @@ impl Caller {
             choice,
             spent_micros: 0,
             calls: 0,
+            read_prefix: String::new(),
         })
     }
 

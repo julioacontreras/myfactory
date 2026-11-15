@@ -196,10 +196,39 @@ impl Graph for MyGraph {
             .map(|e| (e.path, e.size))
             .collect();
         let plan = SyncPlan::new(&listing, changed, commit);
+        // Reglas de los módulos cuyo rules/ cambió (se leen antes, fuera del
+        // hilo de bloqueo de MyGraph).
+        let mut rules = Vec::new();
+        for module in crate::rulesgraph::modules_in(changed) {
+            let mut files = std::collections::BTreeMap::new();
+            let dir = format!("{module}/rules");
+            for e in crate::git::ls_tree(repo, commit, &dir, false)
+                .await?
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|e| !e.is_dir && e.path.ends_with(".json"))
+            {
+                if let Some((bytes, false)) =
+                    crate::git::read_blob(repo, commit, &e.path, 8 * 1024 * 1024).await?
+                {
+                    let name = e.path.rsplit('/').next().unwrap_or_default().to_owned();
+                    files.insert(name, String::from_utf8_lossy(&bytes).into_owned());
+                }
+            }
+            // Sin ficheros (se borró el módulo o sus reglas) el plan solo borra.
+            rules.push(crate::rulesgraph::RulesPlan::new(&module, &files));
+        }
         let database = database.to_owned();
         let commit = commit.to_owned();
-        self.with_client(move |c| plan.apply(c, &database, &commit))
-            .await
+        self.with_client(move |c| {
+            plan.apply(c, &database, &commit)?;
+            for r in &rules {
+                r.apply(c)
+                    .with_context(|| format!("reglas de {}", r.module))?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     async fn write_code(
