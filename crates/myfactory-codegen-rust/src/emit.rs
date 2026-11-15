@@ -57,7 +57,12 @@ pub fn files(ir: &Ir, proto: &str) -> Vec<File> {
         g("src/generated/rules.rs", rules(ir)),
         g("src/generated/decisions.rs", decisions(ir)),
         g("src/generated/errors.rs", errors(ir)),
-        g("src/generated/store.rs", store()),
+        g(
+            "src/generated/store.rs",
+            include_str!("../runtime/store.rs").to_owned(),
+        ),
+        g("src/generated/schema.sql", crate::pg::schema_sql(ir)),
+        g("src/generated/pg.rs", crate::pg::pg_rs(ir)),
         g("src/generated/proto_conv.rs", proto_conv(ir)),
         g("src/generated/flows.rs", crate::flow::flows(ir)),
         g("src/generated/tests.rs", tests(ir)),
@@ -145,7 +150,7 @@ fn generated_mod() -> String {
         "//! Lo que sale de las reglas sin LLM: tipos, reglas, decisiones, errores,\n\
          //! repositorios y conversiones con el .proto. Las operaciones (`crate::ops`)\n\
          //! lo usan.\n\n\
-         pub mod decisions;\npub mod errors;\npub mod feel;\npub mod flows;\npub mod proto_conv;\npub mod rules;\npub mod store;\npub mod types;\n\n\
+         pub mod decisions;\npub mod errors;\npub mod feel;\npub mod flows;\npub mod pg;\npub mod proto_conv;\npub mod rules;\npub mod store;\npub mod types;\n\n\
          #[cfg(test)]\nmod tests;\n",
     );
     s
@@ -156,7 +161,7 @@ fn generated_mod() -> String {
 fn types(ir: &Ir) -> String {
     let mut s = header();
     s.push_str("//! Tipos del dominio, de `rules/vocabulary.json`.\n");
-    s.push_str("#![allow(unused_imports, clippy::all)]\n\nuse chrono::{DateTime, NaiveDate, TimeDelta, Utc};\nuse rust_decimal::Decimal;\n");
+    s.push_str("#![allow(unused_imports, clippy::all)]\n\nuse chrono::{DateTime, NaiveDate, TimeDelta, Utc};\nuse rust_decimal::Decimal;\n\nuse super::store::Keyed;\n");
     for e in &ir.enums {
         let _ = writeln!(
             s,
@@ -189,6 +194,7 @@ fn types(ir: &Ir) -> String {
         s.push_str("            _ => None,\n        }\n    }\n}\n");
     }
     for t in ir.types.iter().chain(flow_types(ir)) {
+        let entity = ir.type_def(&t.term).is_some();
         s.push('\n');
         s.push_str(&doc("", &t.doc));
         s.push_str("#[derive(Debug, Clone, PartialEq, Default)]\n");
@@ -197,7 +203,17 @@ fn types(ir: &Ir) -> String {
             s.push_str(&doc("    ", &f.doc));
             let _ = writeln!(s, "    pub {}: {},", ident(&f.name), field_type(f));
         }
+        if entity {
+            s.push_str("    /// Clave con la que está guardada (la pone el almacén al leerla).\n    pub stored_key: Option<String>,\n");
+        }
         s.push_str("}\n");
+        if entity {
+            let _ = writeln!(
+                s,
+                "\nimpl Keyed for {n} {{\n    fn stored_key(&self) -> Option<&str> {{\n        self.stored_key.as_deref()\n    }}\n\n    fn set_stored_key(&mut self, key: String) {{\n        self.stored_key = Some(key);\n    }}\n}}",
+                n = t.name
+            );
+        }
     }
     s
 }
@@ -494,34 +510,6 @@ fn errors(ir: &Ir) -> String {
     s
 }
 
-// --- Repositorios ------------------------------------------------------------
-
-fn store() -> String {
-    let mut s = header();
-    s.push_str(
-        "//! Repositorios: un trait común y una implementación en memoria. La\n\
-         //! persistencia real se pone detrás del mismo trait.\n\
-         #![allow(clippy::all)]\n\n\
-         use std::collections::BTreeMap;\nuse std::future::Future;\n\n\
-         pub trait Repository<T>: Send + Sync {\n\
-         \x20   fn get(&self, id: &str) -> impl Future<Output = Option<T>> + Send;\n\
-         \x20   fn list(&self) -> impl Future<Output = Vec<T>> + Send;\n\
-         \x20   fn save(&self, id: &str, value: T) -> impl Future<Output = ()> + Send;\n\
-         \x20   /// `true` si existía.\n\
-         \x20   fn delete(&self, id: &str) -> impl Future<Output = bool> + Send;\n\
-         }\n\n\
-         /// En memoria, por id.\n\
-         pub struct InMemory<T> {\n    items: tokio::sync::RwLock<BTreeMap<String, T>>,\n}\n\n\
-         impl<T> Default for InMemory<T> {\n    fn default() -> Self {\n        Self { items: tokio::sync::RwLock::new(BTreeMap::new()) }\n    }\n}\n\n\
-         impl<T: Clone + Send + Sync> Repository<T> for InMemory<T> {\n\
-         \x20   async fn get(&self, id: &str) -> Option<T> {\n        self.items.read().await.get(id).cloned()\n    }\n\n\
-         \x20   async fn list(&self) -> Vec<T> {\n        self.items.read().await.values().cloned().collect()\n    }\n\n\
-         \x20   async fn save(&self, id: &str, value: T) {\n        self.items.write().await.insert(id.to_owned(), value);\n    }\n\n\
-         \x20   async fn delete(&self, id: &str) -> bool {\n        self.items.write().await.remove(id).is_some()\n    }\n}\n",
-    );
-    s
-}
-
 // --- Conversiones con el .proto ---------------------------------------------
 
 /// Términos que están en el .proto: los que alcanzan los campos de las
@@ -625,6 +613,9 @@ fn proto_conv(ir: &Ir) -> String {
         );
         for f in &t.fields {
             let _ = writeln!(s, "            {}: {},", ident(&f.name), from_pb(t, f));
+        }
+        if ir.type_def(&t.term).is_some() {
+            s.push_str("            stored_key: None,\n");
         }
         s.push_str("        })\n    }\n}\n");
     }
@@ -910,6 +901,7 @@ fn cargo_toml(ir: &Ir) -> String {
          [dependencies]\n\
          chrono = {{ version = \"0.4\", default-features = false, features = [\"clock\", \"std\"] }}\n\
          prost = \"0.14\"\nprost-types = \"0.14\"\nrust_decimal = \"1\"\n\
+         sqlx = {{ version = \"0.9\", default-features = false, features = [\"runtime-tokio\", \"postgres\", \"rust_decimal\", \"chrono\"] }}\n\
          tokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\", \"net\", \"sync\"] }}\n\
          tonic = \"0.14\"\ntonic-prost = \"0.14\"\n\n\
          [build-dependencies]\nprotoc-bin-vendored = \"3\"\ntonic-prost-build = \"0.14\"\n",
@@ -937,8 +929,9 @@ fn main_rs(ir: &Ir) -> String {
          #[tokio::main]\nasync fn main() -> Result<(), Box<dyn std::error::Error>> {{\n\
          \x20   let port: u16 = std::env::var(\"PORT\").ok().and_then(|p| p.parse().ok()).unwrap_or(50051);\n\
          \x20   let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));\n\
-         \x20   let state = std::sync::Arc::new({krate}::state::AppState::default());\n\
-         \x20   println!(\"{module} escuchando en {{addr}}\");\n\
+         \x20   // Con DATABASE_URL, en Postgres (crea o pone al día sus tablas); sin ella, en memoria.\n\
+         \x20   let state = std::sync::Arc::new({krate}::state::AppState::from_env().await?);\n\
+         \x20   println!(\"{module} escuchando en {{addr}} ({{}})\", state.store_name());\n\
          \x20   tonic::transport::Server::builder()\n        .add_service({krate}::server::service(state))\n        .serve(addr)\n        .await?;\n    Ok(())\n}}\n",
         scaffold_header(),
         module = ir.module,
@@ -960,11 +953,51 @@ fn lib_rs(ir: &Ir) -> String {
 
 fn state_rs(ir: &Ir) -> String {
     let mut s = scaffold_header();
-    s.push_str("//! Estado del servicio: un repositorio por término (en memoria).\n\nuse crate::generated::store::InMemory;\nuse crate::generated::types::*;\n\n#[derive(Default)]\npub struct AppState {\n");
+    s.push_str(
+        "//! Estado del servicio: un repositorio por término, en Postgres (con\n\
+         //! `DATABASE_URL`) o en memoria (por defecto: tests y desarrollo).\n\n\
+         use crate::generated::store::{self, Store, StoreError};\nuse crate::generated::types::*;\n\n\
+         #[derive(Default)]\npub struct AppState {\n",
+    );
     for t in &ir.types {
-        let _ = writeln!(s, "    pub {}: InMemory<{}>,", ident(&t.term), t.name);
+        let _ = writeln!(s, "    pub {}: Store<{}>,", ident(&t.term), t.name);
     }
-    s.push_str("}\n");
+    s.push_str(
+        "}\n\nimpl AppState {\n\
+         \x20   /// Con `DATABASE_URL`, en Postgres: conecta y crea o pone al día sus tablas.\n\
+         \x20   /// Sin ella, en memoria.\n\
+         \x20   pub async fn from_env() -> Result<Self, StoreError> {\n\
+         \x20       match std::env::var(\"DATABASE_URL\") {\n\
+         \x20           Ok(url) if !url.is_empty() => Self::postgres(&url).await,\n\
+         \x20           _ => Ok(Self::default()),\n\
+         \x20       }\n    }\n\n\
+         \x20   /// En Postgres, en la base de datos de `url`.\n\
+         \x20   pub async fn postgres(url: &str) -> Result<Self, StoreError> {\n\
+         \x20       let db = store::connect(url).await?;\n        Ok(Self {\n",
+    );
+    for t in &ir.types {
+        let _ = writeln!(
+            s,
+            "            {}: Store::postgres(db.clone()),",
+            ident(&t.term)
+        );
+    }
+    s.push_str(
+        "        })\n    }\n\n\
+         \x20   /// Dónde guarda: \"postgres\" o \"memoria\".\n\
+         \x20   pub fn store_name(&self) -> &'static str {\n",
+    );
+    match ir.types.first() {
+        Some(t) => {
+            let _ = writeln!(
+                s,
+                "        match self.{} {{\n            Store::Postgres(_) => \"postgres\",\n            Store::Memory(_) => \"memoria\",\n        }}",
+                ident(&t.term)
+            );
+        }
+        None => s.push_str("        \"memoria\"\n"),
+    }
+    s.push_str("    }\n}\n");
     s
 }
 
