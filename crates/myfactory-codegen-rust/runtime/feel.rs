@@ -212,3 +212,13 @@ pub fn in_range<T: PartialOrd>(
     let below = if hi_inclusive { x <= hi } else { x < hi };
     Some(above && below)
 }
+
+/// Identificador nuevo para una entidad: único en el proceso y ordenado por
+/// tiempo (32 caracteres hexadecimales).
+pub fn new_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = Utc::now().timestamp_nanos_opt().unwrap_or_default() as u64;
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{nanos:016x}{n:016x}")
+}

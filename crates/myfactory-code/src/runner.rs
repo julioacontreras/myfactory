@@ -123,6 +123,8 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
         // reglas compiladas, esqueleto), generado antes de planificar.
         let mut listing_commit = plan.base_commit.clone();
         let mut rules_context = String::new();
+        // Todo sale de las reglas: no hace falta el planificador.
+        let mut nothing_left = false;
         if !plan.rules_commit.is_empty() {
             let (files, set) = rules::load(ctx, &project, &plan.base_commit, &plan.module_name)
                 .await
@@ -155,6 +157,12 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                 rules::stack(&plan.module_kind, &plan.module_name),
                 rules::prompt(&files)
             );
+            if plan.module_kind == "service"
+                && let Some(p) = rules::pending(&plan.module_name, &set)
+            {
+                rules_context.push_str(&format!("<generado>\n{}</generado>\n\n", p.text));
+                nothing_left = p.nothing;
+            }
         }
         // El planificador ve los ficheros de su módulo; el resto del
         // repositorio lo consultan los programadores con sus herramientas.
@@ -198,6 +206,9 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             &files,
             &rules_context,
         );
+        if nothing_left {
+            return Ok::<_, CallError>(Vec::new());
+        }
         let tasks = agents::plan(&mut caller, &choice, prompt).await?;
         agents::check_module_files(&tasks, &plan.module_name)
             .map_err(|e| CallError::Other(anyhow::anyhow!(e)))?;
@@ -213,7 +224,13 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                 &job,
                 "plan.proposed",
                 StepStatus::Succeeded,
-                format!("{} tareas propuestas: esperan aprobación", tasks.len()),
+                if tasks.is_empty() {
+                    "Todo el código sale de las reglas: no hay tareas para el programador. \
+                     Aprueba el plan para cerrarlo."
+                        .to_owned()
+                } else {
+                    format!("{} tareas propuestas: esperan aprobación", tasks.len())
+                },
                 &plan.base_commit,
             )
             .await;

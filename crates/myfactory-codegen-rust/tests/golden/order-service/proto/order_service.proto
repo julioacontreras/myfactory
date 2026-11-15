@@ -9,10 +9,11 @@ import "google/protobuf/timestamp.proto";
 
 service OrderService {
   // Confirma un pedido en borrador y calcula su importe final.
-  // Reglas: R-001, R-002, R-003. Decisiones: D-001. Errores: ORDER_BELOW_MINIMUM, ORDER_WITHOUT_LINES.
+  // Reglas: R-001, R-002, R-003. Decisiones: D-001. Errores: ORDER_NOT_FOUND, ORDER_BELOW_MINIMUM, ORDER_WITHOUT_LINES.
   rpc ConfirmOrder(ConfirmOrderRequest) returns (ConfirmOrderResponse);
 
   // Devuelve un pedido.
+  // Errores: ORDER_NOT_FOUND.
   rpc GetOrder(GetOrderRequest) returns (GetOrderResponse);
 }
 
@@ -92,8 +93,10 @@ message OrderLine {
 // Errores de negocio. Van en google.rpc.ErrorInfo.reason.
 enum ErrorReason {
   ERROR_REASON_UNSPECIFIED = 0;
+  // No hay ningún pedido con ese identificador.
+  ORDER_NOT_FOUND = 1;
   // El importe no llega al mínimo de pedido.
-  ORDER_BELOW_MINIMUM = 1;
+  ORDER_BELOW_MINIMUM = 2;
   // El pedido no tiene líneas.
-  ORDER_WITHOUT_LINES = 2;
+  ORDER_WITHOUT_LINES = 3;
 }

@@ -403,7 +403,7 @@ fn proto_has_service_messages_and_errors() {
         p.contains("rpc ConfirmOrder(ConfirmOrderRequest) returns (ConfirmOrderResponse);"),
         "{p}"
     );
-    assert!(p.contains("// Reglas: R-001, R-002, R-003. Decisiones: D-001. Errores: ORDER_BELOW_MINIMUM, ORDER_WITHOUT_LINES."), "{p}");
+    assert!(p.contains("// Reglas: R-001, R-002, R-003. Decisiones: D-001. Errores: ORDER_NOT_FOUND, ORDER_BELOW_MINIMUM, ORDER_WITHOUT_LINES."), "{p}");
     assert!(
         p.contains("rpc GetOrder(GetOrderRequest) returns (GetOrderResponse);"),
         "{p}"
@@ -434,7 +434,7 @@ fn proto_has_service_messages_and_errors() {
         p.contains("import \"google/protobuf/timestamp.proto\";"),
         "{p}"
     );
-    assert!(p.contains("  ORDER_BELOW_MINIMUM = 1;"), "{p}");
+    assert!(p.contains("  ORDER_BELOW_MINIMUM = 2;"), "{p}");
 }
 
 #[test]

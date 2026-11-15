@@ -273,10 +273,32 @@ async fn service_module_is_written_from_its_rules_in_rust() {
         .unwrap()
         .map(|e| e.unwrap())
         .map(|e| {
-            (
-                format!("pedidos/rules/{}", e.file_name().to_string_lossy()),
-                std::fs::read_to_string(e.path()).unwrap(),
-            )
+            let name = e.file_name().to_string_lossy().into_owned();
+            let mut text = std::fs::read_to_string(e.path()).unwrap();
+            // ConfirmOrder con un paso `call` (lo escribe el programador) y
+            // GetOrder sin flujo (se escribe entera).
+            if name == "operations.json" {
+                let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+                for op in v["operations"].as_array_mut().unwrap() {
+                    match op["id"].as_str() {
+                        Some("ConfirmOrder") => {
+                            let flow = op["flow"].as_array_mut().unwrap();
+                            let at = flow.len() - 2;
+                            flow.insert(
+                                at,
+                                json!({"step": "call", "name": "reserve_stock",
+                                       "description": "Reserva el stock de las líneas."}),
+                            );
+                        }
+                        Some("GetOrder") => {
+                            op.as_object_mut().unwrap().remove("flow");
+                        }
+                        _ => {}
+                    }
+                }
+                text = v.to_string();
+            }
+            (format!("pedidos/rules/{name}"), text)
         })
         .collect();
     integrate(mem.clone(), &p.id, &rules).await;
@@ -390,8 +412,19 @@ async fn service_module_is_written_from_its_rules_in_rust() {
             .await
             .contains("Generado por myfactory-codegen")
     );
+    // ConfirmOrder: su flujo generado y, para el programador, solo su paso
+    // `call`; el servidor llama al flujo. GetOrder, sin flujo: `handle`.
+    let flows = read(mem.clone(), &p.id, "pedidos/src/generated/flows.rs").await;
+    assert!(flows.contains("pub async fn confirm_order("), "{flows}");
+    assert!(
+        read(mem.clone(), &p.id, "pedidos/src/server.rs")
+            .await
+            .contains("crate::generated::flows::confirm_order(")
+    );
     let stub = read(mem.clone(), &p.id, "pedidos/src/ops/confirm_order.rs").await;
-    assert!(stub.contains("unimplemented"), "{stub}");
+    assert!(stub.contains("pub async fn reserve_stock("), "{stub}");
+    let stub = read(mem.clone(), &p.id, "pedidos/src/ops/get_order.rs").await;
+    assert!(stub.contains("pub async fn handle("), "{stub}");
     assert!(proto.contains("service PedidosService {"), "{proto}");
     assert!(
         proto.contains("rpc ConfirmOrder(ConfirmOrderRequest)"),
@@ -414,6 +447,10 @@ async fn service_module_is_written_from_its_rules_in_rust() {
         );
         assert!(planner.contains("pedidos/proto/pedidos.proto"), "{planner}");
         assert!(planner.contains("pedidos/src/generated/"), "{planner}");
+        assert!(
+            planner.contains("<generado>") && planner.contains("`reserve_stock`"),
+            "{planner}"
+        );
         assert!(
             planner.contains("<reglas>") && planner.contains("\"R-002\""),
             "{planner}"

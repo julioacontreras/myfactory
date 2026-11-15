@@ -21,6 +21,7 @@ myfactory-rpc.workspace = true
 myfactory-llm.workspace = true
 myfactory-rules.workspace = true
 myfactory-codegen-rust.workspace = true
+myfactory-ir.workspace = true
 myfactory-sandbox-proxy = { path = "../myfactory-sandbox-proxy" }
 tonic.workspace = true
 tonic-health.workspace = true
