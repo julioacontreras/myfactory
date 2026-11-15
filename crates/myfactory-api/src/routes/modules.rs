@@ -42,12 +42,16 @@ pub async fn list_modules(
 
 /// Crea uno o varios módulos en un solo commit.
 ///
-/// - A mano: nombre y tipo; la carpeta empieza vacía.
+/// - A mano: nombre, tipo y su plan (lo escribe la persona con la plantilla
+///   de su tipo); la carpeta empieza vacía y sus reglas salen del plan.
 /// - Desde un análisis (`analysis_id`): cada módulo indica el `source_path`
 ///   de la propuesta que confirma. Su carpeta también empieza vacía (el
-///   código legacy no se copia) y su plan es el que propuso el análisis,
-///   hasta que se extraen sus reglas. Después se encola la extracción de
-///   las reglas de cada uno (myfactory-analyzer).
+///   código legacy no se copia); sus reglas salen del legacy, y su plan, si
+///   lo tiene, son instrucciones para esa extracción.
+///
+/// Después se encola la escritura de las reglas de cada uno
+/// (myfactory-analyzer): así un módulo nuevo y uno migrado llegan al mismo
+/// punto, reglas que se revisan y aprueban antes de generar.
 #[utoipa::path(post, path = "/api/projects/{project_id}/modules", tag = TAG,
     request_body = ModulesIn,
     responses((status = 201, body = ModuleList), (status = 400, body = ErrorBody),
@@ -111,9 +115,6 @@ pub async fn create_modules(
                     .ok_or_else(|| {
                         ApiError::bad_request(format!("el análisis no propone {source}"))
                     })?;
-                if new.plan_markdown.is_empty() {
-                    new.plan_markdown = p["plan_markdown"].as_str().unwrap_or_default().to_owned();
-                }
                 new.analysis = json_to_struct(&p["analysis"]);
                 new.analysis_id = analysis_id.clone();
             }
@@ -133,25 +134,11 @@ pub async fn create_modules(
         .await?
         .into_inner();
 
-    // Los módulos de un análisis se escriben desde sus reglas: se encola su
-    // extracción. Si no se puede, el módulo ya está creado y se puede pedir
-    // después desde su página.
-    for m in r
-        .modules
-        .iter()
-        .filter(|m| !m.source_path.is_empty() && !m.analysis_id.is_empty())
-    {
-        if let Err(e) = s
-            .analyzer
-            .clone()
-            .start_rules_extraction(an::StartRulesExtractionRequest {
-                module_id: m.id.clone(),
-                requested_by: USER.into(),
-            })
-            .await
-        {
-            tracing::warn!(module = %m.name, error = %e.message(), "no se pudo encolar la extracción de reglas");
-        }
+    // Todo módulo se escribe desde sus reglas: se encola su escritura (del
+    // legacy o del plan). Si no se puede, el módulo ya está creado y se puede
+    // pedir después desde su página.
+    for m in r.modules.iter().filter(|m| has_rules_source(m)) {
+        queue_rules(&s, m).await;
     }
     Ok((
         StatusCode::CREATED,
@@ -193,6 +180,24 @@ pub async fn update_module(
         ),
         None => None,
     };
+    // Cambiar el plan vuelve a escribir las reglas (y quita su aprobación):
+    // no mientras se genera código ni se escriben.
+    let before = match &body.plan_markdown {
+        Some(_) => {
+            ensure_idle(&s, &module_id, "cambiar el plan de").await?;
+            Some(
+                s.modules
+                    .clone()
+                    .get_module(mem::GetModuleRequest {
+                        module_id: module_id.clone(),
+                    })
+                    .await?
+                    .into_inner()
+                    .plan_markdown,
+            )
+        }
+        None => None,
+    };
     let m = s
         .modules
         .clone()
@@ -204,7 +209,32 @@ pub async fn update_module(
         })
         .await?
         .into_inner();
+    if before.is_some_and(|b| b != m.plan_markdown) && has_rules_source(&m) {
+        queue_rules(&s, &m).await;
+    }
     Ok(Json(m.into()))
+}
+
+/// El módulo tiene de dónde sacar sus reglas: su legacy o su plan.
+fn has_rules_source(m: &mem::Module) -> bool {
+    (!m.source_path.is_empty() && !m.analysis_id.is_empty())
+        || !myfactory_rules::plan::is_blank(&m.plan_markdown)
+}
+
+/// Encola la escritura de las reglas del módulo. Si no se puede, se avisa en
+/// el registro: se puede pedir después desde su página.
+async fn queue_rules(s: &AppState, m: &mem::Module) {
+    if let Err(e) = s
+        .analyzer
+        .clone()
+        .start_rules_extraction(an::StartRulesExtractionRequest {
+            module_id: m.id.clone(),
+            requested_by: USER.into(),
+        })
+        .await
+    {
+        tracing::warn!(module = %m.name, error = %e.message(), "no se pudo encolar la escritura de reglas");
+    }
 }
 
 /// Rechaza cambiar la carpeta del módulo mientras myfactory-code genera código
