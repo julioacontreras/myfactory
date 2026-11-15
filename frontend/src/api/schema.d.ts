@@ -129,6 +129,26 @@ export interface paths {
         patch: operations["update_module"];
         trace?: never;
     };
+    "/api/modules/{module_id}/export.zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Código del módulo en un zip: su carpeta tal como está en main (código,
+         *     `rules/` y `proto/`), sin trabajo a medias. El nombre lleva el commit.
+         */
+        get: operations["export_module_zip"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/modules/{module_id}/plans": {
         parameters: {
             query?: never;
@@ -1487,6 +1507,35 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    export_module_zip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": number[];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

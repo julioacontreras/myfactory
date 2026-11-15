@@ -270,7 +270,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 38);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 39);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -1147,6 +1147,41 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         .await
         .unwrap();
     }
+
+    // El código del módulo se descarga en un zip: su carpeta, nada más.
+    let r = env
+        .http
+        .get(env.url(&format!("/api/modules/{pedidos_id}/export.zip")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "application/zip");
+    let disposition = r.headers()["content-disposition"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        disposition.starts_with("attachment; filename=\"pedidos-"),
+        "{disposition}"
+    );
+    let bytes = r.bytes().await.unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).unwrap();
+    let names: Vec<String> = zip
+        .file_names()
+        .map(|n| n.unwrap().into_owned())
+        .filter(|n| !n.ends_with('/'))
+        .collect();
+    assert!(
+        names.contains(&"pedidos/src/app.js".to_owned()),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&"pedidos/rules/rules.json".to_owned()),
+        "{names:?}"
+    );
+    assert!(names.iter().all(|n| n.starts_with("pedidos/")), "{names:?}");
+    let _ = zip.by_name("pedidos/package.json").unwrap();
 
     // Ficheros de despliegue de los dos módulos.
     let run: Value = env

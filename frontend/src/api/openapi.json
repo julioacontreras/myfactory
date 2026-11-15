@@ -339,6 +339,50 @@
         }
       }
     },
+    "/api/modules/{module_id}/export.zip": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Código del módulo en un zip: su carpeta tal como está en main (código,\n`rules/` y `proto/`), sin trabajo a medias. El nombre lleva el commit.",
+        "operationId": "export_module_zip",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/modules/{module_id}/plans": {
       "get": {
         "tags": [
