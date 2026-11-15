@@ -417,7 +417,7 @@ pub fn operations_summary(ops: &[Value]) -> String {
 // ---------------------------------------------------------------------------
 // Unir trozos
 
-fn array<'v>(v: &'v Value, key: &str) -> Vec<Value> {
+fn array(v: &Value, key: &str) -> Vec<Value> {
     v[key].as_array().cloned().unwrap_or_default()
 }
 
@@ -477,7 +477,10 @@ fn first_trace(v: &Value) -> (String, u64) {
 /// Une reglas y decisiones de todos los trozos, las ordena por origen y las
 /// renumera (R-001, D-001...). Devuelve también los enlaces error → regla
 /// con los ids nuevos.
-pub fn merge_rules(parts: &[Value]) -> (Vec<Value>, Vec<Value>, Vec<(String, String, String)>) {
+/// Qué regla produce un error de una operación: (operación, error, regla).
+pub type ErrorLink = (String, String, String);
+
+pub fn merge_rules(parts: &[Value]) -> (Vec<Value>, Vec<Value>, Vec<ErrorLink>) {
     // (elemento, nº de trozo) para traducir los ids de cada trozo.
     let mut rules: Vec<(Value, usize)> = Vec::new();
     let mut decisions: Vec<(Value, usize)> = Vec::new();
@@ -524,7 +527,7 @@ pub fn link_operations(
     ops: &mut [Value],
     rules: &[Value],
     decisions: &[Value],
-    links: &[(String, String, String)],
+    links: &[ErrorLink],
 ) {
     for op in ops.iter_mut() {
         let id = id_of(op);
