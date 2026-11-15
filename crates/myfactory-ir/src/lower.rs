@@ -491,8 +491,41 @@ impl Lower<'_> {
                     ty: IrType::Boolean,
                 }
             }
-            Expr::List(_) | Expr::Range(_) => {
-                self.issue(file, at, "una lista o un rango solo van después de `in`");
+            // Una lista de valores del mismo tipo (los números, decimales si
+            // se mezclan).
+            Expr::List(items) => {
+                let mut out = Vec::new();
+                for i in items {
+                    out.push(self.expr(file, at, i)?);
+                }
+                let mut elem = IrType::Null;
+                for x in &out {
+                    elem = match (&elem, &x.ty) {
+                        (IrType::Null, t) => t.clone(),
+                        (a, b) if a == b => a.clone(),
+                        (a, b) if a.is_numeric() && b.is_numeric() => IrType::Decimal,
+                        (a, b) => {
+                            self.issue(
+                                file,
+                                at,
+                                format!(
+                                    "una lista lleva valores del mismo tipo, y mezcla {} y {}",
+                                    a.describe(),
+                                    b.describe()
+                                ),
+                            );
+                            return None;
+                        }
+                    };
+                }
+                TExpr {
+                    kind: ExprKind::List(out),
+                    ty: IrType::List(Box::new(elem)),
+                    nullable: false,
+                }
+            }
+            Expr::Range(_) => {
+                self.issue(file, at, "un rango solo va después de `in`");
                 return None;
             }
             Expr::Call(name, args) => self.call(file, at, name, args)?,

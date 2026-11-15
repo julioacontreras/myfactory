@@ -227,6 +227,8 @@ pub enum ExprKind {
     InRange(Box<TExpr>, TRange),
     Between(Box<TExpr>, Box<TExpr>, Box<TExpr>),
     Call(Builtin, Vec<TExpr>),
+    /// Una lista de valores (`["password", "totp"]`), fuera de un `in`.
+    List(Vec<TExpr>),
 }
 
 impl TExpr {
@@ -254,7 +256,9 @@ impl TExpr {
                 a.collect_roots(out);
                 b.collect_roots(out);
             }
-            ExprKind::Call(_, xs) => xs.iter().for_each(|x| x.collect_roots(out)),
+            ExprKind::Call(_, xs) | ExprKind::List(xs) => {
+                xs.iter().for_each(|x| x.collect_roots(out))
+            }
             ExprKind::InList(a, xs) => {
                 a.collect_roots(out);
                 xs.iter().for_each(|x| x.collect_roots(out));
