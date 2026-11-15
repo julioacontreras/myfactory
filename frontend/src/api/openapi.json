@@ -519,6 +519,62 @@
             }
           }
         }
+      },
+      "put": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Guarda reglas editadas por una persona, en un commit. Se validan junto\ncon las que no cambian; si no pasan, no se guarda nada (400 con los\nproblemas). Quita la aprobación: hay que volver a aprobarlas.",
+        "operationId": "save_module_rules",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleRulesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleRulesSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/modules/{module_id}/rules/approve": {
@@ -3106,6 +3162,46 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ModuleRulesIn": {
+        "type": "object",
+        "description": "Ficheros de reglas que guarda una persona.",
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "object",
+            "description": "`vocabulary`, `rules`, `decisions`, `operations` o `screens` → su\ncontenido JSON. Solo los que cambian.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ModuleRulesSaved": {
+        "type": "object",
+        "required": [
+          "module",
+          "commit",
+          "warnings"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "module": {
+            "$ref": "#/components/schemas/Module"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Avisos del validador (no impiden guardar)."
           }
         }
       },

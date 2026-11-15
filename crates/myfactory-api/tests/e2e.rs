@@ -1017,6 +1017,73 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         .await
         .unwrap();
     assert_eq!(r.status(), 409);
+    // Una persona escribe las reglas (las del ejemplo de myfactory-rules).
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../myfactory-rules/tests/fixtures/shop/rules");
+    let mut files = serde_json::Map::new();
+    for e in std::fs::read_dir(fixture).unwrap() {
+        let e = e.unwrap();
+        let name = e
+            .file_name()
+            .to_string_lossy()
+            .trim_end_matches(".json")
+            .to_owned();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap();
+        files.insert(name, v);
+    }
+    // Inválidas: 400 y no se guarda nada.
+    let mut bad = files.clone();
+    bad["rules"]["rules"][0]["condition"] = "order.total == 1".into();
+    let r = env
+        .http
+        .put(env.url(&format!("/api/modules/{pedidos_id}/rules")))
+        .json(&json!({ "files": bad }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+    let body: Value = r.json().await.unwrap();
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("rules[0].condition"),
+        "{body}"
+    );
+    let r = env
+        .http
+        .put(env.url(&format!("/api/modules/{pedidos_id}/rules")))
+        .json(&json!({ "files": files }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let saved: Value = r.json().await.unwrap();
+    assert!(saved["module"]["rules_commit"].is_null());
+    let rules: Value = env
+        .http
+        .get(env.url(&format!("/api/modules/{pedidos_id}/rules")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        rules["files"]["operations"]["operations"][0]["id"],
+        "ConfirmOrder"
+    );
+    assert_eq!(rules["approved"], false);
+    let approved: Value = env
+        .http
+        .post(env.url(&format!("/api/modules/{pedidos_id}/rules/approve")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(approved["rules_commit"], saved["commit"]);
     // Se puede volver a pedir la extracción.
     let r = env
         .http

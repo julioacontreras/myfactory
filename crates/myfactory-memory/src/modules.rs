@@ -16,8 +16,8 @@ use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
     ApproveRulesRequest, CreateModulesRequest, CreateModulesResponse, DeleteModuleRequest,
     DeleteModuleResponse, GetModuleRequest, ListModulesRequest, ListModulesResponse, Module,
-    ModuleKind, NewModule, RenameModuleRequest, RenameModuleResponse, UpdateModuleRequest,
-    module_service_server::ModuleService,
+    ModuleKind, NewModule, RenameModuleRequest, RenameModuleResponse, SaveRulesRequest,
+    SaveRulesResponse, UpdateModuleRequest, module_service_server::ModuleService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use myfactory_rpc::json::{json_to_struct, struct_to_json};
@@ -586,29 +586,7 @@ impl Modules {
         let repo = project.repo();
         let main = git::head(&repo).await?;
         let dir = format!("{}/rules", module.name);
-        let entries = git::ls_tree(&repo, &main, &dir, false)
-            .await?
-            .unwrap_or_default();
-        let mut files = BTreeMap::new();
-        for e in entries
-            .iter()
-            .filter(|e| !e.is_dir && e.path.ends_with(".json"))
-        {
-            let Some((bytes, truncated)) =
-                git::read_blob(&repo, &main, &e.path, MAX_RULES_FILE).await?
-            else {
-                continue;
-            };
-            if truncated {
-                return Err(Error::FailedPrecondition(format!(
-                    "{} supera {} MiB",
-                    e.path,
-                    MAX_RULES_FILE / 1024 / 1024
-                )));
-            }
-            let name = e.path.rsplit('/').next().unwrap_or_default().to_owned();
-            files.insert(name, String::from_utf8_lossy(&bytes).into_owned());
-        }
+        let files = Self::read_rules(&repo, &main, &module.name).await?;
         if files.is_empty() {
             return Err(Error::FailedPrecondition(format!(
                 "el módulo {} no tiene reglas en {dir}/",
@@ -656,8 +634,149 @@ impl Modules {
     }
 }
 
-/// Tamaño máximo de un fichero de reglas al aprobarlas.
+/// Tamaño máximo de un fichero de reglas.
 const MAX_RULES_FILE: u64 = 8 * 1024 * 1024;
+
+impl Modules {
+    /// Reglas del módulo en `commit`, por nombre de fichero.
+    async fn read_rules(
+        repo: &std::path::Path,
+        commit: &str,
+        module: &str,
+    ) -> Result<BTreeMap<String, String>> {
+        let dir = format!("{module}/rules");
+        let entries = git::ls_tree(repo, commit, &dir, false)
+            .await?
+            .unwrap_or_default();
+        let mut files = BTreeMap::new();
+        for e in entries
+            .iter()
+            .filter(|e| !e.is_dir && e.path.ends_with(".json"))
+        {
+            let Some((bytes, truncated)) =
+                git::read_blob(repo, commit, &e.path, MAX_RULES_FILE).await?
+            else {
+                continue;
+            };
+            if truncated {
+                return Err(Error::FailedPrecondition(format!(
+                    "{} supera {} MiB",
+                    e.path,
+                    MAX_RULES_FILE / 1024 / 1024
+                )));
+            }
+            let name = e.path.rsplit('/').next().unwrap_or_default().to_owned();
+            files.insert(name, String::from_utf8_lossy(&bytes).into_owned());
+        }
+        Ok(files)
+    }
+
+    /// Guarda ficheros de reglas escritos por una persona (ver el .proto).
+    pub async fn save_rules(&self, req: SaveRulesRequest) -> Result<SaveRulesResponse> {
+        let id = parse_uuid(&req.module_id, "module_id")?;
+        if req.files.is_empty() {
+            return Err(invalid("files es obligatorio"));
+        }
+        for (name, content) in &req.files {
+            if !myfactory_rules::FILES.contains(&name.as_str()) {
+                return Err(invalid(format!(
+                    "{name} no es un fichero de reglas: solo {}",
+                    myfactory_rules::FILES.join(", ")
+                )));
+            }
+            if content.len() as u64 > MAX_RULES_FILE {
+                return Err(invalid(format!("{name} supera 8 MiB")));
+            }
+        }
+        let module = load_module(&self.ctx.pool, id).await?;
+        let mut tx = lock::project(&self.ctx.pool, module.project_id).await?;
+        let project = load(&mut *tx, module.project_id).await?;
+        let module = load_module(&mut *tx, id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+
+        // Se valida lo que quedará: lo que hay más lo que llega.
+        let mut all = Self::read_rules(&repo, &main, &module.name).await?;
+        for (name, content) in &req.files {
+            all.insert(name.clone(), content.clone());
+        }
+        let (set, mut issues) = myfactory_rules::RuleSet::parse(&all);
+        let mut report = myfactory_rules::validate(&set, &myfactory_rules::Options::default());
+        issues.append(&mut report.issues);
+        let report = myfactory_rules::Report { issues };
+        if !report.is_valid() {
+            let errors: Vec<String> = report.errors().take(30).map(ToString::to_string).collect();
+            return Err(invalid(format!(
+                "las reglas no son válidas; no se ha guardado nada:\n{}",
+                errors.join("\n")
+            )));
+        }
+        // Se guardan con el formato de siempre (dos espacios): así los diffs
+        // entre versiones se leen bien.
+        let formatted = set.to_files();
+        let ops: Vec<git::TreeOp> = req
+            .files
+            .keys()
+            .map(|name| git::TreeOp::WriteFile {
+                path: format!("{}/rules/{name}", module.name),
+                content: formatted
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_bytes(),
+            })
+            .collect();
+        let who: String = if req.requested_by.trim().is_empty() {
+            "usuario".to_owned()
+        } else {
+            req.requested_by.trim().chars().take(100).collect()
+        };
+        let names: Vec<&str> = req.files.keys().map(String::as_str).collect();
+        let commit = self
+            .commit_ops(
+                &repo,
+                &main,
+                &ops,
+                &format!(
+                    "rules: {} editadas por {who} ({})",
+                    module.name,
+                    names.join(", ")
+                ),
+            )
+            .await?;
+        let changed = git::changed_paths(&repo, &main, &commit).await?;
+        invalidate_rules(&mut *tx, module.project_id, &changed).await?;
+        let row = load_module(&mut *tx, id).await?;
+        tx.commit().await?;
+
+        let mut step = tracker::step(
+            &module.project_id.to_string(),
+            "module.rules_edited",
+            StepStatus::Succeeded,
+            if changed.is_empty() {
+                format!("Reglas de {} guardadas por {who} sin cambios", module.name)
+            } else {
+                format!(
+                    "Reglas de {} editadas por {who}: hay que volver a aprobarlas",
+                    module.name
+                )
+            },
+        );
+        step.module_id = module.id.to_string();
+        step.commit = commit.clone();
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+        sync_graph(&self.ctx, &project, &main, &commit, &changed).await;
+        Ok(SaveRulesResponse {
+            module: Some(row.to_proto()),
+            commit,
+            warnings: report
+                .warnings()
+                .take(100)
+                .map(ToString::to_string)
+                .collect(),
+        })
+    }
+}
 
 /// Módulos cuyo `rules/` aparece en `changed` (rutas del repositorio).
 pub fn modules_with_rules_changes(changed: &[String]) -> Vec<String> {
@@ -751,6 +870,13 @@ impl ModuleService for Modules {
         r: Request<ApproveRulesRequest>,
     ) -> std::result::Result<Response<Module>, Status> {
         Ok(Response::new(self.approve_rules(r.into_inner()).await?))
+    }
+
+    async fn save_rules(
+        &self,
+        r: Request<SaveRulesRequest>,
+    ) -> std::result::Result<Response<SaveRulesResponse>, Status> {
+        Ok(Response::new(self.save_rules(r.into_inner()).await?))
     }
 }
 

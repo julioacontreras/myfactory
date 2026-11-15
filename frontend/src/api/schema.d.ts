@@ -183,7 +183,12 @@ export interface paths {
          *     última extracción.
          */
         get: operations["get_module_rules"];
-        put?: never;
+        /**
+         * Guarda reglas editadas por una persona, en un commit. Se validan junto
+         *     con las que no cambian; si no pasan, no se guarda nada (400 con los
+         *     problemas). Quita la aprobación: hay que volver a aprobarlas.
+         */
+        put: operations["save_module_rules"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1028,6 +1033,22 @@ export interface components {
             rules_approved_by?: string | null;
             rules_commit?: string | null;
         };
+        /** @description Ficheros de reglas que guarda una persona. */
+        ModuleRulesIn: {
+            /**
+             * @description `vocabulary`, `rules`, `decisions`, `operations` o `screens` → su
+             *     contenido JSON. Solo los que cambian.
+             */
+            files: {
+                [key: string]: unknown;
+            };
+        };
+        ModuleRulesSaved: {
+            commit: string;
+            module: components["schemas"]["Module"];
+            /** @description Avisos del validador (no impiden guardar). */
+            warnings: string[];
+        };
         ModulesIn: {
             /** @description Análisis cuyas propuestas se confirman. */
             analysis_id?: string | null;
@@ -1599,6 +1620,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModuleRules"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    save_module_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleRulesIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleRulesSaved"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             404: {
