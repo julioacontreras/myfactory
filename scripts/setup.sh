@@ -2,7 +2,6 @@
 # Prepara MyFactory para Docker Compose la primera vez:
 # - .env con contraseñas aleatorias (si no existe; si existe, añade las que
 #   falten de servicios nuevos);
-# - secrets/anthropic_api_key vacío (si no existe): pon ahí la clave de Claude;
 # - las imágenes del sandbox de myfactory-code (el proxy no deja descargarlas).
 # - secrets/age.key y secrets/age.pub (si no existen).
 # No sobrescribe nada que ya exista.
@@ -52,12 +51,10 @@ else
   echo "secrets/age.pub ya existe: no se toca"
 fi
 
-if [ ! -f secrets/anthropic_api_key ]; then
-  mkdir -p secrets
-  : > secrets/anthropic_api_key
-  # La lee el contenedor de myfactory-code (otro usuario).
-  chmod 644 secrets/anthropic_api_key
-  echo "secrets/anthropic_api_key creado vacío: pon ahí la clave de API de Claude"
+# La clave de Claude va en CLAUDE_KEY del .env (Compose la pasa como secreto).
+if ! grep -q '^CLAUDE_KEY=.' .env 2>/dev/null; then
+  grep -q '^CLAUDE_KEY=' .env 2>/dev/null || echo "CLAUDE_KEY=" >> .env
+  echo "Pon la clave de API de Claude en CLAUDE_KEY del .env"
 fi
 
 # Imágenes del sandbox: myfactory-sandbox-proxy no permite descargarlas.

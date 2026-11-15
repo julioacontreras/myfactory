@@ -281,9 +281,11 @@ secrets:
   #   sudo chown 10001 secrets/age.key
   age_private_key:
     file: ./secrets/age.key
-  # Clave global de Claude (scripts/setup.sh crea el fichero vacío).
+  # Clave global de Claude: la variable CLAUDE_KEY del .env. Llega a los
+  # servicios como secreto de Docker (/run/secrets/anthropic_api_key), no
+  # como variable de entorno, así no aparece en docker inspect.
   anthropic_api_key:
-    file: ./secrets/anthropic_api_key
+    environment: CLAUDE_KEY
 
 volumes:
   pgdata:
