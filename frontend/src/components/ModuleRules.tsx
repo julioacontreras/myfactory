@@ -1,6 +1,7 @@
 // Reglas de un módulo: lo que hace el código legacy, sin código, del que se
 // escribe el módulo nuevo. Se extraen solas al crear el módulo desde un
 // análisis; una persona las revisa y las aprueba antes de generar.
+import { useState } from "react";
 import { Link } from "react-router";
 
 import type { ModuleRules as Rules } from "../api/client";
@@ -14,7 +15,92 @@ import {
   uncovered,
   type Trace,
 } from "../lib/rules";
-import { Button, Card, ErrorText } from "./ui";
+import { Button, Card, ErrorText, inputClass } from "./ui";
+
+/** Nombre de cada fichero de reglas para la persona. */
+const FILE_NAMES: Record<string, string> = {
+  vocabulary: "Vocabulario",
+  rules: "Reglas",
+  decisions: "Decisiones",
+  operations: "Operaciones",
+  screens: "Pantallas",
+};
+
+/** Editor del JSON de un fichero de reglas. */
+function RulesEditor({
+  files,
+  busy,
+  onSave,
+  onClose,
+}: {
+  files: Record<string, unknown>;
+  busy: boolean;
+  onSave: (file: string, value: unknown) => Promise<void>;
+  onClose: () => void;
+}) {
+  const names = Object.keys(files);
+  const [file, setFile] = useState(names[0] ?? "vocabulary");
+  const [text, setText] = useState(JSON.stringify(files[file] ?? {}, null, 2));
+  const [error, setError] = useState<string | null>(null);
+  const pick = (name: string) => {
+    setFile(name);
+    setText(JSON.stringify(files[name] ?? {}, null, 2));
+    setError(null);
+  };
+  const save = async () => {
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch (e) {
+      setError(`No es JSON válido: ${(e as Error).message}`);
+      return;
+    }
+    setError(null);
+    try {
+      await onSave(file, value);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <div className="mt-4 rounded-lg border border-line p-3">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        {names.map((n) => (
+          <button
+            key={n}
+            type="button"
+            onClick={() => pick(n)}
+            className={`rounded px-2 py-1 text-sm ${n === file ? "bg-elevated font-semibold" : "text-muted hover:text-fg"}`}
+          >
+            {FILE_NAMES[n] ?? n}
+          </button>
+        ))}
+      </div>
+      <p className="mb-2 text-xs text-muted">
+        Formato rules/v1. Al guardar se valida todo (sin código, referencias, FEEL en las condiciones); si no pasa, no se
+        guarda nada. Marca con <code>&quot;status&quot;: &quot;edited&quot;</code> lo que corriges. Después hay que volver a
+        aprobarlas.
+      </p>
+      <textarea
+        className={`${inputClass} h-[50vh] font-mono text-xs`}
+        value={text}
+        spellCheck={false}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <div className="whitespace-pre-wrap">
+        <ErrorText error={error} />
+      </div>
+      <div className="mt-2 flex justify-end gap-2">
+        <Button variant="secondary" onClick={onClose}>
+          Cerrar
+        </Button>
+        <Button onClick={save} disabled={busy}>
+          Guardar {FILE_NAMES[file]?.toLowerCase() ?? file}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 function Review({ status }: { status: string }) {
   if (status !== "needs_review") return null;
@@ -58,6 +144,7 @@ export function ModuleRulesCard({
   busy,
   onExtract,
   onApprove,
+  onSave,
 }: {
   projectId: string;
   rules: Rules | null;
@@ -65,7 +152,10 @@ export function ModuleRulesCard({
   busy: boolean;
   onExtract: () => void;
   onApprove: () => void;
+  /** Guarda un fichero editado; lanza el error del validador si no pasa. */
+  onSave: (file: string, value: unknown) => Promise<void>;
 }) {
+  const [editing, setEditing] = useState(false);
   const ts = rules ? terms(rules) : [];
   const rs = rules ? rulesOf(rules) : [];
   const ds = rules ? decisions(rules) : [];
@@ -80,6 +170,14 @@ export function ModuleRulesCard({
       title="Reglas"
       actions={
         <div className="flex gap-2">
+          <Button
+            variant="secondary"
+            onClick={() => setEditing(!editing)}
+            disabled={busy || running || !hasRules}
+            title="Corrige las reglas a mano"
+          >
+            Editar
+          </Button>
           <Button
             variant="secondary"
             onClick={onExtract}
@@ -121,6 +219,15 @@ export function ModuleRulesCard({
         </p>
       )}
       <ErrorText error={error} />
+      {editing && rules && (
+        <RulesEditor
+          key={rules.commit}
+          files={rules.files as Record<string, unknown>}
+          busy={busy}
+          onSave={onSave}
+          onClose={() => setEditing(false)}
+        />
+      )}
 
       <Section title="Vocabulario" count={ts.length}>
         <ul className="space-y-2 text-sm">

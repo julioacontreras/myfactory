@@ -103,6 +103,11 @@ service ModuleService {
   // con myfactory-rules y guarda ese commit en rules_commit. Cualquier cambio
   // posterior de <módulo>/rules/ (integración o rollback) quita la aprobación.
   rpc ApproveRules(ApproveRulesRequest) returns (Module);
+  // Guarda ficheros de <módulo>/rules/ escritos por una persona, en un
+  // commit. Valida con myfactory-rules el conjunto completo (lo que llega más
+  // lo que no cambia); si no pasa, no guarda nada (InvalidArgument con los
+  // problemas). Como cambian las reglas, quita su aprobación.
+  rpc SaveRules(SaveRulesRequest) returns (SaveRulesResponse);
 }
 
 enum ModuleKind {
@@ -196,6 +201,20 @@ message RenameModuleResponse {
 message ApproveRulesRequest {
   string module_id = 1;
   string requested_by = 2;
+}
+
+message SaveRulesRequest {
+  string module_id = 1;
+  // Nombre del fichero (vocabulary.json, rules.json...) → contenido JSON.
+  map<string, string> files = 2;
+  string requested_by = 3;
+}
+
+message SaveRulesResponse {
+  Module module = 1;
+  string commit = 2;
+  // Avisos del validador (no impiden guardar).
+  repeated string warnings = 3;
 }
 
 // ---------------------------------------------------------------------------

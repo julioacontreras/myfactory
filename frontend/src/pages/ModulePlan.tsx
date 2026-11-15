@@ -164,6 +164,16 @@ function ModulePlan({ module }: { module: Module }) {
             busy={rulesBusy}
             onExtract={extractRules}
             onApprove={() => void rulesAction(() => api.approveModuleRules(module.id))}
+            onSave={async (file, value) => {
+              // Los errores del validador vuelven al editor (no se guarda nada).
+              setRulesBusy(true);
+              try {
+                await api.saveModuleRules(module.id, { [file]: value });
+                await Promise.all([loadRules(), reloadModules()]);
+              } finally {
+                setRulesBusy(false);
+              }
+            }}
           />
         </div>
       )}
