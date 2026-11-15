@@ -19,6 +19,16 @@ service AnalyzerService {
   rpc ListAnalyses(ListAnalysesRequest) returns (ListAnalysesResponse);
   // Informe de auditoría en PDF de un análisis terminado.
   rpc GetAnalysisReport(GetAnalysisReportRequest) returns (AnalysisReport);
+
+  // Reglas genéricas de un módulo creado desde un análisis: encola su
+  // extracción a partir de los hechos de su parte detectada. Si el módulo
+  // ya tiene una en cola o en marcha, devuelve esa. Al terminar, las reglas
+  // quedan en <módulo>/rules/ (un commit) y el plan del módulo se rehace a
+  // partir de ellas.
+  rpc StartRulesExtraction(StartRulesExtractionRequest) returns (RulesExtraction);
+  rpc GetRulesExtraction(GetRulesExtractionRequest) returns (RulesExtraction);
+  // Extracciones de un módulo, de la más reciente a la más antigua.
+  rpc ListRulesExtractions(ListRulesExtractionsRequest) returns (ListRulesExtractionsResponse);
 }
 
 enum AnalysisStatus {
@@ -75,4 +85,54 @@ message GetAnalysisReportRequest {
 message AnalysisReport {
   string file_name = 1;                   // auditoria-<proyecto>-<commit>.pdf
   bytes pdf = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Extracción de reglas
+// ---------------------------------------------------------------------------
+
+enum RulesExtractionStatus {
+  RULES_EXTRACTION_STATUS_UNSPECIFIED = 0;
+  RULES_EXTRACTION_STATUS_QUEUED = 1;
+  RULES_EXTRACTION_STATUS_RUNNING = 2;
+  RULES_EXTRACTION_STATUS_SUCCEEDED = 3;
+  RULES_EXTRACTION_STATUS_FAILED = 4;
+  // Agotó un límite (coste o presupuesto) y espera revisión humana.
+  RULES_EXTRACTION_STATUS_BLOCKED = 5;
+}
+
+message RulesExtraction {
+  string id = 1;                          // UUID; es el job_id en myfactory-tracking
+  string project_id = 2;
+  string module_id = 3;
+  RulesExtractionStatus status = 4;
+  string error = 5;                       // motivo, si falló o se bloqueó
+  string requested_by = 6;
+  string commit = 7;                      // commit que escribió <módulo>/rules/
+  int64 cost_micros_usd = 8;
+  // Resumen: cuántos elementos de cada fichero, avisos del validador, lo
+  // que se descartó y la cobertura ("lógica sin cubrir": hechos que no
+  // acabaron en ninguna regla).
+  google.protobuf.Struct report = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp started_at = 11;
+  google.protobuf.Timestamp finished_at = 12;
+}
+
+message StartRulesExtractionRequest {
+  string module_id = 1;
+  string requested_by = 2;
+}
+
+message GetRulesExtractionRequest {
+  string extraction_id = 1;
+}
+
+message ListRulesExtractionsRequest {
+  string module_id = 1;
+  int32 page_size = 2;                    // 0 = 20
+}
+
+message ListRulesExtractionsResponse {
+  repeated RulesExtraction extractions = 1;
 }

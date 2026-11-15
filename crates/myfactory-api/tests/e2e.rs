@@ -117,6 +117,9 @@ async fn start() -> Option<Env> {
             myfactory_rpc::uds::channel(&trk_socket).unwrap(),
         )),
         wake: tokio::sync::Notify::new(),
+        // Sin proveedores: esta prueba no extrae reglas.
+        providers: Default::default(),
+        wake_rules: tokio::sync::Notify::new(),
     });
     let an_socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-analyzer");
     let s = an_socket.clone();

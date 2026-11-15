@@ -4,8 +4,14 @@
 //! Tiene su propia cola de análisis en el esquema `analyzer` de Postgres.
 //! Lee el código desde un worktree de lectura que le da myfactory-memory y le
 //! envía el grafo del código; registra el progreso en myfactory-tracking.
+//!
+//! Tiene una segunda cola, la de extracción de reglas ([`extraction`]): de
+//! los hechos de una parte detectada a las reglas genéricas de su módulo,
+//! con el LLM. Es la única parte del servicio que escribe en el workspace
+//! (`<módulo>/rules/`, en su propio worktree).
 
 pub mod analysis;
+pub mod extraction;
 pub mod pdf;
 pub mod plan;
 pub mod security;
@@ -109,6 +115,10 @@ pub struct Ctx {
     pub tracker: Arc<dyn tracker::Tracker>,
     /// Despierta al trabajador cuando se encola un análisis.
     pub wake: tokio::sync::Notify,
+    /// Proveedores de IA (extracción de reglas).
+    pub providers: myfactory_llm::Providers,
+    /// Despierta al trabajador de extracciones cuando se encola una.
+    pub wake_rules: tokio::sync::Notify,
 }
 
 /// Arranca el servidor gRPC en `socket` y el trabajador, hasta que
@@ -122,8 +132,13 @@ pub async fn serve(
     if requeued > 0 {
         tracing::info!(requeued, "análisis interrumpidos vuelven a la cola");
     }
+    let requeued = extraction::store::requeue_running(&ctx.pool).await?;
+    if requeued > 0 {
+        tracing::info!(requeued, "extracciones interrumpidas vuelven a la cola");
+    }
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-    let worker = tokio::spawn(worker::run(ctx.clone(), stop_rx));
+    let worker = tokio::spawn(worker::run(ctx.clone(), stop_rx.clone()));
+    let rules_worker = tokio::spawn(extraction::run(ctx.clone(), stop_rx));
 
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
     health_reporter
@@ -141,6 +156,7 @@ pub async fn serve(
     // Un análisis en marcha se corta: al arrancar vuelve a la cola.
     let _ = stop_tx.send(true);
     worker.abort();
+    rules_worker.abort();
     let _ = std::fs::remove_file(socket);
     tracing::info!("myfactory-analyzer parado");
     Ok(())
