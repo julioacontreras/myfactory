@@ -1085,7 +1085,7 @@ impl<'a> V<'a> {
                     }
                     declare(self, &mut vars, var, None);
                 }
-                FlowStep::Set { target, value } => {
+                FlowStep::Set { target, value } | FlowStep::Append { target, value } => {
                     match target.split_once('.') {
                         Some((v, attr)) if !attr.contains('.') => {
                             need_var(self, &vars, v);
@@ -1107,6 +1107,20 @@ impl<'a> V<'a> {
                             &format!("{sp}.target"),
                             "se escribe `variable.atributo` (un nivel)",
                         ),
+                    }
+                    if let (FlowStep::Append { .. }, Some((v, attr))) =
+                        (step, target.split_once('.'))
+                        && let Some(Some(t)) = vars.get(v)
+                        && self
+                            .set
+                            .term(t)
+                            .is_some_and(|tt| tt.attributes.iter().any(|a| a.id == attr && !a.many))
+                    {
+                        self.err(
+                            f,
+                            &format!("{sp}.target"),
+                            format!("`{t}.{attr}` no es una lista: usa `set`"),
+                        );
                     }
                     expr(self, "value", value);
                 }

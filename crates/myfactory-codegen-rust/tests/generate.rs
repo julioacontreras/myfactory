@@ -170,6 +170,14 @@ fn extra_rules() -> RuleSet {
     );
     attrs.push(serde_json::json!({"id": "badges", "type": "enum", "values": ["early", "beta"], "many": true}));
     files.insert("vocabulary.json".into(), voc.to_string());
+    // Una derivación que da un valor de enum con un texto literal.
+    let mut rules: serde_json::Value = serde_json::from_str(&files["rules.json"]).unwrap();
+    rules["rules"].as_array_mut().unwrap().push(serde_json::json!({
+        "id": "R-010", "kind": "derivation", "statement": "Un pedido revisado queda confirmado.",
+        "target": "order.status", "value": "\"confirmed\"", "terms": ["order.status"],
+        "applies_to": [], "trace": [], "confidence": "high", "status": "edited"
+    }));
+    files.insert("rules.json".into(), rules.to_string());
     let mut ops: serde_json::Value = serde_json::from_str(&files["operations.json"]).unwrap();
     let tier = serde_json::json!({"id": "tier", "type": "enum", "values": ["basic", "gold", "vip"], "required": true});
     let list = ops["operations"].as_array_mut().unwrap();
@@ -188,11 +196,34 @@ fn extra_rules() -> RuleSet {
             {"step": "create", "as": "customer", "term": "customer", "values": {
                 "email": "input.email", "tier": "input.tier",
                 "tags": "[\"new\"]", "badges": "input.badges"}},
+            {"step": "append", "target": "customer.tags", "value": "\"loyal\""},
             {"step": "call", "name": "normalize_email", "description": "Deja el correo en minúsculas.", "errors": ["EMAIL_TAKEN"]},
             {"step": "save", "var": "customer", "key": "customer.email"},
             {"step": "call", "name": "issue_welcome_code", "description": "Genera el código de bienvenida.",
              "as": "welcome", "outputs": [{"id": "code", "type": "string", "required": true}]},
             {"step": "return", "values": {"welcome_code": "welcome.code"}}
+        ],
+        "trace": [], "confidence": "high", "status": "edited"
+    }));
+    list.push(serde_json::json!({
+        "id": "AddLine", "kind": "command", "description": "Añade una línea a un pedido.",
+        "exposure": "internal",
+        "input": [{"id": "order_id", "type": "string", "required": true},
+                  {"id": "product_code", "type": "string", "required": true},
+                  {"id": "quantity", "type": "integer", "required": true},
+                  {"id": "amount", "type": "decimal", "required": true}],
+        "output": [{"id": "order", "type": "ref", "ref": "order", "required": true}],
+        "errors": [{"id": "ORDER_NOT_FOUND", "description": "No hay ningún pedido con ese id."}],
+        "reads": ["order"], "writes": ["order"],
+        "flow": [
+            {"step": "load", "as": "order", "term": "order", "key": "input.order_id", "error": "ORDER_NOT_FOUND"},
+            {"step": "create", "as": "line", "term": "order_line", "values": {
+                "product_code": "input.product_code", "quantity": "input.quantity", "amount": "input.amount"}},
+            {"step": "append", "target": "order.lines", "value": "line"},
+            {"step": "derive", "rule": "R-001"},
+            {"step": "derive", "rule": "R-010"},
+            {"step": "save", "var": "order", "key": "input.order_id"},
+            {"step": "return"}
         ],
         "trace": [], "confidence": "high", "status": "edited"
     }));
@@ -253,6 +284,29 @@ fn register(email: &str, tier: pb::register_customer_request::Tier) -> pb::Regis
 }
 
 #[tokio::test]
+async fn add_line_appends_and_recalculates() {
+    let state = AppState::default();
+    // Con el descuento en null, el total también lo sería (FEEL): 0.
+    let empty = Order { discount: shop_extra::generated::feel::dec("0"), ..Default::default() };
+    state.order.save("o1", empty).await;
+    let line = |code: &str, amount: &str| pb::AddLineRequest {
+        order_id: "o1".into(),
+        product_code: code.into(),
+        quantity: 1,
+        amount: amount.into(),
+    };
+    flows::add_line(&state, line("P-1", "30")).await.unwrap();
+    let r = flows::add_line(&state, line("P-2", "12.5")).await.unwrap();
+    let o = r.order.unwrap();
+    assert_eq!(o.lines.len(), 2);
+    assert_eq!(o.lines[1].product_code, "P-2");
+    // R-001 sobre las dos líneas; R-010 da el estado con un texto literal.
+    assert_eq!(o.total, "42.5");
+    assert_eq!(o.status, pb::order::Status::Confirmed as i32);
+    assert_eq!(state.order.get("o1").await.unwrap().lines.len(), 2);
+}
+
+#[tokio::test]
 async fn register_and_list() {
     use pb::register_customer_request::Tier;
     let state = AppState::default();
@@ -266,7 +320,7 @@ async fn register_and_list() {
     let saved = state.customer.get("ana@example.com").await.unwrap();
     assert_eq!(saved.tier, CustomerTier::Gold);
     // La lista literal y la de textos, como listas del enum ("x" no lo es).
-    assert_eq!(saved.tags, vec![CustomerTags::New]);
+    assert_eq!(saved.tags, vec![CustomerTags::New, CustomerTags::Loyal]);
     assert_eq!(saved.badges, vec![CustomerBadges::Beta]);
     // Otra vez el mismo correo: EMAIL_TAKEN (lo busca con `where`).
     let e = flows::register_customer(&state, register("ana@example.com", Tier::Vip)).await.unwrap_err();
