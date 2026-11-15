@@ -13,7 +13,7 @@ use myfactory_ir::*;
 
 use crate::emit::{PRELUDE, header};
 use crate::expr::{compile, compile_as, root, with_roots};
-use crate::names::{doc, ident, quoted};
+use crate::names::{doc, field_type, ident, quoted};
 
 /// Código de cada raíz: `input` y las variables que se pueden usar en
 /// expresiones.
@@ -22,7 +22,7 @@ fn roots(flow: &FlowIr) -> BTreeMap<String, String> {
     m.insert("input".to_owned(), "Some(&flow.input)".to_owned());
     for v in &flow.vars {
         match &v.kind {
-            VarKind::One(_) | VarKind::Decision { collect: false, .. } => {
+            VarKind::One(_) | VarKind::Decision { collect: false, .. } | VarKind::Hook { .. } => {
                 m.insert(v.name.clone(), format!("flow.{}.as_ref()", ident(&v.name)));
             }
             _ => {}
@@ -325,6 +325,21 @@ pub fn flows(ir: &Ir) -> String {
     );
     for op in &ir.operations {
         let Some(flow) = &op.flow else { continue };
+        // Lo que dejan sus pasos `call`.
+        for (_, def) in flow.hooks.iter().filter_map(|h| h.output.as_ref()) {
+            s.push('\n');
+            s.push_str(&doc("", &def.doc));
+            let _ = writeln!(
+                s,
+                "#[derive(Debug, Clone, PartialEq, Default)]\npub struct {} {{",
+                def.name
+            );
+            for f in &def.fields {
+                s.push_str(&doc("    ", &f.doc));
+                let _ = writeln!(s, "    pub {}: {},", ident(&f.name), field_type(f));
+            }
+            s.push_str("}\n");
+        }
         // Las variables del flujo.
         let _ = write!(
             s,
@@ -349,6 +364,7 @@ pub fn flows(ir: &Ir) -> String {
                     collect: true,
                 } => format!("Vec<{output_type}>"),
                 VarKind::Decision { output_type, .. } => format!("Option<{output_type}>"),
+                VarKind::Hook { type_name } => format!("Option<{type_name}>"),
             };
             let _ = writeln!(s, "    pub {}: {ty},", ident(&v.name));
         }
@@ -387,14 +403,22 @@ pub fn hooks_stub(op: &OperationIr, flow: &FlowIr) -> String {
          //! funciones en su orden. Cada una puede leer y cambiar las variables\n\
          //! del flujo (`flow`) y terminar con un `BusinessError`.\n\n\
          use tonic::Status;\n\n\
-         use crate::generated::errors::BusinessError;\nuse crate::generated::flows::{ty};\nuse crate::state::AppState;\n",
+         use crate::generated::errors::BusinessError;\nuse crate::generated::flows::*;\nuse crate::state::AppState;\n",
         id = op.id,
         f = op.fn_name,
-        ty = flow_type(op)
     );
     for h in &flow.hooks {
         s.push('\n');
         s.push_str(&doc("", &h.description));
+        if let Some((var, def)) = &h.output {
+            s.push_str(&doc(
+                "",
+                &format!(
+                    "Deja lo que produce en `flow.{var} = Some({} {{ .. }})`.",
+                    def.name
+                ),
+            ));
+        }
         if !h.errors.is_empty() {
             s.push_str(&doc(
                 "",
