@@ -347,6 +347,11 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
                 "    environment:\n      PORT: {}\n",
                 q(&m.spec.port.to_string())
             ));
+            // Sus datos, en el Postgres del proyecto (cada servicio en su
+            // esquema).
+            if m.spec.postgres {
+                c.push_str(&format!("      DATABASE_URL: {}\n", q(DATABASE_URL)));
+            }
             // Dónde está cada servicio gRPC cuyo contrato usa:
             // <SERVICIO>_GRPC_ADDR, dentro de la red interna.
             for dep in &m.spec.proto_deps {
@@ -363,6 +368,20 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
             "    expose:\n      - {}\n",
             q(&m.spec.port.to_string())
         ));
+        if m.spec.postgres {
+            c.push_str("    depends_on:\n      postgres:\n        condition: service_healthy\n");
+        }
+    }
+    // Un Postgres para los servicios que guardan datos.
+    let postgres = deployable.iter().any(|m| m.spec.postgres);
+    if postgres {
+        c.push_str(&format!(
+            "  postgres:\n    image: {}\n    restart: unless-stopped\n    environment:\n      \
+             POSTGRES_PASSWORD: {}\n      POSTGRES_DB: \"app\"\n    volumes:\n      - \"pgdata:/var/lib/postgresql/data\"\n    \
+             healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U postgres -d app\"]\n      interval: 5s\n      retries: 20\n",
+            q(POSTGRES_IMAGE),
+            q(POSTGRES_PASSWORD)
+        ));
     }
     if !routed.is_empty() {
         c.push_str(&format!(
@@ -375,6 +394,9 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
         }
     }
 
+    if postgres {
+        c.push_str("\nvolumes:\n  pgdata:\n");
+    }
     let mut files = vec![File {
         path: "deploy/compose.yaml".into(),
         content: c,
@@ -484,6 +506,14 @@ jobs:
 
 /// Variable con la dirección gRPC de un módulo: `pedidos-core` →
 /// `PEDIDOS_CORE_GRPC_ADDR`.
+/// Postgres de los servicios generados (uno por proyecto; cada servicio en
+/// su esquema).
+pub const POSTGRES_IMAGE: &str = "postgres:17-alpine";
+/// La clave sale de `POSTGRES_PASSWORD` del entorno al desplegar.
+pub const POSTGRES_PASSWORD: &str = "${POSTGRES_PASSWORD:-cambia-esta-clave}";
+pub const DATABASE_URL: &str =
+    "postgres://postgres:${POSTGRES_PASSWORD:-cambia-esta-clave}@postgres:5432/app";
+
 pub fn grpc_addr_var(module: &str) -> String {
     format!(
         "{}_GRPC_ADDR",
@@ -741,6 +771,11 @@ mod tests {
             "[package]\nname = \"pedidos\"\n[dependencies]\ntonic = \"0.14\"\n",
         );
         w("pedidos/src/main.rs", "fn main() {}");
+        // Servicio generado con sus tablas: necesita Postgres.
+        w(
+            "pedidos/src/generated/schema.sql",
+            "CREATE SCHEMA IF NOT EXISTS \"pedidos\";",
+        );
         w(
             "pedidos/build.rs",
             "fn main() { compile(\"proto/pedidos.proto\"); }",
@@ -763,6 +798,7 @@ mod tests {
         let (svc, api) = (info("pedidos", "service"), info("tienda-api", "api"));
         assert!(svc.spec.proto_deps.is_empty());
         assert_eq!(svc.spec.framework, "tonic");
+        assert!(svc.spec.postgres && !api.spec.postgres);
         assert_eq!(api.spec.proto_deps, ["pedidos"]);
 
         let docker = &module_files(&api)[0].content;
@@ -792,6 +828,16 @@ mod tests {
             format!("http://pedidos:{port}").as_str()
         );
         assert_eq!(grpc_addr_var("pedidos-core"), "PEDIDOS_CORE_GRPC_ADDR");
+        // El servicio guarda en el Postgres del proyecto; el api, no.
+        let svc_env = &compose["services"]["pedidos"]["environment"];
+        assert_eq!(svc_env["DATABASE_URL"], DATABASE_URL);
+        assert_eq!(
+            compose["services"]["pedidos"]["depends_on"]["postgres"]["condition"],
+            "service_healthy"
+        );
+        assert!(compose["services"]["tienda-api"]["environment"]["DATABASE_URL"].is_null());
+        assert_eq!(compose["services"]["postgres"]["image"], POSTGRES_IMAGE);
+        assert!(compose["volumes"]["pgdata"].is_null() && compose["volumes"].is_mapping());
         assert_eq!(
             compose["services"]["tienda-api"]["image"],
             "tienda/tienda-api:latest"

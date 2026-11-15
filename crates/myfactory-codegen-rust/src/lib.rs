@@ -16,6 +16,7 @@ mod emit;
 mod expr;
 mod flow;
 pub mod names;
+mod pg;
 
 use myfactory_rules::{Issue, RuleSet};
 

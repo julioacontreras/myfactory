@@ -109,16 +109,16 @@ fn step(ir: &Ir, op: &OperationIr, s: &StepIr) -> String {
             let repo = format!("state.{}", ident(term));
             let mut out = match by {
                 LoadBy::Key(k) => format!(
-                    "flow.{v} = match {} {{\n    Some(key) => {repo}.get(&key).await,\n    None => None,\n}};\n",
+                    "flow.{v} = match {} {{\n    Some(key) => {repo}.get(&key).await?,\n    None => None,\n}};\n",
                     compile(k)
                 ),
                 LoadBy::Filter(conds) => format!(
-                    "flow.{v} = {repo}.list().await.into_iter().find(|item| {});\n",
+                    "flow.{v} = {repo}.list().await?.into_iter().find(|item| {});\n",
                     filter_code(conds)
                 ),
                 LoadBy::Single => {
                     format!(
-                        "flow.{v} = Some({repo}.list().await.into_iter().next().unwrap_or_default());\n"
+                        "flow.{v} = Some({repo}.list().await?.into_iter().next().unwrap_or_default());\n"
                     )
                 }
             };
@@ -134,7 +134,7 @@ fn step(ir: &Ir, op: &OperationIr, s: &StepIr) -> String {
                 filter_code(filter)
             };
             format!(
-                "flow.{} = state.{}.list().await.into_iter().filter(|item| {cond}).collect();\n",
+                "flow.{} = state.{}.list().await?.into_iter().filter(|item| {cond}).collect();\n",
                 ident(var),
                 ident(term)
             )
@@ -249,9 +249,9 @@ fn step(ir: &Ir, op: &OperationIr, s: &StepIr) -> String {
             let v = ident(var);
             let action = match s {
                 StepIr::Save { .. } => {
-                    format!("state.{}.save(&key, value.clone()).await;", ident(term))
+                    format!("state.{}.save(&key, value.clone()).await?;", ident(term))
                 }
-                _ => format!("state.{}.delete(&key).await;", ident(term)),
+                _ => format!("state.{}.delete(&key).await?;", ident(term)),
             };
             format!(
                 "let key = {};\nif let (Some(key), Some(value)) = (key, flow.{v}.as_ref()) {{ {action} }} else {{ return Err(Status::invalid_argument({})); }}\n",

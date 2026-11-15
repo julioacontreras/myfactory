@@ -44,10 +44,10 @@ pub fn stack(kind: &str, module: &str) -> String {
              `r_014(&order, &settings) -> bool`, las derivaciones devuelven el valor), \
              `decisions.rs` (cada tabla: `d_001(..) -> Option<D001Output>`), `errors.rs` \
              (`BusinessError`, con `.into()` a `tonic::Status` y su `ErrorReason`), `store.rs` \
-             (`Repository<T>` e `InMemory<T>`), `proto_conv.rs` (`From`/`TryFrom` entre \
+             (`Repository<T>`: en Postgres con `DATABASE_URL`, en memoria sin ella; sus métodos devuelven `Result`, que `?` convierte en `Status`), `proto_conv.rs` (`From`/`TryFrom` entre \
              `crate::pb` y los tipos) y `tests.rs` (tests de reglas y decisiones).\n\
              - El esqueleto: `Cargo.toml`, `build.rs`, `src/main.rs` (puerto `PORT`, 50051), \
-             `src/lib.rs`, `src/state.rs` (`AppState` con un repositorio por término), \
+             `src/lib.rs`, `src/state.rs` (`AppState` con un repositorio por término; `AppState::from_env()` elige Postgres o memoria), \
              `src/server.rs` (cada `rpc` llama a `crate::ops::<op>::handle`) y `src/ops/mod.rs`. \
              Si hace falta cambiar uno (p. ej. una dependencia), se borra su primera línea, la \
              marca \"Generado por myfactory-codegen\", para que no se regenere.\n\
