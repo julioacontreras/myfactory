@@ -246,10 +246,9 @@ pub async fn commit_in_worktree(
 }
 
 /// Escribe los ficheros generados en `root` según su política (los de las
-/// operaciones solo si no existen; el esqueleto, si conserva la marca) y
-/// formatea los de Rust con `rustfmt` si está. Devuelve cuántos escribió.
+/// operaciones solo si no existen; el esqueleto, si conserva la marca).
+/// Salen ya formateados del generador. Devuelve cuántos escribió.
 pub fn write_files(root: &Path, files: &[myfactory_codegen_rust::File]) -> anyhow::Result<usize> {
-    let mut rust = Vec::new();
     let mut written = 0;
     for f in files {
         let full = root.join(&f.path);
@@ -261,18 +260,6 @@ pub fn write_files(root: &Path, files: &[myfactory_codegen_rust::File]) -> anyho
             .and_then(|()| std::fs::write(&full, &f.content))
             .map_err(|e| anyhow::anyhow!("no se pudo escribir {}: {e}", f.path))?;
         written += 1;
-        if f.path.ends_with(".rs") {
-            rust.push(full);
-        }
-    }
-    if !rust.is_empty() {
-        // Sin rustfmt el código vale igual: solo se lee peor.
-        let _ = std::process::Command::new("rustfmt")
-            .args(["--edition", "2024"])
-            .args(&rust)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
     }
     Ok(written)
 }

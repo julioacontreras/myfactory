@@ -310,6 +310,16 @@ fn overlaps(a: &[String], b: &[String]) -> bool {
 pub async fn dispatch_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<bool>) {
     let mut running: JoinSet<()> = JoinSet::new();
     let mut settings_cache: HashMap<Uuid, u32> = HashMap::new();
+    // Al arrancar, el README.md de los módulos con un plan terminado (los que
+    // terminaron antes de que existiera, o con el generador de antes).
+    match store::latest_done_plans(&ctx.pool).await {
+        Ok(ids) => {
+            for id in ids {
+                tokio::spawn(write_readme(ctx.clone(), id));
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "no se pudieron leer los planes terminados"),
+    }
     loop {
         while running.try_join_next().is_some() {}
         match store::finish_plans(&ctx.pool).await {
