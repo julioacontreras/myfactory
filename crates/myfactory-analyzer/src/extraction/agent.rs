@@ -923,13 +923,12 @@ pub async fn extract(
 
     // 1. Vocabulario.
     progress("Reglas: vocabulario".into());
-    let vocab_lines = pick(&|d| match d {
-        FactData::Type { .. } | FactData::DataAccess { .. } => true,
-        FactData::Operation {
-            http: None, params, ..
-        } => !params.is_empty(),
-        _ => false,
-    });
+    // El vocabulario sale de todo lo que nombra datos: tipos, accesos a
+    // datos, operaciones (también las rutas de los endpoints: `/orders`),
+    // validaciones (sus campos) y constantes (los enums). No de las
+    // condiciones ni de las llamadas de fuera.
+    let vocab_lines =
+        pick(&|d| !matches!(d, FactData::Branch { .. } | FactData::ExternalCall { .. }));
     let mut terms: Vec<Value> = Vec::new();
     if !vocab_lines.is_empty() {
         let mut parts = Vec::new();
@@ -943,7 +942,7 @@ pub async fn extract(
                 )
             };
             let prompt = format!(
-                "{header}\nPaso 1 de 3 (trozo {}): el vocabulario. Con estos hechos (tipos, accesos a datos y parámetros) escribe los términos del dominio: las entidades, sus atributos y sus relaciones (atributos `ref`). Une en un solo término lo que el legacy reparte en varias clases (modelo, petición, respuesta). No incluyas términos técnicos.\n{known_terms}\nFormato: {{\"terms\": [{{\"id\": \"order\", \"name\": \"Pedido\", \"description\": \"...\", \"attributes\": [{{\"id\": \"total\", \"name\": \"Importe total\", \"type\": \"decimal\", \"required\": true}}], \"trace\": [{{\"file\": \"...\", \"line\": 9, \"fact\": \"type:7\"}}], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\nHechos:\n{chunk}",
+                "{header}\nPaso 1 de 3 (trozo {}): el vocabulario. Con estos hechos (tipos, accesos a datos, operaciones y rutas, validaciones y constantes) escribe los términos del dominio: las entidades, sus atributos y sus relaciones (atributos `ref`). Une en un solo término lo que el legacy reparte en varias clases (modelo, petición, respuesta). No incluyas términos técnicos.\n{known_terms}\nFormato: {{\"terms\": [{{\"id\": \"order\", \"name\": \"Pedido\", \"description\": \"...\", \"attributes\": [{{\"id\": \"total\", \"name\": \"Importe total\", \"type\": \"decimal\", \"required\": true}}], \"trace\": [{{\"file\": \"...\", \"line\": 9, \"fact\": \"type:7\"}}], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\nHechos:\n{chunk}",
                 n + 1
             );
             parts.push(ask_json(ask, prompt).await?);
@@ -952,8 +951,9 @@ pub async fn extract(
     }
     if terms.is_empty() {
         return Err(CallError::Other(anyhow::anyhow!(
-            "no se encontró ningún término del dominio en los hechos de {}/",
-            input.source
+            "no se encontró ningún término del dominio en los hechos de {}/ ({} hechos útiles)",
+            input.source,
+            vocab_lines.len()
         )));
     }
 

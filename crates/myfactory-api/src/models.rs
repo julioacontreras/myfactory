@@ -94,6 +94,10 @@ pub struct Module {
     pub plan_markdown: String,
     pub created_at: Option<DateTime<Utc>>,
     pub updated_at: Option<DateTime<Utc>>,
+    /// Commit con el que se aprobaron sus reglas (`None` si no están aprobadas).
+    pub rules_commit: Option<String>,
+    pub rules_approved_by: Option<String>,
+    pub rules_approved_at: Option<DateTime<Utc>>,
 }
 
 impl From<mem::Module> for Module {
@@ -116,8 +120,78 @@ impl From<mem::Module> for Module {
             path: m.path,
             source_path: m.source_path,
             plan_markdown: m.plan_markdown,
+            rules_commit: (!m.rules_commit.is_empty()).then_some(m.rules_commit),
+            rules_approved_by: (!m.rules_approved_by.is_empty()).then_some(m.rules_approved_by),
+            rules_approved_at: ts(m.rules_approved_at),
         }
     }
+}
+
+/// Extracción de las reglas de un módulo (myfactory-analyzer).
+#[derive(Serialize, ToSchema)]
+pub struct RulesExtraction {
+    pub id: String,
+    pub module_id: String,
+    /// queued, running, succeeded, failed o blocked.
+    pub status: String,
+    pub error: String,
+    pub requested_by: String,
+    /// Commit que escribió `<módulo>/rules/`.
+    pub commit: String,
+    pub cost_micros_usd: i64,
+    /// Recuentos, avisos, descartes y cobertura (lógica sin cubrir).
+    #[schema(value_type = Option<HashMap<String, Value>>)]
+    pub report: Option<JsonObject>,
+    pub created_at: Option<DateTime<Utc>>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+impl From<myfactory_proto::analyzer::v1::RulesExtraction> for RulesExtraction {
+    fn from(e: myfactory_proto::analyzer::v1::RulesExtraction) -> Self {
+        use myfactory_proto::analyzer::v1::RulesExtractionStatus as S;
+        let status = match e.status() {
+            S::Queued => "queued",
+            S::Running => "running",
+            S::Succeeded => "succeeded",
+            S::Failed => "failed",
+            S::Blocked => "blocked",
+            S::Unspecified => "unknown",
+        };
+        Self {
+            status: status.to_owned(),
+            report: e.report.as_ref().map(|r| object(Some(r))),
+            created_at: ts(e.created_at),
+            started_at: ts(e.started_at),
+            finished_at: ts(e.finished_at),
+            id: e.id,
+            module_id: e.module_id,
+            error: e.error,
+            requested_by: e.requested_by,
+            commit: e.commit,
+            cost_micros_usd: e.cost_micros_usd,
+        }
+    }
+}
+
+/// Las reglas de un módulo: sus ficheros en main, si están aprobadas y la
+/// última extracción.
+#[derive(Serialize, ToSchema)]
+pub struct ModuleRules {
+    pub module_id: String,
+    /// Commit de main leído.
+    pub commit: String,
+    /// `vocabulary`, `rules`, `decisions`, `operations` y `screens` (los que
+    /// existan), con su contenido JSON.
+    #[schema(value_type = HashMap<String, Value>)]
+    pub files: JsonObject,
+    /// Están aprobadas y no han cambiado desde entonces.
+    pub approved: bool,
+    pub rules_commit: Option<String>,
+    pub rules_approved_by: Option<String>,
+    pub rules_approved_at: Option<DateTime<Utc>>,
+    /// Última extracción, si la hay.
+    pub extraction: Option<RulesExtraction>,
 }
 
 #[derive(Serialize, ToSchema)]
