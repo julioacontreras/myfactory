@@ -385,9 +385,10 @@ export interface paths {
          * Crea uno o varios módulos en un solo commit.
          * @description - A mano: nombre y tipo; la carpeta empieza vacía.
          *     - Desde un análisis (`analysis_id`): cada módulo indica el `source_path`
-         *       de la propuesta que confirma. Su carpeta empieza con una copia de esa
-         *       carpeta de `legacy/` y su plan es el que propuso el análisis. Después
-         *       se encola un análisis de cada módulo para tener su grafo.
+         *       de la propuesta que confirma. Su carpeta también empieza vacía (el
+         *       código legacy no se copia) y su plan es el que propuso el análisis,
+         *       hasta que se extraen sus reglas. Después se encola un análisis de cada
+         *       módulo para tener su grafo.
          */
         post: operations["create_modules"];
         delete?: never;

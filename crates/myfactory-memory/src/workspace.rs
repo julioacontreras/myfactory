@@ -198,6 +198,20 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// Registra que las reglas de estos módulos dejaron de estar aprobadas.
+    async fn record_unapproved(&self, project_id: &str, commit: &str, modules: &[String]) {
+        for name in modules {
+            let mut step = tracker::step(
+                project_id,
+                "module.rules_unapproved",
+                StepStatus::Progress,
+                format!("Las reglas de {name} cambiaron: hay que volver a aprobarlas"),
+            );
+            step.commit = commit.to_owned();
+            tracker::record_best_effort(&self.ctx.tracker, step).await;
+        }
+    }
+
     fn ttl(&self, requested: i32) -> Result<Duration> {
         if requested < 0 {
             return Err(invalid("ttl_seconds no puede ser negativo"));
@@ -388,7 +402,12 @@ impl Workspace {
         }
         let changed = git::changed_paths(&repo, &main, &new_head).await?;
         release(&mut tx, &repo, &wt).await?;
+        // Si cambian las reglas de un módulo, hay que volver a aprobarlas.
+        let unapproved =
+            crate::modules::invalidate_rules(&mut *tx, wt.project_id, &changed).await?;
         tx.commit().await?;
+        self.record_unapproved(&wt.project_id.to_string(), &new_head, &unapproved)
+            .await;
 
         let mut step = tracker::step(
             &wt.project_id.to_string(),
@@ -459,7 +478,10 @@ impl Workspace {
             }
         }
         let changed = git::changed_paths(&repo, &main, &target).await?;
+        let unapproved = crate::modules::invalidate_rules(&mut *tx, project_id, &changed).await?;
         tx.commit().await?;
+        self.record_unapproved(&project_id.to_string(), &target, &unapproved)
+            .await;
 
         let mut step = tracker::step(
             &req.project_id,

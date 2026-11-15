@@ -353,7 +353,9 @@ async fn analyzes_the_imported_code() {
         .into_inner();
     let summary = myfactory_rpc::json::struct_to_json(module.analysis.as_ref().unwrap());
     assert_eq!(summary["analysis_id"], of_module.id.as_str());
-    assert_eq!(summary["totals"]["files"], 3);
+    // La carpeta del módulo empieza vacía (solo su .gitkeep): el código
+    // legacy no se copia, el módulo se escribirá desde sus reglas.
+    assert_eq!(summary["totals"]["files"], 1);
 
     // Extracción de reglas del módulo, a partir de los hechos de su parte.
     let extraction = analyzer
