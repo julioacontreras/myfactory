@@ -48,6 +48,16 @@ export type Operation = {
   trace: Trace[];
 };
 
+export type Screen = {
+  id: string;
+  name: string;
+  description?: string;
+  fields: { id: string; label: string; term?: string; rules: string[] }[];
+  actions: { id: string; label: string; operation?: string; navigates_to?: string }[];
+  status: string;
+  trace: Trace[];
+};
+
 export type Uncovered = { id: string; file: string; line: number; kind: string; summary: string };
 
 type Obj = Record<string, unknown>;
@@ -121,6 +131,29 @@ export function operations(rules: ModuleRules): Operation[] {
   }));
 }
 
+export function screens(rules: ModuleRules): Screen[] {
+  return list(rules, "screens", "screens").map((s) => ({
+    id: str(s.id),
+    name: str(s.name),
+    description: str(s.description) || undefined,
+    fields: arr(s.fields).map((f) => {
+      const o = obj(f);
+      return { id: str(o.id), label: str(o.label), term: str(o.term) || undefined, rules: strs(o.rules) };
+    }),
+    actions: arr(s.actions).map((a) => {
+      const o = obj(a);
+      return {
+        id: str(o.id),
+        label: str(o.label),
+        operation: str(o.operation) || undefined,
+        navigates_to: str(o.navigates_to) || undefined,
+      };
+    }),
+    status: str(s.status),
+    trace: traces(s.trace),
+  }));
+}
+
 /** Hechos de lógica del legacy que no acabaron en ninguna regla. */
 export function uncovered(extraction: RulesExtraction | null | undefined): Uncovered[] {
   return arr(obj(obj(extraction?.report).coverage).uncovered).map((u) => {
@@ -152,6 +185,7 @@ export function extractionSummary(e: RulesExtraction | null | undefined): string
         `${n(c.rules)} reglas`,
         `${n(c.decisions)} decisiones`,
       ];
+      if (n(c.screens) > 0) parts.push(`${n(c.screens)} pantallas`);
       const review = n(r.needs_review);
       const cost = (e.cost_micros_usd / 1e6).toFixed(2);
       return `${parts.join(", ")}. ${review} para revisar. Cobertura de la lógica: ${n(cov.percent)} %. Coste: $${cost}.`;

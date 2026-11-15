@@ -47,7 +47,9 @@ pub fn stack(kind: &str, module: &str) -> String {
              OpenAPI (en `/openapi.json`).\n\
              - Escucha en el puerto de la variable `PORT` (por defecto 8080).\n\
              - Si llama a un módulo `service`, lo hace por gRPC con `tonic`, compilando su .proto \
-             (`../<servicio>/proto/`) en `build.rs` con `tonic-prost-build` y `protoc-bin-vendored`.\n\
+             (`../<servicio>/proto/`) en `build.rs` con `tonic-prost-build` y `protoc-bin-vendored`. \
+             Su dirección está en la variable `<SERVICIO>_GRPC_ADDR` (en mayúsculas y con `_`: \
+             `PEDIDOS_GRPC_ADDR=http://pedidos:50051`).\n\
              - `Cargo.toml` en la raíz del módulo; `cargo build` y `cargo test` deben pasar."
             .to_owned(),
         "frontend" => "Frontend con Vite, React, TypeScript y Tailwind CSS.\n\

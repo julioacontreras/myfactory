@@ -11,6 +11,7 @@ import {
   extractionSummary,
   operations,
   rulesOf,
+  screens,
   terms,
   uncovered,
   type Trace,
@@ -160,6 +161,7 @@ export function ModuleRulesCard({
   const rs = rules ? rulesOf(rules) : [];
   const ds = rules ? decisions(rules) : [];
   const os = rules ? operations(rules) : [];
+  const ss = rules ? screens(rules) : [];
   const missing = uncovered(rules?.extraction);
   const hasRules = ts.length > 0;
   const running = extracting(rules);
@@ -334,6 +336,34 @@ export function ModuleRulesCard({
             </div>
           </div>
         ))}
+      </Section>
+
+      <Section title="Pantallas" count={ss.length}>
+        <ul className="space-y-3 text-sm">
+          {ss.map((sc) => (
+            <li key={sc.id}>
+              <span className="font-mono font-semibold">{sc.id}</span>
+              <span className="ml-2 text-muted">{sc.name}</span>
+              <Review status={sc.status} />
+              <Origin projectId={projectId} trace={sc.trace} />
+              {sc.description && <p className="text-muted">{sc.description}</p>}
+              {sc.fields.length > 0 && (
+                <p className="text-xs text-muted">
+                  campos:{" "}
+                  {sc.fields.map((f) => `${f.label}${f.rules.length ? ` [${f.rules.join(", ")}]` : ""}`).join(", ")}
+                </p>
+              )}
+              {sc.actions.length > 0 && (
+                <p className="text-xs text-muted">
+                  acciones:{" "}
+                  {sc.actions
+                    .map((a) => [a.label, a.operation && `→ ${a.operation}`, a.navigates_to && `→ ${a.navigates_to}`].filter(Boolean).join(" "))
+                    .join("; ")}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
       </Section>
 
       <Section title="Lógica sin cubrir" count={missing.length}>

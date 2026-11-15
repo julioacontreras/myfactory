@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import type { ModuleRules, RulesExtraction } from "../api/client";
-import { decisions, extracting, extractionSummary, needsApproval, operations, rulesOf, terms, uncovered } from "./rules";
+import {
+  decisions,
+  extracting,
+  extractionSummary,
+  needsApproval,
+  operations,
+  rulesOf,
+  screens,
+  terms,
+  uncovered,
+} from "./rules";
 
 const extraction = (status: string, report: Record<string, unknown> | null = null, error = ""): RulesExtraction =>
   ({ id: "e1", module_id: "m1", status, error, report, cost_micros_usd: 1_250_000 }) as unknown as RulesExtraction;
@@ -61,6 +71,24 @@ describe("rules", () => {
     expect(operations(shop)[0]!.decisions).toEqual([]);
     expect(terms(rules({}))).toEqual([]);
     expect(rulesOf(rules({ rules: "no es JSON" }))).toEqual([]);
+  });
+
+  it("lee las pantallas", () => {
+    const web = rules({
+      screens: {
+        screens: [
+          {
+            id: "checkout",
+            name: "Confirmar",
+            fields: [{ id: "total", label: "Total", term: "order.total", rules: ["R-001"] }],
+            actions: [{ id: "ok", label: "Confirmar", operation: "api/ConfirmOrder" }],
+          },
+        ],
+      },
+    });
+    expect(screens(web)[0]!.fields[0]!.rules).toEqual(["R-001"]);
+    expect(screens(web)[0]!.actions[0]!.navigates_to).toBeUndefined();
+    expect(screens(rules({}))).toEqual([]);
   });
 
   it("resume la extracción", () => {
