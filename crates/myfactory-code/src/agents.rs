@@ -40,7 +40,19 @@ el diff o ejecutando los tests.
 - `depends_on` solo puede citar tareas anteriores de la lista (por su número).
 - Escribe títulos, descripciones y criterios en español.
 - Si una parte del plan necesita una decisión humana que no está tomada, no la inventes: \
-crea una tarea que deje el código preparado y explica la decisión pendiente en su descripción.";
+crea una tarea que deje el código preparado y explica la decisión pendiente en su descripción.
+
+Si el módulo tiene reglas (<reglas>), se escribe desde cero a partir de ellas y con el stack \
+indicado (<stack>), aunque el legacy esté en otro lenguaje:
+- La primera tarea crea el esqueleto del proyecto con ese stack, de modo que compile y pasen \
+los tests. Las demás dependen de ella.
+- Cada tarea dice en su descripción los ids que implementa: operaciones (ConfirmOrder), \
+reglas (R-001) y decisiones (D-001). Entre todas las tareas se cubren todas las reglas, \
+decisiones y operaciones.
+- Cada regla y cada fila de decisión tiene al menos un test con su id en el nombre \
+(r_001_..., d_001_...): ponlo en los criterios de aceptación de la tarea que la implementa.
+- rules/ y proto/ del módulo no se tocan: no las pongas en `files`.
+- legacy/ solo sirve para entender un caso: no se copia ni se traduce línea a línea.";
 
 #[derive(Deserialize, Debug)]
 struct PlannedTask {
@@ -156,12 +168,15 @@ pub fn check_module_files(tasks: &[NewTask], module_dir: &str) -> Result<(), Str
     Ok(())
 }
 
-/// Contexto del planificador: módulo, plan, análisis y ficheros del módulo.
+/// Contexto del planificador: módulo, plan, análisis, ficheros del módulo y,
+/// si se escribe desde reglas, el stack y las reglas (`rules`, ya con sus
+/// etiquetas; vacío si no).
 pub fn planner_prompt(
     module_dir: &str,
     plan_markdown: &str,
     analysis: &Value,
     files: &[String],
+    rules: &str,
 ) -> String {
     let mut listing = files
         .iter()
@@ -173,7 +188,7 @@ pub fn planner_prompt(
         listing.push_str(&format!("\n[{} ficheros más]", files.len() - 1500));
     }
     format!(
-        "<modulo>\nCarpeta del módulo: {module_dir}/\n</modulo>\n\n<plan>\n{plan_markdown}\n</plan>\n\n\
+        "<modulo>\nCarpeta del módulo: {module_dir}/\n</modulo>\n\n{rules}<plan>\n{plan_markdown}\n</plan>\n\n\
          <analisis>\n{}\n</analisis>\n\n<ficheros>\n{listing}\n</ficheros>\n\n\
          Divide el plan en tareas siguiendo las reglas.",
         serde_json::to_string_pretty(analysis).unwrap_or_default()
@@ -228,15 +243,25 @@ ficheros nuevos o reescrituras completas.
 - Cuando creas que has terminado, ejecuta run_checks y corrige lo que falle.
 - Termina con un resumen breve de lo que cambiaste y por qué, sin llamar a más herramientas.
 - Si la tarea es imposible o necesita una decisión que no puedes tomar, dilo en el resumen \
-en vez de inventar.";
+en vez de inventar.
 
-/// Mensaje inicial del programador.
+Si la tarea trae <stack>, el módulo se escribe desde sus reglas (<módulo>/rules/):
+- Lee en rules/ las reglas, decisiones y operaciones que cita la tarea antes de programar.
+- Usa ese stack aunque el legacy esté en otro lenguaje. legacy/ solo sirve para entender un \
+caso: no copies su código.
+- Cada regla y cada fila de decisión que implementes tiene un test con su id en el nombre \
+(r_014_..., d_002_...). El verificador lo comprueba.
+- rules/ y proto/ no se pueden cambiar. Si una regla está mal o falta, dilo en el resumen.";
+
+/// Mensaje inicial del programador. `stack` está vacío si el módulo no se
+/// escribe desde reglas.
 pub fn task_brief(
     module_dir: &str,
     title: &str,
     description: &str,
     files: &[String],
     acceptance: &[String],
+    stack: &str,
 ) -> String {
     let module = if module_dir.is_empty() {
         String::new()
@@ -253,8 +278,15 @@ pub fn task_brief(
                 .join("\n")
         }
     };
+    let stack = if stack.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\n<stack>\n{stack}\n\nReglas del módulo: {module_dir}/rules/ (solo lectura).\n</stack>"
+        )
+    };
     format!(
-        "<tarea>\n# {title}\n\n{module}{description}\n\nFicheros previstos:\n{}\n\nCriterios de aceptación:\n{}\n</tarea>",
+        "<tarea>\n# {title}\n\n{module}{description}\n\nFicheros previstos:\n{}\n\nCriterios de aceptación:\n{}\n</tarea>{stack}",
         list(files),
         list(acceptance)
     )

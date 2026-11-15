@@ -12,6 +12,7 @@
 
 pub mod agents;
 pub mod llmcall;
+pub mod rules;
 pub mod runner;
 pub mod sandbox;
 pub mod service;
