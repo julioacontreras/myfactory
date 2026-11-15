@@ -464,7 +464,23 @@ pub fn parse_manifest(path: &str, text: &str) -> (Option<String>, Vec<Dependency
     }
 }
 
-fn inside(path: &str, dir: &str) -> bool {
+/// Grupo de una ruta HTTP: su primer tramo sin prefijos de API (`/api/v1/users/:id`
+/// → `/users`).
+pub(crate) fn route_group(route: &str) -> String {
+    let segment = route
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .find(|s| {
+            !matches!(*s, "api" | "rest")
+                && !(s.starts_with('v')
+                    && s[1..].chars().all(|c| c.is_ascii_digit())
+                    && s.len() > 1)
+        })
+        .unwrap_or("");
+    format!("/{segment}")
+}
+
+pub(crate) fn inside(path: &str, dir: &str) -> bool {
     dir.is_empty() || path.starts_with(&format!("{dir}/"))
 }
 
@@ -681,18 +697,7 @@ pub fn analyze(files: &[SourceFile], endpoints: &[Endpoint]) -> ModulesReport {
     // 4. Grupos de endpoints por primer tramo de la ruta (sin prefijos de API).
     let mut groups: BTreeMap<String, (usize, BTreeSet<String>)> = BTreeMap::new();
     for e in endpoints {
-        let segment = e
-            .route
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .find(|s| {
-                !matches!(*s, "api" | "rest")
-                    && !(s.starts_with('v')
-                        && s[1..].chars().all(|c| c.is_ascii_digit())
-                        && s.len() > 1)
-            })
-            .unwrap_or("");
-        let g = groups.entry(format!("/{segment}")).or_default();
+        let g = groups.entry(route_group(&e.route)).or_default();
         g.0 += 1;
         g.1.insert(e.file.clone());
     }

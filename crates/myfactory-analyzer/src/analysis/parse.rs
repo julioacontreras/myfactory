@@ -140,7 +140,7 @@ pub struct RouteCall {
     pub line: usize,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Parsed {
     pub symbols: Vec<Symbol>,
     pub imports: Vec<RawImport>,
