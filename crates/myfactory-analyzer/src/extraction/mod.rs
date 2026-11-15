@@ -1,0 +1,366 @@
+//! Extracción de reglas genéricas de un módulo creado desde un análisis.
+//!
+//! Un trabajo de la cola `rules_extractions` por módulo:
+//! 1. Lee el módulo (myfactory-memory) y los hechos de su parte detectada.
+//! 2. El agente ([`agent`]) escribe y valida las reglas.
+//! 3. Las escribe en `<módulo>/rules/` en un worktree de escritura y pide a
+//!    myfactory-memory que las integre (un commit).
+//! 4. Rehace el plan del módulo a partir de ellas ([`plan`]).
+//!
+//! Si se agota un límite de coste, la extracción queda bloqueada para
+//! revisión humana y no escribe nada.
+
+pub mod agent;
+pub mod llm;
+pub mod plan;
+pub mod store;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::Context;
+use myfactory_llm::settings::LlmSettings;
+use myfactory_llm::{Effort, Message, Request, StopReason};
+use myfactory_proto::memory::v1::{
+    AcquireWorktreeRequest, GetLlmSettingsRequest, GetModuleRequest, IntegrateRequest, ModuleKind,
+    ReleaseWorktreeRequest, UpdateModuleRequest, WorktreeMode, integrate_response,
+};
+use myfactory_proto::tracking::v1::StepStatus;
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::{Ctx, tracker};
+use agent::Kind;
+use llm::{CallError, Caller};
+use store::ExtractionRow;
+
+/// Bucle del trabajador de extracciones, hasta que `shutdown` se cierre.
+pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>) {
+    loop {
+        match store::claim(&ctx.pool).await {
+            Ok(Some(job)) => {
+                process(&ctx, job).await;
+                continue;
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "no se pudo leer la cola de extracciones"),
+        }
+        tokio::select! {
+            _ = ctx.wake_rules.notified() => {}
+            _ = tokio::time::sleep(ctx.config.poll_interval) => {}
+            _ = shutdown.changed() => return,
+        }
+    }
+}
+
+enum JobError {
+    /// Se agotó un límite: espera revisión humana.
+    Blocked(String),
+    Failed(anyhow::Error),
+}
+
+impl From<CallError> for JobError {
+    fn from(e: CallError) -> Self {
+        match e {
+            CallError::Limit(m) => JobError::Blocked(m),
+            other => JobError::Failed(anyhow::anyhow!(other)),
+        }
+    }
+}
+
+impl From<anyhow::Error> for JobError {
+    fn from(e: anyhow::Error) -> Self {
+        JobError::Failed(e)
+    }
+}
+
+async fn process(ctx: &Arc<Ctx>, job: ExtractionRow) {
+    let (project, id) = (job.project_id.to_string(), job.id.to_string());
+    tracing::info!(extraction = %id, module = %job.module_id, "extracción de reglas empezada");
+    tracker::record_best_effort(
+        &ctx.tracker,
+        tracker::step(
+            &project,
+            &id,
+            "rules.start",
+            StepStatus::Started,
+            "Extracción de reglas empezada",
+        ),
+    )
+    .await;
+    match execute(ctx, &job).await {
+        Ok((commit, report, summary)) => {
+            if let Err(e) = store::succeed(&ctx.pool, job.id, &commit, &report).await {
+                tracing::error!(error = %e, "no se pudo guardar el final de la extracción");
+            }
+            let mut step = tracker::step(
+                &project,
+                &id,
+                "rules.finish",
+                StepStatus::Succeeded,
+                summary,
+            );
+            step.commit = commit;
+            tracker::record_best_effort(&ctx.tracker, step).await;
+        }
+        Err(e) => {
+            let (status, step_status, message) = match e {
+                JobError::Blocked(m) => ("blocked", StepStatus::Blocked, m),
+                JobError::Failed(e) => ("failed", StepStatus::Failed, format!("{e:#}")),
+            };
+            tracing::warn!(extraction = %id, error = %message, status, "extracción de reglas sin terminar");
+            if let Err(db) =
+                store::finish_with_error(&ctx.pool, job.id, status, &message, None).await
+            {
+                tracing::error!(error = %db, "no se pudo guardar el fallo de la extracción");
+            }
+            let text = if status == "blocked" {
+                format!("Extracción de reglas bloqueada para revisión: {message}")
+            } else {
+                format!("Extracción de reglas fallida: {message}")
+            };
+            tracker::record_best_effort(
+                &ctx.tracker,
+                tracker::step(&project, &id, "rules.finish", step_status, text),
+            )
+            .await;
+        }
+    }
+}
+
+fn kind_of(k: i32) -> anyhow::Result<Kind> {
+    Ok(match ModuleKind::try_from(k) {
+        Ok(ModuleKind::Frontend) => Kind::Frontend,
+        Ok(ModuleKind::Api) => Kind::Api,
+        Ok(ModuleKind::Service) => Kind::Service,
+        _ => anyhow::bail!("el módulo no tiene tipo"),
+    })
+}
+
+/// Ejecuta la extracción. Devuelve el commit, el informe y el texto final.
+async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, String), JobError> {
+    let project = job.project_id.to_string();
+    let module = ctx
+        .memory
+        .modules
+        .clone()
+        .get_module(GetModuleRequest {
+            module_id: job.module_id.to_string(),
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("no se pudo leer el módulo: {}", s.message()))?
+        .into_inner();
+    if module.source_path.is_empty() || module.analysis_id.is_empty() {
+        return Err(anyhow::anyhow!(
+            "el módulo {} no viene de un análisis: sus reglas las escribe una persona",
+            module.name
+        )
+        .into());
+    }
+    let kind = kind_of(module.kind)?;
+    let analysis_id: Uuid = module
+        .analysis_id
+        .parse()
+        .context("analysis_id del módulo no válido")?;
+    let facts = crate::store::facts_by_source(&ctx.pool, analysis_id, &module.source_path)
+        .await
+        .context("no se pudieron leer los hechos")?
+        .with_context(|| {
+            format!(
+                "no hay hechos de {}/: vuelve a analizar la importación (los análisis anteriores a los hechos no los guardaron)",
+                module.source_path
+            )
+        })?;
+
+    // Copia de los ajustes de IA al empezar: no cambian a mitad.
+    let settings = ctx
+        .memory
+        .projects
+        .clone()
+        .get_llm_settings(GetLlmSettingsRequest {
+            project_id: project.clone(),
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("no se pudieron leer los ajustes de IA: {}", s.message()))?
+        .into_inner();
+    let effective = settings
+        .effective
+        .as_ref()
+        .map(myfactory_rpc::json::struct_to_json)
+        .unwrap_or_default();
+    let settings = LlmSettings::from_json(&effective).context("ajustes de IA no válidos")?;
+    let mut caller = Caller::new(ctx.clone(), job.project_id, job.id, settings)?;
+
+    // El progreso se registra según llega, sin parar al agente.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let recorder = {
+        let (ctx, project, id) = (ctx.clone(), project.clone(), job.id.to_string());
+        tokio::spawn(async move {
+            while let Some(stage) = rx.recv().await {
+                tracker::record_best_effort(
+                    &ctx.tracker,
+                    tracker::step(&project, &id, "rules.progress", StepStatus::Progress, stage),
+                )
+                .await;
+            }
+        })
+    };
+    let progress = move |s: String| {
+        let _ = tx.send(s);
+    };
+    let input = agent::Input {
+        module: &module.name,
+        kind,
+        source: &module.source_path,
+        facts: &facts,
+    };
+    let result = agent::extract(&mut caller, &input, &progress).await;
+    drop(progress);
+    let _ = recorder.await;
+    let mut outcome = result?;
+
+    let commit = write_rules(ctx, job, &module.name, &module.source_path, &outcome.set).await?;
+
+    // El plan del módulo pasa a ser el de las reglas.
+    let plan_md = plan::generate(
+        &module.name,
+        kind,
+        &module.source_path,
+        &outcome.set,
+        &outcome.report,
+    );
+    let plan_updated = ctx
+        .memory
+        .modules
+        .clone()
+        .update_module(UpdateModuleRequest {
+            module_id: module.id.clone(),
+            plan_markdown: Some(plan_md),
+            ..Default::default()
+        })
+        .await;
+    if let Err(s) = &plan_updated {
+        tracing::warn!(error = %s.message(), "no se pudo guardar el plan del módulo");
+    }
+    if let Value::Object(map) = &mut outcome.report {
+        map.insert("plan_updated".into(), plan_updated.is_ok().into());
+        map.insert("calls".into(), caller.calls.into());
+        map.insert("cost_micros_usd".into(), caller.spent_micros.into());
+        map.insert("model".into(), caller.choice.model.clone().into());
+    }
+    let c = &outcome.report["counts"];
+    let summary = format!(
+        "Reglas de {}: {} términos, {} operaciones, {} reglas y {} decisiones; {} para revisar; cobertura {}%",
+        module.name,
+        c["terms"],
+        c["operations"],
+        c["rules"],
+        c["decisions"],
+        outcome.report["needs_review"],
+        outcome.report["coverage"]["percent"],
+    );
+    Ok((commit, outcome.report, summary))
+}
+
+/// Escribe `<módulo>/rules/` (sustituye los `.json` que hubiera) y lo
+/// integra. Si la integración da conflicto, lo reintenta una vez sobre el
+/// commit nuevo.
+async fn write_rules(
+    ctx: &Arc<Ctx>,
+    job: &ExtractionRow,
+    module: &str,
+    source: &str,
+    set: &myfactory_rules::RuleSet,
+) -> anyhow::Result<String> {
+    let files = set.to_files();
+    for _ in 0..2 {
+        let wt = ctx
+            .memory
+            .workspace
+            .clone()
+            .acquire_worktree(AcquireWorktreeRequest {
+                project_id: job.project_id.to_string(),
+                mode: WorktreeMode::Write as i32,
+                base_commit: String::new(),
+                holder: tracker::SERVICE.to_owned(),
+                job_id: job.id.to_string(),
+                ttl_seconds: ctx.config.worktree_ttl_seconds,
+            })
+            .await
+            .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
+            .into_inner();
+        let written = async {
+            let dir = Path::new(&wt.path).join(module).join("rules");
+            if dir.is_dir() {
+                let mut entries = tokio::fs::read_dir(&dir).await?;
+                while let Some(e) = entries.next_entry().await? {
+                    if e.file_name().to_string_lossy().ends_with(".json") {
+                        tokio::fs::remove_file(e.path()).await?;
+                    }
+                }
+            }
+            tokio::fs::create_dir_all(&dir).await?;
+            for (name, content) in &files {
+                tokio::fs::write(dir.join(name), content).await?;
+            }
+            anyhow::Ok(())
+        }
+        .await
+        .with_context(|| format!("no se pudieron escribir {module}/rules/"));
+        let integrated = match written {
+            Ok(()) => ctx
+                .memory
+                .workspace
+                .clone()
+                .integrate(IntegrateRequest {
+                    worktree_id: wt.id.clone(),
+                    commit_message: format!("rules: reglas de {module} extraídas de {source}"),
+                    job_id: job.id.to_string(),
+                })
+                .await
+                .map(|r| r.into_inner().result)
+                .map_err(|s| {
+                    anyhow::anyhow!("no se pudieron integrar las reglas: {}", s.message())
+                }),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = ctx
+            .memory
+            .workspace
+            .clone()
+            .release_worktree(ReleaseWorktreeRequest {
+                worktree_id: wt.id.clone(),
+            })
+            .await
+        {
+            tracing::warn!(error = %e.message(), "no se pudo devolver el worktree");
+        }
+        match integrated? {
+            Some(integrate_response::Result::Success(s)) => return Ok(s.commit),
+            Some(integrate_response::Result::Conflict(c)) => {
+                tracing::warn!(paths = ?c.conflicting_paths, "conflicto al integrar las reglas: se reintenta");
+            }
+            None => anyhow::bail!("respuesta de integración vacía"),
+        }
+    }
+    anyhow::bail!("las reglas dan conflicto con main dos veces seguidas")
+}
+
+#[tonic::async_trait]
+impl agent::Ask for Caller {
+    async fn ask(&mut self, system: &str, prompt: String) -> Result<String, CallError> {
+        let mut req = Request::new(&self.choice.model, system);
+        req.messages.push(Message::user_text(prompt));
+        req.max_tokens = 32_000;
+        req.effort = Some(Effort::High);
+        let r = self.call(req).await?;
+        match r.stop_reason {
+            StopReason::Refusal { category } => Err(CallError::Limit(format!(
+                "el modelo rechazó extraer las reglas ({})",
+                category.unwrap_or_else(|| "sin categoría".into())
+            ))),
+            StopReason::MaxTokens => Err(CallError::TooLong),
+            _ => Ok(r.text()),
+        }
+    }
+}

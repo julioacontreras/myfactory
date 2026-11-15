@@ -1,0 +1,1450 @@
+//! Agente de extracción: de los hechos (`facts/v1`) a las reglas (`rules/v1`).
+//!
+//! Es un agente de solo lectura sin herramientas: cada llamada recibe un
+//! trozo acotado de hechos, en una línea por hecho, y devuelve JSON.
+//!
+//! 1. Vocabulario, con los tipos y los accesos a datos.
+//! 2. Operaciones, con las funciones públicas, los endpoints y las llamadas
+//!    de fuera (no en un `frontend`).
+//! 3. Reglas y decisiones, con las condiciones, validaciones y constantes.
+//!
+//! Después se juntan los trozos, se renumeran los ids, se enlazan reglas y
+//! operaciones y se valida con `myfactory-rules`. Lo que el validador
+//! rechaza vuelve al modelo con el motivo (hasta [`REPAIR_ROUNDS`] veces);
+//! lo que siga sin pasar se descarta y se apunta en el informe. Al final se
+//! mide la cobertura: qué hechos de lógica no acabaron en ninguna regla.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use myfactory_rules::{Options, RuleSet, Status, VERSION};
+use serde_json::{Value, json};
+
+use super::llm::CallError;
+use crate::analysis::facts::{Fact, FactData, FactSet};
+
+/// Caracteres de hechos por llamada (unos 15.000 tokens).
+pub const MAX_CHUNK_CHARS: usize = 60_000;
+/// Veces que se devuelve al modelo lo que el validador rechaza.
+pub const REPAIR_ROUNDS: usize = 3;
+/// Hechos sin cubrir que se listan en el informe.
+const MAX_UNCOVERED: usize = 500;
+
+/// Nombres de frameworks y librerías que no pueden aparecer en las reglas.
+pub const FORBIDDEN_WORDS: &[&str] = &[
+    "laravel",
+    "eloquent",
+    "symfony",
+    "doctrine",
+    "express",
+    "nestjs",
+    "fastify",
+    "prisma",
+    "sequelize",
+    "mongoose",
+    "typeorm",
+    "django",
+    "flask",
+    "fastapi",
+    "spring",
+    "hibernate",
+    "rails",
+    "activerecord",
+    "axios",
+    "guzzle",
+    "zod",
+    "joi",
+    "yup",
+    "jquery",
+    "angular",
+    "vue",
+    "react",
+    "redux",
+    "graphql",
+    "controller",
+    "repository",
+    "middleware",
+    "dto",
+];
+
+/// Una llamada al modelo: instrucciones y mensaje, devuelve el texto.
+#[tonic::async_trait]
+pub trait Ask: Send {
+    async fn ask(&mut self, system: &str, prompt: String) -> Result<String, CallError>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Frontend,
+    Api,
+    Service,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Frontend => "frontend",
+            Kind::Api => "api",
+            Kind::Service => "service",
+        }
+    }
+
+    fn exposure(self) -> &'static str {
+        match self {
+            Kind::Service => "internal",
+            _ => "public",
+        }
+    }
+}
+
+pub struct Input<'a> {
+    pub module: &'a str,
+    pub kind: Kind,
+    /// Carpeta de origen en el repositorio (`legacy/<importación>/<parte>`).
+    pub source: &'a str,
+    pub facts: &'a FactSet,
+}
+
+pub struct Outcome {
+    pub set: RuleSet,
+    pub report: Value,
+}
+
+pub const SYSTEM: &str = r#"Eres el analista de una fábrica de software. Lees hechos sacados del AST de un código legacy y escribes las reglas de negocio que ese código implementa, en un formato genérico (rules/v1) que no depende de ningún lenguaje ni framework. Con esas reglas se escribirá el código nuevo desde cero, así que importa QUÉ hace el sistema, no CÓMO lo hace el legacy.
+
+Reglas del formato:
+- Nunca copies código: ni en enunciados, ni en descripciones, ni en nombres. No nombres frameworks, librerías ni piezas técnicas (Controller, Repository, Service, Model, Request, DTO, middleware).
+- Ids: términos y atributos en snake_case y en inglés (order, min_order_amount); operaciones en PascalCase y en inglés (ConfirmOrder); errores en SCREAMING_SNAKE_CASE (ORDER_BELOW_MINIMUM); reglas R-001; decisiones D-001.
+- Los textos para personas (name, statement, description, label) van en español y en lenguaje natural.
+- Tipos: string, integer, decimal (importes), boolean, date, datetime, enum (con "values" en snake_case), ref (con "ref": el id del término; "many": true si es una lista).
+- Expresiones (condition, value y celdas de las decisiones) en FEEL acotado: = != < <= > >=, + - * /, and, or, not(...), x in ["a", "b"], x in [1..10], x between a and b, literales ("texto", 12.5, true, null, @"2024-01-31") y solo las funciones date, time, duration, today, now, count, sum, min, max, mean, abs, floor, ceiling y decimal. Los identificadores son rutas del vocabulario (order.total, order.customer.tier). Nada de ==, &&, ||, llamadas a métodos ni variables del código.
+- trace: cada elemento apunta a los hechos de los que sale: {"file": ..., "line": ..., "fact": ...}, copiados tal cual del hecho (el id va entre corchetes al principio de cada hecho).
+- confidence: "high" si los hechos lo dicen claramente; "medium" o "low" si lo deduces. status: "extracted" solo con confidence "high"; si no, "needs_review".
+- Ignora lo técnico: logs, caché, utilidades, configuración, scripts, migraciones y tests.
+- Responde solo con un objeto JSON, sin texto alrededor ni bloques de código."#;
+
+// ---------------------------------------------------------------------------
+// Hechos en una línea
+
+/// Rutas que no describen el negocio: no se mandan al modelo.
+fn is_noise(path: &str) -> bool {
+    const NOISE: &[&str] = &[
+        "/scripts/",
+        "/script/",
+        "/migrations/",
+        "/migration/",
+        "/seeders/",
+        "/seeds/",
+        "/factories/",
+        "/fixtures/",
+        "/tests/",
+        "/test/",
+        "/__tests__/",
+        "/e2e/",
+        "/mocks/",
+        "/stubs/",
+        "/vendor/",
+        "/dist/",
+        "/build/",
+    ];
+    let p = format!("/{path}");
+    NOISE.iter().any(|n| p.contains(n))
+}
+
+/// Un hecho en una línea, con su id, fichero, línea y ámbito.
+pub fn line(f: &Fact) -> String {
+    let mut s = format!("[{}] {}:{}", f.id, f.file, f.line);
+    if !f.scope.is_empty() {
+        s.push_str(&format!(" ({})", f.scope));
+    }
+    s.push(' ');
+    let fields = |fs: &[crate::analysis::facts::Field]| {
+        fs.iter()
+            .map(|f| {
+                let mut x = f.name.clone();
+                if f.optional {
+                    x.push('?');
+                }
+                if !f.type_hint.is_empty() {
+                    x.push_str(&format!(": {}", f.type_hint));
+                }
+                x
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match &f.data {
+        FactData::Type {
+            name,
+            source,
+            extends,
+            table,
+            fields: fs,
+        } => {
+            s.push_str(&format!("type {source} {name}"));
+            if !extends.is_empty() {
+                s.push_str(&format!(" extends {extends}"));
+            }
+            if !table.is_empty() {
+                s.push_str(&format!(" table {table}"));
+            }
+            s.push_str(&format!(" {{ {} }}", fields(fs)));
+        }
+        FactData::Operation {
+            name,
+            params,
+            returns,
+            exported,
+            http,
+        } => match http {
+            Some(h) => s.push_str(&format!("endpoint {} {}", h.method.to_uppercase(), h.route)),
+            None => {
+                s.push_str(&format!("function {name}({})", fields(params)));
+                if !returns.is_empty() {
+                    s.push_str(&format!(": {returns}"));
+                }
+                if !exported {
+                    s.push_str(" [privada]");
+                }
+            }
+        },
+        FactData::Branch {
+            condition,
+            outcome,
+            detail,
+        } => {
+            s.push_str(&format!("if {condition} → {outcome} {detail}"));
+        }
+        FactData::Validation {
+            target,
+            rules,
+            library,
+        } => {
+            s.push_str(&format!(
+                "validate {target}: {} ({library})",
+                rules.join("; ")
+            ));
+        }
+        FactData::Constant {
+            name,
+            source,
+            values,
+        } => {
+            let vs: Vec<String> = values
+                .iter()
+                .map(|v| {
+                    if v.value.is_empty() {
+                        v.name.clone()
+                    } else {
+                        format!("{} = {}", v.name, v.value)
+                    }
+                })
+                .collect();
+            s.push_str(&format!("{source} {name}: {}", vs.join(", ")));
+        }
+        FactData::DataAccess {
+            entity,
+            operation,
+            via,
+        } => {
+            s.push_str(&format!("{operation} {entity} ({via})"));
+        }
+        FactData::ExternalCall {
+            target,
+            method,
+            via,
+        } => {
+            s.push_str(&format!("call {via} {method} {target}"));
+        }
+    }
+    s
+}
+
+/// Parte las líneas en trozos de hasta `max` caracteres.
+pub fn chunks(lines: &[String], max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for l in lines {
+        if !cur.is_empty() && cur.len() + l.len() + 1 > max {
+            out.push(std::mem::take(&mut cur));
+        }
+        cur.push_str(l);
+        cur.push('\n');
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// El objeto JSON de una respuesta (admite bloques ``` y texto alrededor).
+pub fn parse_json(text: &str) -> Result<Value, String> {
+    let start = text
+        .find('{')
+        .ok_or("la respuesta no tiene un objeto JSON")?;
+    let end = text
+        .rfind('}')
+        .ok_or("la respuesta no tiene un objeto JSON")?;
+    if end < start {
+        return Err("la respuesta no tiene un objeto JSON".into());
+    }
+    serde_json::from_str(&text[start..=end]).map_err(|e| format!("JSON no válido: {e}"))
+}
+
+/// Pregunta y lee el JSON. Si no se puede leer, lo pide otra vez una vez.
+async fn ask_json(ask: &mut dyn Ask, prompt: String) -> Result<Value, CallError> {
+    let text = ask.ask(SYSTEM, prompt.clone()).await?;
+    match parse_json(&text) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            let again = format!(
+                "{prompt}\n\nTu respuesta anterior no se pudo leer ({e}). Responde solo con el objeto JSON."
+            );
+            let text = ask.ask(SYSTEM, again).await?;
+            parse_json(&text)
+                .map_err(|e| CallError::Other(anyhow::anyhow!("el modelo no devolvió JSON: {e}")))
+        }
+    }
+}
+
+/// Pregunta por cada trozo. Si la respuesta de un trozo es demasiado larga,
+/// lo parte en dos.
+async fn ask_chunks(
+    ask: &mut dyn Ask,
+    lines: &[String],
+    prompt: &(dyn Fn(&str, usize, usize) -> String + Sync),
+) -> Result<Vec<Value>, CallError> {
+    let mut pending: Vec<(String, u8)> = chunks(lines, MAX_CHUNK_CHARS)
+        .into_iter()
+        .map(|c| (c, 0))
+        .collect();
+    pending.reverse();
+    let total = pending.len();
+    let mut out = Vec::new();
+    while let Some((chunk, splits)) = pending.pop() {
+        let n = out.len() + 1;
+        match ask_json(ask, prompt(&chunk, n, total.max(n))).await {
+            Ok(v) => out.push(v),
+            Err(CallError::TooLong) if splits < 3 => {
+                let ls: Vec<String> = chunk.lines().map(str::to_owned).collect();
+                if ls.len() < 2 {
+                    return Err(CallError::Other(anyhow::anyhow!(
+                        "un solo hecho da una respuesta demasiado larga"
+                    )));
+                }
+                let (a, b) = ls.split_at(ls.len() / 2);
+                pending.push((b.join("\n") + "\n", splits + 1));
+                pending.push((a.join("\n") + "\n", splits + 1));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Resúmenes para dar contexto entre pasos
+
+pub fn vocabulary_summary(terms: &[Value]) -> String {
+    terms
+        .iter()
+        .map(|t| {
+            let attrs: Vec<String> = t["attributes"]
+                .as_array()
+                .map(|a| a.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .map(|a| {
+                    let ty = a["type"].as_str().unwrap_or("?");
+                    let many = a["many"].as_bool() == Some(true);
+                    let detail = match ty {
+                        "ref" => format!("→ {}", a["ref"].as_str().unwrap_or("?")),
+                        "enum" => format!(
+                            "enum[{}]",
+                            a["values"]
+                                .as_array()
+                                .map(|v| v
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join("|"))
+                                .unwrap_or_default()
+                        ),
+                        t => t.to_owned(),
+                    };
+                    format!(
+                        "{} {}{detail}",
+                        a["id"].as_str().unwrap_or("?"),
+                        if many { "lista " } else { "" }
+                    )
+                })
+                .collect();
+            format!(
+                "- {} ({}): {}",
+                t["id"].as_str().unwrap_or("?"),
+                t["name"].as_str().unwrap_or(""),
+                attrs.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn operations_summary(ops: &[Value]) -> String {
+    if ops.is_empty() {
+        return "(ninguna: este módulo no expone operaciones; deja applies_to vacío)".into();
+    }
+    ops.iter()
+        .map(|o| {
+            let errors: Vec<&str> = o["errors"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|e| e["id"].as_str()).collect())
+                .unwrap_or_default();
+            let mut s = format!(
+                "- {} ({}): {}",
+                o["id"].as_str().unwrap_or("?"),
+                o["kind"].as_str().unwrap_or("?"),
+                o["description"].as_str().unwrap_or("")
+            );
+            if !errors.is_empty() {
+                s.push_str(&format!(" Errores: {}.", errors.join(", ")));
+            }
+            s
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// ---------------------------------------------------------------------------
+// Unir trozos
+
+fn array<'v>(v: &'v Value, key: &str) -> Vec<Value> {
+    v[key].as_array().cloned().unwrap_or_default()
+}
+
+fn id_of(v: &Value) -> String {
+    v["id"].as_str().unwrap_or_default().to_owned()
+}
+
+/// Une términos: los repetidos suman los atributos y el origen que faltan.
+pub fn merge_terms(parts: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for t in parts.iter().flat_map(|p| array(p, "terms")) {
+        match out.iter_mut().find(|x| id_of(x) == id_of(&t)) {
+            None => out.push(t),
+            Some(existing) => {
+                for key in ["attributes", "trace"] {
+                    let mut list = array(existing, key);
+                    for item in array(&t, key) {
+                        let dup = list.iter().any(|x| {
+                            if key == "attributes" {
+                                id_of(x) == id_of(&item)
+                            } else {
+                                *x == item
+                            }
+                        });
+                        if !dup {
+                            list.push(item);
+                        }
+                    }
+                    existing[key] = Value::Array(list);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Une operaciones: si un id se repite, se queda la primera.
+pub fn merge_operations(parts: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for o in parts.iter().flat_map(|p| array(p, "operations")) {
+        if !out.iter().any(|x| id_of(x) == id_of(&o)) {
+            out.push(o);
+        }
+    }
+    out
+}
+
+/// Primera línea de origen de un elemento, para ordenar.
+fn first_trace(v: &Value) -> (String, u64) {
+    let t = &v["trace"][0];
+    (
+        t["file"].as_str().unwrap_or("~").to_owned(),
+        t["line"].as_u64().unwrap_or(0),
+    )
+}
+
+/// Une reglas y decisiones de todos los trozos, las ordena por origen y las
+/// renumera (R-001, D-001...). Devuelve también los enlaces error → regla
+/// con los ids nuevos.
+pub fn merge_rules(parts: &[Value]) -> (Vec<Value>, Vec<Value>, Vec<(String, String, String)>) {
+    // (elemento, nº de trozo) para traducir los ids de cada trozo.
+    let mut rules: Vec<(Value, usize)> = Vec::new();
+    let mut decisions: Vec<(Value, usize)> = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        rules.extend(array(p, "rules").into_iter().map(|r| (r, i)));
+        decisions.extend(array(p, "decisions").into_iter().map(|d| (d, i)));
+    }
+    rules.sort_by_key(|(r, _)| first_trace(r));
+    decisions.sort_by_key(|(d, _)| first_trace(d));
+    let mut rule_ids: BTreeMap<(usize, String), String> = BTreeMap::new();
+    for (n, (r, chunk)) in rules.iter_mut().enumerate() {
+        let new = format!("R-{:03}", n + 1);
+        rule_ids.insert((*chunk, id_of(r)), new.clone());
+        r["id"] = Value::String(new);
+    }
+    for (n, (d, _)) in decisions.iter_mut().enumerate() {
+        d["id"] = Value::String(format!("D-{:03}", n + 1));
+    }
+    let mut links = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        for l in array(p, "error_links") {
+            let (Some(op), Some(err), Some(rule)) = (
+                l["operation"].as_str(),
+                l["error"].as_str(),
+                l["rule"].as_str(),
+            ) else {
+                continue;
+            };
+            if let Some(new) = rule_ids.get(&(i, rule.to_owned())) {
+                links.push((op.to_owned(), err.to_owned(), new.clone()));
+            }
+        }
+    }
+    (
+        rules.into_iter().map(|(r, _)| r).collect(),
+        decisions.into_iter().map(|(d, _)| d).collect(),
+        links,
+    )
+}
+
+/// Rellena en cada operación sus reglas y decisiones (las que dicen
+/// aplicarse en ella) y las reglas de sus errores.
+pub fn link_operations(
+    ops: &mut [Value],
+    rules: &[Value],
+    decisions: &[Value],
+    links: &[(String, String, String)],
+) {
+    for op in ops.iter_mut() {
+        let id = id_of(op);
+        let applies = |v: &Value| {
+            v["applies_to"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|x| x.as_str() == Some(&id)))
+        };
+        op["rules"] = Value::Array(
+            rules
+                .iter()
+                .filter(|r| applies(r))
+                .map(|r| r["id"].clone())
+                .collect(),
+        );
+        op["decisions"] = Value::Array(
+            decisions
+                .iter()
+                .filter(|d| applies(d))
+                .map(|d| d["id"].clone())
+                .collect(),
+        );
+        if let Some(errors) = op["errors"].as_array_mut() {
+            for e in errors.iter_mut() {
+                let eid = id_of(e);
+                let rs: Vec<Value> = links
+                    .iter()
+                    .filter(|(o, er, _)| *o == id && *er == eid)
+                    .map(|(_, _, r)| Value::String(r.clone()))
+                    .collect();
+                e["rules"] = Value::Array(rs);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ficheros como JSON, para corregir y descartar elementos
+
+/// `vocabulary.json` → `terms`, etc.
+fn list_key(file: &str) -> Option<&'static str> {
+    Some(match file {
+        myfactory_rules::VOCABULARY => "terms",
+        myfactory_rules::RULES => "rules",
+        myfactory_rules::DECISIONS => "decisions",
+        myfactory_rules::OPERATIONS => "operations",
+        myfactory_rules::SCREENS => "screens",
+        _ => return None,
+    })
+}
+
+pub type Files = BTreeMap<String, Value>;
+
+fn to_ruleset(files: &Files) -> (RuleSet, Vec<myfactory_rules::Issue>) {
+    let text: BTreeMap<String, String> = files
+        .iter()
+        .map(|(k, v)| (k.clone(), v.to_string()))
+        .collect();
+    RuleSet::parse(&text)
+}
+
+fn validate(files: &Files) -> myfactory_rules::Report {
+    let (set, mut issues) = to_ruleset(files);
+    let opts = Options {
+        forbidden_words: FORBIDDEN_WORDS.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let mut report = myfactory_rules::validate(&set, &opts);
+    issues.append(&mut report.issues);
+    myfactory_rules::Report { issues }
+}
+
+/// Índice del elemento de un problema: `rules[3].condition` → 3.
+fn element_index(file: &str, path: &str) -> Option<usize> {
+    let key = list_key(file)?;
+    let rest = path.strip_prefix(key)?.strip_prefix('[')?;
+    rest[..rest.find(']')?].parse().ok()
+}
+
+/// Errores agrupados por elemento: (fichero, índice) → mensajes.
+fn errors_by_element(report: &myfactory_rules::Report) -> BTreeMap<(String, usize), Vec<String>> {
+    let mut out: BTreeMap<(String, usize), Vec<String>> = BTreeMap::new();
+    for i in report.errors() {
+        if let Some(idx) = element_index(&i.file, &i.path) {
+            out.entry((i.file.clone(), idx))
+                .or_default()
+                .push(format!("{}: {}", i.path, i.message));
+        }
+    }
+    out
+}
+
+/// Errores que no son de un elemento (un fichero que no se puede leer...).
+fn file_errors(report: &myfactory_rules::Report) -> Vec<String> {
+    report
+        .errors()
+        .filter(|i| element_index(&i.file, &i.path).is_none())
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// Ajustes que no necesitan al modelo: versión, exposición según el tipo
+/// del módulo, estado según la confianza y orígenes con ids de hecho que no
+/// existen.
+pub fn normalize(files: &mut Files, kind: Kind, known_facts: &BTreeSet<String>) {
+    for (file, v) in files.iter_mut() {
+        v["version"] = Value::String(VERSION.into());
+        let Some(key) = list_key(file) else { continue };
+        let Some(list) = v[key].as_array_mut() else {
+            continue;
+        };
+        for el in list.iter_mut() {
+            if file == myfactory_rules::OPERATIONS {
+                el["exposure"] = Value::String(kind.exposure().into());
+            }
+            if el["status"] == "extracted" && el["confidence"] != "high" {
+                el["status"] = Value::String("needs_review".into());
+            }
+            if let Some(trace) = el["trace"].as_array_mut() {
+                for t in trace.iter_mut() {
+                    if t["fact"].as_str().is_some_and(|f| !known_facts.contains(f))
+                        && let Some(o) = t.as_object_mut()
+                    {
+                        o.remove("fact");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Quita las referencias a lo que ya no existe (después de descartar).
+pub fn prune_references(files: &mut Files) {
+    let ids = |file: &str, files: &Files| -> BTreeSet<String> {
+        let key = list_key(file).unwrap_or_default();
+        files
+            .get(file)
+            .map(|v| array(v, key).iter().map(id_of).collect())
+            .unwrap_or_default()
+    };
+    let terms = ids(myfactory_rules::VOCABULARY, files);
+    let rules = ids(myfactory_rules::RULES, files);
+    let decisions = ids(myfactory_rules::DECISIONS, files);
+    let ops = ids(myfactory_rules::OPERATIONS, files);
+    let keep = |v: &mut Value, key: &str, valid: &BTreeSet<String>| {
+        if let Some(a) = v[key].as_array_mut() {
+            a.retain(|x| x.as_str().is_some_and(|s| valid.contains(s)));
+        }
+    };
+    let term_root = |s: &str| s.split('.').next().unwrap_or_default().to_owned();
+    let drop_bad_refs = |attrs: &mut Value| {
+        if let Some(a) = attrs.as_array_mut() {
+            a.retain(|x| {
+                x["type"] != "ref" || x["ref"].as_str().is_some_and(|r| terms.contains(r))
+            });
+        }
+    };
+    if let Some(v) = files.get_mut(myfactory_rules::VOCABULARY) {
+        for t in v["terms"].as_array_mut().into_iter().flatten() {
+            drop_bad_refs(&mut t["attributes"]);
+        }
+    }
+    if let Some(v) = files.get_mut(myfactory_rules::RULES) {
+        for r in v["rules"].as_array_mut().into_iter().flatten() {
+            keep(r, "applies_to", &ops);
+            if let Some(a) = r["terms"].as_array_mut() {
+                a.retain(|x| x.as_str().is_some_and(|s| terms.contains(&term_root(s))));
+            }
+        }
+    }
+    if let Some(v) = files.get_mut(myfactory_rules::DECISIONS) {
+        for d in v["decisions"].as_array_mut().into_iter().flatten() {
+            keep(d, "applies_to", &ops);
+        }
+    }
+    if let Some(v) = files.get_mut(myfactory_rules::OPERATIONS) {
+        for o in v["operations"].as_array_mut().into_iter().flatten() {
+            keep(o, "rules", &rules);
+            keep(o, "decisions", &decisions);
+            keep(o, "reads", &terms);
+            keep(o, "writes", &terms);
+            drop_bad_refs(&mut o["input"]);
+            drop_bad_refs(&mut o["output"]);
+            for e in o["errors"].as_array_mut().into_iter().flatten() {
+                keep(e, "rules", &rules);
+            }
+        }
+    }
+}
+
+/// Quita los elementos con errores. Devuelve lo descartado: (fichero, id,
+/// motivos).
+fn discard(
+    files: &mut Files,
+    errors: &BTreeMap<(String, usize), Vec<String>>,
+) -> Vec<(String, String, Vec<String>)> {
+    let mut out = Vec::new();
+    let mut by_file: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (file, idx) in errors.keys() {
+        by_file.entry(file).or_default().push(*idx);
+    }
+    for (file, mut idxs) in by_file {
+        let key = list_key(file).unwrap_or_default();
+        let Some(list) = files.get_mut(file).and_then(|v| v[key].as_array_mut()) else {
+            continue;
+        };
+        idxs.sort_unstable();
+        for idx in idxs.into_iter().rev() {
+            if idx < list.len() {
+                let el = list.remove(idx);
+                out.push((
+                    file.to_owned(),
+                    id_of(&el),
+                    errors[&(file.to_owned(), idx)].clone(),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Pide al modelo que corrija los elementos con errores. Devuelve cuántos
+/// cambió.
+async fn repair(
+    ask: &mut dyn Ask,
+    files: &mut Files,
+    errors: &BTreeMap<(String, usize), Vec<String>>,
+) -> Result<usize, CallError> {
+    let terms = files
+        .get(myfactory_rules::VOCABULARY)
+        .map(|v| array(v, "terms"))
+        .unwrap_or_default();
+    let ops = files
+        .get(myfactory_rules::OPERATIONS)
+        .map(|v| array(v, "operations"))
+        .unwrap_or_default();
+    let mut items = String::new();
+    for ((file, idx), msgs) in errors {
+        let key = list_key(file).unwrap_or_default();
+        let Some(el) = files.get(file).and_then(|v| v[key].get(*idx)) else {
+            continue;
+        };
+        items.push_str(&format!(
+            "- file: {file}, index: {idx}\n  problemas:\n{}\n  elemento: {el}\n",
+            msgs.iter()
+                .map(|m| format!("    - {m}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ));
+    }
+    let prompt = format!(
+        "El validador rechaza estos elementos de las reglas. Corrige cada uno con lo mínimo para que pase, sin cambiar su id ni su significado. Si no se puede corregir sin inventar, devuélvelo con \"element\": null y se descartará.\n\nVocabulario:\n{}\n\nOperaciones:\n{}\n\nElementos:\n{items}\nFormato: {{\"fixes\": [{{\"file\": \"rules.json\", \"index\": 3, \"element\": {{...}}}}]}}",
+        vocabulary_summary(&terms),
+        operations_summary(&ops),
+    );
+    let answer = ask_json(ask, prompt).await?;
+    let mut changed = 0;
+    let mut removals: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for fix in array(&answer, "fixes") {
+        let (Some(file), Some(idx)) = (fix["file"].as_str(), fix["index"].as_u64()) else {
+            continue;
+        };
+        let idx = idx as usize;
+        // Solo se tocan los elementos que se pidieron.
+        if !errors.contains_key(&(file.to_owned(), idx)) {
+            continue;
+        }
+        let key = list_key(file).unwrap_or_default();
+        let Some(list) = files.get_mut(file).and_then(|v| v[key].as_array_mut()) else {
+            continue;
+        };
+        if idx >= list.len() {
+            continue;
+        }
+        match &fix["element"] {
+            Value::Null => removals.entry(file.to_owned()).or_default().push(idx),
+            el @ Value::Object(_) => {
+                list[idx] = el.clone();
+                changed += 1;
+            }
+            _ => {}
+        }
+    }
+    for (file, mut idxs) in removals {
+        let key = list_key(&file).unwrap_or_default();
+        if let Some(list) = files.get_mut(&file).and_then(|v| v[key].as_array_mut()) {
+            idxs.sort_unstable();
+            for idx in idxs.into_iter().rev() {
+                list.remove(idx);
+                changed += 1;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+// ---------------------------------------------------------------------------
+// Cobertura
+
+/// Hechos de lógica (condiciones, validaciones, constantes) que ninguna
+/// regla, decisión u operación cita en su origen.
+pub fn coverage(facts: &[Fact], set: &RuleSet) -> Value {
+    let mut cited: BTreeSet<&str> = BTreeSet::new();
+    let traces = set
+        .vocabulary
+        .iter()
+        .flat_map(|v| v.terms.iter().flat_map(|t| &t.trace))
+        .chain(
+            set.rules
+                .iter()
+                .flat_map(|r| r.rules.iter().flat_map(|x| &x.trace)),
+        )
+        .chain(
+            set.decisions
+                .iter()
+                .flat_map(|d| d.decisions.iter().flat_map(|x| &x.trace)),
+        )
+        .chain(
+            set.operations
+                .iter()
+                .flat_map(|o| o.operations.iter().flat_map(|x| &x.trace)),
+        );
+    for t in traces {
+        if let Some(f) = &t.fact {
+            cited.insert(f.as_str());
+        }
+    }
+    let logic: Vec<&Fact> = facts
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.data,
+                FactData::Branch { .. } | FactData::Validation { .. } | FactData::Constant { .. }
+            )
+        })
+        .filter(|f| !is_noise(&f.file))
+        .collect();
+    let uncovered: Vec<&&Fact> = logic
+        .iter()
+        .filter(|f| !cited.contains(f.id.as_str()))
+        .collect();
+    let covered = logic.len() - uncovered.len();
+    let percent = if logic.is_empty() {
+        100.0
+    } else {
+        (covered as f64 * 1000.0 / logic.len() as f64).round() / 10.0
+    };
+    json!({
+        "total": logic.len(),
+        "covered": covered,
+        "percent": percent,
+        "uncovered": uncovered.iter().take(MAX_UNCOVERED).map(|f| json!({
+            "id": f.id,
+            "file": f.file,
+            "line": f.line,
+            "kind": f.data.kind(),
+            "summary": line(f),
+        })).collect::<Vec<_>>(),
+        "uncovered_truncated": uncovered.len() > MAX_UNCOVERED,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// La extracción
+
+/// Progreso: un texto por etapa.
+pub type Progress<'a> = &'a (dyn Fn(String) + Sync);
+
+pub async fn extract(
+    ask: &mut dyn Ask,
+    input: &Input<'_>,
+    progress: Progress<'_>,
+) -> Result<Outcome, CallError> {
+    let facts: Vec<&Fact> = input
+        .facts
+        .facts
+        .iter()
+        .filter(|f| !is_noise(&f.file))
+        .collect();
+    let known: BTreeSet<String> = input.facts.facts.iter().map(|f| f.id.clone()).collect();
+    let header = format!(
+        "Módulo `{}` (tipo {}), sacado de `{}/`.",
+        input.module,
+        input.kind.as_str(),
+        input.source
+    );
+    let pick = |pred: &dyn Fn(&FactData) -> bool| -> Vec<String> {
+        facts
+            .iter()
+            .filter(|f| pred(&f.data))
+            .map(|f| line(f))
+            .collect()
+    };
+
+    // 1. Vocabulario.
+    progress("Reglas: vocabulario".into());
+    let vocab_lines = pick(&|d| match d {
+        FactData::Type { .. } | FactData::DataAccess { .. } => true,
+        FactData::Operation {
+            http: None, params, ..
+        } => !params.is_empty(),
+        _ => false,
+    });
+    let mut terms: Vec<Value> = Vec::new();
+    if !vocab_lines.is_empty() {
+        let mut parts = Vec::new();
+        for (n, chunk) in chunks(&vocab_lines, MAX_CHUNK_CHARS).iter().enumerate() {
+            let known_terms = if terms.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\nYa existen estos términos. No los repitas; si añades atributos a uno, repítelo con el mismo id y solo los atributos nuevos:\n{}\n",
+                    vocabulary_summary(&terms)
+                )
+            };
+            let prompt = format!(
+                "{header}\nPaso 1 de 3 (trozo {}): el vocabulario. Con estos hechos (tipos, accesos a datos y parámetros) escribe los términos del dominio: las entidades, sus atributos y sus relaciones (atributos `ref`). Une en un solo término lo que el legacy reparte en varias clases (modelo, petición, respuesta). No incluyas términos técnicos.\n{known_terms}\nFormato: {{\"terms\": [{{\"id\": \"order\", \"name\": \"Pedido\", \"description\": \"...\", \"attributes\": [{{\"id\": \"total\", \"name\": \"Importe total\", \"type\": \"decimal\", \"required\": true}}], \"trace\": [{{\"file\": \"...\", \"line\": 9, \"fact\": \"type:7\"}}], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\nHechos:\n{chunk}",
+                n + 1
+            );
+            parts.push(ask_json(ask, prompt).await?);
+            terms = merge_terms(&parts);
+        }
+    }
+    if terms.is_empty() {
+        return Err(CallError::Other(anyhow::anyhow!(
+            "no se encontró ningún término del dominio en los hechos de {}/",
+            input.source
+        )));
+    }
+
+    // 2. Operaciones.
+    let mut ops: Vec<Value> = Vec::new();
+    if input.kind != Kind::Frontend {
+        progress("Reglas: operaciones".into());
+        let op_lines = pick(&|d| match d {
+            FactData::Operation { exported, http, .. } => *exported || http.is_some(),
+            FactData::ExternalCall { .. } => true,
+            _ => false,
+        });
+        let vocab = vocabulary_summary(&terms);
+        let exposure = input.kind.exposure();
+        let prompt = |chunk: &str, n: usize, total: usize| {
+            format!(
+                "{header}\nPaso 2 de 3 (trozo {n} de {total}): las operaciones. Vocabulario:\n{vocab}\n\nCon estos hechos (endpoints, funciones públicas y llamadas de fuera) escribe las operaciones de negocio que expone esta parte. Une en una operación lo que el legacy reparte (ruta, controlador y servicio). Ignora las funciones de utilidad. exposure: \"{exposure}\". kind: \"command\" si cambia algo, \"query\" si solo lee, \"event\" si avisa de algo que ha pasado (sin output). input y output con los mismos tipos que los atributos (\"ref\" para un término). errors: los errores de negocio que puede devolver, con id y descripción (deja sus rules vacías). reads y writes: ids de términos. Deja rules y decisions vacías: se rellenan en el paso 3.\n\nFormato: {{\"operations\": [{{\"id\": \"ConfirmOrder\", \"kind\": \"command\", \"description\": \"...\", \"exposure\": \"{exposure}\", \"input\": [{{\"id\": \"order_id\", \"type\": \"string\", \"required\": true}}], \"output\": [{{\"id\": \"order\", \"type\": \"ref\", \"ref\": \"order\", \"required\": true}}], \"errors\": [{{\"id\": \"ORDER_BELOW_MINIMUM\", \"description\": \"...\", \"rules\": []}}], \"rules\": [], \"decisions\": [], \"reads\": [\"order\"], \"writes\": [\"order\"], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\nHechos:\n{chunk}"
+            )
+        };
+        if !op_lines.is_empty() {
+            let parts = ask_chunks(ask, &op_lines, &prompt).await?;
+            ops = merge_operations(&parts);
+        }
+    }
+
+    // 3. Reglas y decisiones.
+    progress("Reglas: reglas y decisiones".into());
+    let rule_lines = pick(&|d| {
+        matches!(
+            d,
+            FactData::Branch { .. } | FactData::Validation { .. } | FactData::Constant { .. }
+        )
+    });
+    let (rules, decisions, links) = if rule_lines.is_empty() {
+        (Vec::new(), Vec::new(), Vec::new())
+    } else {
+        let vocab = vocabulary_summary(&terms);
+        let ops_text = operations_summary(&ops);
+        let prompt = |chunk: &str, n: usize, total: usize| {
+            format!(
+                "{header}\nPaso 3 de 3 (trozo {n} de {total}): reglas y decisiones. Vocabulario:\n{vocab}\n\nOperaciones:\n{ops_text}\n\nCon estos hechos (condiciones que cortan el flujo, validaciones, constantes y tablas de valores) escribe:\n- rules: las reglas de negocio. kind: \"definition\" (qué es algo), \"derivation\" (cómo se calcula un atributo: target y value), \"obligation\" (debe cumplirse condition), \"prohibition\" (no puede darse condition) o \"permission\" (se permite solo si condition). statement: el enunciado en español. terms: las rutas del vocabulario que usa. applies_to: las operaciones donde se aplica.\n- decisions: cuando varios casos dan valores distintos (un switch, una tabla de precios o de descuentos), una tabla de decisión: inputs (id, expression FEEL, type), outputs (id, type; values si es enum), rows con una celda por entrada (tests unarios FEEL: -, < 100, [1..10], \"gold\", \"vip\", not(\"x\")) y una por salida, y hit_policy \"unique\" si las filas no se solapan (si no, \"first\").\n- error_links: qué regla produce cada error de una operación.\nLos ids R- y D- son solo de esta respuesta: se renumeran después. Un hecho técnico no es una regla: ignóralo.\n\nFormato: {{\"rules\": [{{\"id\": \"R-001\", \"kind\": \"prohibition\", \"statement\": \"...\", \"condition\": \"order.total < settings.min_order_amount\", \"terms\": [\"order.total\", \"settings.min_order_amount\"], \"applies_to\": [\"ConfirmOrder\"], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}], \"decisions\": [{{\"id\": \"D-001\", \"name\": \"...\", \"hit_policy\": \"unique\", \"inputs\": [{{\"id\": \"tier\", \"expression\": \"order.customer.tier\", \"type\": \"string\"}}], \"outputs\": [{{\"id\": \"discount_rate\", \"type\": \"decimal\"}}], \"rows\": [{{\"inputs\": [\"\\\"gold\\\"\"], \"outputs\": [\"0.1\"]}}], \"applies_to\": [], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}], \"error_links\": [{{\"operation\": \"ConfirmOrder\", \"error\": \"ORDER_BELOW_MINIMUM\", \"rule\": \"R-001\"}}]}}\n\nHechos:\n{chunk}"
+            )
+        };
+        let parts = ask_chunks(ask, &rule_lines, &prompt).await?;
+        merge_rules(&parts)
+    };
+    link_operations(&mut ops, &rules, &decisions, &links);
+
+    // Ficheros.
+    let mut files: Files = BTreeMap::new();
+    files.insert(
+        myfactory_rules::VOCABULARY.into(),
+        json!({"version": VERSION, "terms": terms}),
+    );
+    if !rules.is_empty() {
+        files.insert(
+            myfactory_rules::RULES.into(),
+            json!({"version": VERSION, "rules": rules}),
+        );
+    }
+    if !decisions.is_empty() {
+        files.insert(
+            myfactory_rules::DECISIONS.into(),
+            json!({"version": VERSION, "decisions": decisions}),
+        );
+    }
+    if !ops.is_empty() {
+        files.insert(
+            myfactory_rules::OPERATIONS.into(),
+            json!({"version": VERSION, "operations": ops}),
+        );
+    }
+    normalize(&mut files, input.kind, &known);
+
+    // Validación: corregir con el modelo y, lo que quede, descartar.
+    progress("Reglas: validación".into());
+    let mut repaired = 0;
+    for _ in 0..REPAIR_ROUNDS {
+        let report = validate(&files);
+        let errors = errors_by_element(&report);
+        if errors.is_empty() {
+            break;
+        }
+        repaired += repair(ask, &mut files, &errors).await?;
+        normalize(&mut files, input.kind, &known);
+        prune_references(&mut files);
+    }
+    let mut discarded = Vec::new();
+    let mut report = validate(&files);
+    for _ in 0..10 {
+        let errors = errors_by_element(&report);
+        if errors.is_empty() {
+            break;
+        }
+        discarded.extend(discard(&mut files, &errors));
+        prune_references(&mut files);
+        report = validate(&files);
+    }
+    let fatal = file_errors(&report);
+    if !fatal.is_empty() || !report.is_valid() {
+        return Err(CallError::Other(anyhow::anyhow!(
+            "las reglas no pasan el validador:\n{}",
+            report
+                .errors()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        )));
+    }
+    // Ficheros que se quedaron vacíos.
+    files.retain(|file, v| {
+        file == myfactory_rules::VOCABULARY
+            || list_key(file).is_some_and(|k| !array(v, k).is_empty())
+    });
+    let (set, _) = to_ruleset(&files);
+    if set.vocabulary.as_ref().is_none_or(|v| v.terms.is_empty()) {
+        return Err(CallError::Other(anyhow::anyhow!(
+            "no quedó ningún término válido en el vocabulario"
+        )));
+    }
+
+    progress("Reglas: cobertura".into());
+    let needs_review = count_needs_review(&set);
+    let report = json!({
+        "counts": {
+            "terms": set.vocabulary.as_ref().map_or(0, |v| v.terms.len()),
+            "rules": set.rules.as_ref().map_or(0, |r| r.rules.len()),
+            "decisions": set.decisions.as_ref().map_or(0, |d| d.decisions.len()),
+            "operations": set.operations.as_ref().map_or(0, |o| o.operations.len()),
+        },
+        "needs_review": needs_review,
+        "repaired": repaired,
+        "discarded": discarded.iter().map(|(f, id, why)| json!({"file": f, "id": id, "reasons": why})).collect::<Vec<_>>(),
+        "warnings": report.warnings().take(200).map(ToString::to_string).collect::<Vec<_>>(),
+        "coverage": coverage(&input.facts.facts, &set),
+        "facts_truncated": input.facts.truncated,
+    });
+    Ok(Outcome { set, report })
+}
+
+fn count_needs_review(set: &RuleSet) -> usize {
+    let n = |s: Status| usize::from(s == Status::NeedsReview);
+    set.vocabulary
+        .iter()
+        .flat_map(|v| &v.terms)
+        .map(|t| n(t.status))
+        .sum::<usize>()
+        + set
+            .rules
+            .iter()
+            .flat_map(|r| &r.rules)
+            .map(|x| n(x.status))
+            .sum::<usize>()
+        + set
+            .decisions
+            .iter()
+            .flat_map(|d| &d.decisions)
+            .map(|x| n(x.status))
+            .sum::<usize>()
+        + set
+            .operations
+            .iter()
+            .flat_map(|o| &o.operations)
+            .map(|x| n(x.status))
+            .sum::<usize>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analysis::facts::{Field, Http};
+    use std::collections::VecDeque;
+
+    /// Respuestas guionizadas, guardando las preguntas.
+    pub struct Fake {
+        pub answers: VecDeque<String>,
+        pub prompts: Vec<String>,
+    }
+
+    #[tonic::async_trait]
+    impl Ask for Fake {
+        async fn ask(&mut self, _system: &str, prompt: String) -> Result<String, CallError> {
+            self.prompts.push(prompt);
+            self.answers
+                .pop_front()
+                .ok_or_else(|| CallError::Other(anyhow::anyhow!("sin más respuestas")))
+        }
+    }
+
+    fn fact(id: &str, file: &str, line: usize, data: FactData) -> Fact {
+        Fact {
+            id: id.into(),
+            file: file.into(),
+            line,
+            scope: "OrderController.confirm".into(),
+            data,
+        }
+    }
+
+    pub fn shop_facts() -> FactSet {
+        FactSet::new(vec![
+            fact(
+                "type:1",
+                "legacy/shop/app/Models/Order.php",
+                4,
+                FactData::Type {
+                    name: "Order".into(),
+                    source: "orm_model".into(),
+                    extends: "Model".into(),
+                    table: "orders".into(),
+                    fields: vec![Field {
+                        name: "total".into(),
+                        type_hint: "decimal:2".into(),
+                        optional: false,
+                    }],
+                },
+            ),
+            fact(
+                "operation:1",
+                "legacy/shop/routes/api.php",
+                3,
+                FactData::Operation {
+                    name: String::new(),
+                    params: vec![],
+                    returns: String::new(),
+                    exported: true,
+                    http: Some(Http {
+                        method: "post".into(),
+                        route: "/orders/{id}/confirm".into(),
+                    }),
+                },
+            ),
+            fact(
+                "branch:1",
+                "legacy/shop/app/Http/Controllers/OrderController.php",
+                20,
+                FactData::Branch {
+                    condition: "$order->total < config('shop.min')".into(),
+                    outcome: "throw".into(),
+                    detail: "new BelowMinimum".into(),
+                },
+            ),
+            fact(
+                "branch:2",
+                "legacy/shop/app/Http/Controllers/OrderController.php",
+                25,
+                FactData::Branch {
+                    condition: "!$user".into(),
+                    outcome: "abort".into(),
+                    detail: "403".into(),
+                },
+            ),
+            fact(
+                "branch:3",
+                "legacy/shop/scripts/fix.php",
+                2,
+                FactData::Branch {
+                    condition: "$x".into(),
+                    outcome: "return".into(),
+                    detail: String::new(),
+                },
+            ),
+        ])
+    }
+
+    fn trace(fact: &str, line: u32) -> Value {
+        json!([{"file": "legacy/shop/app/Http/Controllers/OrderController.php", "line": line, "fact": fact}])
+    }
+
+    pub fn shop_answers() -> Vec<String> {
+        vec![
+            json!({"terms": [
+                {"id": "order", "name": "Pedido", "attributes": [{"id": "total", "type": "decimal", "required": true}],
+                 "trace": [{"file": "legacy/shop/app/Models/Order.php", "line": 4, "fact": "type:1"}], "confidence": "high", "status": "extracted"},
+                {"id": "settings", "name": "Ajustes", "attributes": [{"id": "min_order_amount", "type": "decimal", "required": true}],
+                 "trace": [{"file": "legacy/shop/config/shop.php", "line": 3}], "confidence": "medium", "status": "extracted"}
+            ]}).to_string(),
+            // Con texto y bloque de código alrededor: se admite.
+            format!("Aquí está:\n```json\n{}\n```", json!({"operations": [
+                {"id": "ConfirmOrder", "kind": "command", "description": "Confirma un pedido.", "exposure": "public",
+                 "input": [{"id": "order_id", "type": "string", "required": true}],
+                 "output": [{"id": "order", "type": "ref", "ref": "order", "required": true}],
+                 "errors": [{"id": "ORDER_BELOW_MINIMUM", "description": "No llega al mínimo.", "rules": []}],
+                 "reads": ["order", "settings"], "writes": ["order"],
+                 "trace": [{"file": "legacy/shop/routes/api.php", "line": 3, "fact": "operation:1"}], "confidence": "high", "status": "extracted"}
+            ]})),
+            json!({"rules": [
+                {"id": "R-001", "kind": "prohibition", "statement": "Un pedido no puede confirmarse por debajo del importe mínimo.",
+                 "condition": "order.total < settings.min_order_amount", "terms": ["order.total", "settings.min_order_amount"],
+                 "applies_to": ["ConfirmOrder"], "trace": trace("branch:1", 20), "confidence": "high", "status": "extracted"},
+                // Con código en la condición: el validador la rechaza.
+                {"id": "R-002", "kind": "obligation", "statement": "Hace falta un usuario.",
+                 "condition": "$user != null", "terms": [], "applies_to": ["ConfirmOrder"],
+                 "trace": trace("branch:2", 25), "confidence": "high", "status": "extracted"}
+            ], "decisions": [], "error_links": [{"operation": "ConfirmOrder", "error": "ORDER_BELOW_MINIMUM", "rule": "R-001"}]}).to_string(),
+        ]
+    }
+
+    #[test]
+    fn lines_and_chunks() {
+        let facts = shop_facts();
+        let l: Vec<String> = facts.facts.iter().map(line).collect();
+        assert_eq!(
+            l[0],
+            "[type:1] legacy/shop/app/Models/Order.php:4 (OrderController.confirm) type orm_model Order extends Model table orders { total: decimal:2 }"
+        );
+        assert!(
+            l[1].ends_with("endpoint POST /orders/{id}/confirm"),
+            "{}",
+            l[1]
+        );
+        assert!(l[2].ends_with("if $order->total < config('shop.min') → throw new BelowMinimum"));
+        let c = chunks(&l, 200);
+        assert!(c.len() >= 3);
+        assert_eq!(c.concat().lines().count(), l.len());
+    }
+
+    #[test]
+    fn parses_json_with_noise() {
+        assert_eq!(parse_json("```json\n{\"a\": 1}\n```").unwrap()["a"], 1);
+        assert!(parse_json("nada").is_err());
+        assert!(parse_json("{ roto").is_err());
+    }
+
+    #[test]
+    fn merges_terms_and_renumbers_rules() {
+        let a = json!({"terms": [{"id": "order", "attributes": [{"id": "total"}], "trace": [1]}]});
+        let b = json!({"terms": [{"id": "order", "attributes": [{"id": "total"}, {"id": "status"}], "trace": [2]}, {"id": "customer"}]});
+        let t = merge_terms(&[a, b]);
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0]["attributes"].as_array().unwrap().len(), 2);
+        assert_eq!(t[0]["trace"], json!([1, 2]));
+
+        let tr = |f: &str, l: u32| json!([{"file": f, "line": l}]);
+        let p1 = json!({"rules": [{"id": "R-001", "trace": tr("b.php", 5)}], "error_links": [{"operation": "Op", "error": "E", "rule": "R-001"}]});
+        let p2 = json!({"rules": [{"id": "R-001", "trace": tr("a.php", 9)}], "decisions": [{"id": "D-007", "trace": tr("a.php", 1)}]});
+        let (rules, decisions, links) = merge_rules(&[p1, p2]);
+        // Ordenadas por origen: a.php primero.
+        assert_eq!(rules[0]["trace"][0]["file"], "a.php");
+        assert_eq!(
+            (rules[0]["id"].as_str(), rules[1]["id"].as_str()),
+            (Some("R-001"), Some("R-002"))
+        );
+        assert_eq!(decisions[0]["id"], "D-001");
+        // El enlace del trozo 1 apuntaba a su R-001, que ahora es R-002.
+        assert_eq!(
+            links,
+            [("Op".to_owned(), "E".to_owned(), "R-002".to_owned())]
+        );
+    }
+
+    #[tokio::test]
+    async fn extracts_repairs_and_measures_coverage() {
+        let facts = shop_facts();
+        let mut answers: VecDeque<String> = shop_answers().into();
+        // El validador rechaza R-002: el modelo la descarta.
+        answers.push_back(
+            json!({"fixes": [{"file": "rules.json", "index": 1, "element": null}]}).to_string(),
+        );
+        let mut fake = Fake {
+            answers,
+            prompts: vec![],
+        };
+        let input = Input {
+            module: "orders",
+            kind: Kind::Service,
+            source: "legacy/shop",
+            facts: &facts,
+        };
+        let stages = std::sync::Mutex::new(Vec::new());
+        let progress = |s: String| stages.lock().unwrap().push(s);
+        let out = extract(&mut fake, &input, &progress).await.unwrap();
+
+        // Los scripts no se mandan al modelo.
+        assert!(fake.prompts.iter().all(|p| !p.contains("scripts/fix.php")));
+        assert_eq!(
+            fake.prompts.len(),
+            4,
+            "vocabulario, operaciones, reglas y una corrección"
+        );
+        assert!(
+            fake.prompts[3].contains("$user != null"),
+            "la corrección lleva el elemento"
+        );
+
+        let set = &out.set;
+        let op = &set.operations.as_ref().unwrap().operations[0];
+        // service: la exposición es interna, aunque el modelo dijera public.
+        assert_eq!(op.exposure, myfactory_rules::Exposure::Internal);
+        assert_eq!(op.rules, ["R-001"]);
+        assert_eq!(op.errors[0].rules, ["R-001"]);
+        // settings tenía confianza media: queda para revisar.
+        let settings = set.term("settings").unwrap();
+        assert_eq!(settings.status, Status::NeedsReview);
+        assert!(myfactory_rules::validate(set, &Options::default()).is_valid());
+        // El .proto sale de estas reglas.
+        assert!(
+            myfactory_rules::proto::generate("orders", set)
+                .unwrap()
+                .contains("rpc ConfirmOrder")
+        );
+
+        let r = &out.report;
+        assert_eq!(r["counts"]["rules"], 1);
+        assert_eq!(r["needs_review"], 1);
+        assert_eq!(r["repaired"], 1);
+        // branch:2 (la regla descartada) queda sin cubrir; branch:3 es un script.
+        assert_eq!(r["coverage"]["total"], 2);
+        assert_eq!(r["coverage"]["covered"], 1);
+        assert_eq!(r["coverage"]["uncovered"][0]["id"], "branch:2");
+        assert_eq!(stages.lock().unwrap().len(), 5);
+    }
+
+    #[tokio::test]
+    async fn discards_what_cannot_be_repaired() {
+        let facts = shop_facts();
+        let mut answers: VecDeque<String> = shop_answers().into();
+        // El modelo no corrige nada en ninguna ronda.
+        for _ in 0..REPAIR_ROUNDS {
+            answers.push_back(json!({"fixes": []}).to_string());
+        }
+        let mut fake = Fake {
+            answers,
+            prompts: vec![],
+        };
+        let input = Input {
+            module: "orders",
+            kind: Kind::Api,
+            source: "legacy/shop",
+            facts: &facts,
+        };
+        let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
+        assert_eq!(out.report["counts"]["rules"], 1);
+        let discarded = out.report["discarded"].as_array().unwrap();
+        assert_eq!(discarded.len(), 1);
+        assert_eq!(discarded[0]["id"], "R-002");
+        assert_eq!(
+            out.set.operations.unwrap().operations[0].exposure,
+            myfactory_rules::Exposure::Public
+        );
+    }
+
+    #[tokio::test]
+    async fn frontend_skips_operations() {
+        let facts = shop_facts();
+        let answers = shop_answers();
+        let rules_answer = json!({"rules": [
+            {"id": "R-001", "kind": "obligation", "statement": "El importe total no puede ser negativo.",
+             "condition": "order.total >= 0", "terms": ["order.total"], "applies_to": [],
+             "trace": trace("branch:1", 20), "confidence": "high", "status": "extracted"}
+        ]}).to_string();
+        let mut fake = Fake {
+            answers: vec![answers[0].clone(), rules_answer].into(),
+            prompts: vec![],
+        };
+        let input = Input {
+            module: "web",
+            kind: Kind::Frontend,
+            source: "legacy/shop/web",
+            facts: &facts,
+        };
+        let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
+        assert_eq!(fake.prompts.len(), 2);
+        assert!(out.set.operations.is_none());
+        assert_eq!(out.report["counts"]["rules"], 1);
+    }
+
+    #[test]
+    fn prunes_dangling_references() {
+        let mut files: Files = BTreeMap::new();
+        files.insert("vocabulary.json".into(), json!({"terms": [{"id": "order", "attributes": [{"id": "c", "type": "ref", "ref": "gone"}, {"id": "t", "type": "string"}]}]}));
+        files.insert("operations.json".into(), json!({"operations": [{"id": "Op", "rules": ["R-001", "R-404"], "reads": ["order", "gone"], "errors": [{"id": "E", "rules": ["R-404"]}]}]}));
+        files.insert("rules.json".into(), json!({"rules": [{"id": "R-001", "applies_to": ["Op", "Gone"], "terms": ["order.t", "gone.x"]}]}));
+        prune_references(&mut files);
+        assert_eq!(
+            files["vocabulary.json"]["terms"][0]["attributes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            files["operations.json"]["operations"][0]["rules"],
+            json!(["R-001"])
+        );
+        assert_eq!(
+            files["operations.json"]["operations"][0]["reads"],
+            json!(["order"])
+        );
+        assert_eq!(
+            files["operations.json"]["operations"][0]["errors"][0]["rules"],
+            json!([])
+        );
+        assert_eq!(files["rules.json"]["rules"][0]["applies_to"], json!(["Op"]));
+        assert_eq!(files["rules.json"]["rules"][0]["terms"], json!(["order.t"]));
+    }
+}

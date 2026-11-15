@@ -1863,9 +1863,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "myfactory-llm",
  "myfactory-memory",
  "myfactory-proto",
  "myfactory-rpc",
+ "myfactory-rules",
  "myfactory-tracking",
  "prost-types",
  "regex",

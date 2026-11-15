@@ -9,12 +9,51 @@
 //! - `DATABASE_URL`: conexión con el rol `myfactory_analyzer`.
 //! - `SOCKET_DIR`: carpeta de los sockets (por defecto `/run/myfactory`).
 //! - `DATABASE_MAX_CONNECTIONS`: tamaño del pool (por defecto 5).
+//! - `ANTHROPIC_API_KEY_FILE` (secreto de Docker) o `ANTHROPIC_API_KEY`: clave
+//!   de Claude para extraer las reglas. Sin ella, el análisis funciona igual y
+//!   las extracciones quedan bloqueadas con un aviso.
+//! - `PRICING_FILE` y `CLAUDE_SERVER_FALLBACKS`: como en myfactory-code.
 //! - El resto, en [`myfactory_analyzer::Config::from_env`].
 
 use std::sync::Arc;
 
 use anyhow::Context;
+use myfactory_llm::claude::{Claude, ClaudeConfig};
+use myfactory_llm::pricing::Pricing;
 use sqlx::postgres::PgPoolOptions;
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
+fn api_key() -> anyhow::Result<Option<String>> {
+    if let Some(path) = env("ANTHROPIC_API_KEY_FILE") {
+        let key = std::fs::read_to_string(&path)
+            .with_context(|| format!("no se pudo leer {path}"))?
+            .trim()
+            .to_owned();
+        return Ok((!key.is_empty()).then_some(key));
+    }
+    Ok(env("ANTHROPIC_API_KEY"))
+}
+
+fn providers() -> anyhow::Result<myfactory_llm::Providers> {
+    let mut providers = myfactory_llm::Providers::new();
+    match api_key()? {
+        Some(key) => {
+            let mut c = ClaudeConfig::new(key);
+            if env("CLAUDE_SERVER_FALLBACKS").as_deref() == Some("false") {
+                c.server_fallbacks = false;
+            }
+            if let Some(path) = env("PRICING_FILE") {
+                c.pricing = Pricing::from_json(&std::fs::read_to_string(&path)?)?;
+            }
+            providers = providers.with("claude", Arc::new(Claude::new(c)?));
+        }
+        None => tracing::warn!("sin clave de API de Claude: no se podrán extraer reglas"),
+    }
+    Ok(providers)
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -62,6 +101,8 @@ async fn main() -> anyhow::Result<()> {
         memory,
         tracker: Arc::new(tracker),
         wake: tokio::sync::Notify::new(),
+        providers: providers()?,
+        wake_rules: tokio::sync::Notify::new(),
     });
     myfactory_analyzer::serve(
         ctx,

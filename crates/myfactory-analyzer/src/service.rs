@@ -3,16 +3,19 @@
 use std::sync::Arc;
 
 use myfactory_proto::analyzer::v1::{
-    Analysis, AnalysisReport, GetAnalysisReportRequest, GetAnalysisRequest, ListAnalysesRequest,
-    ListAnalysesResponse, StartAnalysisRequest, analyzer_service_server::AnalyzerService,
+    Analysis, AnalysisReport, GetAnalysisReportRequest, GetAnalysisRequest,
+    GetRulesExtractionRequest, ListAnalysesRequest, ListAnalysesResponse,
+    ListRulesExtractionsRequest, ListRulesExtractionsResponse, RulesExtraction,
+    StartAnalysisRequest, StartRulesExtractionRequest, analyzer_service_server::AnalyzerService,
 };
-use myfactory_proto::memory::v1::GetProjectRequest;
+use myfactory_proto::memory::v1::{GetModuleRequest, GetProjectRequest};
 use myfactory_proto::tracking::v1::StepStatus;
 use tonic::{Code, Request, Response, Status};
 
 use crate::worker::LEGACY_DIR;
 use uuid::Uuid;
 
+use crate::extraction::store as rules_store;
 use crate::{Ctx, store, tracker};
 
 pub struct Analyzer {
@@ -159,6 +162,94 @@ impl AnalyzerService for Analyzer {
         Ok(Response::new(AnalysisReport {
             file_name: format!("auditoria-{slug}-{}.pdf", &commit[..commit.len().min(8)]),
             pdf,
+        }))
+    }
+
+    async fn start_rules_extraction(
+        &self,
+        request: Request<StartRulesExtractionRequest>,
+    ) -> Result<Response<RulesExtraction>, Status> {
+        let req = request.into_inner();
+        let module_id = uuid(&req.module_id, "module_id")?;
+        let module = self
+            .ctx
+            .memory
+            .modules
+            .clone()
+            .get_module(GetModuleRequest {
+                module_id: req.module_id.clone(),
+            })
+            .await
+            .map_err(|s| match s.code() {
+                Code::NotFound | Code::InvalidArgument => s,
+                _ => Status::unavailable("myfactory-memory no responde"),
+            })?
+            .into_inner();
+        if module.source_path.is_empty() || module.analysis_id.is_empty() {
+            return Err(Status::failed_precondition(
+                "el módulo no viene de un análisis: sus reglas las escribe una persona",
+            ));
+        }
+        let project_id = uuid(&module.project_id, "project_id")?;
+        let requested_by = if req.requested_by.is_empty() {
+            "usuario".to_owned()
+        } else {
+            req.requested_by.chars().take(100).collect()
+        };
+        let (row, created) =
+            rules_store::enqueue(&self.ctx.pool, project_id, module_id, &requested_by)
+                .await
+                .map_err(db)?;
+        if created {
+            tracker::record_best_effort(
+                &self.ctx.tracker,
+                tracker::step(
+                    &module.project_id,
+                    &row.id.to_string(),
+                    "rules.queued",
+                    StepStatus::Started,
+                    format!(
+                        "Extracción de reglas de {} en cola (pedida por {requested_by})",
+                        module.name
+                    ),
+                ),
+            )
+            .await;
+            self.ctx.wake_rules.notify_one();
+        }
+        Ok(Response::new(row.to_proto()))
+    }
+
+    async fn get_rules_extraction(
+        &self,
+        request: Request<GetRulesExtractionRequest>,
+    ) -> Result<Response<RulesExtraction>, Status> {
+        let id = uuid(&request.get_ref().extraction_id, "extraction_id")?;
+        let row = rules_store::get(&self.ctx.pool, id)
+            .await
+            .map_err(db)?
+            .ok_or_else(|| Status::not_found("la extracción no existe"))?;
+        Ok(Response::new(row.to_proto()))
+    }
+
+    async fn list_rules_extractions(
+        &self,
+        request: Request<ListRulesExtractionsRequest>,
+    ) -> Result<Response<ListRulesExtractionsResponse>, Status> {
+        let req = request.into_inner();
+        let module_id = uuid(&req.module_id, "module_id")?;
+        let limit = match req.page_size {
+            n if n <= 0 => 20,
+            n => n.min(100),
+        };
+        let rows = rules_store::list(&self.ctx.pool, module_id, limit.into())
+            .await
+            .map_err(db)?;
+        Ok(Response::new(ListRulesExtractionsResponse {
+            extractions: rows
+                .iter()
+                .map(rules_store::ExtractionRow::to_proto)
+                .collect(),
         }))
     }
 }
