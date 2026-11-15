@@ -312,8 +312,14 @@ impl Lower<'_> {
             _ => None,
         };
         // Un enum en otro (de la petición al término): todos sus valores
-        // tienen que existir en el de destino.
-        let enum_to_enum = match (&field.ty, &v.ty) {
+        // tienen que existir en el de destino. Igual en listas, y una lista
+        // de textos se convierte por su valor (literales: tienen que ser del
+        // enum; si no, los que no lo son se quedan fuera).
+        let (to_elem, from_elem) = match (&field.ty, &v.ty) {
+            (IrType::List(a), IrType::List(b)) => (&**a, &**b),
+            (a, b) => (a, b),
+        };
+        let enum_to_enum = match (to_elem, from_elem) {
             (IrType::Enum(a), IrType::Enum(b)) if a != b => {
                 let (to, from) = (self.enum_values(a), self.enum_values(b));
                 Some(match (to, from) {
@@ -321,6 +327,18 @@ impl Lower<'_> {
                     _ => false,
                 })
             }
+            (IrType::Enum(a), IrType::String) if field.ty.is_list() => {
+                let to = self.enum_values(a).unwrap_or_default();
+                Some(match &v.kind {
+                    ExprKind::List(items) => items.iter().all(|i| match &i.kind {
+                        ExprKind::Lit(Lit::String(s)) => to.contains(s),
+                        _ => true,
+                    }),
+                    _ => true,
+                })
+            }
+            // Una lista vacía vale para cualquier lista.
+            (_, IrType::Null) if field.ty.is_list() => Some(true),
             _ => None,
         };
         let ok = enum_to_enum.unwrap_or_else(|| assignable(&field.ty, &v, values.as_deref()));

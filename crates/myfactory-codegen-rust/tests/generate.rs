@@ -156,13 +156,28 @@ async fn confirm_order_errors() {
 /// pasa al del término.
 fn extra_rules() -> RuleSet {
     let mut files = read_rules(&shop_dir());
+    // Listas de enum en el cliente: de una lista literal y de una de textos.
+    let mut voc: serde_json::Value = serde_json::from_str(&files["vocabulary.json"]).unwrap();
+    let customer = voc["terms"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|t| t["id"] == "customer")
+        .unwrap();
+    let attrs = customer["attributes"].as_array_mut().unwrap();
+    attrs.push(
+        serde_json::json!({"id": "tags", "type": "enum", "values": ["new", "loyal"], "many": true}),
+    );
+    attrs.push(serde_json::json!({"id": "badges", "type": "enum", "values": ["early", "beta"], "many": true}));
+    files.insert("vocabulary.json".into(), voc.to_string());
     let mut ops: serde_json::Value = serde_json::from_str(&files["operations.json"]).unwrap();
     let tier = serde_json::json!({"id": "tier", "type": "enum", "values": ["basic", "gold", "vip"], "required": true});
     let list = ops["operations"].as_array_mut().unwrap();
     list.push(serde_json::json!({
         "id": "RegisterCustomer", "kind": "command", "description": "Da de alta un cliente.",
         "exposure": "internal",
-        "input": [{"id": "email", "type": "string", "required": true}, tier],
+        "input": [{"id": "email", "type": "string", "required": true}, tier,
+                  {"id": "badges", "type": "string", "many": true}],
         "output": [{"id": "customer", "type": "ref", "ref": "customer", "required": true},
                    {"id": "welcome_code", "type": "string", "required": true}],
         "errors": [{"id": "EMAIL_TAKEN", "description": "Ya hay un cliente con ese correo."}],
@@ -170,7 +185,9 @@ fn extra_rules() -> RuleSet {
         "flow": [
             {"step": "load", "as": "existing", "term": "customer", "where": {"email": "input.email"}},
             {"step": "fail", "when": "existing != null", "error": "EMAIL_TAKEN"},
-            {"step": "create", "as": "customer", "term": "customer", "values": {"email": "input.email", "tier": "input.tier"}},
+            {"step": "create", "as": "customer", "term": "customer", "values": {
+                "email": "input.email", "tier": "input.tier",
+                "tags": "[\"new\"]", "badges": "input.badges"}},
             {"step": "call", "name": "normalize_email", "description": "Deja el correo en minúsculas.", "errors": ["EMAIL_TAKEN"]},
             {"step": "save", "var": "customer", "key": "customer.email"},
             {"step": "call", "name": "issue_welcome_code", "description": "Genera el código de bienvenida.",
@@ -232,7 +249,7 @@ use shop_extra::generated::{flows, store::Repository, types::*};
 use shop_extra::{pb, state::AppState};
 
 fn register(email: &str, tier: pb::register_customer_request::Tier) -> pb::RegisterCustomerRequest {
-    pb::RegisterCustomerRequest { email: email.into(), tier: tier as i32 }
+    pb::RegisterCustomerRequest { email: email.into(), tier: tier as i32, badges: vec!["beta".into(), "x".into()] }
 }
 
 #[tokio::test]
@@ -248,6 +265,9 @@ async fn register_and_list() {
     assert_eq!(c.tier, pb::customer::Tier::Gold as i32);
     let saved = state.customer.get("ana@example.com").await.unwrap();
     assert_eq!(saved.tier, CustomerTier::Gold);
+    // La lista literal y la de textos, como listas del enum ("x" no lo es).
+    assert_eq!(saved.tags, vec![CustomerTags::New]);
+    assert_eq!(saved.badges, vec![CustomerBadges::Beta]);
     // Otra vez el mismo correo: EMAIL_TAKEN (lo busca con `where`).
     let e = flows::register_customer(&state, register("ana@example.com", Tier::Vip)).await.unwrap_err();
     assert!(e.message().starts_with("EMAIL_TAKEN"), "{e:?}");
