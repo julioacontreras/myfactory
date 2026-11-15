@@ -469,6 +469,7 @@ const FLOW_GUIDE: &str = r#"Escribe el flujo de cada operación: los pasos que h
 - derive: {"step": "derive", "rule": "R-001"}: calcula el atributo de una regla derivation.
 - decide: {"step": "decide", "decision": "D-001", "as": "discount"}: sus salidas quedan como atributos (`discount.discount_rate`).
 - set: {"step": "set", "target": "order.status", "value": ""confirmed""}: un atributo de una variable (un nivel). Un ref se da con una variable entera ("value": "customer").
+- append: {"step": "append", "target": "order.lines", "value": "line"}: añade un elemento a un atributo que es una lista (una variable entera si es una lista de ref, por ejemplo una creada con `create`).
 - save / delete: {"step": "save", "var": "order"}: con la clave `key` (por defecto, su atributo `id`).
 - call: {"step": "call", "name": "hash_password", "description": "Calcula el hash de input.password y lo deja en user.password_hash.", "errors": ["..."]}: solo para lo que no se dice con reglas ni con los pasos anteriores (cifrar o verificar contraseñas, firmar o leer tokens, generar códigos o secretos, enviar correos, saber quién llama, otros sistemas). Lo escribirá un programador: describe qué lee y qué deja en las variables. Si produce valores nuevos (un token, un código), dales una variable: "as": "tokens", "outputs": [{"id": "access_token", "type": "string", "required": true}], y úsalos después como `tokens.access_token`. Usa `call` lo menos posible y solo con estos campos.
 - return: {"step": "return", "values": {"order": "order"}}: siempre el último. Cada campo de output toma la expresión de values o, si no está, la variable que se llama igual. Un ref de output se da con una variable; una lista de ref, con la de un `list`.
@@ -604,7 +605,7 @@ fn step_fields(step: &str) -> Option<&'static [&'static str]> {
         "fail" => &["step", "when", "error"],
         "derive" => &["step", "rule", "with"],
         "decide" => &["step", "decision", "as", "with", "error"],
-        "set" => &["step", "target", "value"],
+        "set" | "append" => &["step", "target", "value"],
         "save" | "delete" => &["step", "var", "key"],
         "call" => &["step", "name", "description", "errors", "as", "outputs"],
         "return" => &["step", "values"],

@@ -391,6 +391,9 @@ pub enum FlowStep {
     },
     /// Da un valor a un atributo de una variable (`order.status`).
     Set { target: String, value: String },
+    /// Añade un elemento a un atributo que es una lista (`order.lines`): una
+    /// variable entera si es una lista de `ref`, o un valor.
+    Append { target: String, value: String },
     /// Guarda una variable en el repositorio de su término, con su clave
     /// (`key`; por defecto, su atributo `id`).
     Save {
