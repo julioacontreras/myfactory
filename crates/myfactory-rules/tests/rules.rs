@@ -348,6 +348,27 @@ fn forbidden_legacy_names() {
         has_error(&r, "vocabulary.json", "terms[1].description", "`eloquent`"),
         "{r}"
     );
+
+    // Palabras enteras: `vue` no salta en "devuelve", pero un id
+    // `GetOrderRepository` sí contiene la palabra `repository`.
+    let opts = Options {
+        forbidden_words: vec!["vue".into(), "repository".into()],
+    };
+    let r = check_files_with(
+        "vocabulary.json",
+        |v| v["terms"][1]["description"] = "Lo que devuelve la tienda.".into(),
+        &opts,
+    );
+    assert!(r.is_valid(), "{r}");
+    let r = check_files_with(
+        "operations.json",
+        |v| v["operations"][1]["id"] = "GetOrderRepository".into(),
+        &opts,
+    );
+    assert!(
+        has_error(&r, "operations.json", "operations[1].id", "`repository`"),
+        "{r}"
+    );
 }
 
 #[test]

@@ -20,6 +20,7 @@
     "review": "standard",
     "plan": "deep",
     "split_monolith": "deep",
+    "extract_rules": "deep",
     "ship": "standard"
   },
   "limits": {
