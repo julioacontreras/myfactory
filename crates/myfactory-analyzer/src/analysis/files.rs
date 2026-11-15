@@ -34,6 +34,7 @@ const SKIP_DIRS: &[&str] = &[
 ];
 
 /// Un fichero de la carpeta analizada.
+#[derive(Clone)]
 pub struct SourceFile {
     /// Ruta relativa a la carpeta analizada, con `/`.
     pub path: String,
