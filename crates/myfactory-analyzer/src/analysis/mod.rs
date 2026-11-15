@@ -5,6 +5,7 @@
 //! ([`CodeFileInfo`]). No usa la red ni el LLM, y no ejecuta nada del código.
 
 pub mod a11y;
+pub mod domains;
 pub mod duplicates;
 pub mod endpoints;
 pub mod facts;
@@ -50,6 +51,9 @@ pub struct Report {
     pub architecture: modules::Architecture,
     pub modules: Vec<modules::Module>,
     pub dependencies: Vec<modules::Dependency>,
+    /// Cómo se podría dividir cada backend en dominios (solo los que tienen
+    /// dos o más).
+    pub domains: Vec<domains::Split>,
     pub endpoints: Vec<Endpoint>,
     pub duplication: duplicates::Duplication,
     pub accessibility: a11y::Accessibility,
@@ -307,6 +311,20 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
 
     progress("Módulos y arquitectura");
     let mods = modules::analyze(files, &all_endpoints);
+    let code_files: Vec<domains::FileInput> = files
+        .iter()
+        .zip(&infos)
+        .filter(|(f, _)| {
+            !f.is_test() && !f.is_generated() && f.language.is_some_and(files::is_programming)
+        })
+        .map(|(f, i)| domains::FileInput {
+            path: &i.path,
+            lines: f.lines,
+            imports: &i.imports,
+            endpoints: &i.endpoints,
+        })
+        .collect();
+    let domains = domains::analyze(&mods.modules, &code_files, &all_facts);
 
     progress("Código duplicado");
     let duplication = duplicates::find(
@@ -334,6 +352,7 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
             architecture: mods.architecture,
             modules: mods.modules,
             dependencies: mods.dependencies,
+            domains,
             endpoints: report_endpoints,
             duplication,
             accessibility,
