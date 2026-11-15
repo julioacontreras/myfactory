@@ -149,6 +149,25 @@ async fn read(channel: Channel, project: &str, path: &str) -> String {
     .into_owned()
 }
 
+/// Como `read`, pero vacío si el fichero no existe (todavía).
+async fn try_read(channel: Channel, project: &str, path: &str) -> String {
+    let Ok(r) = WorkspaceServiceClient::new(channel)
+        .read_files(ReadFilesRequest {
+            project_id: project.into(),
+            commit: String::new(),
+            paths: vec![path.into()],
+        })
+        .await
+    else {
+        return String::new();
+    };
+    r.into_inner()
+        .files
+        .first()
+        .map(|f| String::from_utf8_lossy(&f.content).into_owned())
+        .unwrap_or_default()
+}
+
 #[tokio::test]
 async fn service_module_is_written_from_its_rules_in_rust() {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
@@ -503,6 +522,20 @@ async fn service_module_is_written_from_its_rules_in_rust() {
         read(mem.clone(), &p.id, "pedidos/src/generated/rules.rs").await,
         rules_rs
     );
+    // Al terminar el plan, el README.md del módulo, generado sin LLM.
+    let mut readme = String::new();
+    for _ in 0..100 {
+        readme = try_read(mem.clone(), &p.id, "pedidos/README.md").await;
+        if !readme.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        readme.contains("Generado por myfactory-codegen"),
+        "{readme}"
+    );
+    assert!(readme.contains("PedidosService/ConfirmOrder"), "{readme}");
     let rules_now = read(mem.clone(), &p.id, "pedidos/rules/rules.json").await;
     assert!(rules_now.contains("R-002"), "rules.json no cambió");
     let module = modules
