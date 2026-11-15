@@ -87,8 +87,9 @@ message LlmSettings {
 // Un proyecto tiene varios módulos. Cada módulo es un nombre, un tipo, una
 // carpeta `<nombre>/` en el repositorio del proyecto y su propio plan.
 service ModuleService {
-  // Crea uno o varios módulos en un solo commit. Si un módulo trae
-  // source_path, su carpeta empieza con una copia de esa carpeta de legacy/.
+  // Crea uno o varios módulos en un solo commit. Su carpeta empieza vacía,
+  // también si trae source_path: el código legacy no se copia, el módulo se
+  // escribe desde sus reglas (<módulo>/rules/, que extrae myfactory-analyzer).
   rpc CreateModules(CreateModulesRequest) returns (CreateModulesResponse);
   rpc ListModules(ListModulesRequest) returns (ListModulesResponse);
   rpc GetModule(GetModuleRequest) returns (Module);
@@ -98,6 +99,10 @@ service ModuleService {
   rpc DeleteModule(DeleteModuleRequest) returns (DeleteModuleResponse);
   // Cambia el nombre del módulo y mueve su carpeta, en un commit.
   rpc RenameModule(RenameModuleRequest) returns (RenameModuleResponse);
+  // Aprueba las reglas de <módulo>/rules/ tal como están en main: las valida
+  // con myfactory-rules y guarda ese commit en rules_commit. Cualquier cambio
+  // posterior de <módulo>/rules/ (integración o rollback) quita la aprobación.
+  rpc ApproveRules(ApproveRulesRequest) returns (Module);
 }
 
 enum ModuleKind {
@@ -119,6 +124,11 @@ message Module {
   string plan_markdown = 9;               // plan actual del módulo
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp updated_at = 11;
+  // Commit con el que se aprobaron sus reglas. Vacío si no tiene reglas
+  // aprobadas (o cambiaron después de aprobarlas).
+  string rules_commit = 12;
+  string rules_approved_by = 13;
+  google.protobuf.Timestamp rules_approved_at = 14;
 }
 
 message NewModule {
@@ -181,6 +191,11 @@ message RenameModuleRequest {
 message RenameModuleResponse {
   Module module = 1;
   string commit = 2;                      // commit que mueve la carpeta
+}
+
+message ApproveRulesRequest {
+  string module_id = 1;
+  string requested_by = 2;
 }
 
 // ---------------------------------------------------------------------------

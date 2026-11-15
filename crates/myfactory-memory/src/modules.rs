@@ -4,14 +4,19 @@
 //! del proyecto y su propio plan. myfactory-memory es el único servicio que
 //! crea, cambia y borra módulos. Crear y borrar cambian el repositorio, así
 //! que van con el bloqueo del proyecto y en un solo commit.
+//!
+//! Un módulo creado desde un análisis empieza vacío: el código legacy no se
+//! copia. Su contenido sale de sus reglas (`<módulo>/rules/`), que extrae
+//! myfactory-analyzer y aprueba una persona ([`Modules::approve_rules`]).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
-    CreateModulesRequest, CreateModulesResponse, DeleteModuleRequest, DeleteModuleResponse,
-    GetModuleRequest, ListModulesRequest, ListModulesResponse, Module, ModuleKind, NewModule,
-    RenameModuleRequest, RenameModuleResponse, UpdateModuleRequest,
+    ApproveRulesRequest, CreateModulesRequest, CreateModulesResponse, DeleteModuleRequest,
+    DeleteModuleResponse, GetModuleRequest, ListModulesRequest, ListModulesResponse, Module,
+    ModuleKind, NewModule, RenameModuleRequest, RenameModuleResponse, UpdateModuleRequest,
     module_service_server::ModuleService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
@@ -41,10 +46,13 @@ pub struct ModuleRow {
     pub plan_markdown: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub rules_commit: String,
+    pub rules_approved_by: String,
+    pub rules_approved_at: Option<DateTime<Utc>>,
 }
 
 const COLUMNS: &str = "id, project_id, name, kind, source_path, analysis_id, analysis, \
-    plan_markdown, created_at, updated_at";
+    plan_markdown, created_at, updated_at, rules_commit, rules_approved_by, rules_approved_at";
 
 impl ModuleRow {
     fn from_row(row: &PgRow) -> sqlx::Result<Self> {
@@ -59,6 +67,9 @@ impl ModuleRow {
             plan_markdown: row.try_get("plan_markdown")?,
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
+            rules_commit: row.try_get("rules_commit")?,
+            rules_approved_by: row.try_get("rules_approved_by")?,
+            rules_approved_at: row.try_get("rules_approved_at")?,
         })
     }
 
@@ -75,6 +86,9 @@ impl ModuleRow {
             plan_markdown: self.plan_markdown.clone(),
             created_at: Some(timestamp(self.created_at)),
             updated_at: Some(timestamp(self.updated_at)),
+            rules_commit: self.rules_commit.clone(),
+            rules_approved_by: self.rules_approved_by.clone(),
+            rules_approved_at: self.rules_approved_at.map(timestamp),
         }
     }
 }
@@ -239,25 +253,21 @@ impl Modules {
                     m.name
                 )));
             }
-            if m.source_path.is_empty() {
-                ops.push(git::TreeOp::EmptyDir {
-                    path: m.name.clone(),
-                });
-            } else {
-                if git::ls_tree(&repo, &main, &m.source_path, false)
+            // El origen tiene que existir (de ahí salen sus hechos y sus
+            // reglas), pero no se copia: la carpeta empieza vacía.
+            if !m.source_path.is_empty()
+                && git::ls_tree(&repo, &main, &m.source_path, false)
                     .await?
                     .is_none()
-                {
-                    return Err(not_found(format!(
-                        "la carpeta {} no existe en el repositorio",
-                        m.source_path
-                    )));
-                }
-                ops.push(git::TreeOp::CopyTree {
-                    from: m.source_path.clone(),
-                    to: m.name.clone(),
-                });
+            {
+                return Err(not_found(format!(
+                    "la carpeta {} no existe en el repositorio",
+                    m.source_path
+                )));
             }
+            ops.push(git::TreeOp::EmptyDir {
+                path: m.name.clone(),
+            });
         }
 
         let mut rows = Vec::with_capacity(new.len());
@@ -564,6 +574,131 @@ impl Modules {
     }
 }
 
+impl Modules {
+    /// Aprueba las reglas del módulo tal como están en main. Si no pasan el
+    /// validador, no se aprueban y el error lista los problemas.
+    pub async fn approve_rules(&self, req: ApproveRulesRequest) -> Result<Module> {
+        let id = parse_uuid(&req.module_id, "module_id")?;
+        let module = load_module(&self.ctx.pool, id).await?;
+        let mut tx = lock::project(&self.ctx.pool, module.project_id).await?;
+        let project = load(&mut *tx, module.project_id).await?;
+        let module = load_module(&mut *tx, id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let dir = format!("{}/rules", module.name);
+        let entries = git::ls_tree(&repo, &main, &dir, false)
+            .await?
+            .unwrap_or_default();
+        let mut files = BTreeMap::new();
+        for e in entries
+            .iter()
+            .filter(|e| !e.is_dir && e.path.ends_with(".json"))
+        {
+            let Some((bytes, truncated)) =
+                git::read_blob(&repo, &main, &e.path, MAX_RULES_FILE).await?
+            else {
+                continue;
+            };
+            if truncated {
+                return Err(Error::FailedPrecondition(format!(
+                    "{} supera {} MiB",
+                    e.path,
+                    MAX_RULES_FILE / 1024 / 1024
+                )));
+            }
+            let name = e.path.rsplit('/').next().unwrap_or_default().to_owned();
+            files.insert(name, String::from_utf8_lossy(&bytes).into_owned());
+        }
+        if files.is_empty() {
+            return Err(Error::FailedPrecondition(format!(
+                "el módulo {} no tiene reglas en {dir}/",
+                module.name
+            )));
+        }
+        let (set, mut issues) = myfactory_rules::RuleSet::parse(&files);
+        let mut report = myfactory_rules::validate(&set, &myfactory_rules::Options::default());
+        issues.append(&mut report.issues);
+        let report = myfactory_rules::Report { issues };
+        if !report.is_valid() {
+            let errors: Vec<String> = report.errors().take(20).map(ToString::to_string).collect();
+            return Err(Error::FailedPrecondition(format!(
+                "las reglas de {} no son válidas:\n{}",
+                module.name,
+                errors.join("\n")
+            )));
+        }
+        let who = if req.requested_by.trim().is_empty() {
+            "usuario".to_owned()
+        } else {
+            req.requested_by.trim().chars().take(100).collect()
+        };
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE modules SET rules_commit = $2, rules_approved_by = $3, \
+             rules_approved_at = now(), updated_at = now() WHERE id = $1 RETURNING {COLUMNS}"
+        )))
+        .bind(id)
+        .bind(&main)
+        .bind(&who)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let row = ModuleRow::from_row(&row)?;
+        let mut step = tracker::step(
+            &row.project_id.to_string(),
+            "module.rules_approved",
+            StepStatus::Succeeded,
+            format!("Reglas de {} aprobadas por {who}", row.name),
+        );
+        step.module_id = row.id.to_string();
+        step.commit = main;
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+        Ok(row.to_proto())
+    }
+}
+
+/// Tamaño máximo de un fichero de reglas al aprobarlas.
+const MAX_RULES_FILE: u64 = 8 * 1024 * 1024;
+
+/// Módulos cuyo `rules/` aparece en `changed` (rutas del repositorio).
+pub fn modules_with_rules_changes(changed: &[String]) -> Vec<String> {
+    let names: BTreeSet<String> = changed
+        .iter()
+        .filter_map(|p| {
+            let mut parts = p.split('/');
+            let module = parts.next()?;
+            (parts.next()? == "rules").then(|| module.to_owned())
+        })
+        .collect();
+    names.into_iter().collect()
+}
+
+/// Quita la aprobación de las reglas de los módulos cuyo `rules/` cambió.
+/// Se llama dentro de la transacción del cambio (integración o rollback).
+/// Devuelve los módulos que la perdieron.
+pub async fn invalidate_rules<'e, E>(
+    executor: E,
+    project_id: Uuid,
+    changed: &[String],
+) -> Result<Vec<String>>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    let names = modules_with_rules_changes(changed);
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<String> = sqlx::query_scalar(
+        "UPDATE modules SET rules_commit = '', rules_approved_by = '', rules_approved_at = NULL, \
+         updated_at = now() \
+         WHERE project_id = $1 AND name = ANY($2) AND rules_commit <> '' RETURNING name",
+    )
+    .bind(project_id)
+    .bind(&names)
+    .fetch_all(executor)
+    .await?;
+    Ok(rows)
+}
+
 #[tonic::async_trait]
 impl ModuleService for Modules {
     async fn create_modules(
@@ -609,6 +744,13 @@ impl ModuleService for Modules {
         r: Request<RenameModuleRequest>,
     ) -> std::result::Result<Response<RenameModuleResponse>, Status> {
         Ok(Response::new(self.rename(r.into_inner()).await?))
+    }
+
+    async fn approve_rules(
+        &self,
+        r: Request<ApproveRulesRequest>,
+    ) -> std::result::Result<Response<Module>, Status> {
+        Ok(Response::new(self.approve_rules(r.into_inner()).await?))
     }
 }
 

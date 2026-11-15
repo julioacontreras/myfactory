@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 use crate::agents::{self, Attempt, ToolCtx};
 use crate::llmcall::{CallError, Caller, Job};
+use crate::rules;
 use crate::store::{self, PlanRow, TaskRow};
 use crate::tools::Workspace;
 use crate::{Ctx, sandbox, tracker};
@@ -116,6 +117,39 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
         dir?;
         let settings = LlmSettings::from_json(&plan.llm_settings)
             .map_err(|e| CallError::Other(anyhow::anyhow!("ajustes de IA no válidos: {e}")))?;
+        // Módulo escrito desde reglas: sus reglas, su stack y, en un
+        // `service`, su .proto generado antes de planificar.
+        let mut listing_commit = plan.base_commit.clone();
+        let mut rules_context = String::new();
+        if !plan.rules_commit.is_empty() {
+            let (files, set) = rules::load(ctx, &project, &plan.base_commit, &plan.module_name)
+                .await
+                .map_err(CallError::Other)?;
+            if plan.module_kind == "service" {
+                listing_commit = rules::write_proto(ctx, &project, &job, &plan.module_name, &set)
+                    .await
+                    .map_err(CallError::Other)?;
+                record(
+                    ctx,
+                    &project,
+                    &job,
+                    "plan.proto",
+                    StepStatus::Progress,
+                    format!(
+                        "Contrato gRPC generado desde las reglas: {}",
+                        rules::proto_path(&plan.module_name)
+                    ),
+                    &listing_commit,
+                )
+                .await;
+            }
+            rules_context = format!(
+                "<stack>\nTipo del módulo: {}\n{}\n</stack>\n\n<reglas>\n{}</reglas>\n\n",
+                plan.module_kind,
+                rules::stack(&plan.module_kind, &plan.module_name),
+                rules::prompt(&files)
+            );
+        }
         // El planificador ve los ficheros de su módulo; el resto del
         // repositorio lo consultan los programadores con sus herramientas.
         let files = ctx
@@ -124,7 +158,7 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             .clone()
             .list_files(ListFilesRequest {
                 project_id: project.clone(),
-                commit: plan.base_commit.clone(),
+                commit: listing_commit.clone(),
                 prefix: plan.module_name.clone(),
                 recursive: true,
             })
@@ -151,8 +185,13 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             spent_micros: 0,
             settings,
         };
-        let prompt =
-            agents::planner_prompt(&plan.module_name, &plan.plan_markdown, &analysis, &files);
+        let prompt = agents::planner_prompt(
+            &plan.module_name,
+            &plan.plan_markdown,
+            &analysis,
+            &files,
+            &rules_context,
+        );
         let tasks = agents::plan(&mut caller, &choice, prompt).await?;
         agents::check_module_files(&tasks, &plan.module_name)
             .map_err(|e| CallError::Other(anyhow::anyhow!(e)))?;
@@ -373,18 +412,38 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         spent_micros: task.cost_micros,
         settings: settings.clone(),
     };
+    // Con reglas: el stack del tipo, rules/ y proto/ de solo lectura, y las
+    // reglas que cita la tarea, que tienen que acabar en el código.
+    let from_rules = !plan.rules_commit.is_empty();
+    let stack = if from_rules {
+        rules::stack(&plan.module_kind, &plan.module_name)
+    } else {
+        String::new()
+    };
+    let mut cited: Vec<&str> = vec![task.title.as_str(), task.description.as_str()];
+    cited.extend(task.acceptance.iter().map(String::as_str));
+    let rule_ids = if from_rules {
+        rules::ids_in(&cited)
+    } else {
+        Vec::new()
+    };
     let brief = agents::task_brief(
         &plan.module_name,
         &task.title,
         &task.description,
         &task.files,
         &task.acceptance,
+        &stack,
     );
+    let mut workspace = Workspace::new(&wt.path).writable_in(&plan.module_name);
+    if from_rules {
+        workspace = workspace.protect(&rules::protected(&plan.module_name));
+    }
     let mut tools_ctx = ToolCtx {
         ctx: ctx.clone(),
         project_id: project.clone(),
         task_id: job.clone(),
-        workspace: Workspace::new(&wt.path).writable_in(&plan.module_name),
+        workspace,
     };
     let mut conversation = vec![Message::user_text(brief.clone())];
     let deadline = tokio::time::Instant::now() + timeout;
@@ -452,7 +511,34 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                 if checks.infra_error {
                     return block(ctx, &task, &checks.note).await;
                 }
-                if !checks.passed {
+                let untested =
+                    rules::missing(tools_ctx.workspace.root(), &plan.module_name, &rule_ids);
+                if checks.passed && !untested.is_empty() {
+                    record(
+                        ctx,
+                        &project,
+                        &job,
+                        "task.rules",
+                        StepStatus::Progress,
+                        format!(
+                            "Faltan tests de {}: vuelve al programador",
+                            untested.join(", ")
+                        ),
+                        "",
+                    )
+                    .await;
+                    format!(
+                        "El verificador no encuentra en el código del módulo estas reglas o \
+                         decisiones que cita la tarea: {}. Cada una necesita al menos un test con \
+                         su id en el nombre ({}).",
+                        untested.join(", "),
+                        untested
+                            .iter()
+                            .map(|i| format!("{}_...", rules::code_name(i)))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                } else if !checks.passed {
                     record(
                         ctx,
                         &project,

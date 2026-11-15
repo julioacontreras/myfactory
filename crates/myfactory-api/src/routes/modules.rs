@@ -11,7 +11,10 @@ use myfactory_proto::memory::v1 as mem;
 use myfactory_rpc::json::{json_to_struct, struct_to_json};
 
 use crate::error::{ApiError, ApiResult, ErrorBody};
-use crate::models::{Module, ModuleList, ModulePatch, ModuleRename, ModulesIn, kind_to_proto};
+use crate::models::{
+    JsonObject, Module, ModuleList, ModulePatch, ModuleRename, ModuleRules, ModulesIn,
+    RulesExtraction, kind_to_proto,
+};
 use crate::state::AppState;
 
 const TAG: &str = "modules";
@@ -40,9 +43,10 @@ pub async fn list_modules(
 ///
 /// - A mano: nombre y tipo; la carpeta empieza vacía.
 /// - Desde un análisis (`analysis_id`): cada módulo indica el `source_path`
-///   de la propuesta que confirma. Su carpeta empieza con una copia de esa
-///   carpeta de `legacy/` y su plan es el que propuso el análisis. Después
-///   se encola un análisis de cada módulo para tener su grafo.
+///   de la propuesta que confirma. Su carpeta también empieza vacía (el
+///   código legacy no se copia) y su plan es el que propuso el análisis,
+///   hasta que se extraen sus reglas. Después se encola la extracción de
+///   las reglas de cada uno (myfactory-analyzer).
 #[utoipa::path(post, path = "/api/projects/{project_id}/modules", tag = TAG,
     request_body = ModulesIn,
     responses((status = 201, body = ModuleList), (status = 400, body = ErrorBody),
@@ -128,20 +132,24 @@ pub async fn create_modules(
         .await?
         .into_inner();
 
-    // El grafo de símbolos de cada módulo copiado sale de analizar su carpeta.
-    // Si no se puede encolar, el módulo ya está creado: se puede analizar después.
-    for m in r.modules.iter().filter(|m| !m.source_path.is_empty()) {
+    // Los módulos de un análisis se escriben desde sus reglas: se encola su
+    // extracción. Si no se puede, el módulo ya está creado y se puede pedir
+    // después desde su página.
+    for m in r
+        .modules
+        .iter()
+        .filter(|m| !m.source_path.is_empty() && !m.analysis_id.is_empty())
+    {
         if let Err(e) = s
             .analyzer
             .clone()
-            .start_analysis(an::StartAnalysisRequest {
-                project_id: project_id.clone(),
+            .start_rules_extraction(an::StartRulesExtractionRequest {
+                module_id: m.id.clone(),
                 requested_by: USER.into(),
-                path: m.path.clone(),
             })
             .await
         {
-            tracing::warn!(module = %m.name, error = %e.message(), "no se pudo encolar el análisis del módulo");
+            tracing::warn!(module = %m.name, error = %e.message(), "no se pudo encolar la extracción de reglas");
         }
     }
     Ok((
@@ -247,6 +255,44 @@ async fn ensure_idle(s: &AppState, module_id: &str, what: &str) -> ApiResult<()>
             ),
         ));
     }
+    // Tampoco mientras se extraen sus reglas: se escribirían en la carpeta vieja.
+    let extracting = s
+        .analyzer
+        .clone()
+        .list_rules_extractions(an::ListRulesExtractionsRequest {
+            module_id: module_id.to_owned(),
+            page_size: 1,
+        })
+        .await
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "no se puede comprobar si se están extrayendo sus reglas (myfactory-analyzer: \
+                     {}); inténtalo más tarde",
+                    e.message()
+                ),
+            )
+        })?
+        .into_inner()
+        .extractions
+        .first()
+        .is_some_and(|e| {
+            matches!(
+                e.status(),
+                an::RulesExtractionStatus::Queued | an::RulesExtractionStatus::Running
+            )
+        });
+    if extracting {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!(
+                "no se puede {what} el módulo {} mientras se extraen sus reglas: espera a que \
+                 termine",
+                module.name
+            ),
+        ));
+    }
     Ok(())
 }
 
@@ -295,4 +341,141 @@ pub async fn delete_module(
         })
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Reglas del módulo (`<módulo>/rules/` en main), si están aprobadas y la
+/// última extracción.
+#[utoipa::path(get, path = "/api/modules/{module_id}/rules", tag = TAG,
+    responses((status = 200, body = ModuleRules), (status = 404, body = ErrorBody)))]
+pub async fn get_module_rules(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+) -> ApiResult<Json<ModuleRules>> {
+    let module = s
+        .modules
+        .clone()
+        .get_module(mem::GetModuleRequest {
+            module_id: module_id.clone(),
+        })
+        .await?
+        .into_inner();
+    let dir = format!("{}/rules", module.path);
+    let listed = s
+        .workspace
+        .clone()
+        .list_files(mem::ListFilesRequest {
+            project_id: module.project_id.clone(),
+            commit: String::new(),
+            prefix: dir,
+            recursive: false,
+        })
+        .await;
+    // Sin repositorio todavía o sin carpeta: no hay reglas.
+    let (commit, paths) = match listed {
+        Ok(r) => {
+            let r = r.into_inner();
+            let paths: Vec<String> = r
+                .entries
+                .into_iter()
+                .filter(|e| !e.is_dir && e.path.ends_with(".json"))
+                .map(|e| e.path)
+                .collect();
+            (r.commit, paths)
+        }
+        Err(e) if e.code() == tonic::Code::NotFound => (String::new(), Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut files = JsonObject::new();
+    if !paths.is_empty() {
+        let read = s
+            .workspace
+            .clone()
+            .read_files(mem::ReadFilesRequest {
+                project_id: module.project_id.clone(),
+                commit: commit.clone(),
+                paths,
+            })
+            .await?
+            .into_inner();
+        for f in read.files {
+            let name = f
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(".json")
+                .to_owned();
+            // Un fichero que no es JSON se devuelve como texto, para verlo.
+            let value = serde_json::from_slice(&f.content).unwrap_or_else(|_| {
+                serde_json::Value::String(String::from_utf8_lossy(&f.content).into_owned())
+            });
+            files.insert(name, value);
+        }
+    }
+    let extraction = s
+        .analyzer
+        .clone()
+        .list_rules_extractions(an::ListRulesExtractionsRequest {
+            module_id: module_id.clone(),
+            page_size: 1,
+        })
+        .await?
+        .into_inner()
+        .extractions
+        .into_iter()
+        .next()
+        .map(RulesExtraction::from);
+    let module: Module = module.into();
+    Ok(Json(ModuleRules {
+        module_id,
+        commit,
+        files,
+        approved: module.rules_commit.is_some(),
+        rules_commit: module.rules_commit,
+        rules_approved_by: module.rules_approved_by,
+        rules_approved_at: module.rules_approved_at,
+        extraction,
+    }))
+}
+
+/// Extrae (otra vez) las reglas del módulo desde los hechos de su parte del
+/// análisis. Sustituye las que tenga y quita su aprobación.
+#[utoipa::path(post, path = "/api/modules/{module_id}/rules/extract", tag = TAG,
+    responses((status = 202, body = RulesExtraction), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn extract_module_rules(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+) -> ApiResult<(StatusCode, Json<RulesExtraction>)> {
+    let e = s
+        .analyzer
+        .clone()
+        .start_rules_extraction(an::StartRulesExtractionRequest {
+            module_id,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok((StatusCode::ACCEPTED, Json(e.into())))
+}
+
+/// Aprueba las reglas del módulo tal como están en main. Si no pasan el
+/// validador, responde 409 con los problemas. Después se puede generar.
+#[utoipa::path(post, path = "/api/modules/{module_id}/rules/approve", tag = TAG,
+    responses((status = 200, body = Module), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn approve_module_rules(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+) -> ApiResult<Json<Module>> {
+    let m = s
+        .modules
+        .clone()
+        .approve_rules(mem::ApproveRulesRequest {
+            module_id,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(m.into()))
 }
