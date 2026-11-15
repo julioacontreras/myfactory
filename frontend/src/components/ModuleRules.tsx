@@ -146,8 +146,11 @@ export function ModuleRulesCard({
   onExtract,
   onApprove,
   onSave,
+  source = "legacy",
 }: {
   projectId: string;
+  /** De dónde salen las reglas: el legacy (módulo migrado) o el plan (nuevo). */
+  source?: "legacy" | "plan";
   rules: Rules | null;
   error: string | null;
   busy: boolean;
@@ -184,9 +187,19 @@ export function ModuleRulesCard({
             variant="secondary"
             onClick={onExtract}
             disabled={busy || running}
-            title="Vuelve a extraer las reglas de los hechos del análisis: sustituye las actuales y quita la aprobación"
+            title={
+              source === "plan"
+                ? "Vuelve a escribir las reglas desde el plan: sustituye las actuales y quita la aprobación"
+                : "Vuelve a extraer las reglas de los hechos del análisis (con las instrucciones del plan): sustituye las actuales y quita la aprobación"
+            }
           >
-            {hasRules ? "Extraer de nuevo" : "Extraer"}
+            {source === "plan"
+              ? hasRules
+                ? "Escribir de nuevo"
+                : "Escribir desde el plan"
+              : hasRules
+                ? "Extraer de nuevo"
+                : "Extraer"}
           </Button>
           <Button
             onClick={onApprove}
@@ -199,11 +212,12 @@ export function ModuleRulesCard({
       }
     >
       <p className="text-sm text-muted">
-        El módulo no copia el código legacy: se escribe desde cero con su stack a partir de estas reglas. Revísalas y
-        apruébalas antes de generar.
+        {source === "plan"
+          ? "Las reglas salen del plan del módulo; de ellas sale su código, con su stack. Revísalas y apruébalas antes de generar."
+          : "El módulo no copia el código legacy: se escribe desde cero con su stack a partir de estas reglas. Revísalas y apruébalas antes de generar."}
       </p>
       <p className="mt-3 text-sm">
-        <span className="font-semibold">Extracción: </span>
+        <span className="font-semibold">{source === "plan" ? "Escritura: " : "Extracción: "}</span>
         <span className={rules?.extraction?.status === "failed" || rules?.extraction?.status === "blocked" ? "text-danger" : ""}>
           {extractionSummary(rules?.extraction)}
         </span>

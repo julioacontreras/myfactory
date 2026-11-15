@@ -16,6 +16,7 @@
 
 pub mod feel;
 pub mod model;
+pub mod plan;
 pub mod proto;
 pub mod schema;
 pub mod table;

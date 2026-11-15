@@ -273,8 +273,11 @@ async fn analyzes_the_imported_code() {
     assert_eq!(prop["detected_kind"], "backend");
     assert_eq!(prop["suggested_name"], "auth");
     assert_eq!(prop["analysis"]["totals"]["files"], 3);
-    let plan = prop["plan_markdown"].as_str().unwrap();
-    assert!(plan.contains("de `legacy/auth/`"), "{plan}");
+    // El análisis no escribe planes: el de cada módulo lo escribe la persona.
+    assert!(prop.get("plan_markdown").is_none(), "{prop}");
+    assert!(prop["notes"].is_array(), "{prop}");
+    let plan =
+        "# Plan de login\n<!-- instrucciones de la plantilla -->\nNo migres el cierre de sesión.\n";
 
     // Sus hechos quedan guardados, con rutas del repositorio: la función
     // `routes` y los dos endpoints son operaciones; la guarda, una condición.
@@ -395,7 +398,7 @@ async fn analyzes_the_imported_code() {
     let report = myfactory_rpc::json::struct_to_json(extraction.report.as_ref().unwrap());
     assert_eq!(report["counts"]["rules"], 1, "{report}");
     assert_eq!(report["needs_review"], 1, "confianza media: para revisar");
-    assert_eq!(report["plan_updated"], true);
+    assert!(report.get("plan_updated").is_none(), "{report}");
 
     // Las reglas están en main, en la carpeta del módulo, y son válidas.
     let read = WorkspaceServiceClient::new(mem_channel.clone())
@@ -428,7 +431,7 @@ async fn analyzes_the_imported_code() {
     let login = set.operation("Login").unwrap();
     assert_eq!(login.errors[0].rules, ["R-001"]);
 
-    // El plan del módulo ahora sale de las reglas.
+    // La extracción no toca el plan del módulo: es de la persona.
     let module = modules
         .get_module(GetModuleRequest {
             module_id: module.id.clone(),
@@ -436,11 +439,7 @@ async fn analyzes_the_imported_code() {
         .await
         .unwrap()
         .into_inner();
-    assert!(
-        module.plan_markdown.contains("### 2. Operación `Login`"),
-        "{}",
-        module.plan_markdown
-    );
+    assert_eq!(module.plan_markdown, plan);
     let listed = analyzer
         .list_rules_extractions(ListRulesExtractionsRequest {
             module_id: module.id.clone(),

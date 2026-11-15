@@ -1,7 +1,9 @@
 // Modules (pestaña de Code): los módulos del proyecto. Cada uno es un frontend, una API o un
-// servicio interno, con su carpeta y su plan. Aquí se crean a mano (los que
-// salen de un análisis se crean en Analyze), se cambia su tipo y se borran.
-// El plan de cada módulo está en su propia página (code/modules/:moduleId).
+// servicio interno, con su carpeta y su plan. Aquí se crean a mano, con su
+// plan escrito sobre la plantilla de su tipo (de él salen sus reglas); los que
+// salen de un análisis se crean en Analyze. También se cambia su tipo y se
+// borran. El plan y las reglas de cada módulo están en su propia página
+// (code/modules/:moduleId).
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useOutletContext } from "react-router";
 
@@ -9,6 +11,7 @@ import { api, type Module, type ModuleKind } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass } from "../components/ui";
 import { formatDate } from "../lib/format";
+import { isUntouchedTemplate, planIsBlank, planTemplate } from "../lib/planTemplates";
 import { MODULE_KIND_LABEL, moduleNameError } from "../lib/report";
 
 const KINDS = Object.entries(MODULE_KIND_LABEL) as [ModuleKind, string][];
@@ -17,6 +20,7 @@ export function Modules() {
   const { project, reload, modules, module, selectModule, reloadModules } = useOutletContext<ProjectContext>();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<ModuleKind>("api");
+  const [plan, setPlan] = useState(() => planTemplate("api", ""));
   const [adopt, setAdopt] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,6 +28,23 @@ export function Modules() {
 
   const hasOldPlan = project.pending_plan_markdown.trim() !== "";
   const nameError = name ? moduleNameError(name, modules.map((m) => m.name)) : "";
+  const usesOldPlan = adopt && hasOldPlan;
+  const planMissing = !usesOldPlan && planIsBlank(plan);
+
+  // La plantilla sigue al nombre y al tipo mientras no se haya tocado; si ya
+  // se escribió algo, cambiar el tipo pregunta antes de sustituirlo.
+  const changeName = (next: string) => {
+    setName(next);
+    if (isUntouchedTemplate(plan)) setPlan(planTemplate(kind, next));
+  };
+  const changeNewKind = (next: ModuleKind) => {
+    setKind(next);
+    if (
+      isUntouchedTemplate(plan) ||
+      confirm(`¿Sustituir lo que has escrito por la plantilla de ${MODULE_KIND_LABEL[next]}?`)
+    )
+      setPlan(planTemplate(next, name));
+  };
 
   const refresh = async () => {
     await reloadModules();
@@ -37,12 +58,13 @@ export function Modules() {
     setError(null);
     try {
       const r = await api.createModules(project.id, [
-        { name, kind, from_project_plan: adopt && hasOldPlan },
+        { name, kind, plan_markdown: usesOldPlan ? undefined : plan, from_project_plan: usesOldPlan },
       ]);
       setName("");
+      setPlan(planTemplate(kind, ""));
       setAdopt(false);
       await refresh();
-      // Al crearlo, a su página para escribir o revisar su plan.
+      // Al crearlo, a su página: allí se ven sus reglas mientras se escriben.
       if (r.modules[0]) navigate(r.modules[0].id);
     } catch (err) {
       setError((err as Error).message);
@@ -128,7 +150,7 @@ export function Modules() {
                 value={name}
                 maxLength={40}
                 required
-                onChange={(e) => setName(e.target.value.toLowerCase())}
+                onChange={(e) => changeName(e.target.value.toLowerCase())}
               />
               <p className={`mt-1 text-xs ${nameError ? "text-danger" : "text-muted"}`}>
                 {nameError || "Es también el nombre de su carpeta. Si lo cambias después, la carpeta se mueve."}
@@ -142,7 +164,7 @@ export function Modules() {
                 id="module-kind"
                 className={inputClass}
                 value={kind}
-                onChange={(e) => setKind(e.target.value as ModuleKind)}
+                onChange={(e) => changeNewKind(e.target.value as ModuleKind)}
               >
                 {KINDS.map(([k, label]) => (
                   <option key={k} value={k}>
@@ -151,9 +173,32 @@ export function Modules() {
                 ))}
               </select>
             </div>
-            <Button type="submit" className="sm:mt-5" disabled={busy || !name || nameError !== ""}>
+            <Button
+              type="submit"
+              className="sm:mt-5"
+              disabled={busy || !name || nameError !== "" || planMissing}
+              title={planMissing ? "Completa el plan: de él salen las reglas del módulo" : undefined}
+            >
               Crear
             </Button>
+            <div className="sm:col-span-3">
+              <label className="mb-1 block text-xs text-muted" htmlFor="module-plan">
+                Plan
+              </label>
+              <textarea
+                id="module-plan"
+                className={`${inputClass} h-80 font-mono text-xs`}
+                value={usesOldPlan ? project.pending_plan_markdown : plan}
+                disabled={usesOldPlan}
+                spellCheck={false}
+                onChange={(e) => setPlan(e.target.value)}
+              />
+              <p className="mt-1 text-xs text-muted">
+                Completa la plantilla de su tipo: qué hace, sus datos, sus operaciones o pantallas y sus reglas. Los
+                comentarios <code>&lt;!-- --&gt;</code> son instrucciones y no forman parte del plan. Del plan salen las
+                reglas del módulo, que revisas y apruebas antes de generar su código.
+              </p>
+            </div>
             {hasOldPlan && (
               <label className="flex items-center gap-2 text-sm sm:col-span-3">
                 <input type="checkbox" checked={adopt} onChange={(e) => setAdopt(e.target.checked)} />
@@ -162,7 +207,7 @@ export function Modules() {
             )}
           </form>
           <p className="mt-3 text-xs text-muted">
-            El módulo empieza con la carpeta vacía y sin plan. Para crear módulos a partir de código existente,{" "}
+            El módulo empieza con la carpeta vacía. Para crear módulos a partir de código existente,{" "}
             <Link to={`/p/${project.id}/analyze`} className="text-link hover:underline">
               importa un zip en Analyze
             </Link>

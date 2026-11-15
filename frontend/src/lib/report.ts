@@ -181,7 +181,8 @@ export interface ProposedModule {
   files: number;
   lines: number;
   endpoints: number;
-  plan_markdown: string;
+  /** Decisiones pendientes para quien escriba su plan (código compartido...). */
+  notes?: string[];
 }
 
 export const MODULE_KIND_LABEL: Record<string, string> = {

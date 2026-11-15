@@ -1,15 +1,15 @@
 // Módulos que propone un análisis: uno por cada parte detectada. La persona
-// pone el nombre de cada uno (obligatorio), puede cambiar el tipo o descartar
-// la propuesta, y los crea todos a la vez.
+// pone el nombre de cada uno (obligatorio), puede cambiar el tipo, escribir su
+// plan (opcional: instrucciones para extraer sus reglas del legacy) o
+// descartar la propuesta, y los crea todos a la vez.
 import { useMemo, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 
 import { api, type Module, type ModuleKind } from "../api/client";
+import { isUntouchedTemplate, planTemplate } from "../lib/planTemplates";
 import { MODULE_KIND_LABEL, moduleNameError, type ProposedModule } from "../lib/report";
 import { Button, Card, ErrorText, inputClass } from "./ui";
 
-type Draft = { name: string; kind: ModuleKind; skip: boolean };
+type Draft = { name: string; kind: ModuleKind; skip: boolean; plan: string };
 
 export function ProposedModules({
   projectId,
@@ -33,9 +33,22 @@ export function ProposedModules({
   // Una propuesta ya está creada si hay un módulo que salió de su carpeta.
   const existing = useMemo(() => new Map(modules.map((m) => [m.source_path, m])), [modules]);
   const pending = proposed.filter((p) => !existing.has(p.source_path));
-  const draft = (p: ProposedModule): Draft => drafts[p.source_path] ?? { name: "", kind: p.kind, skip: false };
+  const draft = (p: ProposedModule): Draft =>
+    drafts[p.source_path] ?? { name: "", kind: p.kind, skip: false, plan: planTemplate(p.kind, "") };
   const set = (p: ProposedModule, patch: Partial<Draft>) =>
     setDrafts((d) => ({ ...d, [p.source_path]: { ...draft(p), ...patch } }));
+  // La plantilla sigue al nombre y al tipo mientras no se haya tocado.
+  const setName = (p: ProposedModule, name: string) => {
+    const d = draft(p);
+    set(p, { name, plan: isUntouchedTemplate(d.plan) ? planTemplate(d.kind, name) : d.plan });
+  };
+  const setKind = (p: ProposedModule, kind: ModuleKind) => {
+    const d = draft(p);
+    const replace =
+      isUntouchedTemplate(d.plan) ||
+      confirm(`¿Sustituir lo que has escrito en el plan por la plantilla de ${MODULE_KIND_LABEL[kind]}?`);
+    set(p, { kind, plan: replace ? planTemplate(kind, d.name) : d.plan });
+  };
 
   const chosen = pending.filter((p) => !draft(p).skip);
   const names = chosen.map((p) => draft(p).name.trim());
@@ -54,7 +67,12 @@ export function ProposedModules({
     try {
       const r = await api.createModules(
         projectId,
-        chosen.map((p) => ({ name: draft(p).name.trim(), kind: draft(p).kind, source_path: p.source_path })),
+        chosen.map((p) => ({
+          name: draft(p).name.trim(),
+          kind: draft(p).kind,
+          source_path: p.source_path,
+          plan_markdown: draft(p).plan,
+        })),
         analysisId,
       );
       setDrafts({});
@@ -80,8 +98,9 @@ export function ProposedModules({
     >
       <p className="mb-4 text-sm text-muted">
         El análisis propone un módulo por cada parte que detecta. Pon el nombre de cada uno: será también el nombre de
-        su carpeta (se puede cambiar después en Modules). Cada módulo empieza con una copia de su código de legacy/ y
-        con su propio plan.
+        su carpeta (se puede cambiar después en Modules). El código de legacy/ no se copia: al crearlo se extraen sus
+        reglas, que revisas y apruebas antes de generar el código nuevo. Su plan es opcional: instrucciones para esa
+        extracción (qué añadir, cambiar o dejar fuera).
       </p>
       <ul className="space-y-4">
         {proposed.map((p) => {
@@ -122,7 +141,7 @@ export function ProposedModules({
                       value={d.name}
                       maxLength={40}
                       required
-                      onChange={(e) => set(p, { name: e.target.value.toLowerCase() })}
+                      onChange={(e) => setName(p, e.target.value.toLowerCase())}
                     />
                     {err && <p className="mt-1 text-xs text-danger">{err}</p>}
                   </div>
@@ -134,7 +153,7 @@ export function ProposedModules({
                       id={`kind-${p.source_path}`}
                       className={inputClass}
                       value={d.kind}
-                      onChange={(e) => set(p, { kind: e.target.value as ModuleKind })}
+                      onChange={(e) => setKind(p, e.target.value as ModuleKind)}
                     >
                       {Object.entries(MODULE_KIND_LABEL).map(([k, label]) => (
                         <option key={k} value={k}>
@@ -145,12 +164,29 @@ export function ProposedModules({
                   </div>
                 </div>
               )}
+              {!done && !d.skip && (p.notes ?? []).length > 0 && (
+                <ul className="mt-3 list-disc pl-5 text-xs text-warn">
+                  {(p.notes ?? []).map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              )}
               {!done && !d.skip && (
                 <details className="mt-3">
-                  <summary className="cursor-pointer text-xs text-link">Ver su plan</summary>
-                  <article className="prose-plan mt-2 max-h-80 overflow-auto rounded-lg border border-line bg-bg/40 p-4">
-                    <Markdown remarkPlugins={[remarkGfm]}>{p.plan_markdown}</Markdown>
-                  </article>
+                  <summary className="cursor-pointer text-xs text-link">
+                    Plan (opcional): instrucciones para migrarlo
+                  </summary>
+                  <textarea
+                    aria-label={`Plan de ${d.name || p.source_path}`}
+                    className={`${inputClass} mt-2 h-72 font-mono text-xs`}
+                    value={d.plan}
+                    spellCheck={false}
+                    onChange={(e) => set(p, { plan: e.target.value })}
+                  />
+                  <p className="mt-1 text-xs text-muted">
+                    Lo que escribas manda sobre el legacy: añade lo que falte, corrige lo que cambie y di qué no migrar.
+                    Sin rellenar, las reglas salen solo del legacy.
+                  </p>
                 </details>
               )}
             </li>

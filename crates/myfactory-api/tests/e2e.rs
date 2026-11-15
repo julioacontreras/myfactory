@@ -570,7 +570,7 @@ async fn modules_are_named_by_a_person() {
         .http
         .post(&modules_url)
         .json(&json!({"modules": [
-            {"name": "web", "kind": "frontend", "plan_markdown": "# Plan de web"},
+            {"name": "web", "kind": "frontend", "plan_markdown": "# Plan de web\nUn catálogo de productos."},
             {"name": "pagos", "kind": "service"}
         ]}))
         .send()
@@ -589,8 +589,33 @@ async fn modules_are_named_by_a_person() {
         ),
         (Some("web"), Some("frontend"), Some("web"))
     );
-    assert_eq!(web["plan_markdown"], "# Plan de web");
+    assert_eq!(
+        web["plan_markdown"],
+        "# Plan de web\nUn catálogo de productos."
+    );
     assert_eq!(web["source_path"], "");
+    // Con plan, sus reglas se empiezan a escribir desde él; sin plan, no.
+    let rules: Value = env
+        .http
+        .get(env.url(&format!("/api/modules/{web_id}/rules")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(rules["extraction"].is_object(), "{rules}");
+    let pagos_id = created["modules"][1]["id"].as_str().unwrap();
+    let rules: Value = env
+        .http
+        .get(env.url(&format!("/api/modules/{pagos_id}/rules")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(rules["extraction"].is_null(), "{rules}");
 
     // Nombres y tipos no válidos, y nombres repetidos.
     for (body, code) in [
@@ -882,16 +907,11 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         summary,
         [("legacy/shop/api", "api"), ("legacy/shop/web", "frontend")]
     );
-    let api_plan = proposed[0]["plan_markdown"].as_str().unwrap();
-    assert!(api_plan.contains("de `legacy/shop/api/`"), "{api_plan}");
-    assert!(api_plan.contains("2 endpoints"), "{api_plan}");
-    assert!(
-        !proposed[1]["plan_markdown"]
-            .as_str()
-            .unwrap()
-            .contains("2 endpoints")
-    );
+    // El análisis propone módulos, no planes: el plan lo escribe la persona.
+    assert!(proposed.iter().all(|m| m.get("plan_markdown").is_none()));
+    assert_eq!(proposed[0]["endpoints"], 2);
     assert!(proposed.iter().all(|m| m.get("name").is_none()));
+    let api_plan = "# Plan de pedidos\n<!-- plantilla -->\nLos pedidos se confirman sin cupones.\n";
 
     // Sin nombre no se crea nada; una carpeta que el análisis no propone, tampoco.
     let modules_url = env.url(&format!("/api/projects/{pid}/modules"));
@@ -916,7 +936,7 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         .http
         .post(&modules_url)
         .json(&json!({"analysis_id": analysis_id, "modules": [
-            {"name": "pedidos", "kind": "service", "source_path": "legacy/shop/api"},
+            {"name": "pedidos", "kind": "service", "source_path": "legacy/shop/api", "plan_markdown": api_plan},
             {"name": "tienda", "kind": "frontend", "source_path": "legacy/shop/web"}
         ]}))
         .send()
@@ -930,6 +950,10 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
     assert_eq!(pedidos["source_path"], "legacy/shop/api");
     assert_eq!(pedidos["analysis_id"], analysis_id.as_str());
     assert_eq!(pedidos["plan_markdown"], api_plan);
+    assert_eq!(
+        created["modules"][1]["plan_markdown"], "",
+        "sin plan: solo el legacy"
+    );
     assert_eq!(pedidos["analysis"]["totals"]["endpoints"], 2);
 
     // Cada módulo tiene su carpeta, vacía (el legacy no se copia); legacy/

@@ -110,14 +110,8 @@ impl CodeService for Coder {
         if module.project_id != req.project_id {
             return Err(Status::invalid_argument("el módulo no es de este proyecto"));
         }
-        if module.plan_markdown.trim().is_empty() {
-            return Err(Status::failed_precondition(
-                "el módulo no tiene plan: escríbelo antes de generar",
-            ));
-        }
-        // Un módulo con reglas se escribe desde ellas: tienen que estar
-        // aprobadas. Uno que sale de un análisis y sigue vacío necesita
-        // primero sus reglas (el código legacy no se copia).
+        // Todo módulo se escribe desde sus reglas (salen de su plan o de su
+        // legacy): tienen que existir y estar aprobadas.
         let files: Vec<String> = self
             .ctx
             .memory
@@ -139,17 +133,21 @@ impl CodeService for Coder {
             .collect();
         let rules_dir = format!("{}/rules/", module.path);
         let has_rules = files.iter().any(|f| f.starts_with(&rules_dir));
-        if has_rules && module.rules_commit.is_empty() {
+        if !has_rules {
+            let from = if module.source_path.is_empty() {
+                "su plan".to_owned()
+            } else {
+                format!("{} y su plan", module.source_path)
+            };
             return Err(Status::failed_precondition(format!(
-                "las reglas de {} no están aprobadas: revísalas y apruébalas antes de generar",
+                "el módulo {} aún no tiene reglas: se escriben desde {from}; revísalas y apruébalas antes de generar",
                 module.name
             )));
         }
-        let empty = files.iter().all(|f| f.ends_with("/.gitkeep"));
-        if !has_rules && empty && !module.source_path.is_empty() {
+        if module.rules_commit.is_empty() {
             return Err(Status::failed_precondition(format!(
-                "el módulo {} aún no tiene reglas: extráelas de {} y apruébalas antes de generar",
-                module.name, module.source_path
+                "las reglas de {} no están aprobadas: revísalas y apruébalas antes de generar",
+                module.name
             )));
         }
         let kind = match ModuleKind::try_from(module.kind) {
@@ -158,11 +156,7 @@ impl CodeService for Coder {
             Ok(ModuleKind::Service) => "service",
             _ => "",
         };
-        let rules_commit = if has_rules {
-            module.rules_commit.clone()
-        } else {
-            String::new()
-        };
+        let rules_commit = module.rules_commit.clone();
         let module_analysis = module
             .analysis
             .as_ref()
