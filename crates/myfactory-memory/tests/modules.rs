@@ -8,7 +8,7 @@ use myfactory_proto::memory::v1::{
     AcquireWorktreeRequest, ApproveRulesRequest, CreateModulesRequest, CreateProjectRequest,
     DeleteModuleRequest, GetModuleRequest, GetProjectRequest, ImportZipChunk, ImportZipMetadata,
     IntegrateRequest, ListFilesRequest, ListModulesRequest, ModuleKind, NewModule,
-    ReadFilesRequest, RenameModuleRequest, UpdateModuleRequest, WorktreeMode,
+    ReadFilesRequest, RenameModuleRequest, SaveRulesRequest, UpdateModuleRequest, WorktreeMode,
     import_zip_chunk::Payload, module_service_client::ModuleServiceClient,
     project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
@@ -532,4 +532,57 @@ async fn rules_are_approved_and_lose_approval_when_they_change() {
     assert_eq!(err.code(), Code::FailedPrecondition);
     assert!(err.message().contains("snake_case"), "{}", err.message());
     assert_eq!(get(&mut modules).await.rules_commit, "");
+
+    // Una persona corrige el vocabulario desde la interfaz.
+    let save = |files: Vec<(String, String)>| {
+        let mut modules = modules.clone();
+        let id = m.id.clone();
+        async move {
+            modules
+                .save_rules(SaveRulesRequest {
+                    module_id: id,
+                    files: files.into_iter().collect(),
+                    requested_by: "Ana".into(),
+                })
+                .await
+        }
+    };
+    // Si no es válido, no se guarda nada.
+    let err = save(vec![("vocabulary.json".to_owned(), vocab.to_string())])
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    assert!(
+        err.message().contains("no se ha guardado nada"),
+        "{}",
+        err.message()
+    );
+    let err = save(vec![("code.json".to_owned(), "{}".into())])
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    // Válido: se guarda con el formato de siempre, en un commit.
+    vocab["terms"][0]["id"] = "customer".into();
+    vocab["terms"][0]["status"] = "edited".into();
+    let saved = save(vec![("vocabulary.json".to_owned(), vocab.to_string())])
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(saved.module.unwrap().rules_commit, "");
+    let content = ws
+        .read_files(ReadFilesRequest {
+            project_id: p.id.clone(),
+            commit: saved.commit.clone(),
+            paths: vec!["pedidos/rules/vocabulary.json".into()],
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let text = String::from_utf8(content.files[0].content.clone()).unwrap();
+    assert!(text.starts_with("{\n  \"version\": \"rules/v1\""), "{text}");
+    assert!(text.contains("\"status\": \"edited\""));
+    assert!(h.actions().contains(&"module.rules_edited".to_owned()));
+    // Y ya se puede aprobar.
+    let approved = approve(&mut modules).await.unwrap().into_inner();
+    assert_eq!(approved.rules_commit, saved.commit);
 }
