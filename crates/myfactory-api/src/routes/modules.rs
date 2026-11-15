@@ -12,8 +12,8 @@ use myfactory_rpc::json::{json_to_struct, struct_to_json};
 
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::models::{
-    JsonObject, Module, ModuleList, ModulePatch, ModuleRename, ModuleRules, ModulesIn,
-    RulesExtraction, kind_to_proto,
+    JsonObject, Module, ModuleList, ModulePatch, ModuleRename, ModuleRules, ModuleRulesIn,
+    ModuleRulesSaved, ModulesIn, RulesExtraction, kind_to_proto,
 };
 use crate::state::AppState;
 
@@ -341,6 +341,51 @@ pub async fn delete_module(
         })
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Guarda reglas editadas por una persona, en un commit. Se validan junto
+/// con las que no cambian; si no pasan, no se guarda nada (400 con los
+/// problemas). Quita la aprobación: hay que volver a aprobarlas.
+#[utoipa::path(put, path = "/api/modules/{module_id}/rules", tag = TAG,
+    request_body = ModuleRulesIn,
+    responses((status = 200, body = ModuleRulesSaved), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody)))]
+pub async fn save_module_rules(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+    Json(body): Json<ModuleRulesIn>,
+) -> ApiResult<Json<ModuleRulesSaved>> {
+    ensure_idle(&s, &module_id, "editar las reglas de").await?;
+    let files = body
+        .files
+        .into_iter()
+        .map(|(name, value)| {
+            let name = if name.ends_with(".json") {
+                name
+            } else {
+                format!("{name}.json")
+            };
+            (name, value.to_string())
+        })
+        .collect();
+    let r = s
+        .modules
+        .clone()
+        .save_rules(mem::SaveRulesRequest {
+            module_id,
+            files,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    let module = r
+        .module
+        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory no devolvió el módulo")))?;
+    Ok(Json(ModuleRulesSaved {
+        module: module.into(),
+        commit: r.commit,
+        warnings: r.warnings,
+    }))
 }
 
 /// Reglas del módulo (`<módulo>/rules/` en main), si están aprobadas y la

@@ -174,6 +174,23 @@ impl From<myfactory_proto::analyzer::v1::RulesExtraction> for RulesExtraction {
     }
 }
 
+/// Ficheros de reglas que guarda una persona.
+#[derive(Deserialize, ToSchema)]
+pub struct ModuleRulesIn {
+    /// `vocabulary`, `rules`, `decisions`, `operations` o `screens` → su
+    /// contenido JSON. Solo los que cambian.
+    #[schema(value_type = HashMap<String, Value>)]
+    pub files: JsonObject,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ModuleRulesSaved {
+    pub module: Module,
+    pub commit: String,
+    /// Avisos del validador (no impiden guardar).
+    pub warnings: Vec<String>,
+}
+
 /// Las reglas de un módulo: sus ficheros en main, si están aprobadas y la
 /// última extracción.
 #[derive(Serialize, ToSchema)]

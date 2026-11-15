@@ -282,6 +282,8 @@ pub enum TreeOp {
     EmptyDir { path: String },
     /// Quita la carpeta `path`.
     Remove { path: String },
+    /// Escribe el fichero `path` con `content` (lo crea o lo sustituye).
+    WriteFile { path: String, content: Vec<u8> },
 }
 
 /// Confirma en `worktree` (creado con `--no-checkout` sobre HEAD) el árbol de
@@ -325,6 +327,23 @@ pub async fn commit_tree_ops(
                 run(
                     worktree,
                     ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", path],
+                )
+                .await?;
+            }
+            TreeOp::WriteFile { path, content } => {
+                let blob =
+                    run_raw(worktree, ["hash-object", "-w", "--stdin"], Some(content)).await?;
+                if blob.status != 0 {
+                    bail!("git hash-object falló: {}", blob.stderr);
+                }
+                run(
+                    worktree,
+                    [
+                        "update-index".to_owned(),
+                        "--add".to_owned(),
+                        "--cacheinfo".to_owned(),
+                        format!("100644,{},{path}", blob.stdout_str()),
+                    ],
                 )
                 .await?;
             }

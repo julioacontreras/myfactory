@@ -34,6 +34,7 @@ export type TicketList = S["TicketList"];
 export type JiraCheck = S["JiraCheck"];
 export type ModuleRules = S["ModuleRules"];
 export type RulesExtraction = S["RulesExtraction"];
+export type ModuleRulesSaved = S["ModuleRulesSaved"];
 
 /** Error de la API, con el mensaje de `detail`. */
 export class ApiError extends Error {
@@ -96,6 +97,9 @@ export const api = {
   getModuleRules: (moduleId: string) => request<ModuleRules>("GET", `${m(moduleId)}/rules`),
   /** Extrae otra vez las reglas desde los hechos del análisis (quita la aprobación). */
   extractModuleRules: (moduleId: string) => request<RulesExtraction>("POST", `${m(moduleId)}/rules/extract`),
+  /** Guarda reglas editadas (solo los ficheros que cambian); quita la aprobación. */
+  saveModuleRules: (moduleId: string, files: Record<string, unknown>) =>
+    request<ModuleRulesSaved>("PUT", `${m(moduleId)}/rules`, { files }),
   /** Aprueba las reglas tal como están en main; después se puede generar. */
   approveModuleRules: (moduleId: string) => request<Module>("POST", `${m(moduleId)}/rules/approve`),
 
