@@ -366,6 +366,133 @@ pub struct OperationIr {
     pub decisions: Vec<String>,
     pub reads: Vec<String>,
     pub writes: Vec<String>,
+    /// Su flujo, si lo tiene: entonces su código se genera.
+    pub flow: Option<FlowIr>,
+}
+
+/// Flujo de una operación, con tipos.
+#[derive(Debug, Clone)]
+pub struct FlowIr {
+    /// La petición como tipo del dominio (`ConfirmOrderRequest`; su "término"
+    /// es `confirm_order_request`, como el mensaje del .proto).
+    pub request: TypeDef,
+    /// La respuesta (`ConfirmOrderResponse`).
+    pub response: TypeDef,
+    pub vars: Vec<VarDef>,
+    pub steps: Vec<StepIr>,
+    /// Pasos `call`: funciones que escribe el programador.
+    pub hooks: Vec<HookDef>,
+}
+
+#[derive(Debug, Clone)]
+pub struct VarDef {
+    pub name: String,
+    pub kind: VarKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum VarKind {
+    /// Una entidad (puede faltar).
+    One(String),
+    /// Varias entidades.
+    Many(String),
+    /// Resultado de una tabla de decisión (`D001Output`).
+    Decision { output_type: String, collect: bool },
+}
+
+#[derive(Debug, Clone)]
+pub struct HookDef {
+    pub name: String,
+    pub description: String,
+    /// Nombres de `BusinessError` con los que puede terminar.
+    pub errors: Vec<String>,
+}
+
+/// Cómo se busca una entidad.
+#[derive(Debug, Clone)]
+pub enum LoadBy {
+    /// Por su clave (texto).
+    Key(TExpr),
+    /// La primera que cumple todo: (atributo de `item`, valor).
+    Filter(Vec<(TExpr, TExpr)>),
+    /// La única (o la de por defecto).
+    Single,
+}
+
+/// Valor de un campo de la respuesta.
+#[derive(Debug, Clone)]
+pub enum ReturnValue {
+    /// Una variable entera (un `ref` o una lista de `ref`).
+    Var(String),
+    Expr(TExpr),
+    /// Sin valor (campo opcional).
+    Null,
+}
+
+/// Paso de un flujo, con tipos. Los errores son nombres de `BusinessError`.
+#[derive(Debug, Clone)]
+pub enum StepIr {
+    Load {
+        var: String,
+        term: String,
+        by: LoadBy,
+        error: Option<String>,
+    },
+    List {
+        var: String,
+        term: String,
+        filter: Vec<(TExpr, TExpr)>,
+    },
+    Create {
+        var: String,
+        term: String,
+        values: Vec<(FieldDef, TExpr)>,
+        /// El término tiene `id` y no se da: se genera.
+        gen_id: bool,
+    },
+    Check {
+        rule_fn: String,
+        args: Vec<String>,
+        error: String,
+    },
+    Fail {
+        when: TExpr,
+        error: String,
+    },
+    Derive {
+        rule_fn: String,
+        args: Vec<String>,
+        var: String,
+        field: FieldDef,
+    },
+    Decide {
+        decision_fn: String,
+        args: Vec<String>,
+        var: String,
+        collect: bool,
+        error: Option<String>,
+    },
+    Set {
+        var: String,
+        field: FieldDef,
+        value: TExpr,
+    },
+    Save {
+        var: String,
+        term: String,
+        key: TExpr,
+    },
+    Delete {
+        var: String,
+        term: String,
+        key: TExpr,
+    },
+    Call {
+        name: String,
+    },
+    Return {
+        fields: Vec<(FieldDef, ReturnValue)>,
+    },
 }
 
 /// Error de negocio (`ORDER_BELOW_MINIMUM`).

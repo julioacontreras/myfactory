@@ -8,6 +8,9 @@
 //!
 //! Los términos raíz son parámetros por referencia (`order: &Order`).
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 use myfactory_ir::*;
 
 use crate::names::{ident, quoted, variant};
@@ -49,6 +52,10 @@ pub fn coerce(code: &str, from: &IrType, to: &IrType) -> String {
         (a, b) if a == b => code.to_owned(),
         (IrType::Integer, IrType::Decimal) => format!("{code}.map(Decimal::from)"),
         (IrType::Enum(_), IrType::String) => format!("{code}.map(|v| v.as_str().to_owned())"),
+        // De un enum a otro por su valor.
+        (IrType::Enum(_), IrType::Enum(to)) => {
+            format!("{code}.and_then(|v| {to}::parse(v.as_str()))")
+        }
         (IrType::List(a), IrType::List(b)) if **a == IrType::Integer && **b == IrType::Decimal => {
             format!("{code}.into_iter().map(Decimal::from).collect::<Vec<_>>()")
         }
@@ -76,9 +83,30 @@ fn cmp_op(op: CmpOp) -> &'static str {
     }
 }
 
+thread_local! {
+    /// Código de cada raíz mientras se compila un flujo (`order` →
+    /// `flow.order.as_ref()`). Sin él, las raíces son parámetros (`Some(order)`).
+    static ROOTS: RefCell<Option<BTreeMap<String, String>>> = const { RefCell::new(None) };
+}
+
+/// Compila `f` con estas raíces (el generador es de un solo hilo).
+pub fn with_roots<R>(roots: BTreeMap<String, String>, f: impl FnOnce() -> R) -> R {
+    let saved = ROOTS.with(|r| r.replace(Some(roots)));
+    let out = f();
+    ROOTS.with(|r| *r.borrow_mut() = saved);
+    out
+}
+
+/// Código de una raíz: un `Option<&T>`.
+pub fn root(name: &str) -> String {
+    ROOTS
+        .with(|r| r.borrow().as_ref().and_then(|m| m.get(name).cloned()))
+        .unwrap_or_else(|| format!("Some({})", ident(name)))
+}
+
 /// Ruta desde un parámetro (`order.customer.tier`).
-pub fn path(root: &str, steps: &[PathStep]) -> String {
-    let mut code = format!("Some({})", ident(root));
+pub fn path(root_name: &str, steps: &[PathStep]) -> String {
+    let mut code = root(root_name);
     let mut list = false;
     for st in steps {
         let f = ident(&st.attr);

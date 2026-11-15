@@ -13,10 +13,15 @@ use myfactory_rules::{Attribute, DECISIONS, Issue, RULES, RuleKind, RuleSet, Val
 
 use crate::model::*;
 
+mod flow;
+
 /// Contexto de la conversión: el vocabulario y los problemas encontrados.
 struct Lower<'a> {
     set: &'a RuleSet,
     issues: Vec<Issue>,
+    /// Dentro de un flujo: sus variables (nombre → término, propio o
+    /// sintético). Las rutas empiezan por una de ellas, no por un término.
+    scope: Option<Vec<(String, myfactory_rules::Term)>>,
 }
 
 /// Nombre del enum de un atributo: `order` + `status` → `OrderStatus`.
@@ -40,11 +45,12 @@ pub fn lower(module: &str, set: &RuleSet) -> Result<Ir, Vec<Issue>> {
     let mut l = Lower {
         set,
         issues: Vec::new(),
+        scope: None,
     };
     let (types, enums) = l.types();
     let rules = l.rules();
     let decisions = l.decisions();
-    let (operations, errors, op_enums) = l.operations();
+    let (operations, errors, op_enums) = l.operations(&types, &rules, &decisions);
     if !l.issues.is_empty() {
         return Err(l.issues);
     }
@@ -115,7 +121,11 @@ fn comparable(a: &IrType, b: &IrType) -> bool {
         || *b == IrType::Null
         || matches!(
             (a, b),
-            (IrType::Enum(_), IrType::String) | (IrType::String, IrType::Enum(_))
+            (IrType::Enum(_), IrType::String)
+                | (IrType::String, IrType::Enum(_))
+                // Dos enums distintos (el de la petición y el del término):
+                // se comparan por su valor.
+                | (IrType::Enum(_), IrType::Enum(_))
         )
 }
 
@@ -182,9 +192,24 @@ impl Lower<'_> {
     /// Resuelve `order.customer.tier` con el tipo de cada tramo.
     fn path(&mut self, file: &str, at: &str, parts: &[String]) -> Option<TExpr> {
         let voc = self.set.vocabulary.as_ref()?;
-        let find = |id: &str| voc.terms.iter().find(|t| t.id == id);
-        let Some(mut term) = find(&parts[0]) else {
-            self.issue(file, at, format!("`{}` no es un término", parts[0]));
+        let find = |id: &str| voc.terms.iter().find(|t| t.id == id).cloned();
+        let root = match &self.scope {
+            Some(scope) => scope
+                .iter()
+                .find(|(n, _)| *n == parts[0])
+                .map(|(_, t)| t.clone()),
+            None => find(&parts[0]),
+        };
+        let Some(mut term) = root else {
+            let msg = if self.scope.is_some() {
+                format!(
+                    "`{}` no es una variable del flujo: usa `input` o una creada antes con `as`",
+                    parts[0]
+                )
+            } else {
+                format!("`{}` no es un término", parts[0])
+            };
+            self.issue(file, at, msg);
             return None;
         };
         let mut steps = Vec::new();
@@ -508,13 +533,30 @@ impl Lower<'_> {
         Some(())
     }
 
+    /// Valores de un enum: de un atributo del vocabulario o de un campo de
+    /// una operación.
     fn enum_values(&self, name: &str) -> Option<Vec<String>> {
-        self.set.vocabulary.as_ref()?.terms.iter().find_map(|t| {
-            t.attributes
-                .iter()
-                .find(|a| a.value_type == ValueType::Enum && enum_name(&t.id, &a.id) == name)
-                .map(|a| a.values.clone())
-        })
+        let terms = self
+            .set
+            .vocabulary
+            .iter()
+            .flat_map(|v| &v.terms)
+            .flat_map(|t| t.attributes.iter().map(move |a| (t.id.clone(), a)));
+        let ops = self
+            .set
+            .operations
+            .iter()
+            .flat_map(|o| &o.operations)
+            .flat_map(|o| {
+                o.input
+                    .iter()
+                    .chain(&o.output)
+                    .map(move |a| (snake(&o.id), a))
+            });
+        terms
+            .chain(ops)
+            .find(|(owner, a)| a.value_type == ValueType::Enum && enum_name(owner, &a.id) == name)
+            .map(|(_, a)| a.values.clone())
     }
 
     fn call(&mut self, file: &str, at: &str, name: &str, args: &[Expr]) -> Option<TExpr> {
@@ -884,7 +926,12 @@ impl Lower<'_> {
     }
 
     /// Operaciones, errores de negocio y enums de sus campos.
-    fn operations(&mut self) -> (Vec<OperationIr>, Vec<ErrorDef>, Vec<EnumDef>) {
+    fn operations(
+        &mut self,
+        types: &[TypeDef],
+        rules: &[RuleIr],
+        decisions: &[DecisionIr],
+    ) -> (Vec<OperationIr>, Vec<ErrorDef>, Vec<EnumDef>) {
         let mut ops = Vec::new();
         let mut errors: Vec<ErrorDef> = Vec::new();
         let mut enums: Vec<EnumDef> = Vec::new();
@@ -935,6 +982,7 @@ impl Lower<'_> {
                 decisions: o.decisions.clone(),
                 reads: o.reads.clone(),
                 writes: o.writes.clone(),
+                flow: self.flow(o, &owner, types, rules, decisions),
             });
         }
         (ops, errors, enums)

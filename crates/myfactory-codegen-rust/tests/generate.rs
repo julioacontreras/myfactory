@@ -93,12 +93,169 @@ fn deterministic_and_marked() {
     );
 }
 
-fn cargo_test(module: &str, files: &[File]) {
+/// Test de integración de los flujos de la tienda: lo que harían las
+/// operaciones de verdad, contra el código generado.
+const SHOP_FLOWS: &str = r#"
+use order_service::generated::{feel, flows, store::Repository, types::*};
+use order_service::{pb, state::AppState};
+
+fn order(amount: &str, tier: CustomerTier) -> Order {
+    Order {
+        customer: Some(Box::new(Customer { email: "ana@example.com".into(), tier })),
+        lines: vec![OrderLine { product_code: "P-1".into(), quantity: 1, amount: feel::dec(amount).unwrap() }],
+        status: OrderStatus::Draft,
+        ..Default::default()
+    }
+}
+
+async fn state() -> AppState {
+    let state = AppState::default();
+    state.settings.save("default", Settings { min_order_amount: feel::dec("50").unwrap() }).await;
+    state
+}
+
+fn confirm(id: &str) -> pb::ConfirmOrderRequest {
+    pb::ConfirmOrderRequest { order_id: id.into() }
+}
+
+#[tokio::test]
+async fn confirm_order_applies_discount_and_saves() {
+    let state = state().await;
+    state.order.save("o1", order("150", CustomerTier::Gold)).await;
+    let r = flows::confirm_order(&state, confirm("o1")).await.unwrap();
+    let o = r.order.unwrap();
+    // D-001: oro y 150 → 10 %; R-001: 150 - 15.
+    assert_eq!(feel::dec(&o.total), feel::dec("135"));
+    assert_eq!(o.discount.as_deref().and_then(feel::dec), feel::dec("15"));
+    assert_eq!(o.status, pb::order::Status::Confirmed as i32);
+    assert_eq!(state.order.get("o1").await.unwrap().status, OrderStatus::Confirmed);
+    let g = flows::get_order(&state, pb::GetOrderRequest { order_id: "o1".into() }).await.unwrap();
+    assert_eq!(g.order.unwrap().status, pb::order::Status::Confirmed as i32);
+}
+
+#[tokio::test]
+async fn confirm_order_errors() {
+    let state = state().await;
+    let e = flows::confirm_order(&state, confirm("nope")).await.unwrap_err();
+    assert!(e.message().starts_with("ORDER_NOT_FOUND"), "{e:?}");
+    state.order.save("o2", order("20", CustomerTier::Basic)).await;
+    let e = flows::confirm_order(&state, confirm("o2")).await.unwrap_err();
+    assert!(e.message().starts_with("ORDER_BELOW_MINIMUM"), "{e:?}");
+    let mut empty = order("0", CustomerTier::Basic);
+    empty.lines.clear();
+    state.order.save("o3", empty).await;
+    let e = flows::confirm_order(&state, confirm("o3")).await.unwrap_err();
+    assert!(e.message().starts_with("ORDER_WITHOUT_LINES"), "{e:?}");
+    // Nada se guardó confirmado.
+    assert_eq!(state.order.get("o2").await.unwrap().status, OrderStatus::Draft);
+}
+"#;
+
+/// La tienda con dos operaciones más, para los pasos que ella no usa:
+/// `where`, `fail`, `create`, `call`, `list` y un enum de la petición que
+/// pasa al del término.
+fn extra_rules() -> RuleSet {
+    let mut files = read_rules(&shop_dir());
+    let mut ops: serde_json::Value = serde_json::from_str(&files["operations.json"]).unwrap();
+    let tier = serde_json::json!({"id": "tier", "type": "enum", "values": ["basic", "gold", "vip"], "required": true});
+    let list = ops["operations"].as_array_mut().unwrap();
+    list.push(serde_json::json!({
+        "id": "RegisterCustomer", "kind": "command", "description": "Da de alta un cliente.",
+        "exposure": "internal",
+        "input": [{"id": "email", "type": "string", "required": true}, tier],
+        "output": [{"id": "customer", "type": "ref", "ref": "customer", "required": true}],
+        "errors": [{"id": "EMAIL_TAKEN", "description": "Ya hay un cliente con ese correo."}],
+        "reads": ["customer"], "writes": ["customer"],
+        "flow": [
+            {"step": "load", "as": "existing", "term": "customer", "where": {"email": "input.email"}},
+            {"step": "fail", "when": "existing != null", "error": "EMAIL_TAKEN"},
+            {"step": "create", "as": "customer", "term": "customer", "values": {"email": "input.email", "tier": "input.tier"}},
+            {"step": "call", "name": "normalize_email", "description": "Deja el correo en minúsculas.", "errors": ["EMAIL_TAKEN"]},
+            {"step": "save", "var": "customer", "key": "customer.email"},
+            {"step": "return"}
+        ],
+        "trace": [], "confidence": "high", "status": "edited"
+    }));
+    list.push(serde_json::json!({
+        "id": "ListCustomers", "kind": "query", "description": "Clientes de una categoría.",
+        "exposure": "internal",
+        "input": [tier],
+        "output": [{"id": "customers", "type": "ref", "ref": "customer", "many": true}],
+        "reads": ["customer"],
+        "flow": [
+            {"step": "list", "as": "customers", "term": "customer", "where": {"tier": "input.tier"}},
+            {"step": "return"}
+        ],
+        "trace": [], "confidence": "high", "status": "edited"
+    }));
+    files.insert("operations.json".into(), ops.to_string());
+    let (set, issues) = RuleSet::parse(&files);
+    assert!(
+        issues
+            .iter()
+            .all(|i| i.severity != myfactory_rules::Severity::Error),
+        "{issues:?}"
+    );
+    set
+}
+
+/// El paso `call` escrito "a mano", como lo haría el programador.
+const EXTRA_HOOK: &str = r#"
+use tonic::Status;
+
+use crate::generated::flows::RegisterCustomerFlow;
+use crate::state::AppState;
+
+/// Deja el correo en minúsculas.
+pub async fn normalize_email(state: &AppState, flow: &mut RegisterCustomerFlow) -> Result<(), Status> {
+    let _ = state;
+    if let Some(c) = flow.customer.as_mut() {
+        c.email = c.email.to_lowercase();
+    }
+    Ok(())
+}
+"#;
+
+const EXTRA_FLOWS: &str = r#"
+use shop_extra::generated::{flows, store::Repository, types::*};
+use shop_extra::{pb, state::AppState};
+
+fn register(email: &str, tier: pb::register_customer_request::Tier) -> pb::RegisterCustomerRequest {
+    pb::RegisterCustomerRequest { email: email.into(), tier: tier as i32 }
+}
+
+#[tokio::test]
+async fn register_and_list() {
+    use pb::register_customer_request::Tier;
+    let state = AppState::default();
+    let r = flows::register_customer(&state, register("Ana@Example.com", Tier::Gold)).await.unwrap();
+    let c = r.customer.unwrap();
+    // El paso `call` pasó el correo a minúsculas antes de guardar.
+    assert_eq!(c.email, "ana@example.com");
+    assert_eq!(c.tier, pb::customer::Tier::Gold as i32);
+    let saved = state.customer.get("ana@example.com").await.unwrap();
+    assert_eq!(saved.tier, CustomerTier::Gold);
+    // Otra vez el mismo correo: EMAIL_TAKEN (lo busca con `where`).
+    let e = flows::register_customer(&state, register("ana@example.com", Tier::Vip)).await.unwrap_err();
+    assert!(e.message().starts_with("EMAIL_TAKEN"), "{e:?}");
+    flows::register_customer(&state, register("bea@example.com", Tier::Basic)).await.unwrap();
+    let list = flows::list_customers(&state, pb::ListCustomersRequest { tier: pb::list_customers_request::Tier::Gold as i32 }).await.unwrap();
+    let emails: Vec<String> = list.customers.into_iter().map(|c| c.email).collect();
+    assert_eq!(emails, ["ana@example.com"]);
+}
+"#;
+
+fn cargo_test(module: &str, files: &[File], extra_test: Option<&str>) {
     let tmp = tempfile::tempdir().unwrap();
     for f in files {
         let p = tmp.path().join(&f.path);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, &f.content).unwrap();
+    }
+    if let Some(test) = extra_test {
+        let p = tmp.path().join(module).join("tests/flows.rs");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, test).unwrap();
     }
     let dir = tmp.path().join(module);
     // Fuera del workspace: un workspace propio.
@@ -132,9 +289,32 @@ fn compiles_and_tests_pass() {
         eprintln!("sin TEST_CARGO_BUILD: no se compila");
         return;
     }
-    cargo_test("order-service", &gen_from("order-service", &shop_dir()));
+    cargo_test(
+        "order-service",
+        &gen_from("order-service", &shop_dir()),
+        Some(SHOP_FLOWS),
+    );
+    // Los pasos que la tienda no usa, con un `call` escrito a mano.
+    let mut extra = generate("shop-extra", &extra_rules()).unwrap_or_else(|e| panic!("{e}"));
+    let hook = extra
+        .iter_mut()
+        .find(|f| f.path == "shop-extra/src/ops/register_customer.rs")
+        .expect("el stub del paso call");
+    assert!(
+        hook.content.contains("pub async fn normalize_email("),
+        "{}",
+        hook.content
+    );
+    hook.content = EXTRA_HOOK.to_owned();
+    assert!(
+        !extra
+            .iter()
+            .any(|f| f.path == "shop-extra/src/ops/list_customers.rs"),
+        "sin pasos call no hay nada que escribir"
+    );
+    cargo_test("shop-extra", &extra, Some(EXTRA_FLOWS));
     if let Ok(dir) = std::env::var("TEST_RULES_DIR") {
         let module = std::env::var("TEST_RULES_MODULE").unwrap_or_else(|_| "real-service".into());
-        cargo_test(&module, &gen_from(&module, Path::new(&dir)));
+        cargo_test(&module, &gen_from(&module, Path::new(&dir)), None);
     }
 }
