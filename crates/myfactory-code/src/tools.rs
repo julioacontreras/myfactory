@@ -300,6 +300,11 @@ impl Workspace {
         if start > lines.len() {
             return Err(err(format!("{rel} tiene {} líneas", lines.len())));
         }
+        if end < start {
+            return Err(err(format!(
+                "end_line ({end_line}) es menor que start_line ({start}): pide un rango válido"
+            )));
+        }
         let mut out: String = lines[start - 1..end]
             .iter()
             .enumerate()
@@ -657,6 +662,13 @@ mod tests {
             w.read("legacy/src/a.ts", 0, 0)
                 .unwrap()
                 .contains("    2\texport const b = 2;")
+        );
+        // Un rango al revés es un error para el modelo, no un pánico.
+        assert!(
+            w.read("legacy/src/a.ts", 2, 1)
+                .unwrap_err()
+                .0
+                .contains("menor que start_line")
         );
         assert!(
             w.edit("legacy/src/a.ts", "export const", "x")
