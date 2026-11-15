@@ -137,6 +137,10 @@ pub struct Spec {
     pub rust_bin: String,
     /// Rust: hay Cargo.lock (se compila con --locked).
     pub rust_locked: bool,
+    /// Rust: módulos hermanos cuyo `.proto` compila `build.rs`
+    /// (`../<módulo>/proto`). Su carpeta `proto/` entra en la build como un
+    /// contexto más (`proto-<módulo>`).
+    pub proto_deps: Vec<String>,
     /// Python: se instala con requirements.txt (si no, con pyproject.toml).
     pub python_requirements: bool,
     pub gaps: Vec<Gap>,
@@ -157,6 +161,7 @@ impl Spec {
             go_main: String::new(),
             rust_bin: String::new(),
             rust_locked: false,
+            proto_deps: Vec::new(),
             python_requirements: false,
             gaps: Vec::new(),
             warnings: Vec::new(),
@@ -505,6 +510,26 @@ fn go(dir: &Path) -> Spec {
     s
 }
 
+/// Módulos hermanos cuyo `.proto` usa `build.rs` (`../pagos/proto/...`) y
+/// que existen junto a este, con su carpeta `proto/`.
+pub fn proto_deps(dir: &Path) -> Vec<String> {
+    let Some(build) = read(dir, "build.rs") else {
+        return Vec::new();
+    };
+    let re = Regex::new(r"\.\./([a-z][a-z0-9-]*)/proto\b").expect("regex válida");
+    let mut deps: Vec<String> = re
+        .captures_iter(&build)
+        .map(|c| c[1].to_owned())
+        .filter(|m| {
+            dir.parent()
+                .is_some_and(|p| p.join(m).join("proto").is_dir())
+        })
+        .collect();
+    deps.sort();
+    deps.dedup();
+    deps
+}
+
 fn rust(dir: &Path) -> Spec {
     let mut s = Spec::empty(8080);
     s.ecosystem = Some(Ecosystem::Rust);
@@ -533,8 +558,9 @@ fn rust(dir: &Path) -> Spec {
             .push("Es un workspace de Cargo: indica qué binario se despliega.".into()),
         _ => {}
     }
+    s.proto_deps = proto_deps(dir);
     let deps = read(dir, "Cargo.toml").unwrap_or_default();
-    s.framework = ["axum", "actix-web", "rocket", "warp"]
+    s.framework = ["tonic", "axum", "actix-web", "rocket", "warp"]
         .iter()
         .find(|f| deps.contains(*f))
         .map(|f| f.to_string())
