@@ -84,9 +84,10 @@ services:
         condition: service_started
     healthcheck: *grpc-health
 
-  # Analiza legacy/ en worktrees de lectura: monta solo la carpeta de
-  # worktrees, en solo lectura y en la misma ruta que myfactory-memory.
-  # Necesita salida a internet solo para descargar la base de datos de Trivy.
+  # Analiza legacy/ en worktrees de lectura y extrae las reglas de los
+  # módulos con Claude: monta solo la carpeta de worktrees, en la misma ruta
+  # que myfactory-memory. Necesita salida a internet para Claude y para
+  # descargar la base de datos de Trivy.
   myfactory-analyzer:
     <<: *service
     build:
@@ -95,12 +96,16 @@ services:
     image: myfactory/analyzer:dev
     environment:
       DATABASE_URL: postgres://myfactory_analyzer:${ANALYZER_DB_PASSWORD}@postgres:5432/myfactory
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+    secrets:
+      - anthropic_api_key
     volumes:
       - sockets:/run/myfactory
+      # Lee el código en worktrees de lectura y escribe <módulo>/rules/ en
+      # los suyos de escritura (las reglas extraídas).
       - type: volume
         source: workspaces
         target: /workspaces/worktrees
-        read_only: true
         volume:
           subpath: worktrees
       # Base de datos de vulnerabilidades de Trivy (se descarga y se actualiza sola).

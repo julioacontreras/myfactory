@@ -7,15 +7,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use myfactory_analyzer::tracker::MemoryTracker;
+use myfactory_llm::scripted::{self, Scripted};
 use myfactory_proto::analyzer::v1::{
-    AnalysisStatus, GetAnalysisRequest, ListAnalysesRequest, StartAnalysisRequest,
-    analyzer_service_client::AnalyzerServiceClient,
+    AnalysisStatus, GetAnalysisRequest, GetRulesExtractionRequest, ListAnalysesRequest,
+    ListRulesExtractionsRequest, RulesExtractionStatus, StartAnalysisRequest,
+    StartRulesExtractionRequest, analyzer_service_client::AnalyzerServiceClient,
 };
 use myfactory_proto::memory::v1::{
     CreateModulesRequest, CreateProjectRequest, GetGraphRequest, GetModuleRequest, ImportZipChunk,
-    ImportZipMetadata, ModuleKind, NewModule, graph_service_client::GraphServiceClient,
-    import_zip_chunk::Payload, module_service_client::ModuleServiceClient,
-    project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
+    ImportZipMetadata, ModuleKind, NewModule, ReadFilesRequest,
+    graph_service_client::GraphServiceClient, import_zip_chunk::Payload,
+    module_service_client::ModuleServiceClient, project_service_client::ProjectServiceClient,
+    workspace_service_client::WorkspaceServiceClient,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
@@ -101,6 +104,41 @@ async fn analyzes_the_imported_code() {
     myfactory_analyzer::MIGRATOR.run(&an_pool).await.unwrap();
     let facts_pool = an_pool.clone();
     let tracker = Arc::new(MemoryTracker::default());
+    // El "modelo" de la extracción de reglas: tres respuestas guionizadas
+    // (vocabulario, operaciones y reglas).
+    let llm = Arc::new(Scripted::new());
+    let model = "claude-opus-5-5";
+    let tr = |line: u32, fact: &str| serde_json::json!([{"file": "legacy/auth/src/routes.ts", "line": line, "fact": fact}]);
+    llm.push(scripted::text(
+        model,
+        &serde_json::json!({"terms": [{"id": "credentials", "name": "Credenciales",
+            "attributes": [{"id": "user", "type": "string", "required": true}],
+            "trace": tr(1, "operation:1"), "confidence": "high", "status": "extracted"}]})
+        .to_string(),
+        1_000,
+    ))
+    .push(scripted::text(
+        model,
+        &serde_json::json!({"operations": [{"id": "Login", "kind": "command",
+            "description": "Inicia una sesión.", "exposure": "public",
+            "input": [{"id": "user", "type": "string", "required": true}],
+            "errors": [{"id": "EMPTY_USER", "description": "Falta el usuario."}],
+            "reads": ["credentials"],
+            "trace": tr(3, "operation:2"), "confidence": "high", "status": "extracted"}]})
+        .to_string(),
+        1_000,
+    ))
+    .push(scripted::text(
+        model,
+        &serde_json::json!({"rules": [{"id": "R-001", "kind": "obligation",
+            "statement": "Para iniciar sesión hace falta un usuario.",
+            "condition": "credentials.user != \"\"", "terms": ["credentials.user"],
+            "applies_to": ["Login"], "trace": tr(5, "branch:1"),
+            "confidence": "medium", "status": "extracted"}],
+            "error_links": [{"operation": "Login", "error": "EMPTY_USER", "rule": "R-001"}]})
+        .to_string(),
+        1_000,
+    ));
     let ctx = Arc::new(myfactory_analyzer::Ctx {
         pool: an_pool,
         config: myfactory_analyzer::Config {
@@ -110,6 +148,8 @@ async fn analyzes_the_imported_code() {
         memory: myfactory_analyzer::Memory::new(mem_channel.clone()),
         tracker: tracker.clone(),
         wake: tokio::sync::Notify::new(),
+        providers: myfactory_llm::Providers::new().with("claude", llm.clone()),
+        wake_rules: tokio::sync::Notify::new(),
     });
     let an_socket = dir.path().join("myfactory-analyzer.sock");
     let (an_stop, an_rx) = tokio::sync::oneshot::channel::<()>();
@@ -159,7 +199,7 @@ async fn analyzes_the_imported_code() {
         ),
         (
             "auth-main/src/routes.ts",
-            "export function routes(app: any) {\n  app.post<{ Body: { u: string } }>(\n    '/auth/login',\n    async () => ({})\n  );\n}\n",
+            "export function routes(app: any) {\n  app.post<{ Body: { u: string } }>(\n    '/auth/login',\n    async (req: any) => {\n      if (!req.body.u) { throw new Error('user'); }\n      return {};\n    }\n  );\n}\n",
         ),
     ]);
     let mut ws = WorkspaceServiceClient::new(mem_channel.clone());
@@ -237,8 +277,9 @@ async fn analyzes_the_imported_code() {
     assert!(plan.contains("de `legacy/auth/`"), "{plan}");
 
     // Sus hechos quedan guardados, con rutas del repositorio: la función
-    // `routes` y los dos endpoints son operaciones.
+    // `routes` y los dos endpoints son operaciones; la guarda, una condición.
     assert_eq!(prop["facts"]["operation"], 3, "{prop}");
+    assert_eq!(prop["facts"]["branch"], 1, "{prop}");
     let stored = myfactory_analyzer::store::facts_by_source(
         &facts_pool,
         started.id.parse().unwrap(),
@@ -248,7 +289,7 @@ async fn analyzes_the_imported_code() {
     .unwrap()
     .expect("hechos de la parte");
     assert_eq!(stored.version, "facts/v1");
-    assert_eq!(stored.facts.len(), 3);
+    assert_eq!(stored.facts.len(), 4);
     assert!(
         stored
             .facts
@@ -313,6 +354,140 @@ async fn analyzes_the_imported_code() {
     let summary = myfactory_rpc::json::struct_to_json(module.analysis.as_ref().unwrap());
     assert_eq!(summary["analysis_id"], of_module.id.as_str());
     assert_eq!(summary["totals"]["files"], 3);
+
+    // Extracción de reglas del módulo, a partir de los hechos de su parte.
+    let extraction = analyzer
+        .start_rules_extraction(StartRulesExtractionRequest {
+            module_id: module.id.clone(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let extraction = {
+        let mut e = extraction;
+        for _ in 0..300 {
+            let s = e.status();
+            if s != RulesExtractionStatus::Queued && s != RulesExtractionStatus::Running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            e = analyzer
+                .get_rules_extraction(GetRulesExtractionRequest {
+                    extraction_id: e.id.clone(),
+                })
+                .await
+                .unwrap()
+                .into_inner();
+        }
+        e
+    };
+    assert_eq!(
+        extraction.status(),
+        RulesExtractionStatus::Succeeded,
+        "{}",
+        extraction.error
+    );
+    assert_eq!(llm.remaining(), 0, "las tres respuestas usadas");
+    assert_eq!(extraction.cost_micros_usd, 3_000);
+    let report = myfactory_rpc::json::struct_to_json(extraction.report.as_ref().unwrap());
+    assert_eq!(report["counts"]["rules"], 1, "{report}");
+    assert_eq!(report["needs_review"], 1, "confianza media: para revisar");
+    assert_eq!(report["plan_updated"], true);
+
+    // Las reglas están en main, en la carpeta del módulo, y son válidas.
+    let read = WorkspaceServiceClient::new(mem_channel.clone())
+        .read_files(ReadFilesRequest {
+            project_id: p.id.clone(),
+            commit: String::new(),
+            paths: vec![
+                "login/rules/vocabulary.json".into(),
+                "login/rules/rules.json".into(),
+                "login/rules/operations.json".into(),
+            ],
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(read.commit, extraction.commit);
+    let files: std::collections::BTreeMap<String, String> = read
+        .files
+        .iter()
+        .map(|f| {
+            (
+                f.path.rsplit('/').next().unwrap().to_owned(),
+                String::from_utf8(f.content.clone()).unwrap(),
+            )
+        })
+        .collect();
+    let (set, issues) = myfactory_rules::RuleSet::parse(&files);
+    assert!(issues.is_empty(), "{issues:?}");
+    assert!(myfactory_rules::validate(&set, &Default::default()).is_valid());
+    let login = set.operation("Login").unwrap();
+    assert_eq!(login.errors[0].rules, ["R-001"]);
+
+    // El plan del módulo ahora sale de las reglas.
+    let module = modules
+        .get_module(GetModuleRequest {
+            module_id: module.id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(
+        module.plan_markdown.contains("### 2. Operación `Login`"),
+        "{}",
+        module.plan_markdown
+    );
+    let listed = analyzer
+        .list_rules_extractions(ListRulesExtractionsRequest {
+            module_id: module.id.clone(),
+            page_size: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(listed.extractions.len(), 1);
+    // Las llamadas quedan en Tracking con su propósito y su coste.
+    let calls: Vec<_> = tracker
+        .steps
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| s.job_id == extraction.id && s.action == "llm.call")
+        .filter_map(|s| s.llm_usage.clone())
+        .collect();
+    assert_eq!(calls.len(), 3);
+    assert!(
+        calls
+            .iter()
+            .all(|u| u.purpose == "extract_rules" && u.model == model)
+    );
+
+    // Un módulo creado a mano no tiene de dónde sacar reglas.
+    let manual = modules
+        .create_modules(CreateModulesRequest {
+            project_id: p.id.clone(),
+            modules: vec![NewModule {
+                name: "manual".into(),
+                kind: ModuleKind::Service as i32,
+                ..Default::default()
+            }],
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .modules
+        .remove(0);
+    let err = analyzer
+        .start_rules_extraction(StartRulesExtractionRequest {
+            module_id: manual.id,
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::FailedPrecondition);
 
     // Carpetas no válidas.
     for bad in ["../x", "legacy/../..", ".git"] {

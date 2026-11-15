@@ -126,6 +126,34 @@ static CODE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Palabras de un texto o un id, en minúsculas: separa por lo que no es
+/// letra o número, por `_` y por camelCase (`OrderRepository` → `order`,
+/// `repository`). Así una palabra prohibida no salta dentro de otra
+/// (`vue` en "devuelve").
+fn words(s: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut cur = String::new();
+    let mut prev_lower = false;
+    for c in s.chars() {
+        if !c.is_alphanumeric() {
+            if !cur.is_empty() {
+                out.insert(std::mem::take(&mut cur));
+            }
+            prev_lower = false;
+            continue;
+        }
+        if c.is_uppercase() && prev_lower && !cur.is_empty() {
+            out.insert(std::mem::take(&mut cur));
+        }
+        prev_lower = c.is_lowercase() || c.is_numeric();
+        cur.extend(c.to_lowercase());
+    }
+    if !cur.is_empty() {
+        out.insert(cur);
+    }
+    out
+}
+
 /// Valida las reglas ya leídas.
 pub fn validate(set: &RuleSet, opts: &Options) -> Report {
     let mut v = V {
@@ -225,11 +253,11 @@ impl<'a> V<'a> {
     }
 
     fn forbidden(&mut self, file: &str, path: &str, s: &str) {
-        let lower = s.to_lowercase();
+        let words = words(s);
         let hits: Vec<String> = self
             .forbidden
             .iter()
-            .filter(|w| lower.contains(w.as_str()))
+            .filter(|w| words.contains(w.as_str()))
             .cloned()
             .collect();
         for w in hits {

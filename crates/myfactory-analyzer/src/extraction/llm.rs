@@ -1,0 +1,178 @@
+//! Llamadas al modelo de una extracción, con control de presupuesto y
+//! registro en Tracking (igual que en myfactory-code).
+//!
+//! Cada llamada comprueba el coste máximo de la extracción (el límite
+//! `task_cost_usd` del proyecto) y el presupuesto del proyecto (el gasto de
+//! todos los servicios, que suma myfactory-tracking), suma su coste a la
+//! extracción y registra un paso `llm.call` con el modelo y los tokens.
+
+use std::sync::Arc;
+
+use myfactory_llm::settings::{Choice, LlmSettings};
+use myfactory_llm::{LlmError, Request, Response};
+use myfactory_proto::tracking::v1::{LlmUsage, StepStatus};
+use uuid::Uuid;
+
+use super::store;
+use crate::{Ctx, tracker};
+
+/// Propósito de las llamadas (ver la configuración de perfiles).
+pub const PURPOSE: &str = "extract_rules";
+
+#[derive(Debug, thiserror::Error)]
+pub enum CallError {
+    /// Se agotó un límite: la extracción queda bloqueada para revisión humana.
+    #[error("{0}")]
+    Limit(String),
+    /// La respuesta no cabe en el máximo de tokens: hay que pedir menos.
+    #[error("la respuesta del modelo es demasiado larga")]
+    TooLong,
+    #[error("{0}")]
+    Llm(#[from] LlmError),
+    #[error(transparent)]
+    Other(#[from] anyhow::Error),
+}
+
+pub struct Caller {
+    pub ctx: Arc<Ctx>,
+    pub project_id: Uuid,
+    pub extraction_id: Uuid,
+    pub settings: LlmSettings,
+    pub choice: Choice,
+    /// Coste acumulado de la extracción (millonésimas de dólar).
+    pub spent_micros: i64,
+    pub calls: u32,
+}
+
+impl Caller {
+    pub fn new(
+        ctx: Arc<Ctx>,
+        project_id: Uuid,
+        extraction_id: Uuid,
+        settings: LlmSettings,
+    ) -> anyhow::Result<Self> {
+        let choice = settings.choose(PURPOSE)?;
+        Ok(Self {
+            ctx,
+            project_id,
+            extraction_id,
+            settings,
+            choice,
+            spent_micros: 0,
+            calls: 0,
+        })
+    }
+
+    /// Gasto de IA del proyecto: el de todos los servicios según Tracking o,
+    /// si no responde, el de este servicio.
+    async fn project_spend(&self) -> Result<i64, CallError> {
+        let local = store::project_spend(&self.ctx.pool, self.project_id)
+            .await
+            .map_err(anyhow::Error::from)?;
+        match self
+            .ctx
+            .tracker
+            .llm_spend(&self.project_id.to_string())
+            .await
+        {
+            Ok(all) => Ok(all.max(local)),
+            Err(e) => {
+                tracing::warn!(error = %e, "myfactory-tracking no responde: se usa el gasto de myfactory-analyzer");
+                Ok(local)
+            }
+        }
+    }
+
+    pub async fn call(&mut self, request: Request) -> Result<Response, CallError> {
+        let limits = &self.settings.limits;
+        let job_budget = (limits.task_cost_usd * 1e6) as i64;
+        if job_budget > 0 && self.spent_micros >= job_budget {
+            return Err(CallError::Limit(format!(
+                "se agotó el coste máximo de la extracción (${:.2})",
+                limits.task_cost_usd
+            )));
+        }
+        let budget = (limits.project_budget_usd * 1e6) as i64;
+        let spent = self.project_spend().await?;
+        if budget > 0 && spent >= budget {
+            return Err(CallError::Limit(format!(
+                "se agotó el presupuesto del proyecto (${:.2})",
+                limits.project_budget_usd
+            )));
+        }
+        let provider = self
+            .ctx
+            .providers
+            .get(&self.choice.provider)
+            .ok_or_else(|| {
+                CallError::Limit(format!(
+                    "el proveedor {} no está configurado (falta su clave de API)",
+                    self.choice.provider
+                ))
+            })?;
+        let mut request = request;
+        request.model = self.choice.model.clone();
+        let response = provider.complete(&request).await;
+        self.calls += 1;
+
+        let (usage, model, status, message) = match &response {
+            Ok(r) => (
+                r.usage.clone(),
+                r.model.clone(),
+                StepStatus::Progress,
+                format!("{PURPOSE} con {}", r.model),
+            ),
+            Err(e) => (
+                Default::default(),
+                self.choice.model.clone(),
+                StepStatus::Failed,
+                format!("{PURPOSE} con {} falló: {e}", self.choice.model),
+            ),
+        };
+        let cost = usage.cost_micros_usd as i64;
+        self.spent_micros += cost;
+        if cost > 0
+            && let Err(e) = store::add_cost(&self.ctx.pool, self.extraction_id, cost).await
+        {
+            tracing::error!(error = %e, "no se pudo guardar el coste");
+        }
+        let mut step = tracker::step(
+            &self.project_id.to_string(),
+            &self.extraction_id.to_string(),
+            "llm.call",
+            status,
+            message,
+        );
+        step.llm_usage = Some(LlmUsage {
+            purpose: PURPOSE.into(),
+            profile: self.choice.profile.clone(),
+            provider: self.choice.provider.clone(),
+            model,
+            input_tokens: usage.input_tokens as i64,
+            output_tokens: usage.output_tokens as i64,
+            cache_read_tokens: usage.cache_read_tokens as i64,
+            cost_micros_usd: cost,
+        });
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+
+        let warn_at = (budget as f64 * limits.budget_warning_ratio) as i64;
+        if budget > 0 && spent < warn_at && spent + cost >= warn_at {
+            tracker::record_best_effort(
+                &self.ctx.tracker,
+                tracker::step(
+                    &self.project_id.to_string(),
+                    &self.extraction_id.to_string(),
+                    "budget.warning",
+                    StepStatus::Progress,
+                    format!(
+                        "Se ha gastado el {:.0} % del presupuesto del proyecto (${:.2})",
+                        limits.budget_warning_ratio * 100.0,
+                        limits.project_budget_usd
+                    ),
+                ),
+            )
+            .await;
+        }
+        Ok(response?)
+    }
+}
