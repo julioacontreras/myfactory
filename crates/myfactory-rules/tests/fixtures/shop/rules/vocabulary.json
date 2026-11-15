@@ -1,0 +1,54 @@
+{
+  "version": "rules/v1",
+  "terms": [
+    {
+      "id": "customer",
+      "name": "Cliente",
+      "attributes": [
+        { "id": "email", "name": "Correo", "type": "string", "required": true },
+        { "id": "tier", "name": "Categoría", "type": "enum", "values": ["basic", "gold", "vip"], "required": true }
+      ],
+      "trace": [{ "file": "legacy/tienda/app/Models/Customer.php", "line": 12, "fact": "type:3" }],
+      "confidence": "high",
+      "status": "extracted"
+    },
+    {
+      "id": "order",
+      "name": "Pedido",
+      "description": "Compra de un cliente, con sus líneas.",
+      "attributes": [
+        { "id": "customer", "type": "ref", "ref": "customer", "required": true },
+        { "id": "lines", "type": "ref", "ref": "order_line", "many": true },
+        { "id": "total", "name": "Importe total", "type": "decimal", "required": true },
+        { "id": "discount", "name": "Descuento", "type": "decimal" },
+        { "id": "status", "type": "enum", "values": ["draft", "confirmed", "cancelled"], "required": true },
+        { "id": "created_at", "type": "datetime", "required": true }
+      ],
+      "trace": [{ "file": "legacy/tienda/app/Models/Order.php", "line": 9, "fact": "type:7" }],
+      "confidence": "high",
+      "status": "extracted"
+    },
+    {
+      "id": "order_line",
+      "name": "Línea de pedido",
+      "attributes": [
+        { "id": "product_code", "type": "string", "required": true },
+        { "id": "quantity", "type": "integer", "required": true },
+        { "id": "amount", "type": "decimal", "required": true }
+      ],
+      "trace": [{ "file": "legacy/tienda/app/Models/OrderLine.php", "line": 8, "fact": "type:8" }],
+      "confidence": "high",
+      "status": "extracted"
+    },
+    {
+      "id": "settings",
+      "name": "Ajustes de la tienda",
+      "attributes": [
+        { "id": "min_order_amount", "name": "Importe mínimo de pedido", "type": "decimal", "required": true }
+      ],
+      "trace": [{ "file": "legacy/tienda/config/shop.php", "line": 4, "fact": "constant:2" }],
+      "confidence": "medium",
+      "status": "needs_review"
+    }
+  ]
+}

@@ -12,6 +12,7 @@ members = [
     "crates/myfactory-code",
     "crates/myfactory-ship",
     "crates/myfactory-ticket",
+    "crates/myfactory-rules",
 ]
 
 [workspace.package]
@@ -25,6 +26,7 @@ license = "MIT"
 myfactory-proto = { path = "crates/myfactory-proto" }
 myfactory-rpc = { path = "crates/myfactory-rpc" }
 myfactory-llm = { path = "crates/myfactory-llm" }
+myfactory-rules = { path = "crates/myfactory-rules" }
 
 tonic = "0.14"
 tonic-prost = "0.14"
