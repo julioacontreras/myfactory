@@ -4,7 +4,8 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use myfactory_proto::analyzer::v1 as an;
 use myfactory_proto::code::v1 as code;
 use myfactory_proto::memory::v1 as mem;
@@ -523,4 +524,51 @@ pub async fn approve_module_rules(
         .await?
         .into_inner();
     Ok(Json(m.into()))
+}
+
+/// Código del módulo en un zip: su carpeta tal como está en main (código,
+/// `rules/` y `proto/`), sin trabajo a medias. El nombre lleva el commit.
+#[utoipa::path(get, path = "/api/modules/{module_id}/export.zip", tag = TAG,
+    responses((status = 200, content_type = "application/zip", body = Vec<u8>),
+              (status = 404, body = ErrorBody)))]
+pub async fn export_module_zip(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let module = s
+        .modules
+        .clone()
+        .get_module(mem::GetModuleRequest { module_id })
+        .await?
+        .into_inner();
+    let mut stream = s
+        .workspace
+        .clone()
+        .export_zip(mem::ExportZipRequest {
+            project_id: module.project_id.clone(),
+            commit: String::new(),
+            prefix: module.path.clone(),
+        })
+        .await?
+        .into_inner();
+    let mut commit = String::new();
+    let mut zip = Vec::new();
+    while let Some(chunk) = stream.message().await? {
+        if commit.is_empty() {
+            commit = chunk.commit;
+        }
+        zip.extend(chunk.data);
+    }
+    // El nombre del módulo solo tiene [a-z0-9-] (lo valida myfactory-memory).
+    let name = format!("{}-{}.zip", module.name, &commit[..commit.len().min(8)]);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+        ],
+        zip,
+    ))
 }

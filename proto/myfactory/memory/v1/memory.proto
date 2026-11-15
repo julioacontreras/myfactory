@@ -245,6 +245,11 @@ service WorkspaceService {
   // Lectura directa de unos pocos ficheros, sin crear worktree (visor del frontend).
   rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
   rpc ReadFiles(ReadFilesRequest) returns (ReadFilesResponse);
+
+  // Zip de una carpeta (por ejemplo, la de un módulo) tal como está en un
+  // commit, con git archive: lo integrado, sin trabajo a medias. Llega en
+  // trozos; el primero lleva el commit exportado.
+  rpc ExportZip(ExportZipRequest) returns (stream ExportZipChunk);
 }
 
 message ImportZipChunk {
@@ -374,6 +379,17 @@ message FileContent {
   string path = 1;
   bytes content = 2;
   bool truncated = 3;                     // si supera el tamaño máximo de lectura directa
+}
+
+message ExportZipRequest {
+  string project_id = 1;
+  string commit = 2;                      // vacío = commit actual
+  string prefix = 3;                      // carpeta que se exporta (obligatoria)
+}
+
+message ExportZipChunk {
+  string commit = 1;                      // solo en el primer trozo
+  bytes data = 2;
 }
 
 message ReadFilesResponse {

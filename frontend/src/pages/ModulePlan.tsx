@@ -149,11 +149,21 @@ function ModulePlan({ module }: { module: Module }) {
           ← Modules
         </Link>
       </p>
-      <div className="mb-6">
-        <h2 className="font-mono text-xl font-semibold">{module.name}/</h2>
-        <p className="mt-1 text-sm text-muted">
-          Plan del módulo. Se genera por separado de los demás módulos y sus tareas solo escriben en {module.path}/.
-        </p>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="font-mono text-xl font-semibold">{module.name}/</h2>
+          <p className="mt-1 text-sm text-muted">
+            Plan del módulo. Se genera por separado de los demás módulos y sus tareas solo escriben en {module.path}/.
+          </p>
+        </div>
+        <a
+          href={api.moduleZipUrl(module.id)}
+          download
+          className="inline-flex min-h-9 items-center justify-center rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-fg transition-colors hover:border-muted hover:bg-elevated"
+          title={`Descarga ${module.path}/ tal como está en main: el código generado, sus reglas y su contrato`}
+        >
+          Descargar código (.zip)
+        </a>
       </div>
       {showRules && (
         <div className="mb-6">
