@@ -5,9 +5,10 @@ mod common;
 use std::io::Write;
 
 use myfactory_proto::memory::v1::{
-    CreateModulesRequest, CreateProjectRequest, DeleteModuleRequest, GetModuleRequest,
-    GetProjectRequest, ImportZipChunk, ImportZipMetadata, ListFilesRequest, ListModulesRequest,
-    ModuleKind, NewModule, ReadFilesRequest, RenameModuleRequest, UpdateModuleRequest,
+    AcquireWorktreeRequest, ApproveRulesRequest, CreateModulesRequest, CreateProjectRequest,
+    DeleteModuleRequest, GetModuleRequest, GetProjectRequest, ImportZipChunk, ImportZipMetadata,
+    IntegrateRequest, ListFilesRequest, ListModulesRequest, ModuleKind, NewModule,
+    ReadFilesRequest, RenameModuleRequest, UpdateModuleRequest, WorktreeMode,
     import_zip_chunk::Payload, module_service_client::ModuleServiceClient,
     project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
@@ -95,7 +96,8 @@ async fn module_lifecycle() {
         .into_inner();
     assert_eq!(imported.path, "legacy/shop");
 
-    // Varios módulos en un solo commit: dos copiados de legacy y uno vacío.
+    // Varios módulos en un solo commit: dos que salen de legacy y uno a mano.
+    // Todos empiezan vacíos: el código legacy no se copia.
     let analysis = json!({"totals": {"files": 2}});
     let created = modules
         .create_modules(CreateModulesRequest {
@@ -132,29 +134,29 @@ async fn module_lifecycle() {
         .into_inner()
         .head_commit;
     assert_eq!(head, created.commit);
-    // legacy/ no cambia y cada módulo tiene su carpeta.
+    // legacy/ no cambia y cada módulo tiene su carpeta, vacía.
     assert_eq!(
         files(&mut ws, &p.id).await,
         [
             "legacy/shop/api/main.go",
             "legacy/shop/web/package.json",
             "legacy/shop/web/src/app.tsx",
-            "pagos-api/main.go",
-            "web/package.json",
-            "web/src/app.tsx",
+            "pagos-api/.gitkeep",
+            "web/.gitkeep",
             "worker/.gitkeep",
         ]
     );
-    let copy = ws
+    let empty = ws
         .read_files(ReadFilesRequest {
             project_id: p.id.clone(),
             commit: String::new(),
-            paths: vec!["web/src/app.tsx".into()],
+            paths: vec!["web/.gitkeep".into()],
         })
         .await
         .unwrap()
         .into_inner();
-    assert_eq!(copy.files[0].content, b"export {}");
+    assert!(empty.files[0].content.is_empty());
+    assert_eq!(web.rules_commit, "", "sin reglas aprobadas");
     let steps = h.tracker.steps.lock().unwrap().clone();
     let create_steps: Vec<_> = steps
         .iter()
@@ -197,7 +199,7 @@ async fn module_lifecycle() {
         .await;
     assert_eq!(dup.unwrap_err().code(), Code::InvalidArgument);
     // Nada de lo rechazado dejó rastro.
-    assert_eq!(files(&mut ws, &p.id).await.len(), 7);
+    assert_eq!(files(&mut ws, &p.id).await.len(), 6);
 
     // Cambiar el tipo y el plan; el análisis se conserva.
     let updated = modules
@@ -243,7 +245,7 @@ async fn module_lifecycle() {
     );
     assert_eq!(cobros.kind(), ModuleKind::Api);
     let all = files(&mut ws, &p.id).await;
-    assert!(all.contains(&"cobros/main.go".to_owned()), "{all:?}");
+    assert!(all.contains(&"cobros/.gitkeep".to_owned()), "{all:?}");
     assert!(!all.iter().any(|f| f.starts_with("pagos-api/")), "{all:?}");
     assert!(all.contains(&"legacy/shop/api/main.go".to_owned()));
     let rename_step = h
@@ -357,4 +359,177 @@ async fn adopts_the_project_plan() {
     assert!(after.pending_plan_markdown.is_empty());
 
     h.stop().await;
+}
+
+/// Escribe ficheros en un worktree de escritura y los integra en main.
+async fn write_files(
+    ws: &mut WorkspaceServiceClient<Channel>,
+    project: &str,
+    files: &[(&str, String)],
+) -> String {
+    let w = ws
+        .acquire_worktree(AcquireWorktreeRequest {
+            project_id: project.into(),
+            mode: WorktreeMode::Write as i32,
+            base_commit: String::new(),
+            holder: "myfactory-analyzer".into(),
+            job_id: String::new(),
+            ttl_seconds: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    for (path, content) in files {
+        let path = std::path::Path::new(&w.path).join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    let r = ws
+        .integrate(IntegrateRequest {
+            worktree_id: w.id.clone(),
+            commit_message: "rules".into(),
+            job_id: String::new(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    match r.result.unwrap() {
+        myfactory_proto::memory::v1::integrate_response::Result::Success(s) => s.commit,
+        other => panic!("conflicto: {other:?}"),
+    }
+}
+
+/// Reglas del ejemplo de myfactory-rules (una tienda), por fichero.
+fn shop_rules() -> Vec<(String, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../myfactory-rules/tests/fixtures/shop/rules");
+    let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read_to_string(e.path()).unwrap(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[tokio::test]
+async fn rules_are_approved_and_lose_approval_when_they_change() {
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Reglas".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut ws = WorkspaceServiceClient::new(h.channel.clone());
+    let mut modules = ModuleServiceClient::new(h.channel.clone());
+    let m = modules
+        .create_modules(CreateModulesRequest {
+            project_id: p.id.clone(),
+            modules: vec![new("pedidos", ModuleKind::Service, "")],
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .modules
+        .remove(0);
+    let approve = |modules: &mut ModuleServiceClient<Channel>| {
+        let mut modules = modules.clone();
+        let id = m.id.clone();
+        async move {
+            modules
+                .approve_rules(ApproveRulesRequest {
+                    module_id: id,
+                    requested_by: "Ana".into(),
+                })
+                .await
+        }
+    };
+
+    // Sin reglas no hay nada que aprobar.
+    let err = approve(&mut modules).await.unwrap_err();
+    assert_eq!(err.code(), Code::FailedPrecondition);
+    assert!(
+        err.message().contains("no tiene reglas"),
+        "{}",
+        err.message()
+    );
+
+    // Con reglas válidas se aprueban con el commit de main.
+    let rules = shop_rules();
+    let files: Vec<(String, String)> = rules
+        .iter()
+        .map(|(n, c)| (format!("pedidos/rules/{n}"), c.clone()))
+        .collect();
+    let refs: Vec<(&str, String)> = files.iter().map(|(p, c)| (p.as_str(), c.clone())).collect();
+    let commit = write_files(&mut ws, &p.id, &refs).await;
+    let approved = approve(&mut modules).await.unwrap().into_inner();
+    assert_eq!(approved.rules_commit, commit);
+    assert_eq!(approved.rules_approved_by, "Ana");
+    assert!(approved.rules_approved_at.is_some());
+    assert!(h.actions().contains(&"module.rules_approved".to_owned()));
+
+    // Un cambio fuera de rules/ no quita la aprobación.
+    write_files(
+        &mut ws,
+        &p.id,
+        &[("pedidos/src/main.rs", "fn main() {}".into())],
+    )
+    .await;
+    let get = |modules: &mut ModuleServiceClient<Channel>| {
+        let mut modules = modules.clone();
+        let id = m.id.clone();
+        async move {
+            modules
+                .get_module(GetModuleRequest { module_id: id })
+                .await
+                .unwrap()
+                .into_inner()
+        }
+    };
+    assert_eq!(get(&mut modules).await.rules_commit, commit);
+
+    // Un cambio en rules/ sí: hay que volver a aprobar.
+    let mut vocab: serde_json::Value = serde_json::from_str(
+        &rules
+            .iter()
+            .find(|(n, _)| n == "vocabulary.json")
+            .unwrap()
+            .1,
+    )
+    .unwrap();
+    vocab["terms"][0]["name"] = "Clienta".into();
+    write_files(
+        &mut ws,
+        &p.id,
+        &[("pedidos/rules/vocabulary.json", vocab.to_string())],
+    )
+    .await;
+    let after = get(&mut modules).await;
+    assert_eq!(after.rules_commit, "");
+    assert_eq!(after.rules_approved_by, "");
+    assert!(after.rules_approved_at.is_none());
+    assert!(h.actions().contains(&"module.rules_unapproved".to_owned()));
+
+    // Reglas que no pasan el validador no se aprueban, y se dice por qué.
+    vocab["terms"][0]["id"] = "Customer".into();
+    write_files(
+        &mut ws,
+        &p.id,
+        &[("pedidos/rules/vocabulary.json", vocab.to_string())],
+    )
+    .await;
+    let err = approve(&mut modules).await.unwrap_err();
+    assert_eq!(err.code(), Code::FailedPrecondition);
+    assert!(err.message().contains("snake_case"), "{}", err.message());
+    assert_eq!(get(&mut modules).await.rules_commit, "");
 }

@@ -249,6 +249,12 @@ async fn start(server: Arc<dyn Remote>, with_identity: bool) -> Option<Env> {
         })
         .await
         .unwrap();
+    seed_modules(
+        mem_channel.clone(),
+        &p.id,
+        &[("web/index.html", "<h1>hola</h1>")],
+    )
+    .await;
     let run = ship
         .start_ship(StartShipRequest {
             project_id: p.id.clone(),
@@ -668,4 +674,36 @@ async fn deploys_with_real_ssh() {
     let back = env.deploy_or_rollback(&d.id).await;
     assert_eq!(back.status(), ShipStatus::Succeeded, "{}", back.error);
     println!("vuelta a: {}", back.release);
+}
+
+/// Pone código en las carpetas de los módulos con una integración. Los
+/// módulos empiezan vacíos (el legacy no se copia); en la realidad su código
+/// lo escribe la generación desde sus reglas.
+async fn seed_modules(channel: Channel, project: &str, files: &[(&str, &str)]) {
+    use myfactory_proto::memory::v1::{AcquireWorktreeRequest, IntegrateRequest, WorktreeMode};
+    let mut ws = WorkspaceServiceClient::new(channel);
+    let w = ws
+        .acquire_worktree(AcquireWorktreeRequest {
+            project_id: project.into(),
+            mode: WorktreeMode::Write as i32,
+            base_commit: String::new(),
+            holder: "test".into(),
+            job_id: String::new(),
+            ttl_seconds: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    for (path, content) in files {
+        let p = std::path::Path::new(&w.path).join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+    ws.integrate(IntegrateRequest {
+        worktree_id: w.id,
+        commit_message: "Código de los módulos".into(),
+        job_id: String::new(),
+    })
+    .await
+    .unwrap();
 }

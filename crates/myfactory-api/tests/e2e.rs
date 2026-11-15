@@ -932,7 +932,8 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
     assert_eq!(pedidos["plan_markdown"], api_plan);
     assert_eq!(pedidos["analysis"]["totals"]["endpoints"], 2);
 
-    // Cada módulo tiene su copia; legacy/ queda igual.
+    // Cada módulo tiene su carpeta, vacía (el legacy no se copia); legacy/
+    // queda igual.
     let files: Value = env
         .http
         .get(env.url(&format!("/api/projects/{pid}/files?recursive=true")))
@@ -956,10 +957,8 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
             "legacy/shop/api/src/app.js",
             "legacy/shop/web/package.json",
             "legacy/shop/web/src/App.jsx",
-            "pedidos/package.json",
-            "pedidos/src/app.js",
-            "tienda/package.json",
-            "tienda/src/App.jsx",
+            "pedidos/.gitkeep",
+            "tienda/.gitkeep",
         ]
     );
 
@@ -996,7 +995,63 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         .await
         .unwrap();
     assert_eq!(pedidos["analysis"]["root"], "pedidos");
-    assert_eq!(pedidos["analysis"]["totals"]["files"], 2);
+    // La carpeta del módulo empieza vacía: solo su .gitkeep.
+    assert_eq!(pedidos["analysis"]["totals"]["files"], 1);
+
+    // Ship trabaja sobre el código de cada módulo, que se escribe después
+    // (desde sus reglas). Aquí se le da a cada uno el código que tendría,
+    // con una integración, para generar sus ficheros de despliegue.
+    {
+        use myfactory_proto::memory::v1::{
+            AcquireWorktreeRequest, IntegrateRequest, WorktreeMode,
+            workspace_service_client::WorkspaceServiceClient,
+        };
+        let channel = myfactory_rpc::uds::channel(myfactory_rpc::uds::socket_path(
+            &env.socket_dir,
+            "myfactory-memory",
+        ))
+        .unwrap();
+        let mut ws = WorkspaceServiceClient::new(channel);
+        let w = ws
+            .acquire_worktree(AcquireWorktreeRequest {
+                project_id: pid.to_owned(),
+                mode: WorktreeMode::Write as i32,
+                base_commit: String::new(),
+                holder: "test".into(),
+                job_id: String::new(),
+                ttl_seconds: 0,
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        let root = std::path::Path::new(&w.path);
+        for (path, content) in [
+            (
+                "tienda/package.json",
+                r#"{"name":"shop-web","dependencies":{"react":"18","react-dom":"18"}}"#,
+            ),
+            ("tienda/src/App.jsx", "export const App = () => null;\n"),
+            (
+                "pedidos/package.json",
+                r#"{"name":"shop-api","dependencies":{"express":"4"}}"#,
+            ),
+            (
+                "pedidos/src/app.js",
+                "const app = require('express')();\napp.get('/orders', h);\n",
+            ),
+        ] {
+            let p = root.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, content).unwrap();
+        }
+        ws.integrate(IntegrateRequest {
+            worktree_id: w.id,
+            commit_message: "Código de los módulos".into(),
+            job_id: String::new(),
+        })
+        .await
+        .unwrap();
+    }
 
     // Ficheros de despliegue de los dos módulos.
     let run: Value = env
