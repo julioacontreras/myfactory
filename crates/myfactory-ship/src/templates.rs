@@ -76,7 +76,7 @@ pub fn module_files(m: &ModuleInfo) -> Vec<File> {
     let mut files = vec![
         File {
             path: format!("{}/Dockerfile", m.name),
-            content: dockerfile(s),
+            content: dockerfile(&m.name, s),
         },
         File {
             path: format!("{}/.dockerignore", m.name),
@@ -92,14 +92,14 @@ pub fn module_files(m: &ModuleInfo) -> Vec<File> {
     files
 }
 
-fn dockerfile(s: &Spec) -> String {
+fn dockerfile(name: &str, s: &Spec) -> String {
     let mut d = format!("{MARK}\n");
     match (s.ecosystem, s.serve) {
         (_, Serve::Static) => static_site(&mut d, s),
         (Some(Ecosystem::Node), _) => node_server(&mut d, s),
         (Some(Ecosystem::Python), _) => python(&mut d, s),
         (Some(Ecosystem::Go), _) => go(&mut d, s),
-        (Some(Ecosystem::Rust), _) => rust(&mut d, s),
+        (Some(Ecosystem::Rust), _) => rust(&mut d, name, s),
         (None, Serve::Server) => unreachable!("sin plantilla: se filtra antes"),
     }
     d
@@ -206,7 +206,7 @@ fn go(d: &mut String, s: &Spec) {
     ));
 }
 
-fn rust(d: &mut String, s: &Spec) {
+fn rust(d: &mut String, name: &str, s: &Spec) {
     if s.rust_bin.is_empty() {
         d.push_str(&format!(
             "\nFROM {RUST_IMAGE}\n# Falta el binario que se despliega (cargo build --release --bin <nombre>).\n{}",
@@ -215,8 +215,21 @@ fn rust(d: &mut String, s: &Spec) {
         return;
     }
     let locked = if s.rust_locked { " --locked" } else { "" };
+    // Con contratos de otros módulos, se compila en /work/<módulo> y cada
+    // .proto va a /work/<otro>/proto: así `../<otro>/proto` de build.rs
+    // apunta al mismo sitio que en el repositorio.
+    let (workdir, protos) = if s.proto_deps.is_empty() {
+        ("/src".to_owned(), String::new())
+    } else {
+        let copies: String = s
+            .proto_deps
+            .iter()
+            .map(|dep| format!("COPY --from=proto-{dep} . /work/{dep}/proto\n"))
+            .collect();
+        (format!("/work/{name}"), copies)
+    };
     d.push_str(&format!(
-        "\nFROM {RUST_IMAGE} AS build\nWORKDIR /src\nCOPY . .\n\
+        "\nFROM {RUST_IMAGE} AS build\nWORKDIR {workdir}\nCOPY . .\n{protos}\
          RUN cargo build --release{locked} --bin {bin} && cp target/release/{bin} /out-app\n\
          \nFROM {DEBIAN_RUNTIME}\nRUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \\\n \
          && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 app\n\
@@ -317,6 +330,18 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
             ctx = q(&format!("../{}", m.name)),
             image = q(&format!("{project_slug}/{}:latest", m.name)),
         ));
+        if !m.spec.proto_deps.is_empty() {
+            // El tag de imagen va detrás de build: se inserta antes de él.
+            let at = c.rfind("    image: ").expect("recién escrito");
+            let mut extra = String::from("      additional_contexts:\n");
+            for dep in &m.spec.proto_deps {
+                extra.push_str(&format!(
+                    "        proto-{dep}: {}\n",
+                    q(&format!("../{dep}/proto"))
+                ));
+            }
+            c.insert_str(at, &extra);
+        }
         if m.spec.serve == Serve::Server {
             c.push_str(&format!(
                 "    environment:\n      PORT: {}\n",
@@ -376,11 +401,24 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
     }
 
     // --- GitHub Actions ---
-    let matrix = deployable
+    // Cada módulo con sus contextos de build extra (los .proto de otros
+    // módulos), en el formato de build-contexts: `nombre=ruta` por línea.
+    let matrix: String = deployable
         .iter()
-        .map(|m| q(&m.name))
-        .collect::<Vec<_>>()
-        .join(", ");
+        .map(|m| {
+            let contexts: Vec<String> = m
+                .spec
+                .proto_deps
+                .iter()
+                .map(|dep| format!("proto-{dep}={dep}/proto"))
+                .collect();
+            format!(
+                "          - module: {}\n            contexts: {}\n",
+                q(&m.name),
+                q(&contexts.join("\n"))
+            )
+        })
+        .collect();
     files.push(File {
         path: ".github/workflows/images.yml".into(),
         content: format!(
@@ -405,7 +443,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [{matrix}]
+        include:
+{matrix}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -421,6 +460,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: ${{{{ matrix.module }}}}
+          build-contexts: ${{{{ matrix.contexts }}}}
           push: ${{{{ github.event_name != 'pull_request' }}}}
           tags: |
             ghcr.io/${{{{ steps.repo.outputs.name }}}}/${{{{ matrix.module }}}}:${{{{ github.sha }}}}
@@ -649,11 +689,11 @@ mod tests {
         assert!(!nginx.contains("worker"));
 
         let wf: serde_yaml_ng::Value = serde_yaml_ng::from_str(&files[2].content).unwrap();
-        let matrix: Vec<_> = wf["jobs"]["build"]["strategy"]["matrix"]["module"]
+        let matrix: Vec<_> = wf["jobs"]["build"]["strategy"]["matrix"]["include"]
             .as_sequence()
             .unwrap()
             .iter()
-            .map(|m| m.as_str().unwrap())
+            .map(|m| m["module"].as_str().unwrap())
             .collect();
         assert_eq!(matrix, ["web", "pagos", "worker"]);
         let steps = wf["jobs"]["build"]["steps"].as_sequence().unwrap();
@@ -663,6 +703,87 @@ mod tests {
         );
         assert_eq!(steps[4]["with"]["context"], "${{ matrix.module }}");
         assert!(is_generated(&files[2].content));
+    }
+
+    /// Un `api` en Rust que compila el .proto de un `service` hermano: el
+    /// contrato entra en la build como contexto, en Compose y en Actions.
+    #[test]
+    fn rust_module_gets_the_protos_it_uses() {
+        let root = tempfile::tempdir().unwrap();
+        let w = |p: &str, c: &str| {
+            let p = root.path().join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, c).unwrap();
+        };
+        w("pedidos/proto/pedidos.proto", "syntax = \"proto3\";");
+        w(
+            "pedidos/Cargo.toml",
+            "[package]\nname = \"pedidos\"\n[dependencies]\ntonic = \"0.14\"\n",
+        );
+        w("pedidos/src/main.rs", "fn main() {}");
+        w(
+            "pedidos/build.rs",
+            "fn main() { compile(\"proto/pedidos.proto\"); }",
+        );
+        w(
+            "tienda-api/Cargo.toml",
+            "[package]\nname = \"tienda-api\"\n[dependencies]\naxum = \"0.8\"\n",
+        );
+        w("tienda-api/src/main.rs", "fn main() {}");
+        // Cita un .proto que existe y otro de un módulo que no existe.
+        w(
+            "tienda-api/build.rs",
+            "fn main() { compile(\"../pedidos/proto/pedidos.proto\"); compile(\"../nada/proto/x.proto\"); }",
+        );
+        let info = |name: &str, kind: &str| ModuleInfo {
+            name: name.into(),
+            kind: kind.into(),
+            spec: detect(&root.path().join(name), kind),
+        };
+        let (svc, api) = (info("pedidos", "service"), info("tienda-api", "api"));
+        assert!(svc.spec.proto_deps.is_empty());
+        assert_eq!(svc.spec.framework, "tonic");
+        assert_eq!(api.spec.proto_deps, ["pedidos"]);
+
+        let docker = &module_files(&api)[0].content;
+        assert!(docker.contains("WORKDIR /work/tienda-api\nCOPY . .\nCOPY --from=proto-pedidos . /work/pedidos/proto\n"), "{docker}");
+        let plain = &module_files(&svc)[0].content;
+        assert!(
+            plain.contains("WORKDIR /src\nCOPY . .\nRUN cargo build"),
+            "{plain}"
+        );
+
+        let files = project_files("tienda", &[svc, api]);
+        let compose: serde_yaml_ng::Value = serde_yaml_ng::from_str(&files[0].content).unwrap();
+        let build = &compose["services"]["tienda-api"]["build"];
+        assert_eq!(build["context"], "../tienda-api");
+        assert_eq!(
+            build["additional_contexts"]["proto-pedidos"],
+            "../pedidos/proto"
+        );
+        assert!(compose["services"]["pedidos"]["build"]["additional_contexts"].is_null());
+        assert_eq!(
+            compose["services"]["tienda-api"]["image"],
+            "tienda/tienda-api:latest"
+        );
+
+        let wf_file = files
+            .iter()
+            .find(|f| f.path.ends_with("images.yml"))
+            .unwrap();
+        let wf: serde_yaml_ng::Value = serde_yaml_ng::from_str(&wf_file.content).unwrap();
+        let include = wf["jobs"]["build"]["strategy"]["matrix"]["include"]
+            .as_sequence()
+            .unwrap();
+        let api_row = include
+            .iter()
+            .find(|r| r["module"] == "tienda-api")
+            .unwrap();
+        assert_eq!(api_row["contexts"], "proto-pedidos=pedidos/proto");
+        let svc_row = include.iter().find(|r| r["module"] == "pedidos").unwrap();
+        assert_eq!(svc_row["contexts"], "");
+        let steps = wf["jobs"]["build"]["steps"].as_sequence().unwrap();
+        assert_eq!(steps[4]["with"]["build-contexts"], "${{ matrix.contexts }}");
     }
 
     #[test]
