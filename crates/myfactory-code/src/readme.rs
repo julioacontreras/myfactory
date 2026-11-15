@@ -22,20 +22,25 @@ pub fn marker() -> String {
     )
 }
 
-/// Escribe `<módulo>/README.md` en `root` si no existe o conserva la marca.
-/// Devuelve 1 si lo escribió y 0 si no.
+/// Escribe `<módulo>/README.md` en `root` si no existe o conserva la marca
+/// y cambia. Devuelve 1 si lo escribió y 0 si no.
 pub fn write(root: &Path, module: &str, kind: &str) -> anyhow::Result<usize> {
     let dir = root.join(module);
     if !dir.is_dir() {
         return Ok(0);
     }
     let path = dir.join("README.md");
-    if let Ok(current) = std::fs::read_to_string(&path)
-        && !myfactory_codegen_rust::is_generated(&current)
+    let current = std::fs::read_to_string(&path).ok();
+    if current
+        .as_deref()
+        .is_some_and(|c| !myfactory_codegen_rust::is_generated(c))
     {
         return Ok(0);
     }
     let text = generate(&dir, module, kind);
+    if current.as_deref() == Some(text.as_str()) {
+        return Ok(0);
+    }
     std::fs::write(&path, text)
         .map_err(|e| anyhow::anyhow!("no se pudo escribir {module}/README.md: {e}"))?;
     Ok(1)
@@ -692,6 +697,11 @@ mod tests {
         );
 
         assert_eq!(write(d.path(), "pedidos", "service").unwrap(), 1);
+        assert_eq!(
+            write(d.path(), "pedidos", "service").unwrap(),
+            0,
+            "sin cambios"
+        );
         let text = std::fs::read_to_string(d.path().join("pedidos/README.md")).unwrap();
         assert!(myfactory_codegen_rust::is_generated(&text));
         for want in [

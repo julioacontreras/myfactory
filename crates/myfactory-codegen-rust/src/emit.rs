@@ -31,7 +31,11 @@ use super::types::*;\n";
 pub fn files(ir: &Ir, proto: &str) -> Vec<File> {
     let g = |path: &str, content: String| File {
         path: format!("{}/{path}", ir.module),
-        content,
+        content: if path.ends_with(".rs") {
+            pretty(&content)
+        } else {
+            content
+        },
         overwrite: Overwrite::Always,
     };
     let s = |path: &str, content: String| File {
@@ -70,6 +74,40 @@ pub fn files(ir: &Ir, proto: &str) -> Vec<File> {
             content: op_stub(op),
             overwrite: Overwrite::IfMissing,
         });
+    }
+    out
+}
+
+/// Formatea un fichero de Rust generado (como rustfmt, sin depender de él):
+/// la cabecera con la marca se conserva; el resto se reescribe con
+/// `prettyplease`. Si no se puede analizar, se deja como está.
+fn pretty(content: &str) -> String {
+    let (head, body) = content.split_once('\n').unwrap_or((content, ""));
+    match syn::parse_file(body) {
+        Ok(file) => format!("{head}\n{}", spaced(&prettyplease::unparse(&file))),
+        Err(_) => content.to_owned(),
+    }
+}
+
+/// Una línea en blanco antes de cada elemento de primer nivel (`prettyplease`
+/// no las pone), salvo entre `use` seguidos y tras sus docs y atributos.
+fn spaced(code: &str) -> String {
+    const ITEM: &[&str] = &[
+        "///", "#[", "pub ", "fn ", "impl", "mod ", "use ", "struct ", "enum ", "const ",
+        "static ", "trait ", "type ",
+    ];
+    let mut out = String::with_capacity(code.len() + code.len() / 20);
+    let mut prev = "";
+    for line in code.lines() {
+        let item = ITEM.iter().any(|p| line.starts_with(p));
+        let attached = prev.starts_with("///") || prev.starts_with("#[");
+        let uses = prev.starts_with("use ") && line.starts_with("use ");
+        if item && !prev.is_empty() && !attached && !uses {
+            out.push('\n');
+        }
+        out.push_str(line);
+        out.push('\n');
+        prev = line;
     }
     out
 }
@@ -178,8 +216,14 @@ fn rules(ir: &Ir) -> String {
         s.push('\n');
         let text = format!("{} · {}: {}", r.id, kind_name(r.kind), r.statement);
         if matches!(r.body, RuleBody::None) {
-            // Sin condición no hay función: un comentario normal.
-            s.push_str(&doc("", &text).replacen("///", "//", 1));
+            // Sin condición no hay función: queda su enunciado.
+            s.push_str(&doc("", &text));
+            let _ = writeln!(
+                s,
+                "pub const {}: &str = {};",
+                r.fn_name.to_ascii_uppercase(),
+                quoted(&r.statement)
+            );
             continue;
         }
         s.push_str(&doc("", &text));
@@ -262,6 +306,28 @@ fn decisions(ir: &Ir) -> String {
             "",
             &format!("{} · {} (política {policy}).", d.id, d.name),
         ));
+        // Las filas con descripción, en la documentación (el formateador
+        // quita los comentarios del cuerpo).
+        let described: Vec<String> = d
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| {
+                row.description.as_ref().map(|t| {
+                    format!(
+                        "- Fila {}: {}",
+                        i + 1,
+                        t.split_whitespace().collect::<Vec<_>>().join(" ")
+                    )
+                })
+            })
+            .collect();
+        if !described.is_empty() {
+            s.push_str("///\n");
+            for line in described {
+                s.push_str(&doc("", &line));
+            }
+        }
         let ret = if d.hit_policy == HitPolicy::Collect {
             format!("Vec<{}>", d.output_type)
         } else {
@@ -292,7 +358,7 @@ fn decisions(ir: &Ir) -> String {
         if d.hit_policy == HitPolicy::Collect {
             s.push_str("    let mut out = Vec::new();\n");
         }
-        for (r, row) in d.rows.iter().enumerate() {
+        for row in &d.rows {
             let conds: Vec<String> = row
                 .cells
                 .iter()
@@ -307,15 +373,6 @@ fn decisions(ir: &Ir) -> String {
                 .map(|(x, o)| format!("{}: {}", ident(&o.name), compile_as(x, &o.ty)))
                 .collect();
             let value = format!("{} {{ {} }}", d.output_type, fields.join(", "));
-            if let Some(desc) = &row.description {
-                s.push_str(&format!(
-                    "    // Fila {}: {}\n",
-                    r + 1,
-                    desc.replace('\n', " ")
-                ));
-            } else {
-                s.push_str(&format!("    // Fila {}\n", r + 1));
-            }
             let cond = if conds.is_empty() {
                 "true".to_owned()
             } else {
