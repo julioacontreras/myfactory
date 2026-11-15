@@ -8,13 +8,22 @@ import { Link, Navigate, useOutletContext, useParams } from "react-router";
 import { api, type CodePlan, type Module } from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
 import type { ProjectContext } from "../components/Layout";
-import { Button, Card, ErrorText, inputClass, PageHeader } from "../components/ui";
+import { Button, Card, ErrorText, inputClass } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
 
 /** Ruta antigua `plan`: lleva al plan del módulo elegido, o a la lista si no hay. */
 export function PlanRedirect() {
-  const { module } = useOutletContext<ProjectContext>();
-  return <Navigate to={module ? `../modules/${module.id}` : "../modules"} replace />;
+  const { project, module } = useOutletContext<ProjectContext>();
+  const list = `/p/${project.id}/code/modules`;
+  return <Navigate to={module ? `${list}/${module.id}` : list} replace />;
+}
+
+/** Rutas antiguas `modules` y `modules/:moduleId`: ahora son la pestaña Modules de Code. */
+export function ModulesRedirect() {
+  const { moduleId } = useParams();
+  const { project } = useOutletContext<ProjectContext>();
+  const list = `/p/${project.id}/code/modules`;
+  return <Navigate to={moduleId ? `${list}/${moduleId}` : list} replace />;
 }
 
 export function ModulePage() {
@@ -30,7 +39,7 @@ export function ModulePage() {
   if (!module) {
     return (
       <>
-        <PageHeader title="Módulo" />
+        <h2 className="mb-4 text-xl font-semibold">Módulo</h2>
         <Card>
           <p className="text-sm text-muted">
             {modulesLoaded ? "Este módulo no existe o se ha borrado." : "Cargando…"}{" "}
@@ -99,10 +108,12 @@ function ModulePlan({ module }: { module: Module }) {
           ← Modules
         </Link>
       </p>
-      <PageHeader
-        title={module.name}
-        description={`Plan del módulo. Se genera por separado de los demás módulos y sus tareas solo escriben en ${module.path}/.`}
-      />
+      <div className="mb-6">
+        <h2 className="font-mono text-xl font-semibold">{module.name}/</h2>
+        <p className="mt-1 text-sm text-muted">
+          Plan del módulo. Se genera por separado de los demás módulos y sus tareas solo escriben en {module.path}/.
+        </p>
+      </div>
       <Card
         title="Plan"
         actions={
