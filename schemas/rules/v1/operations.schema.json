@@ -1,0 +1,317 @@
+{
+  "$defs": {
+    "Attribute": {
+      "additionalProperties": false,
+      "description": "Atributo de un término, o campo de la entrada o la salida de una operación.",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "snake_case.",
+          "type": "string"
+        },
+        "many": {
+          "default": false,
+          "description": "Lista de valores: solo con `many: true`.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Nombre para la persona.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ref": {
+          "description": "Término al que apunta: solo con `type: ref`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "required": {
+          "default": false,
+          "type": "boolean"
+        },
+        "type": {
+          "$ref": "#/$defs/ValueType"
+        },
+        "values": {
+          "description": "Valores posibles: solo con `type: enum`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "type"
+      ],
+      "type": "object"
+    },
+    "Confidence": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "type": "string"
+    },
+    "Exposure": {
+      "oneOf": [
+        {
+          "const": "public",
+          "description": "La expone un módulo `api` (REST).",
+          "type": "string"
+        },
+        {
+          "const": "internal",
+          "description": "La expone un módulo `service` (gRPC).",
+          "type": "string"
+        }
+      ]
+    },
+    "Operation": {
+      "additionalProperties": false,
+      "description": "Contrato de una operación.",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "decisions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": "string"
+        },
+        "errors": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/OperationError"
+          },
+          "type": "array"
+        },
+        "exposure": {
+          "$ref": "#/$defs/Exposure"
+        },
+        "id": {
+          "description": "PascalCase (`ConfirmOrder`).",
+          "type": "string"
+        },
+        "input": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Attribute"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/OperationKind"
+        },
+        "output": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Attribute"
+          },
+          "type": "array"
+        },
+        "reads": {
+          "default": [],
+          "description": "Términos que lee.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        },
+        "trace": {
+          "default": [],
+          "description": "Origen en `legacy/`. Vacío solo si `status` es `edited`.",
+          "items": {
+            "$ref": "#/$defs/Trace"
+          },
+          "type": "array"
+        },
+        "writes": {
+          "default": [],
+          "description": "Términos que escribe.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "description",
+        "exposure",
+        "confidence",
+        "status"
+      ],
+      "type": "object"
+    },
+    "OperationError": {
+      "additionalProperties": false,
+      "description": "Error de negocio que puede devolver una operación.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "description": "SCREAMING_SNAKE_CASE (`ORDER_BELOW_MINIMUM`).",
+          "type": "string"
+        },
+        "rules": {
+          "default": [],
+          "description": "Reglas cuyo incumplimiento lo produce.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "description"
+      ],
+      "type": "object"
+    },
+    "OperationKind": {
+      "oneOf": [
+        {
+          "const": "command",
+          "description": "Cambia el estado.",
+          "type": "string"
+        },
+        {
+          "const": "query",
+          "description": "Solo lee.",
+          "type": "string"
+        },
+        {
+          "const": "event",
+          "description": "Algo que ha pasado y otros pueden escuchar.",
+          "type": "string"
+        }
+      ]
+    },
+    "Status": {
+      "description": "Estado de un elemento extraído.",
+      "oneOf": [
+        {
+          "const": "extracted",
+          "description": "Extraído con confianza alta.",
+          "type": "string"
+        },
+        {
+          "const": "needs_review",
+          "description": "Extraído con confianza media o baja: lo tiene que revisar una persona.",
+          "type": "string"
+        },
+        {
+          "const": "edited",
+          "description": "Escrito o corregido por una persona. Puede no tener `trace`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Trace": {
+      "additionalProperties": false,
+      "description": "Origen de un elemento en `legacy/`. Solo apunta: nunca copia el código.",
+      "properties": {
+        "fact": {
+          "description": "Id del hecho (`facts/v1`) del que sale, si lo hay (`branch:412`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "Fichero del repositorio, dentro de `legacy/`.",
+          "type": "string"
+        },
+        "line": {
+          "description": "Línea, empezando en 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "line"
+      ],
+      "type": "object"
+    },
+    "ValueType": {
+      "description": "Tipo neutral de un atributo o de un campo de una operación.",
+      "oneOf": [
+        {
+          "enum": [
+            "string",
+            "integer",
+            "boolean",
+            "date",
+            "datetime"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "decimal",
+          "description": "Número decimal exacto (importes).",
+          "type": "string"
+        },
+        {
+          "const": "enum",
+          "description": "Uno de `values`.",
+          "type": "string"
+        },
+        {
+          "const": "ref",
+          "description": "Otro término del vocabulario (`ref`).",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$id": "https://myfactory.local/schemas/rules/v1/operations.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`operations.json`.",
+  "properties": {
+    "operations": {
+      "items": {
+        "$ref": "#/$defs/Operation"
+      },
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "operations"
+  ],
+  "title": "Operations",
+  "type": "object"
+}

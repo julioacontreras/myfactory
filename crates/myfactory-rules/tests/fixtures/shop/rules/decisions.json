@@ -1,0 +1,27 @@
+{
+  "version": "rules/v1",
+  "decisions": [
+    {
+      "id": "D-001",
+      "name": "Descuento por categoría de cliente",
+      "hit_policy": "unique",
+      "inputs": [
+        { "id": "tier", "expression": "order.customer.tier", "type": "string" },
+        { "id": "subtotal", "expression": "sum(order.lines.amount)", "type": "decimal" }
+      ],
+      "outputs": [
+        { "id": "discount_rate", "name": "Porcentaje de descuento", "type": "decimal" }
+      ],
+      "rows": [
+        { "inputs": ["\"basic\"", "-"], "outputs": ["0"] },
+        { "inputs": ["\"gold\", \"vip\"", "< 100"], "outputs": ["0.05"] },
+        { "inputs": ["\"gold\"", ">= 100"], "outputs": ["0.1"] },
+        { "inputs": ["\"vip\"", ">= 100"], "outputs": ["0.15"], "description": "Los clientes VIP tienen el mayor descuento." }
+      ],
+      "applies_to": ["ConfirmOrder"],
+      "trace": [{ "file": "legacy/tienda/app/Services/DiscountService.php", "line": 20, "fact": "constant:9" }],
+      "confidence": "high",
+      "status": "extracted"
+    }
+  ]
+}

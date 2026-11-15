@@ -1,0 +1,534 @@
+//! Validación y generación del .proto sobre un ejemplo completo
+//! (`tests/fixtures/shop/rules/`): una tienda con pedidos, una regla de
+//! importe mínimo y una tabla de descuentos.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use myfactory_rules::{Options, Report, RuleSet, Severity, proto, validate};
+use serde_json::Value;
+
+fn fixture_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shop/rules")
+}
+
+fn fixture_files() -> BTreeMap<String, String> {
+    std::fs::read_dir(fixture_dir())
+        .unwrap()
+        .map(|e| e.unwrap())
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read_to_string(e.path()).unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// Valida el ejemplo después de cambiar un fichero con `edit`.
+fn check_with(file: &str, edit: impl FnOnce(&mut Value)) -> Report {
+    check_files_with(file, edit, &Options::default())
+}
+
+fn check_files_with(file: &str, edit: impl FnOnce(&mut Value), opts: &Options) -> Report {
+    let mut files = fixture_files();
+    let mut v: Value = serde_json::from_str(&files[file]).unwrap();
+    edit(&mut v);
+    files.insert(file.to_owned(), v.to_string());
+    let (set, mut issues) = RuleSet::parse(&files);
+    let mut report = validate(&set, opts);
+    issues.append(&mut report.issues);
+    Report { issues }
+}
+
+/// Algún error en `file` cuya ruta empieza por `path` y cuyo mensaje
+/// contiene `msg`.
+fn has_error(report: &Report, file: &str, path: &str, msg: &str) -> bool {
+    report
+        .errors()
+        .any(|i| i.file == file && i.path.starts_with(path) && i.message.contains(msg))
+}
+
+#[test]
+fn fixture_is_valid() {
+    let (set, issues) = RuleSet::load_dir(&fixture_dir()).unwrap();
+    assert!(issues.is_empty(), "{issues:?}");
+    let report = validate(&set, &Options::default());
+    assert!(report.is_valid(), "{report}");
+    assert_eq!(report.warnings().count(), 0, "{report}");
+}
+
+#[test]
+fn round_trip_keeps_content() {
+    let (set, _) = RuleSet::load_dir(&fixture_dir()).unwrap();
+    let (again, issues) = RuleSet::parse(&set.to_files());
+    assert!(issues.is_empty());
+    assert_eq!(set, again);
+}
+
+#[test]
+fn unknown_fields_are_rejected() {
+    // Nadie puede colar el código del legacy en un campo extra.
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["snippet"] = "if ($order->total < MIN) throw ...".into();
+    });
+    assert!(
+        has_error(&r, "rules.json", "", "unknown field `snippet`"),
+        "{r}"
+    );
+}
+
+#[test]
+fn code_in_statement_is_rejected() {
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["statement"] =
+            "Si $order->total < config('shop.min') se lanza una excepción".into();
+    });
+    assert!(
+        has_error(&r, "rules.json", "rules[1].statement", "parece código"),
+        "{r}"
+    );
+}
+
+#[test]
+fn condition_must_be_feel_over_vocabulary() {
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["condition"] = "order.total == settings.min".into();
+    });
+    assert!(
+        has_error(
+            &r,
+            "rules.json",
+            "rules[1].condition",
+            "expresión no válida"
+        ),
+        "{r}"
+    );
+
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["condition"] = "order.amount < shop_config.min".into();
+    });
+    assert!(
+        has_error(
+            &r,
+            "rules.json",
+            "rules[1].condition",
+            "no tiene el atributo `amount`"
+        ),
+        "{r}"
+    );
+    assert!(
+        has_error(
+            &r,
+            "rules.json",
+            "rules[1].condition",
+            "`shop_config` no es un término"
+        ),
+        "{r}"
+    );
+
+    // A través de un `ref`: order.customer.tier existe, order.customer.name no.
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["condition"] = "order.customer.name = \"x\"".into();
+    });
+    assert!(
+        has_error(
+            &r,
+            "rules.json",
+            "rules[1].condition",
+            "`customer` no tiene el atributo `name`"
+        ),
+        "{r}"
+    );
+}
+
+#[test]
+fn rule_kind_shape() {
+    let r = check_with("rules.json", |v| {
+        v["rules"][1].as_object_mut().unwrap().remove("condition");
+    });
+    assert!(
+        has_error(&r, "rules.json", "rules[1]", "necesita `condition`"),
+        "{r}"
+    );
+
+    let r = check_with("rules.json", |v| {
+        v["rules"][0]["target"] = "order".into();
+    });
+    assert!(
+        has_error(&r, "rules.json", "rules[0].target", "es un término"),
+        "{r}"
+    );
+}
+
+#[test]
+fn provenance_rules() {
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["confidence"] = "low".into();
+    });
+    assert!(
+        has_error(&r, "rules.json", "rules[1].status", "needs_review"),
+        "{r}"
+    );
+
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["trace"] =
+            serde_json::json!([{ "file": "src/OrderController.php", "line": 3 }]);
+    });
+    assert!(
+        has_error(
+            &r,
+            "rules.json",
+            "rules[1].trace[0]",
+            "no es un fichero de legacy"
+        ),
+        "{r}"
+    );
+
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["trace"] =
+            serde_json::json!([{ "file": "legacy/tienda/../../etc/passwd", "line": 3 }]);
+    });
+    assert!(
+        has_error(
+            &r,
+            "rules.json",
+            "rules[1].trace[0]",
+            "no es un fichero de legacy"
+        ),
+        "{r}"
+    );
+
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["trace"] = serde_json::json!([]);
+    });
+    assert!(
+        has_error(&r, "rules.json", "rules[1].trace", "falta el origen"),
+        "{r}"
+    );
+
+    // Una persona puede escribir una regla sin origen.
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["trace"] = serde_json::json!([]);
+        v["rules"][1]["status"] = "edited".into();
+    });
+    assert!(r.is_valid(), "{r}");
+}
+
+#[test]
+fn ids_are_checked() {
+    let r = check_with("rules.json", |v| {
+        v["rules"][2]["id"] = "R-002".into();
+    });
+    assert!(has_error(&r, "rules.json", "rules[2]", "repetido"), "{r}");
+
+    let r = check_with("operations.json", |v| {
+        v["operations"][0]["id"] = "confirm_order".into();
+    });
+    assert!(
+        has_error(&r, "operations.json", "operations[0].id", "PascalCase"),
+        "{r}"
+    );
+}
+
+#[test]
+fn overlapping_rows_in_unique_table() {
+    let r = check_with("decisions.json", |v| {
+        // "gold" con < 200 se solapa con "gold" con >= 100 (fila 2).
+        v["decisions"][0]["rows"][1]["inputs"][1] = "< 200".into();
+    });
+    assert!(
+        has_error(
+            &r,
+            "decisions.json",
+            "decisions[0].rows[2]",
+            "se solapa con la fila 1"
+        ),
+        "{r}"
+    );
+
+    // Con `first`, solaparse está permitido.
+    let r = check_with("decisions.json", |v| {
+        v["decisions"][0]["rows"][1]["inputs"][1] = "< 200".into();
+        v["decisions"][0]["hit_policy"] = "first".into();
+    });
+    assert!(r.is_valid(), "{r}");
+}
+
+#[test]
+fn decision_cells_match_column_types() {
+    let r = check_with("decisions.json", |v| {
+        v["decisions"][0]["rows"][1]["inputs"][1] = "< \"cien\"".into();
+    });
+    assert!(
+        has_error(
+            &r,
+            "decisions.json",
+            "decisions[0].rows[1].inputs[1]",
+            "no es del tipo"
+        ),
+        "{r}"
+    );
+
+    let r = check_with("decisions.json", |v| {
+        v["decisions"][0]["rows"][0]["inputs"] = serde_json::json!(["\"basic\""]);
+    });
+    assert!(
+        has_error(
+            &r,
+            "decisions.json",
+            "decisions[0].rows[0]",
+            "1 celdas de entrada"
+        ),
+        "{r}"
+    );
+}
+
+#[test]
+fn cross_references() {
+    let r = check_with("operations.json", |v| {
+        v["operations"][0]["rules"] = serde_json::json!(["R-001", "R-002", "R-003", "R-404"]);
+        v["operations"][0]["writes"] = serde_json::json!(["invoice"]);
+    });
+    assert!(
+        has_error(
+            &r,
+            "operations.json",
+            "operations[0].rules",
+            "`R-404` no existe"
+        ),
+        "{r}"
+    );
+    assert!(
+        has_error(
+            &r,
+            "operations.json",
+            "operations[0].writes",
+            "`invoice` no es un término"
+        ),
+        "{r}"
+    );
+
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["applies_to"] = serde_json::json!(["CancelOrder"]);
+    });
+    assert!(
+        has_error(
+            &r,
+            "rules.json",
+            "rules[1].applies_to",
+            "`CancelOrder` no existe"
+        ),
+        "{r}"
+    );
+
+    // La operación lista R-002 pero R-002 ya no dice que se aplica en ella.
+    let r = check_with("rules.json", |v| {
+        v["rules"][1]["applies_to"] = serde_json::json!([]);
+    });
+    assert!(r.is_valid(), "{r}");
+    assert!(
+        r.warnings().any(|i| i.file == "operations.json"
+            && i.message.contains("`R-002` no lista `ConfirmOrder`")),
+        "{r}"
+    );
+}
+
+#[test]
+fn forbidden_legacy_names() {
+    let opts = Options {
+        forbidden_words: vec!["Laravel".into(), "Eloquent".into()],
+    };
+    let r = check_files_with(
+        "vocabulary.json",
+        |v| v["terms"][1]["description"] = "Modelo Eloquent del pedido.".into(),
+        &opts,
+    );
+    assert!(
+        has_error(&r, "vocabulary.json", "terms[1].description", "`eloquent`"),
+        "{r}"
+    );
+}
+
+#[test]
+fn missing_vocabulary_and_unknown_files() {
+    let mut files = fixture_files();
+    files.remove("vocabulary.json");
+    files.insert("code.json".into(), "{}".into());
+    let (set, issues) = RuleSet::parse(&files);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.file == "code.json" && i.severity == Severity::Error)
+    );
+    let r = validate(&set, &Options::default());
+    assert!(has_error(&r, "vocabulary.json", "", "falta"), "{r}");
+}
+
+// ---------------------------------------------------------------------
+// .proto
+
+fn shop_proto() -> String {
+    let (set, _) = RuleSet::load_dir(&fixture_dir()).unwrap();
+    proto::generate("order-service", &set).unwrap()
+}
+
+#[test]
+fn proto_has_service_messages_and_errors() {
+    let p = shop_proto();
+    assert!(p.contains("package order_service.v1;"), "{p}");
+    assert!(p.contains("service OrderService {"), "{p}");
+    assert!(
+        p.contains("rpc ConfirmOrder(ConfirmOrderRequest) returns (ConfirmOrderResponse);"),
+        "{p}"
+    );
+    assert!(p.contains("// Reglas: R-001, R-002, R-003. Decisiones: D-001. Errores: ORDER_BELOW_MINIMUM, ORDER_WITHOUT_LINES."), "{p}");
+    assert!(
+        p.contains("rpc GetOrder(GetOrderRequest) returns (GetOrderResponse);"),
+        "{p}"
+    );
+    // El evento es un mensaje, no un rpc.
+    assert!(p.contains("message OrderConfirmed {"), "{p}");
+    assert!(!p.contains("rpc OrderConfirmed"), "{p}");
+    // Términos alcanzados por ref, con su enum dentro.
+    for m in [
+        "message Order {",
+        "message Customer {",
+        "message OrderLine {",
+    ] {
+        assert!(p.contains(m), "falta {m}:\n{p}");
+    }
+    assert!(
+        !p.contains("message Settings"),
+        "settings no lo alcanza ningún campo:\n{p}"
+    );
+    assert!(p.contains("    STATUS_CONFIRMED = 2;"), "{p}");
+    assert!(p.contains("  repeated OrderLine lines = 2;"), "{p}");
+    assert!(p.contains("  optional string discount = 4;"), "{p}");
+    assert!(
+        p.contains("  google.protobuf.Timestamp created_at = 6;"),
+        "{p}"
+    );
+    assert!(
+        p.contains("import \"google/protobuf/timestamp.proto\";"),
+        "{p}"
+    );
+    assert!(p.contains("  ORDER_BELOW_MINIMUM = 1;"), "{p}");
+}
+
+#[test]
+fn proto_is_deterministic() {
+    assert_eq!(shop_proto(), shop_proto());
+}
+
+#[test]
+fn proto_compiles_with_protoc() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("order_service.proto");
+    std::fs::write(&file, shop_proto()).unwrap();
+    let protoc = protoc_bin_vendored::protoc_bin_path().unwrap();
+    let include = protoc_bin_vendored::include_path().unwrap();
+    let out = std::process::Command::new(protoc)
+        .arg(format!("-I{}", dir.path().display()))
+        .arg(format!("-I{}", include.display()))
+        .arg(format!(
+            "--descriptor_set_out={}",
+            dir.path().join("out.pb").display()
+        ))
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "protoc:\n{}\n{}",
+        String::from_utf8_lossy(&out.stderr),
+        shop_proto()
+    );
+}
+
+#[test]
+fn proto_refuses_invalid_rules_and_public_only() {
+    let mut files = fixture_files();
+    let mut ops: Value = serde_json::from_str(&files["operations.json"]).unwrap();
+    for o in ops["operations"].as_array_mut().unwrap() {
+        o["exposure"] = "public".into();
+    }
+    files.insert("operations.json".into(), ops.to_string());
+    let (set, _) = RuleSet::parse(&files);
+    assert!(matches!(
+        proto::generate("order-service", &set),
+        Err(proto::ProtoError::NoOperations)
+    ));
+
+    let (set, _) = RuleSet::load_dir(Path::new(&fixture_dir())).unwrap();
+    assert!(matches!(
+        proto::generate("Order Service", &set),
+        Err(proto::ProtoError::BadModuleName(_))
+    ));
+}
+
+// ---------------------------------------------------------------------
+// Pantallas (módulos frontend)
+
+#[test]
+fn screens_reference_vocabulary_rules_and_operations() {
+    let mut files = fixture_files();
+    files.remove("operations.json");
+    files.remove("decisions.json");
+    // Sin operaciones locales, las reglas no se aplican aquí sino en el api.
+    let mut rules: Value = serde_json::from_str(&files["rules.json"]).unwrap();
+    for r in rules["rules"].as_array_mut().unwrap() {
+        r["applies_to"] = serde_json::json!([]);
+    }
+    files.insert("rules.json".into(), rules.to_string());
+    let screens = serde_json::json!({
+        "version": "rules/v1",
+        "screens": [
+            {
+                "id": "checkout",
+                "name": "Confirmar pedido",
+                "fields": [
+                    { "id": "total", "label": "Total", "term": "order.total", "rules": ["R-002"] }
+                ],
+                "actions": [
+                    { "id": "confirm", "label": "Confirmar", "operation": "shop-api/ConfirmOrder", "navigates_to": "done" },
+                    { "id": "back", "label": "Volver", "operation": "ConfirmOrder", "navigates_to": "cart" }
+                ],
+                "trace": [{ "file": "legacy/tienda/resources/views/checkout.blade.php", "line": 1 }],
+                "confidence": "high",
+                "status": "extracted"
+            },
+            {
+                "id": "done",
+                "name": "Pedido confirmado",
+                "trace": [{ "file": "legacy/tienda/resources/views/done.blade.php", "line": 1 }],
+                "confidence": "high",
+                "status": "extracted"
+            }
+        ]
+    });
+    files.insert("screens.json".into(), screens.to_string());
+    let (set, issues) = RuleSet::parse(&files);
+    assert!(issues.is_empty(), "{issues:?}");
+    let r = validate(&set, &Options::default());
+    // La operación sin módulo no existe aquí; la pantalla `cart` tampoco.
+    assert!(
+        has_error(
+            &r,
+            "screens.json",
+            "screens[0].actions[1].operation",
+            "<módulo>/ConfirmOrder"
+        ),
+        "{r}"
+    );
+    assert!(
+        has_error(
+            &r,
+            "screens.json",
+            "screens[0].actions[1].navigates_to",
+            "`cart` no existe"
+        ),
+        "{r}"
+    );
+    assert_eq!(r.errors().count(), 2, "{r}");
+}
