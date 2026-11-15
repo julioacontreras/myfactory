@@ -148,6 +148,8 @@ pub struct Parsed {
     pub route_calls: Vec<RouteCall>,
     /// Hubo errores de sintaxis (el árbol se usa igual).
     pub has_errors: bool,
+    /// Hechos (`facts/v1`), sin fichero ni id. Vacío si el lenguaje no da hechos.
+    pub facts: Vec<super::facts::Fact>,
 }
 
 /// Analiza un fichero. `None` si el lenguaje no tiene gramática o no se pudo
@@ -199,6 +201,9 @@ pub fn parse(lang: Lang, source: &str) -> Option<Parsed> {
     collect_imports(lang, root, bytes, &mut out.imports, 0);
     if matches!(lang, Lang::JavaScript | Lang::TypeScript | Lang::Tsx) {
         collect_route_calls(root, bytes, &mut out.route_calls, 0);
+    }
+    if super::facts::supports(lang) {
+        out.facts = super::facts::extract(lang, root, bytes);
     }
     Some(out)
 }

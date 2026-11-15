@@ -27,7 +27,7 @@ use myfactory_proto::memory::v1::{
 };
 use myfactory_proto::tracking::v1::StepStatus;
 
-use crate::analysis::{self, CodeFileInfo, Report};
+use crate::analysis::{self, CodeFileInfo, Report, facts};
 use crate::security::Security;
 use crate::store::{self, AnalysisRow};
 use crate::{Ctx, pdf, plan, security, tracker};
@@ -235,7 +235,33 @@ async fn analyze_worktree(
     let plan_markdown = plan::generate(root_title, root_rel, commit, report, &security, &[]);
     let proposed = if is_import {
         progress("Módulos propuestos".into()).await;
-        propose_modules(&root, root_rel, commit, report, &security).await
+        let parts =
+            propose_modules(&root, root_rel, commit, report, &security, &output.facts).await;
+        // Hechos de cada parte, con las rutas relativas al repositorio: son
+        // la entrada de la extracción de reglas de su módulo.
+        let mut proposed = Vec::with_capacity(parts.len());
+        for (mut prop, part_facts) in parts {
+            let source = prop["source_path"].as_str().unwrap_or_default().to_owned();
+            let part_path = prop["part_path"].as_str().unwrap_or_default().to_owned();
+            let set = facts::FactSet::new(
+                part_facts
+                    .into_iter()
+                    .map(|mut f| {
+                        f.file = format!("{source}/{}", f.file);
+                        f
+                    })
+                    .collect(),
+            );
+            store::save_facts(&ctx.pool, job.id, &part_path, &source, &set)
+                .await
+                .context("no se pudieron guardar los hechos")?;
+            if let serde_json::Value::Object(map) = &mut prop {
+                map.insert("facts".into(), serde_json::to_value(set.counts())?);
+                map.insert("facts_truncated".into(), set.truncated.into());
+            }
+            proposed.push(prop);
+        }
+        proposed
     } else {
         Vec::new()
     };
@@ -405,15 +431,17 @@ pub fn suggest_kind(detected: &str, endpoints: usize) -> Option<&'static str> {
 }
 
 /// Un módulo propuesto por cada parte detectada, con su tipo, su resumen y
-/// su plan. El plan de cada parte sale del análisis de su carpeta; si esa
-/// carpeta es la raíz, es el informe completo.
+/// su plan, y los hechos de esa parte (rutas relativas a su carpeta). El
+/// plan y los hechos de cada parte salen del análisis de su carpeta; si esa
+/// carpeta es la raíz, son los del análisis completo (`root_facts`).
 async fn propose_modules(
     root: &Path,
     root_rel: &str,
     commit: &str,
     report: &Report,
     security: &Security,
-) -> Vec<serde_json::Value> {
+    root_facts: &[facts::Fact],
+) -> Vec<(serde_json::Value, Vec<facts::Fact>)> {
     let libraries: Vec<&str> = report
         .modules
         .iter()
@@ -425,12 +453,12 @@ async fn propose_modules(
         let Some(kind) = suggest_kind(&m.kind, m.endpoints) else {
             continue;
         };
-        let part = if m.path.is_empty() {
-            report.clone()
+        let (part, part_facts) = if m.path.is_empty() {
+            (report.clone(), root_facts.to_vec())
         } else {
             let dir = root.join(&m.path);
             match tokio::task::spawn_blocking(move || analysis::analyze(&dir, |_| {})).await {
-                Ok(Ok(o)) => o.report,
+                Ok(Ok(o)) => (o.report, o.facts),
                 _ => {
                     tracing::warn!(part = %m.path, "no se pudo analizar la parte: se omite");
                     continue;
@@ -461,25 +489,28 @@ async fn propose_modules(
             m.name.clone()
         };
         let plan_md = plan::generate(&title, &source, commit, &part, &part_security, &notes);
-        out.push(serde_json::json!({
-            "source_path": source,
-            "part_path": m.path,
-            "detected_name": m.name,
-            "suggested_name": suggest_name(&title),
-            "kind": kind,
-            "detected_kind": m.kind,
-            "frameworks": m.frameworks,
-            "languages": m.languages,
-            "files": m.files,
-            "lines": m.lines,
-            "endpoints": m.endpoints,
-            "analysis": summarize(&part, &part_security),
-            "plan_markdown": plan_md,
-            "tasks": plan::tasks(&plan_md),
-            "duplication_percent": part.duplication.percent,
-            "accessibility_issues": part.accessibility.total,
-            "security": part_summary_security(&part_security),
-        }));
+        out.push((
+            serde_json::json!({
+                "source_path": source,
+                "part_path": m.path,
+                "detected_name": m.name,
+                "suggested_name": suggest_name(&title),
+                "kind": kind,
+                "detected_kind": m.kind,
+                "frameworks": m.frameworks,
+                "languages": m.languages,
+                "files": m.files,
+                "lines": m.lines,
+                "endpoints": m.endpoints,
+                "analysis": summarize(&part, &part_security),
+                "plan_markdown": plan_md,
+                "tasks": plan::tasks(&plan_md),
+                "duplication_percent": part.duplication.percent,
+                "accessibility_issues": part.accessibility.total,
+                "security": part_summary_security(&part_security),
+            }),
+            part_facts,
+        ));
     }
     if out.is_empty() {
         // Sin manifiestos reconocibles: se propone la carpeta entera.
@@ -492,7 +523,7 @@ async fn propose_modules(
         };
         let title = root_rel.rsplit('/').next().unwrap_or(root_rel);
         let plan_md = plan::generate(title, root_rel, commit, report, security, &[]);
-        out.push(serde_json::json!({
+        out.push((serde_json::json!({
             "source_path": root_rel,
             "part_path": "",
             "detected_name": "",
@@ -510,7 +541,7 @@ async fn propose_modules(
             "duplication_percent": report.duplication.percent,
             "accessibility_issues": report.accessibility.total,
             "security": part_summary_security(security),
-        }));
+        }), root_facts.to_vec()));
     }
     out
 }
@@ -593,14 +624,18 @@ mod tests {
         );
         let report = analysis::analyze(d.path(), |_| {}).unwrap().report;
         let security = Security::unavailable("trivy", "no instalado");
-        let proposed = propose_modules(
+        let proposed: Vec<_> = propose_modules(
             d.path(),
             "legacy/shop",
             "0123456789abcdef",
             &report,
             &security,
+            &[],
         )
-        .await;
+        .await
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
         assert_eq!(proposed.len(), 2);
         assert!(
             proposed
@@ -624,6 +659,68 @@ mod tests {
         assert!(bytes.starts_with(b"%PDF"));
         if let Ok(out) = std::env::var("TEST_PDF_OUT") {
             std::fs::write(out, &bytes).unwrap();
+        }
+    }
+
+    /// Cada parte propuesta lleva sus propios hechos, con rutas relativas a
+    /// su carpeta (el worker les pone delante `source_path`).
+    #[tokio::test]
+    async fn proposals_carry_their_facts() {
+        let d = tempfile::tempdir().unwrap();
+        let w = |p: &str, c: &str| {
+            let p = d.path().join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, c).unwrap();
+        };
+        w(
+            "web/package.json",
+            r#"{"name":"shop-web","dependencies":{"react":"18","react-dom":"18"}}"#,
+        );
+        w(
+            "web/src/cart.js",
+            "export function total(lines) { if (!lines.length) { throw new Error('vacío'); } return 1; }\n",
+        );
+        w(
+            "api/composer.json",
+            r#"{"name":"shop/api","require":{"laravel/framework":"^10"}}"#,
+        );
+        w(
+            "api/app/Models/Order.php",
+            "<?php\nclass Order extends Model { protected $fillable = ['total']; }\n",
+        );
+        w(
+            "api/routes/api.php",
+            "<?php\nRoute::post('/orders', [OrderController::class, 'store']);\n",
+        );
+        let out = analysis::analyze(d.path(), |_| {}).unwrap();
+        assert!(out.report.totals.facts >= 3, "{:?}", out.report.facts);
+        let security = Security::unavailable("trivy", "no instalado");
+        let parts = propose_modules(
+            d.path(),
+            "legacy/shop",
+            "c0ffee",
+            &out.report,
+            &security,
+            &out.facts,
+        )
+        .await;
+        assert_eq!(parts.len(), 2);
+        for (prop, part_facts) in &parts {
+            assert!(!part_facts.is_empty(), "{prop}");
+            let files: Vec<&str> = part_facts.iter().map(|f| f.file.as_str()).collect();
+            match prop["part_path"].as_str().unwrap() {
+                "web" => assert_eq!(files, ["src/cart.js", "src/cart.js"]),
+                "api" => {
+                    assert!(files.contains(&"app/Models/Order.php"), "{files:?}");
+                    // El endpoint es una operación con su ruta.
+                    assert!(part_facts.iter().any(|f| matches!(
+                        &f.data,
+                        facts::FactData::Operation { http: Some(h), .. } if h.route == "/orders"
+                    )));
+                }
+                other => panic!("parte inesperada {other}"),
+            }
+            assert!(part_facts.iter().all(|f| !f.id.is_empty()));
         }
     }
 
