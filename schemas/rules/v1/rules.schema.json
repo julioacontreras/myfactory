@@ -1,0 +1,187 @@
+{
+  "$defs": {
+    "Confidence": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "type": "string"
+    },
+    "Rule": {
+      "additionalProperties": false,
+      "description": "Regla de negocio (SBVR).",
+      "properties": {
+        "applies_to": {
+          "default": [],
+          "description": "Operaciones que la aplican.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "condition": {
+          "description": "Expresión FEEL (subconjunto) que debe cumplirse, o que está prohibida.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "id": {
+          "description": "`R-001`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RuleKind"
+        },
+        "statement": {
+          "description": "Enunciado en español para la persona.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        },
+        "target": {
+          "description": "En una derivación: el atributo que se calcula (`order.total`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "terms": {
+          "default": [],
+          "description": "Términos y atributos que usa (`order`, `order.total`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "trace": {
+          "default": [],
+          "description": "Origen en `legacy/`. Vacío solo si `status` es `edited`.",
+          "items": {
+            "$ref": "#/$defs/Trace"
+          },
+          "type": "array"
+        },
+        "value": {
+          "description": "En una derivación: la expresión FEEL que lo calcula.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "statement",
+        "confidence",
+        "status"
+      ],
+      "type": "object"
+    },
+    "RuleKind": {
+      "description": "Tipo de regla, según SBVR.",
+      "oneOf": [
+        {
+          "const": "definition",
+          "description": "Qué es algo. Sin condición obligatoria.",
+          "type": "string"
+        },
+        {
+          "const": "derivation",
+          "description": "Cómo se calcula un valor: `target` = `value`.",
+          "type": "string"
+        },
+        {
+          "const": "obligation",
+          "description": "Debe cumplirse `condition`.",
+          "type": "string"
+        },
+        {
+          "const": "prohibition",
+          "description": "No puede darse `condition`.",
+          "type": "string"
+        },
+        {
+          "const": "permission",
+          "description": "Se permite algo solo si se cumple `condition`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Status": {
+      "description": "Estado de un elemento extraído.",
+      "oneOf": [
+        {
+          "const": "extracted",
+          "description": "Extraído con confianza alta.",
+          "type": "string"
+        },
+        {
+          "const": "needs_review",
+          "description": "Extraído con confianza media o baja: lo tiene que revisar una persona.",
+          "type": "string"
+        },
+        {
+          "const": "edited",
+          "description": "Escrito o corregido por una persona. Puede no tener `trace`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Trace": {
+      "additionalProperties": false,
+      "description": "Origen de un elemento en `legacy/`. Solo apunta: nunca copia el código.",
+      "properties": {
+        "fact": {
+          "description": "Id del hecho (`facts/v1`) del que sale, si lo hay (`branch:412`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "Fichero del repositorio, dentro de `legacy/`.",
+          "type": "string"
+        },
+        "line": {
+          "description": "Línea, empezando en 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "line"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://myfactory.local/schemas/rules/v1/rules.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`rules.json`.",
+  "properties": {
+    "rules": {
+      "items": {
+        "$ref": "#/$defs/Rule"
+      },
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "rules"
+  ],
+  "title": "Rules",
+  "type": "object"
+}

@@ -1,0 +1,291 @@
+{
+  "$defs": {
+    "Confidence": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "type": "string"
+    },
+    "Decision": {
+      "additionalProperties": false,
+      "description": "Tabla de decisión (DMN).",
+      "properties": {
+        "applies_to": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hit_policy": {
+          "$ref": "#/$defs/HitPolicy"
+        },
+        "id": {
+          "description": "`D-001`.",
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/DecisionInput"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "outputs": {
+          "items": {
+            "$ref": "#/$defs/DecisionOutput"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/DecisionRow"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        },
+        "trace": {
+          "default": [],
+          "description": "Origen en `legacy/`. Vacío solo si `status` es `edited`.",
+          "items": {
+            "$ref": "#/$defs/Trace"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "hit_policy",
+        "inputs",
+        "outputs",
+        "rows",
+        "confidence",
+        "status"
+      ],
+      "type": "object"
+    },
+    "DecisionInput": {
+      "additionalProperties": false,
+      "properties": {
+        "expression": {
+          "description": "Expresión FEEL sobre el vocabulario (`order.total`).",
+          "type": "string"
+        },
+        "id": {
+          "description": "snake_case.",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ValueType"
+        }
+      },
+      "required": [
+        "id",
+        "expression",
+        "type"
+      ],
+      "type": "object"
+    },
+    "DecisionOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "snake_case.",
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/ValueType"
+        },
+        "values": {
+          "description": "Valores posibles: solo con `type: enum`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "type"
+      ],
+      "type": "object"
+    },
+    "DecisionRow": {
+      "additionalProperties": false,
+      "description": "Fila de una tabla de decisión.",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputs": {
+          "description": "Un test unario FEEL por entrada (`-`, `< 100`, `[1..10]`, `\"gold\", \"vip\"`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "outputs": {
+          "description": "Una expresión FEEL por salida.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "inputs",
+        "outputs"
+      ],
+      "type": "object"
+    },
+    "HitPolicy": {
+      "description": "Política de acierto de una tabla de decisión (DMN).",
+      "oneOf": [
+        {
+          "const": "unique",
+          "description": "Como mucho una fila encaja: las filas no se solapan.",
+          "type": "string"
+        },
+        {
+          "const": "first",
+          "description": "Gana la primera fila que encaja.",
+          "type": "string"
+        },
+        {
+          "const": "any",
+          "description": "Pueden encajar varias, pero con las mismas salidas.",
+          "type": "string"
+        },
+        {
+          "const": "collect",
+          "description": "Se devuelven las salidas de todas las filas que encajan.",
+          "type": "string"
+        }
+      ]
+    },
+    "Status": {
+      "description": "Estado de un elemento extraído.",
+      "oneOf": [
+        {
+          "const": "extracted",
+          "description": "Extraído con confianza alta.",
+          "type": "string"
+        },
+        {
+          "const": "needs_review",
+          "description": "Extraído con confianza media o baja: lo tiene que revisar una persona.",
+          "type": "string"
+        },
+        {
+          "const": "edited",
+          "description": "Escrito o corregido por una persona. Puede no tener `trace`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Trace": {
+      "additionalProperties": false,
+      "description": "Origen de un elemento en `legacy/`. Solo apunta: nunca copia el código.",
+      "properties": {
+        "fact": {
+          "description": "Id del hecho (`facts/v1`) del que sale, si lo hay (`branch:412`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "Fichero del repositorio, dentro de `legacy/`.",
+          "type": "string"
+        },
+        "line": {
+          "description": "Línea, empezando en 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "line"
+      ],
+      "type": "object"
+    },
+    "ValueType": {
+      "description": "Tipo neutral de un atributo o de un campo de una operación.",
+      "oneOf": [
+        {
+          "enum": [
+            "string",
+            "integer",
+            "boolean",
+            "date",
+            "datetime"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "decimal",
+          "description": "Número decimal exacto (importes).",
+          "type": "string"
+        },
+        {
+          "const": "enum",
+          "description": "Uno de `values`.",
+          "type": "string"
+        },
+        {
+          "const": "ref",
+          "description": "Otro término del vocabulario (`ref`).",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$id": "https://myfactory.local/schemas/rules/v1/decisions.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`decisions.json`.",
+  "properties": {
+    "decisions": {
+      "items": {
+        "$ref": "#/$defs/Decision"
+      },
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "decisions"
+  ],
+  "title": "Decisions",
+  "type": "object"
+}

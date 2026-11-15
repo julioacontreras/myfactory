@@ -1,0 +1,378 @@
+//! Tipos de los ficheros de `<módulo>/rules/` (formato `rules/v1`).
+//!
+//! Son la fuente de verdad: el JSON Schema de `schemas/rules/v1/` se genera
+//! a partir de ellos (ver [`crate::schema`]). Todos rechazan campos
+//! desconocidos, así nadie cuela un campo `code` o `snippet`.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// Versión del formato. Va en el campo `version` de cada fichero.
+pub const VERSION: &str = "rules/v1";
+
+/// Origen de un elemento en `legacy/`. Solo apunta: nunca copia el código.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Trace {
+    /// Fichero del repositorio, dentro de `legacy/`.
+    pub file: String,
+    /// Línea, empezando en 1.
+    pub line: u32,
+    /// Id del hecho (`facts/v1`) del que sale, si lo hay (`branch:412`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fact: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Confidence {
+    High,
+    Medium,
+    Low,
+}
+
+/// Estado de un elemento extraído.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// Extraído con confianza alta.
+    Extracted,
+    /// Extraído con confianza media o baja: lo tiene que revisar una persona.
+    NeedsReview,
+    /// Escrito o corregido por una persona. Puede no tener `trace`.
+    Edited,
+}
+
+/// Tipo neutral de un atributo o de un campo de una operación.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueType {
+    String,
+    Integer,
+    /// Número decimal exacto (importes).
+    Decimal,
+    Boolean,
+    Date,
+    Datetime,
+    /// Uno de `values`.
+    Enum,
+    /// Otro término del vocabulario (`ref`).
+    Ref,
+}
+
+/// Atributo de un término, o campo de la entrada o la salida de una operación.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Attribute {
+    /// snake_case.
+    pub id: String,
+    /// Nombre para la persona.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "type")]
+    pub value_type: ValueType,
+    #[serde(default)]
+    pub required: bool,
+    /// Lista de valores: solo con `many: true`.
+    #[serde(default)]
+    pub many: bool,
+    /// Valores posibles: solo con `type: enum`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<String>,
+    /// Término al que apunta: solo con `type: ref`.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Término del dominio (SBVR): una entidad con sus atributos. Las relaciones
+/// son los atributos de tipo `ref`.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Term {
+    /// snake_case. Es el identificador que usan las expresiones.
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub attributes: Vec<Attribute>,
+    /// Origen en `legacy/`. Vacío solo si `status` es `edited`.
+    #[serde(default)]
+    pub trace: Vec<Trace>,
+    pub confidence: Confidence,
+    pub status: Status,
+}
+
+/// `vocabulary.json`.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Vocabulary {
+    pub version: String,
+    pub terms: Vec<Term>,
+}
+
+/// Tipo de regla, según SBVR.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleKind {
+    /// Qué es algo. Sin condición obligatoria.
+    Definition,
+    /// Cómo se calcula un valor: `target` = `value`.
+    Derivation,
+    /// Debe cumplirse `condition`.
+    Obligation,
+    /// No puede darse `condition`.
+    Prohibition,
+    /// Se permite algo solo si se cumple `condition`.
+    Permission,
+}
+
+/// Regla de negocio (SBVR).
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    /// `R-001`.
+    pub id: String,
+    pub kind: RuleKind,
+    /// Enunciado en español para la persona.
+    pub statement: String,
+    /// Expresión FEEL (subconjunto) que debe cumplirse, o que está prohibida.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
+    /// En una derivación: el atributo que se calcula (`order.total`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// En una derivación: la expresión FEEL que lo calcula.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// Términos y atributos que usa (`order`, `order.total`).
+    #[serde(default)]
+    pub terms: Vec<String>,
+    /// Operaciones que la aplican.
+    #[serde(default)]
+    pub applies_to: Vec<String>,
+    /// Origen en `legacy/`. Vacío solo si `status` es `edited`.
+    #[serde(default)]
+    pub trace: Vec<Trace>,
+    pub confidence: Confidence,
+    pub status: Status,
+}
+
+/// `rules.json`.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Rules {
+    pub version: String,
+    pub rules: Vec<Rule>,
+}
+
+/// Política de acierto de una tabla de decisión (DMN).
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HitPolicy {
+    /// Como mucho una fila encaja: las filas no se solapan.
+    Unique,
+    /// Gana la primera fila que encaja.
+    First,
+    /// Pueden encajar varias, pero con las mismas salidas.
+    Any,
+    /// Se devuelven las salidas de todas las filas que encajan.
+    Collect,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionInput {
+    /// snake_case.
+    pub id: String,
+    /// Expresión FEEL sobre el vocabulario (`order.total`).
+    pub expression: String,
+    #[serde(rename = "type")]
+    pub value_type: ValueType,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionOutput {
+    /// snake_case.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "type")]
+    pub value_type: ValueType,
+    /// Valores posibles: solo con `type: enum`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<String>,
+}
+
+/// Fila de una tabla de decisión.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionRow {
+    /// Un test unario FEEL por entrada (`-`, `< 100`, `[1..10]`, `"gold", "vip"`).
+    pub inputs: Vec<String>,
+    /// Una expresión FEEL por salida.
+    pub outputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Tabla de decisión (DMN).
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Decision {
+    /// `D-001`.
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub hit_policy: HitPolicy,
+    pub inputs: Vec<DecisionInput>,
+    pub outputs: Vec<DecisionOutput>,
+    pub rows: Vec<DecisionRow>,
+    #[serde(default)]
+    pub applies_to: Vec<String>,
+    /// Origen en `legacy/`. Vacío solo si `status` es `edited`.
+    #[serde(default)]
+    pub trace: Vec<Trace>,
+    pub confidence: Confidence,
+    pub status: Status,
+}
+
+/// `decisions.json`.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Decisions {
+    pub version: String,
+    pub decisions: Vec<Decision>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationKind {
+    /// Cambia el estado.
+    Command,
+    /// Solo lee.
+    Query,
+    /// Algo que ha pasado y otros pueden escuchar.
+    Event,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Exposure {
+    /// La expone un módulo `api` (REST).
+    Public,
+    /// La expone un módulo `service` (gRPC).
+    Internal,
+}
+
+/// Error de negocio que puede devolver una operación.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct OperationError {
+    /// SCREAMING_SNAKE_CASE (`ORDER_BELOW_MINIMUM`).
+    pub id: String,
+    pub description: String,
+    /// Reglas cuyo incumplimiento lo produce.
+    #[serde(default)]
+    pub rules: Vec<String>,
+}
+
+/// Contrato de una operación.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Operation {
+    /// PascalCase (`ConfirmOrder`).
+    pub id: String,
+    pub kind: OperationKind,
+    pub description: String,
+    pub exposure: Exposure,
+    #[serde(default)]
+    pub input: Vec<Attribute>,
+    #[serde(default)]
+    pub output: Vec<Attribute>,
+    #[serde(default)]
+    pub errors: Vec<OperationError>,
+    #[serde(default)]
+    pub rules: Vec<String>,
+    #[serde(default)]
+    pub decisions: Vec<String>,
+    /// Términos que lee.
+    #[serde(default)]
+    pub reads: Vec<String>,
+    /// Términos que escribe.
+    #[serde(default)]
+    pub writes: Vec<String>,
+    /// Origen en `legacy/`. Vacío solo si `status` es `edited`.
+    #[serde(default)]
+    pub trace: Vec<Trace>,
+    pub confidence: Confidence,
+    pub status: Status,
+}
+
+/// `operations.json`.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Operations {
+    pub version: String,
+    pub operations: Vec<Operation>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenField {
+    /// snake_case.
+    pub id: String,
+    pub label: String,
+    /// Atributo del vocabulario que muestra o edita (`order.total`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub term: Option<String>,
+    /// Reglas que valida.
+    #[serde(default)]
+    pub rules: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenAction {
+    /// snake_case.
+    pub id: String,
+    pub label: String,
+    /// Operación que llama. Si es de otro módulo: `<módulo>/<Operación>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
+    /// Pantalla a la que lleva.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navigates_to: Option<String>,
+}
+
+/// Pantalla de un módulo `frontend`.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Screen {
+    /// snake_case.
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub fields: Vec<ScreenField>,
+    #[serde(default)]
+    pub actions: Vec<ScreenAction>,
+    /// Origen en `legacy/`. Vacío solo si `status` es `edited`.
+    #[serde(default)]
+    pub trace: Vec<Trace>,
+    pub confidence: Confidence,
+    pub status: Status,
+}
+
+/// `screens.json`.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Screens {
+    pub version: String,
+    pub screens: Vec<Screen>,
+}

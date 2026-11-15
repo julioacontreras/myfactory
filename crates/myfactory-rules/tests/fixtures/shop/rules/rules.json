@@ -1,0 +1,39 @@
+{
+  "version": "rules/v1",
+  "rules": [
+    {
+      "id": "R-001",
+      "kind": "derivation",
+      "statement": "El importe total de un pedido es la suma de los importes de sus líneas menos el descuento.",
+      "target": "order.total",
+      "value": "sum(order.lines.amount) - order.discount",
+      "terms": ["order.total", "order.lines.amount", "order.discount"],
+      "applies_to": ["ConfirmOrder"],
+      "trace": [{ "file": "legacy/tienda/app/Services/OrderService.php", "line": 40, "fact": "operation:22" }],
+      "confidence": "high",
+      "status": "extracted"
+    },
+    {
+      "id": "R-002",
+      "kind": "prohibition",
+      "statement": "Un pedido no puede confirmarse si su importe total es menor que el importe mínimo de pedido.",
+      "condition": "order.total < settings.min_order_amount",
+      "terms": ["order.total", "settings.min_order_amount"],
+      "applies_to": ["ConfirmOrder"],
+      "trace": [{ "file": "legacy/tienda/app/Http/Controllers/OrderController.php", "line": 88, "fact": "branch:412" }],
+      "confidence": "high",
+      "status": "extracted"
+    },
+    {
+      "id": "R-003",
+      "kind": "obligation",
+      "statement": "Un pedido tiene al menos una línea.",
+      "condition": "count(order.lines) >= 1",
+      "terms": ["order.lines"],
+      "applies_to": ["ConfirmOrder"],
+      "trace": [{ "file": "legacy/tienda/app/Http/Requests/ConfirmOrderRequest.php", "line": 15, "fact": "validation:31" }],
+      "confidence": "medium",
+      "status": "needs_review"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+[package]
+name = "myfactory-rules"
+description = "Reglas genéricas de un módulo (rules/v1): tipos, validador y generador de .proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+schemars = "1"
+regex.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+protoc-bin-vendored.workspace = true
