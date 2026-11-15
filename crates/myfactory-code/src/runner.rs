@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use myfactory_llm::Message;
 use myfactory_llm::settings::LlmSettings;
 use myfactory_proto::memory::v1::{
@@ -312,7 +313,20 @@ async fn dispatch(
         let ctx = ctx.clone();
         running.spawn(async move {
             let (id, project) = (task.id, task.project_id);
-            if let Err(e) = run_task(&ctx, task).await {
+            // Un pánico no puede dejar la tarea en marcha para siempre: se
+            // convierte en un fallo con su motivo (y se puede reintentar).
+            let result = std::panic::AssertUnwindSafe(run_task(&ctx, task))
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|p| {
+                    let what = p
+                        .downcast_ref::<&str>()
+                        .map(|s| (*s).to_owned())
+                        .or_else(|| p.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "pánico sin mensaje".into());
+                    Err(anyhow::anyhow!("error interno de myfactory-code: {what}"))
+                });
+            if let Err(e) = result {
                 let msg = format!("{e:#}");
                 tracing::error!(task = %id, error = %msg, "la tarea falló");
                 let _ = store::set_task_status(&ctx.pool, id, "failed", &msg).await;
@@ -670,7 +684,7 @@ async fn integrate(
 ) -> anyhow::Result<Outcome> {
     let (project, job) = (task.project_id.to_string(), task.id.to_string());
     let mut message = format!("{}\n\n{}", task.title, summary.trim());
-    message.truncate(1800);
+    crate::tools::truncate_bytes(&mut message, 1800);
     message.push_str(&format!("\n\nTarea {} del plan {}", task.seq, task.plan_id));
     let r = ctx
         .memory
