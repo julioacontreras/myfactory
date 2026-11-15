@@ -35,6 +35,10 @@ fn unify(a: &TExpr, b: &TExpr) -> IrType {
 /// Compila `e` como un valor del tipo `to` (con las conversiones que hagan
 /// falta).
 pub fn compile_as(e: &TExpr, to: &IrType) -> String {
+    // Una lista de valores: cada uno al tipo de los elementos.
+    if let (ExprKind::List(items), IrType::List(elem)) = (&e.kind, to) {
+        return list(items, elem);
+    }
     // Literales: directamente del tipo pedido.
     if let ExprKind::Lit(l) = &e.kind {
         match (l, to) {
@@ -56,9 +60,22 @@ pub fn coerce(code: &str, from: &IrType, to: &IrType) -> String {
         (IrType::Enum(_), IrType::Enum(to)) => {
             format!("{code}.and_then(|v| {to}::parse(v.as_str()))")
         }
-        (IrType::List(a), IrType::List(b)) if **a == IrType::Integer && **b == IrType::Decimal => {
-            format!("{code}.into_iter().map(Decimal::from).collect::<Vec<_>>()")
-        }
+        // Listas: elemento a elemento (lo que no es del enum se queda fuera).
+        (IrType::List(a), IrType::List(b)) => match (&**a, &**b) {
+            (IrType::String, IrType::Enum(to)) => {
+                format!("{code}.into_iter().filter_map(|v| {to}::parse(&v)).collect::<Vec<_>>()")
+            }
+            (IrType::Enum(_), IrType::Enum(to)) => format!(
+                "{code}.into_iter().filter_map(|v| {to}::parse(v.as_str())).collect::<Vec<_>>()"
+            ),
+            (IrType::Enum(_), IrType::String) => {
+                format!("{code}.into_iter().map(|v| v.as_str().to_owned()).collect::<Vec<_>>()")
+            }
+            (IrType::Integer, IrType::Decimal) => {
+                format!("{code}.into_iter().map(Decimal::from).collect::<Vec<_>>()")
+            }
+            _ => code.to_owned(),
+        },
         _ => code.to_owned(),
     }
 }
@@ -237,7 +254,21 @@ pub fn compile(e: &TExpr) -> String {
             )
         }
         ExprKind::Call(b, args) => call(*b, args, &e.ty),
+        ExprKind::List(items) => list(items, e.ty.element().unwrap_or(&IrType::Null)),
     }
+}
+
+/// Una lista de valores: los nulos se quedan fuera.
+fn list(items: &[TExpr], elem: &IrType) -> String {
+    if items.is_empty() || *elem == IrType::Null {
+        return "Vec::new()".into();
+    }
+    let xs: Vec<String> = items.iter().map(|i| compile_as(i, elem)).collect();
+    format!(
+        "[{}].into_iter().flatten().collect::<Vec<{}>>()",
+        xs.join(", "),
+        crate::names::rust_type(elem)
+    )
 }
 
 fn arith(op: ArithOp, a: &TExpr, b: &TExpr, ty: &IrType) -> String {
