@@ -942,6 +942,66 @@ fn errors_by_element(report: &myfactory_rules::Report) -> BTreeMap<(String, usiz
     out
 }
 
+/// Errores de cada elemento: los del validador y los de los elementos que no
+/// se pueden leer (un tipo de regla que no existe, un campo que falta). Un
+/// elemento ilegible haría ilegible su fichero entero; así se corrige o se
+/// descarta solo él.
+fn element_errors(
+    files: &Files,
+    report: &myfactory_rules::Report,
+) -> BTreeMap<(String, usize), Vec<String>> {
+    let mut out = errors_by_element(report);
+    for (k, msgs) in unreadable(files) {
+        out.entry(k).or_default().extend(msgs);
+    }
+    out
+}
+
+/// Elementos que no se pueden leer con su tipo de rules/v1, con el motivo.
+/// En una operación, si sin su flujo sí se lee, el problema es del flujo
+/// (y la ruta lo dice: así se quita el flujo y no la operación).
+pub fn unreadable(files: &Files) -> BTreeMap<(String, usize), Vec<String>> {
+    use myfactory_rules::{Decision, Operation, Rule, Screen, Term};
+    fn read<T: serde::de::DeserializeOwned>(v: &Value) -> Result<(), String> {
+        serde_json::from_value::<T>(v.clone())
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    let mut out = BTreeMap::new();
+    for (file, v) in files {
+        let Some(key) = list_key(file) else { continue };
+        let Some(list) = v.get(key).and_then(Value::as_array) else {
+            continue;
+        };
+        for (i, el) in list.iter().enumerate() {
+            let result = match key {
+                "terms" => read::<Term>(el),
+                "rules" => read::<Rule>(el),
+                "decisions" => read::<Decision>(el),
+                "screens" => read::<Screen>(el),
+                _ => read::<Operation>(el),
+            };
+            let Err(e) = result else { continue };
+            let mut without_flow = el.clone();
+            let flow_only = key == "operations"
+                && without_flow
+                    .as_object_mut()
+                    .is_some_and(|o| o.remove("flow").is_some())
+                && read::<Operation>(&without_flow).is_ok();
+            let path = if flow_only {
+                format!("{key}[{i}].flow")
+            } else {
+                format!("{key}[{i}]")
+            };
+            out.insert(
+                (file.clone(), i),
+                vec![format!("{path}: no se puede leer: {e}")],
+            );
+        }
+    }
+    out
+}
+
 /// Errores que no son de un elemento (un fichero que no se puede leer...).
 fn file_errors(report: &myfactory_rules::Report) -> Vec<String> {
     report
@@ -1493,7 +1553,7 @@ pub async fn extract(
     let mut repaired = 0;
     for _ in 0..REPAIR_ROUNDS {
         let report = validate(&files);
-        let errors = errors_by_element(&report);
+        let errors = element_errors(&files, &report);
         if errors.is_empty() {
             break;
         }
@@ -1507,7 +1567,7 @@ pub async fn extract(
     let mut discarded = Vec::new();
     let mut report = validate(&files);
     for _ in 0..10 {
-        let errors = errors_by_element(&report);
+        let errors = element_errors(&files, &report);
         if errors.is_empty() {
             break;
         }
@@ -1860,6 +1920,45 @@ mod tests {
                 .all(|p| p.contains("<plan>\nNo migres los cupones.\n</plan>"))
         );
         assert!(fake.prompts.iter().all(|p| !p.contains("comentario")));
+    }
+
+    #[test]
+    fn an_unreadable_element_does_not_break_its_file() {
+        let mut files: Files = BTreeMap::new();
+        files.insert(
+            myfactory_rules::RULES.into(),
+            json!({"version": "rules/v1", "rules": [
+                {"id": "R-001", "kind": "constraint", "statement": "x", "trace": [], "confidence": "high", "status": "edited"}
+            ]}),
+        );
+        files.insert(
+            myfactory_rules::OPERATIONS.into(),
+            json!({"version": "rules/v1", "operations": [
+                {"id": "A", "kind": "query", "description": "d", "exposure": "internal",
+                 "flow": [{"step": "check", "error": "X"}],
+                 "trace": [], "confidence": "high", "status": "edited"}
+            ]}),
+        );
+        let errors = unreadable(&files);
+        let rule = &errors[&(myfactory_rules::RULES.to_owned(), 0)][0];
+        assert!(
+            rule.starts_with("rules[0]: no se puede leer") && rule.contains("constraint"),
+            "{rule}"
+        );
+        // La operación se lee sin su flujo: el problema es del flujo.
+        let op = &errors[&(myfactory_rules::OPERATIONS.to_owned(), 0)][0];
+        assert!(
+            op.starts_with("operations[0].flow: no se puede leer"),
+            "{op}"
+        );
+        // Así se quita solo el flujo.
+        let dropped = drop_broken_flows(&mut files, &errors);
+        assert_eq!(dropped.len(), 1);
+        assert!(
+            unreadable(&files)
+                .keys()
+                .all(|(f, _)| f != myfactory_rules::OPERATIONS)
+        );
     }
 
     #[test]
