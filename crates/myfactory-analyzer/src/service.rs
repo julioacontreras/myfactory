@@ -185,9 +185,11 @@ impl AnalyzerService for Analyzer {
                 _ => Status::unavailable("myfactory-memory no responde"),
             })?
             .into_inner();
-        if module.source_path.is_empty() || module.analysis_id.is_empty() {
+        // Un módulo migrado parte de su legacy; uno nuevo, de su plan.
+        let migrated = !module.source_path.is_empty() && !module.analysis_id.is_empty();
+        if !migrated && myfactory_rules::plan::is_blank(&module.plan_markdown) {
             return Err(Status::failed_precondition(
-                "el módulo no viene de un análisis: sus reglas las escribe una persona",
+                "el módulo no tiene plan: escríbelo y sus reglas saldrán de él",
             ));
         }
         let project_id = uuid(&module.project_id, "project_id")?;

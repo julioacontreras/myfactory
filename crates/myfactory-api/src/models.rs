@@ -227,7 +227,9 @@ pub struct ModuleIn {
     pub kind: String,
     /// Carpeta de origen de la propuesta que se confirma (con `analysis_id`).
     pub source_path: Option<String>,
-    /// Plan inicial. Si se confirma una propuesta y va vacío, el del análisis.
+    /// Plan del módulo, en markdown (con la plantilla de su tipo). En uno
+    /// nuevo es la fuente de sus reglas; en uno migrado, instrucciones para
+    /// extraerlas del legacy.
     pub plan_markdown: Option<String>,
     /// Usa el plan anterior a los módulos del proyecto.
     #[serde(default)]

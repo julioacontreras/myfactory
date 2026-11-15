@@ -17,8 +17,8 @@ use myfactory_proto::code::v1::{
     TaskStatus, code_service_client::CodeServiceClient,
 };
 use myfactory_proto::memory::v1::{
-    AcquireWorktreeRequest, CreateModulesRequest, CreateProjectRequest, ImportZipChunk,
-    ImportZipMetadata, IntegrateRequest, ModuleKind, NewModule, ReadFilesRequest,
+    AcquireWorktreeRequest, ApproveRulesRequest, CreateModulesRequest, CreateProjectRequest,
+    ImportZipChunk, ImportZipMetadata, IntegrateRequest, ModuleKind, NewModule, ReadFilesRequest,
     UpdateLlmSettingsRequest, UpdateModuleRequest, WorktreeMode, import_zip_chunk::Payload,
     module_service_client::ModuleServiceClient, project_service_client::ProjectServiceClient,
     workspace_service_client::WorkspaceServiceClient,
@@ -227,6 +227,18 @@ async fn plan_approve_program_verify_integrate() {
             "export const suma = (a: number, b: number) => a - b;\n",
         )
         .unwrap();
+        // Todo módulo se genera desde sus reglas aprobadas: unas mínimas.
+        std::fs::create_dir_all(root.join("rules")).unwrap();
+        std::fs::write(
+            root.join("rules/vocabulary.json"),
+            json!({"version": "rules/v1", "terms": [{
+                "id": "calculation", "name": "Cálculo",
+                "attributes": [{"id": "result", "type": "integer", "required": true}],
+                "trace": [], "confidence": "high", "status": "edited"
+            }]})
+            .to_string(),
+        )
+        .unwrap();
         ws.integrate(IntegrateRequest {
             worktree_id: w.id,
             commit_message: "Código de partida del módulo".into(),
@@ -235,6 +247,13 @@ async fn plan_approve_program_verify_integrate() {
         .await
         .unwrap();
     }
+    modules
+        .approve_rules(ApproveRulesRequest {
+            module_id: module.id.clone(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap();
     // Límites pequeños para probar el bloqueo.
     projects
         .update_llm_settings(UpdateLlmSettingsRequest {

@@ -42,8 +42,9 @@ el diff o ejecutando los tests.
 - Si una parte del plan necesita una decisión humana que no está tomada, no la inventes: \
 crea una tarea que deje el código preparado y explica la decisión pendiente en su descripción.
 
-Si el módulo tiene reglas (<reglas>), se escribe desde cero a partir de ellas y con el stack \
-indicado (<stack>), aunque el legacy esté en otro lenguaje:
+El módulo se escribe desde cero a partir de sus reglas (<reglas>), aprobadas, y con el stack \
+indicado (<stack>); el plan (<plan>) da el contexto y lo que las reglas no dicen (estilo, \
+detalles de pantallas, no funcionales). Si sale de un legacy, aunque esté en otro lenguaje:
 - Si el stack dice que el esqueleto, los tipos y las reglas ya están generados (un \
 `service`), no hay tarea de esqueleto ni de tipos ni de reglas. <generado> dice qué queda \
 por operación: las generadas enteras no llevan tarea; para las que tienen pasos `call`, una \
@@ -195,6 +196,12 @@ pub fn planner_prompt(
     if files.len() > 1500 {
         listing.push_str(&format!("\n[{} ficheros más]", files.len() - 1500));
     }
+    // El plan sin las instrucciones de su plantilla.
+    let plan_markdown = if myfactory_rules::plan::is_blank(plan_markdown) {
+        "Sin plan escrito: sigue las reglas y el stack.".to_owned()
+    } else {
+        myfactory_rules::plan::without_comments(plan_markdown)
+    };
     format!(
         "<modulo>\nCarpeta del módulo: {module_dir}/\n</modulo>\n\n{rules}<plan>\n{plan_markdown}\n</plan>\n\n\
          <analisis>\n{}\n</analisis>\n\n<ficheros>\n{listing}\n</ficheros>\n\n\

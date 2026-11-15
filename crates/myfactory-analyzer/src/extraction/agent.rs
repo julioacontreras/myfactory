@@ -132,9 +132,14 @@ impl Kind {
 pub struct Input<'a> {
     pub module: &'a str,
     pub kind: Kind,
-    /// Carpeta de origen en el repositorio (`legacy/<importación>/<parte>`).
+    /// Carpeta de origen en el repositorio (`legacy/<importación>/<parte>`);
+    /// vacía en un módulo nuevo.
     pub source: &'a str,
+    /// Hechos del legacy; vacíos en un módulo nuevo.
     pub facts: &'a FactSet,
+    /// El plan que escribió la persona: la fuente de las reglas en un módulo
+    /// nuevo, e instrucciones que mandan sobre el legacy en uno migrado.
+    pub plan: Option<&'a str>,
 }
 
 pub struct Outcome {
@@ -142,7 +147,7 @@ pub struct Outcome {
     pub report: Value,
 }
 
-pub const SYSTEM: &str = r#"Eres el analista de una fábrica de software. Lees hechos sacados del AST de un código legacy y escribes las reglas de negocio que ese código implementa, en un formato genérico (rules/v1) que no depende de ningún lenguaje ni framework. Con esas reglas se escribirá el código nuevo desde cero, así que importa QUÉ hace el sistema, no CÓMO lo hace el legacy.
+pub const SYSTEM: &str = r#"Eres el analista de una fábrica de software. Lees hechos sacados del AST de un código legacy (o, en un módulo nuevo, el plan que escribió una persona) y escribes las reglas de negocio que ese código implementa (o que el plan pide), en un formato genérico (rules/v1) que no depende de ningún lenguaje ni framework. Con esas reglas se escribirá el código nuevo desde cero, así que importa QUÉ hace el sistema, no CÓMO lo hace el legacy.
 
 Reglas del formato:
 - Nunca copies código: ni en enunciados, ni en descripciones, ni en nombres. No nombres frameworks, librerías ni piezas técnicas (Controller, Repository, Service, Model, Request, DTO, middleware).
@@ -571,6 +576,20 @@ pub fn merge_flows(ops: &mut [Value], parts: &[Value]) {
                     "rules": []
                 }));
             }
+        }
+    }
+}
+
+/// Lo que sale de un plan no tiene origen en `legacy/`: lo escribió una
+/// persona (`edited`, sin `trace`).
+pub fn planned(files: &mut Files) {
+    for (file, v) in files.iter_mut() {
+        let Some(list) = list_key(file).and_then(|k| list_mut(v, k)) else {
+            continue;
+        };
+        for el in list.iter_mut().filter_map(Value::as_object_mut) {
+            el.insert("trace".into(), json!([]));
+            el.insert("status".into(), json!("edited"));
         }
     }
 }
@@ -1230,19 +1249,69 @@ pub async fn extract(
         .filter(|f| !is_noise(&f.file))
         .collect();
     let known: BTreeSet<String> = input.facts.facts.iter().map(|f| f.id.clone()).collect();
-    let header = format!(
-        "Módulo `{}` (tipo {}), sacado de `{}/`.",
-        input.module,
-        input.kind.as_str(),
-        input.source
-    );
+    // El plan, sin las instrucciones de la plantilla; nada si está en blanco.
+    let plan = input
+        .plan
+        .filter(|p| !myfactory_rules::plan::is_blank(p))
+        .map(myfactory_rules::plan::without_comments);
+    // Sin hechos, las reglas salen solo del plan.
+    let from_plan = input.facts.facts.is_empty();
+    if from_plan && plan.is_none() {
+        return Err(CallError::Other(anyhow::anyhow!(
+            "el módulo {} no tiene hechos de legacy ni plan: escribe su plan",
+            input.module
+        )));
+    }
+    let header = if from_plan {
+        format!(
+            "Módulo `{}` (tipo {}), nuevo: sus reglas salen del plan que escribió una persona, no de un legacy. Escribe lo que el plan pide o se deduce directamente de él, sin inventar. En cada elemento: \"trace\": [], \"status\": \"edited\" y \"confidence\": \"high\" si el plan lo dice o \"medium\" si lo deduces.",
+            input.module,
+            input.kind.as_str()
+        )
+    } else {
+        let mut h = format!(
+            "Módulo `{}` (tipo {}), sacado de `{}/`.",
+            input.module,
+            input.kind.as_str(),
+            input.source
+        );
+        if let Some(p) = &plan {
+            h.push_str(&format!(
+                "\nInstrucciones de la persona para este módulo (mandan sobre el legacy: añade lo que pidan, corrige lo que digan y deja fuera lo que excluyan; lo que añadas sin hecho de origen lleva \"trace\": [] y \"status\": \"edited\"):\n<plan>\n{p}\n</plan>"
+            ));
+        }
+        h
+    };
+    let plan_lines: Vec<String> = plan
+        .as_deref()
+        .map(|p| p.lines().map(str::to_owned).collect())
+        .unwrap_or_default();
+    // Lo que lee cada paso: los hechos que le tocan o, sin legacy, el plan.
     let pick = |pred: &dyn Fn(&FactData) -> bool| -> Vec<String> {
+        if from_plan {
+            return plan_lines.clone();
+        }
         facts
             .iter()
             .filter(|f| pred(&f.data))
             .map(|f| line(f))
             .collect()
     };
+    let intro = |what: &str| -> String {
+        if from_plan {
+            "Con este plan".to_owned()
+        } else {
+            format!("Con estos hechos ({what})")
+        }
+    };
+    let label = if from_plan { "Plan" } else { "Hechos" };
+
+    let intro_vocab =
+        intro("tipos, accesos a datos, operaciones y rutas, validaciones y constantes");
+    let intro_ops = intro("endpoints, funciones públicas y llamadas de fuera");
+    let intro_rules =
+        intro("condiciones que cortan el flujo, validaciones, constantes y tablas de valores");
+    let intro_screens = intro("componentes, formularios y sus validaciones, llamadas a la API");
 
     // 1. Vocabulario.
     progress("Reglas: vocabulario".into());
@@ -1265,7 +1334,7 @@ pub async fn extract(
                 )
             };
             let prompt = format!(
-                "{header}\nPaso 1 de 3 (trozo {}): el vocabulario. Con estos hechos (tipos, accesos a datos, operaciones y rutas, validaciones y constantes) escribe los términos del dominio: las entidades, sus atributos y sus relaciones (atributos `ref`). Une en un solo término lo que el legacy reparte en varias clases (modelo, petición, respuesta). No incluyas términos técnicos.\n{known_terms}\nFormato: {{\"terms\": [{{\"id\": \"order\", \"name\": \"Pedido\", \"description\": \"...\", \"attributes\": [{{\"id\": \"total\", \"name\": \"Importe total\", \"type\": \"decimal\", \"required\": true}}], \"trace\": [{{\"file\": \"...\", \"line\": 9, \"fact\": \"type:7\"}}], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\nHechos:\n{chunk}",
+                "{header}\nPaso 1 de 3 (trozo {}): el vocabulario. {intro_vocab} escribe los términos del dominio: las entidades, sus atributos y sus relaciones (atributos `ref`). Une en un solo término lo que el legacy reparte en varias clases (modelo, petición, respuesta). No incluyas términos técnicos.\n{known_terms}\nFormato: {{\"terms\": [{{\"id\": \"order\", \"name\": \"Pedido\", \"description\": \"...\", \"attributes\": [{{\"id\": \"total\", \"name\": \"Importe total\", \"type\": \"decimal\", \"required\": true}}], \"trace\": [{{\"file\": \"...\", \"line\": 9, \"fact\": \"type:7\"}}], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\n{label}:\n{chunk}",
                 n + 1
             );
             parts.push(ask_json(ask, prompt).await?);
@@ -1293,7 +1362,7 @@ pub async fn extract(
         let exposure = input.kind.exposure();
         let prompt = |chunk: &str, n: usize, total: usize| {
             format!(
-                "{header}\nPaso 2 de 3 (trozo {n} de {total}): las operaciones. Vocabulario:\n{vocab}\n\nCon estos hechos (endpoints, funciones públicas y llamadas de fuera) escribe las operaciones de negocio que expone esta parte. Une en una operación lo que el legacy reparte (ruta, controlador y servicio). Ignora las funciones de utilidad. exposure: \"{exposure}\". kind: \"command\" si cambia algo, \"query\" si solo lee, \"event\" si avisa de algo que ha pasado (sin output). input y output con los mismos tipos que los atributos (\"ref\" para un término). errors: los errores de negocio que puede devolver, con id y descripción (deja sus rules vacías). reads y writes: ids de términos. Deja rules y decisions vacías: se rellenan en el paso 3.\n\nFormato: {{\"operations\": [{{\"id\": \"ConfirmOrder\", \"kind\": \"command\", \"description\": \"...\", \"exposure\": \"{exposure}\", \"input\": [{{\"id\": \"order_id\", \"type\": \"string\", \"required\": true}}], \"output\": [{{\"id\": \"order\", \"type\": \"ref\", \"ref\": \"order\", \"required\": true}}], \"errors\": [{{\"id\": \"ORDER_BELOW_MINIMUM\", \"description\": \"...\", \"rules\": []}}], \"rules\": [], \"decisions\": [], \"reads\": [\"order\"], \"writes\": [\"order\"], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\nHechos:\n{chunk}"
+                "{header}\nPaso 2 de 3 (trozo {n} de {total}): las operaciones. Vocabulario:\n{vocab}\n\n{intro_ops} escribe las operaciones de negocio que expone esta parte. Une en una operación lo que el legacy reparte (ruta, controlador y servicio). Ignora las funciones de utilidad. exposure: \"{exposure}\". kind: \"command\" si cambia algo, \"query\" si solo lee, \"event\" si avisa de algo que ha pasado (sin output). input y output con los mismos tipos que los atributos (\"ref\" para un término). errors: los errores de negocio que puede devolver, con id y descripción (deja sus rules vacías). reads y writes: ids de términos. Deja rules y decisions vacías: se rellenan en el paso 3.\n\nFormato: {{\"operations\": [{{\"id\": \"ConfirmOrder\", \"kind\": \"command\", \"description\": \"...\", \"exposure\": \"{exposure}\", \"input\": [{{\"id\": \"order_id\", \"type\": \"string\", \"required\": true}}], \"output\": [{{\"id\": \"order\", \"type\": \"ref\", \"ref\": \"order\", \"required\": true}}], \"errors\": [{{\"id\": \"ORDER_BELOW_MINIMUM\", \"description\": \"...\", \"rules\": []}}], \"rules\": [], \"decisions\": [], \"reads\": [\"order\"], \"writes\": [\"order\"], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\n{label}:\n{chunk}"
             )
         };
         if !op_lines.is_empty() {
@@ -1317,7 +1386,7 @@ pub async fn extract(
         let ops_text = operations_summary(&ops);
         let prompt = |chunk: &str, n: usize, total: usize| {
             format!(
-                "{header}\nPaso 3 de 3 (trozo {n} de {total}): reglas y decisiones. Vocabulario:\n{vocab}\n\nOperaciones:\n{ops_text}\n\nCon estos hechos (condiciones que cortan el flujo, validaciones, constantes y tablas de valores) escribe:\n- rules: las reglas de negocio. kind: \"definition\" (qué es algo), \"derivation\" (cómo se calcula un atributo: target y value), \"obligation\" (debe cumplirse condition), \"prohibition\" (no puede darse condition) o \"permission\" (se permite solo si condition). statement: el enunciado en español. terms: las rutas del vocabulario que usa. applies_to: las operaciones donde se aplica.\n- decisions: cuando varios casos dan valores distintos (un switch, una tabla de precios o de descuentos), una tabla de decisión: inputs (id, expression FEEL, type), outputs (id, type; values si es enum), rows con una celda por entrada (tests unarios FEEL: -, < 100, [1..10], \"gold\", \"vip\", not(\"x\")) y una por salida, y hit_policy \"unique\" si las filas no se solapan (si no, \"first\").\n- error_links: qué regla produce cada error de una operación.\nLos ids R- y D- son solo de esta respuesta: se renumeran después. Un hecho técnico no es una regla: ignóralo.\n\nFormato: {{\"rules\": [{{\"id\": \"R-001\", \"kind\": \"prohibition\", \"statement\": \"...\", \"condition\": \"order.total < settings.min_order_amount\", \"terms\": [\"order.total\", \"settings.min_order_amount\"], \"applies_to\": [\"ConfirmOrder\"], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}], \"decisions\": [{{\"id\": \"D-001\", \"name\": \"...\", \"hit_policy\": \"unique\", \"inputs\": [{{\"id\": \"tier\", \"expression\": \"order.customer.tier\", \"type\": \"string\"}}], \"outputs\": [{{\"id\": \"discount_rate\", \"type\": \"decimal\"}}], \"rows\": [{{\"inputs\": [\"\\\"gold\\\"\"], \"outputs\": [\"0.1\"]}}], \"applies_to\": [], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}], \"error_links\": [{{\"operation\": \"ConfirmOrder\", \"error\": \"ORDER_BELOW_MINIMUM\", \"rule\": \"R-001\"}}]}}\n\nHechos:\n{chunk}"
+                "{header}\nPaso 3 de 3 (trozo {n} de {total}): reglas y decisiones. Vocabulario:\n{vocab}\n\nOperaciones:\n{ops_text}\n\n{intro_rules} escribe:\n- rules: las reglas de negocio. kind: \"definition\" (qué es algo), \"derivation\" (cómo se calcula un atributo: target y value), \"obligation\" (debe cumplirse condition), \"prohibition\" (no puede darse condition) o \"permission\" (se permite solo si condition). statement: el enunciado en español. terms: las rutas del vocabulario que usa. applies_to: las operaciones donde se aplica.\n- decisions: cuando varios casos dan valores distintos (un switch, una tabla de precios o de descuentos), una tabla de decisión: inputs (id, expression FEEL, type), outputs (id, type; values si es enum), rows con una celda por entrada (tests unarios FEEL: -, < 100, [1..10], \"gold\", \"vip\", not(\"x\")) y una por salida, y hit_policy \"unique\" si las filas no se solapan (si no, \"first\").\n- error_links: qué regla produce cada error de una operación.\nLos ids R- y D- son solo de esta respuesta: se renumeran después. Un hecho técnico no es una regla: ignóralo.\n\nFormato: {{\"rules\": [{{\"id\": \"R-001\", \"kind\": \"prohibition\", \"statement\": \"...\", \"condition\": \"order.total < settings.min_order_amount\", \"terms\": [\"order.total\", \"settings.min_order_amount\"], \"applies_to\": [\"ConfirmOrder\"], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}], \"decisions\": [{{\"id\": \"D-001\", \"name\": \"...\", \"hit_policy\": \"unique\", \"inputs\": [{{\"id\": \"tier\", \"expression\": \"order.customer.tier\", \"type\": \"string\"}}], \"outputs\": [{{\"id\": \"discount_rate\", \"type\": \"decimal\"}}], \"rows\": [{{\"inputs\": [\"\\\"gold\\\"\"], \"outputs\": [\"0.1\"]}}], \"applies_to\": [], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}], \"error_links\": [{{\"operation\": \"ConfirmOrder\", \"error\": \"ORDER_BELOW_MINIMUM\", \"rule\": \"R-001\"}}]}}\n\n{label}:\n{chunk}"
             )
         };
         let parts = ask_chunks(ask, &rule_lines, &prompt).await?;
@@ -1376,7 +1445,7 @@ pub async fn extract(
                 .join("\n");
             let prompt = |chunk: &str, n: usize, total: usize| {
                 format!(
-                    "{header}\nPaso 4 de 4 (trozo {n} de {total}): las pantallas. Vocabulario:\n{vocab}\n\nReglas:\n{rule_list}\n\nCon estos hechos (componentes, formularios y sus validaciones, llamadas a la API) escribe las pantallas de la aplicación: lo que ve y hace la persona, no los componentes técnicos. fields: los datos que muestra o pide, con term (ruta del vocabulario) y rules (ids de las reglas que valida). actions: lo que puede hacer, con navigates_to (id de otra pantalla) y, solo si sabes el módulo que la sirve, operation como `<módulo>/<Operación>`; si no, sin operation.\n\nFormato: {{\"screens\": [{{\"id\": \"checkout\", \"name\": \"Confirmar pedido\", \"description\": \"...\", \"fields\": [{{\"id\": \"total\", \"label\": \"Total\", \"term\": \"order.total\", \"rules\": [\"R-001\"]}}], \"actions\": [{{\"id\": \"confirm\", \"label\": \"Confirmar\", \"navigates_to\": \"done\"}}], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\nHechos:\n{chunk}"
+                    "{header}\nPaso 4 de 4 (trozo {n} de {total}): las pantallas. Vocabulario:\n{vocab}\n\nReglas:\n{rule_list}\n\n{intro_screens} escribe las pantallas de la aplicación: lo que ve y hace la persona, no los componentes técnicos. fields: los datos que muestra o pide, con term (ruta del vocabulario) y rules (ids de las reglas que valida). actions: lo que puede hacer, con navigates_to (id de otra pantalla) y, solo si sabes el módulo que la sirve, operation como `<módulo>/<Operación>`; si no, sin operation.\n\nFormato: {{\"screens\": [{{\"id\": \"checkout\", \"name\": \"Confirmar pedido\", \"description\": \"...\", \"fields\": [{{\"id\": \"total\", \"label\": \"Total\", \"term\": \"order.total\", \"rules\": [\"R-001\"]}}], \"actions\": [{{\"id\": \"confirm\", \"label\": \"Confirmar\", \"navigates_to\": \"done\"}}], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\n{label}:\n{chunk}"
                 )
             };
             let parts = ask_chunks(ask, &screen_lines, &prompt).await?;
@@ -1415,6 +1484,9 @@ pub async fn extract(
         );
     }
     normalize(&mut files, input.kind, &known);
+    if from_plan {
+        planned(&mut files);
+    }
 
     // Validación: corregir con el modelo y, lo que quede, descartar.
     progress("Reglas: validación".into());
@@ -1427,6 +1499,9 @@ pub async fn extract(
         }
         repaired += repair(ask, &mut files, &errors).await?;
         normalize(&mut files, input.kind, &known);
+        if from_plan {
+            planned(&mut files);
+        }
         prune_references(&mut files);
     }
     let mut discarded = Vec::new();
@@ -1681,6 +1756,112 @@ mod tests {
         a
     }
 
+    /// Un plan de una tienda pequeña, como lo escribiría una persona con la
+    /// plantilla.
+    const SHOP_PLAN: &str = "# Plan de orders\n<!-- Responsabilidad del servicio. -->\n\n## Responsabilidad\nConfirma los pedidos de la tienda.\n\n## Reglas de negocio\n- Un pedido no se confirma por debajo del importe mínimo.\n";
+
+    #[tokio::test]
+    async fn rules_come_from_the_plan_without_legacy() {
+        let empty = FactSet::default();
+        let mut answers = service_answers();
+        // R-002 no pasa el validador: se descarta.
+        answers.push_back(
+            json!({"fixes": [{"file": "rules.json", "index": 1, "element": null}]}).to_string(),
+        );
+        let mut fake = Fake {
+            answers,
+            prompts: vec![],
+        };
+        let input = Input {
+            module: "orders",
+            kind: Kind::Service,
+            source: "",
+            facts: &empty,
+            plan: Some(SHOP_PLAN),
+        };
+        let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
+        // Cada paso lee el plan (sin los comentarios de la plantilla).
+        assert!(fake.prompts[0].contains("nuevo: sus reglas salen del plan"));
+        assert!(
+            fake.prompts[0].contains("Plan:\n# Plan de orders"),
+            "{}",
+            fake.prompts[0]
+        );
+        assert!(
+            fake.prompts
+                .iter()
+                .all(|p| !p.contains("Responsabilidad del servicio."))
+        );
+        assert!(fake.prompts.iter().all(|p| !p.contains("Hechos:")));
+        // Todo queda escrito por la persona: `edited`, sin origen en legacy.
+        let set = &out.set;
+        let op = &set.operations.as_ref().unwrap().operations[0];
+        assert_eq!(op.status, Status::Edited);
+        assert!(op.trace.is_empty());
+        assert_eq!(op.flow.len(), 4);
+        assert!(
+            set.vocabulary
+                .as_ref()
+                .unwrap()
+                .terms
+                .iter()
+                .all(|t| t.status == Status::Edited)
+        );
+        assert!(myfactory_rules::validate(set, &Options::default()).is_valid());
+        assert_eq!(out.report["coverage"]["percent"], 100.0);
+    }
+
+    #[tokio::test]
+    async fn a_blank_plan_without_legacy_is_an_error() {
+        let empty = FactSet::default();
+        let mut fake = Fake {
+            answers: VecDeque::new(),
+            prompts: vec![],
+        };
+        let input = Input {
+            module: "orders",
+            kind: Kind::Service,
+            source: "",
+            facts: &empty,
+            plan: Some("# Plan de orders\n<!-- rellena -->\n## Responsabilidad\n- \n"),
+        };
+        let Err(CallError::Other(e)) = extract(&mut fake, &input, &|_| {}).await else {
+            panic!("tenía que fallar");
+        };
+        assert!(e.to_string().contains("escribe su plan"), "{e}");
+        assert!(fake.prompts.is_empty(), "no se llama al modelo");
+    }
+
+    #[tokio::test]
+    async fn a_plan_guides_a_migrated_module() {
+        let facts = shop_facts();
+        let mut answers = service_answers();
+        answers.push_back(
+            json!({"fixes": [{"file": "rules.json", "index": 1, "element": null}]}).to_string(),
+        );
+        let mut fake = Fake {
+            answers,
+            prompts: vec![],
+        };
+        let input = Input {
+            module: "orders",
+            kind: Kind::Service,
+            source: "legacy/shop",
+            facts: &facts,
+            plan: Some("No migres los cupones.\n<!-- comentario -->"),
+        };
+        extract(&mut fake, &input, &|_| {}).await.unwrap();
+        // Los hechos siguen siendo la fuente, y el plan va en cada paso.
+        assert!(fake.prompts[0].contains("Hechos:"));
+        assert!(
+            fake.prompts
+                .iter()
+                .take(4)
+                .all(|p| p.contains("<plan>\nNo migres los cupones.\n</plan>"))
+        );
+        assert!(fake.prompts.iter().all(|p| !p.contains("comentario")));
+    }
+
     #[test]
     fn stray_fields_in_a_flow_are_cleaned() {
         let mut op = json!({"id": "Login", "flow": [
@@ -1766,6 +1947,7 @@ mod tests {
             kind: Kind::Service,
             source: "legacy/shop",
             facts: &facts,
+            plan: None,
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(out.report["counts"]["terms"], 2);
@@ -1848,6 +2030,7 @@ mod tests {
             kind: Kind::Service,
             source: "legacy/shop",
             facts: &facts,
+            plan: None,
         };
         let stages = std::sync::Mutex::new(Vec::new());
         let progress = |s: String| stages.lock().unwrap().push(s);
@@ -1913,6 +2096,7 @@ mod tests {
             kind: Kind::Api,
             source: "legacy/shop",
             facts: &facts,
+            plan: None,
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(out.report["counts"]["rules"], 1);
@@ -1954,6 +2138,7 @@ mod tests {
             kind: Kind::Frontend,
             source: "legacy/shop/web",
             facts: &facts,
+            plan: None,
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(fake.prompts.len(), 3, "vocabulario, reglas y pantallas");
