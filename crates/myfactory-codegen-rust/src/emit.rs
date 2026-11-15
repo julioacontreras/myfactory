@@ -12,7 +12,7 @@ use crate::names::{crate_name, doc, field_type, ident, quoted, rust_type, varian
 use crate::{File, MARK, Overwrite};
 
 /// Cabecera de los ficheros de Rust generados.
-fn header() -> String {
+pub(crate) fn header() -> String {
     format!("// {MARK} desde rules/. No se edita: se cambian las reglas y se vuelve a generar.\n")
 }
 
@@ -21,7 +21,7 @@ fn scaffold_header() -> String {
     format!("// {MARK}. Si lo editas, borra esta línea para que no se vuelva a generar.\n")
 }
 
-const PRELUDE: &str = "#![allow(unused_imports, unused_variables, unused_mut, dead_code, clippy::all)]\n\n\
+pub(crate) const PRELUDE: &str = "#![allow(unused_imports, unused_variables, unused_mut, dead_code, clippy::all)]\n\n\
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};\n\
 use rust_decimal::Decimal;\n\
 use rust_decimal::prelude::ToPrimitive;\n\n\
@@ -59,6 +59,7 @@ pub fn files(ir: &Ir, proto: &str) -> Vec<File> {
         g("src/generated/errors.rs", errors(ir)),
         g("src/generated/store.rs", store()),
         g("src/generated/proto_conv.rs", proto_conv(ir)),
+        g("src/generated/flows.rs", crate::flow::flows(ir)),
         g("src/generated/tests.rs", tests(ir)),
         s("Cargo.toml", cargo_toml(ir)),
         s("build.rs", build_rs(ir)),
@@ -68,14 +69,33 @@ pub fn files(ir: &Ir, proto: &str) -> Vec<File> {
         s("src/server.rs", server_rs(ir)),
         s("src/ops/mod.rs", ops_mod(ir)),
     ];
+    // Lo que escribe el programador: la operación entera si no tiene flujo,
+    // o solo sus pasos `call`.
     for op in rpcs(ir) {
+        let content = match &op.flow {
+            None => op_stub(op),
+            Some(f) if !f.hooks.is_empty() => crate::flow::hooks_stub(op, f),
+            Some(_) => continue,
+        };
         out.push(File {
             path: format!("{}/src/ops/{}.rs", ir.module, op.fn_name),
-            content: op_stub(op),
+            content,
             overwrite: Overwrite::IfMissing,
         });
     }
     out
+}
+
+/// Operaciones con código del programador en `crate::ops`.
+fn with_ops(ir: &Ir) -> impl Iterator<Item = &OperationIr> {
+    rpcs(ir).filter(|o| o.flow.as_ref().is_none_or(|f| !f.hooks.is_empty()))
+}
+
+/// Tipos de la petición y la respuesta de las operaciones con flujo.
+fn flow_types(ir: &Ir) -> impl Iterator<Item = &TypeDef> {
+    rpcs(ir)
+        .filter_map(|o| o.flow.as_ref())
+        .flat_map(|f| [&f.request, &f.response])
 }
 
 /// Formatea un fichero de Rust generado (como rustfmt, sin depender de él):
@@ -125,7 +145,7 @@ fn generated_mod() -> String {
         "//! Lo que sale de las reglas sin LLM: tipos, reglas, decisiones, errores,\n\
          //! repositorios y conversiones con el .proto. Las operaciones (`crate::ops`)\n\
          //! lo usan.\n\n\
-         pub mod decisions;\npub mod errors;\npub mod feel;\npub mod proto_conv;\npub mod rules;\npub mod store;\npub mod types;\n\n\
+         pub mod decisions;\npub mod errors;\npub mod feel;\npub mod flows;\npub mod proto_conv;\npub mod rules;\npub mod store;\npub mod types;\n\n\
          #[cfg(test)]\nmod tests;\n",
     );
     s
@@ -168,7 +188,7 @@ fn types(ir: &Ir) -> String {
         }
         s.push_str("            _ => None,\n        }\n    }\n}\n");
     }
-    for t in &ir.types {
+    for t in ir.types.iter().chain(flow_types(ir)) {
         s.push('\n');
         s.push_str(&doc("", &t.doc));
         s.push_str("#[derive(Debug, Clone, PartialEq, Default)]\n");
@@ -554,7 +574,7 @@ fn proto_conv(ir: &Ir) -> String {
          fn ts(v: &DateTime<Utc>) -> prost_types::Timestamp {\n    prost_types::Timestamp { seconds: v.timestamp(), nanos: v.timestamp_subsec_nanos() as i32 }\n}\n\n\
          fn from_ts(field: &str, v: &prost_types::Timestamp) -> Result<DateTime<Utc>, Status> {\n    DateTime::from_timestamp(v.seconds, v.nanos.max(0) as u32).ok_or_else(|| bad(field, &format!(\"{v:?}\")))\n}\n",
     );
-    for t in proto_terms(ir) {
+    for t in proto_terms(ir).into_iter().chain(flow_types(ir)) {
         // Enums de los atributos: de un lado a otro.
         for f in &t.fields {
             let IrType::Enum(name) = scalar_of(&f.ty) else {
@@ -957,9 +977,15 @@ fn server_rs(ir: &Ir) -> String {
          #[tonic::async_trait]\nimpl {svc} for Server {{\n"
     );
     for op in rpcs(ir) {
+        // Con flujo, el código generado; sin él, el del programador.
+        let call = if op.flow.is_some() {
+            format!("crate::generated::flows::{}", op.fn_name)
+        } else {
+            format!("crate::ops::{}::handle", op.fn_name)
+        };
         let _ = write!(
             s,
-            "    async fn {f}(&self, request: Request<pb::{id}Request>) -> Result<Response<pb::{id}Response>, Status> {{\n        crate::ops::{f}::handle(&self.state, request.into_inner()).await.map(Response::new)\n    }}\n\n",
+            "    async fn {f}(&self, request: Request<pb::{id}Request>) -> Result<Response<pb::{id}Response>, Status> {{\n        {call}(&self.state, request.into_inner()).await.map(Response::new)\n    }}\n\n",
             f = op.fn_name,
             id = op.id
         );
@@ -970,8 +996,8 @@ fn server_rs(ir: &Ir) -> String {
 
 fn ops_mod(ir: &Ir) -> String {
     let mut s = scaffold_header();
-    s.push_str("//! Operaciones del servicio: una por `rpc`. Las escribe el programador con\n//! lo que hay en `crate::generated`.\n\n");
-    for op in rpcs(ir) {
+    s.push_str("//! Operaciones del servicio que escribe el programador con lo que hay en\n//! `crate::generated`: las que no tienen flujo, enteras; las que lo tienen,\n//! solo sus pasos `call`.\n\n");
+    for op in with_ops(ir) {
         let _ = writeln!(s, "pub mod {};", op.fn_name);
     }
     s

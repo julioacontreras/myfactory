@@ -44,6 +44,10 @@ export type Operation = {
   rules: string[];
   decisions: string[];
   errors: { id: string; description: string }[];
+  /** Pasos de su flujo (`step` de cada uno). Vacío: sin flujo. */
+  flow: string[];
+  /** Nombres de sus pasos `call` (los escribe el programador). */
+  calls: string[];
   status: string;
   trace: Trace[];
 };
@@ -126,6 +130,11 @@ export function operations(rules: ModuleRules): Operation[] {
     rules: strs(o.rules),
     decisions: strs(o.decisions),
     errors: arr(o.errors).map((e) => ({ id: str(obj(e).id), description: str(obj(e).description) })),
+    flow: arr(o.flow).map((st) => str(obj(st).step)),
+    calls: arr(o.flow)
+      .map(obj)
+      .filter((st) => st.step === "call")
+      .map((st) => str(st.name)),
     status: str(o.status),
     trace: traces(o.trace),
   }));

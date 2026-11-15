@@ -7,34 +7,167 @@
       "description": "Confirma un pedido en borrador y calcula su importe final.",
       "exposure": "internal",
       "input": [
-        { "id": "order_id", "type": "string", "required": true }
+        {
+          "id": "order_id",
+          "type": "string",
+          "required": true
+        }
       ],
       "output": [
-        { "id": "order", "type": "ref", "ref": "order", "required": true }
+        {
+          "id": "order",
+          "type": "ref",
+          "ref": "order",
+          "required": true
+        }
       ],
       "errors": [
-        { "id": "ORDER_BELOW_MINIMUM", "description": "El importe no llega al mínimo de pedido.", "rules": ["R-002"] },
-        { "id": "ORDER_WITHOUT_LINES", "description": "El pedido no tiene líneas.", "rules": ["R-003"] }
+        {
+          "id": "ORDER_NOT_FOUND",
+          "description": "No hay ningún pedido con ese identificador."
+        },
+        {
+          "id": "ORDER_BELOW_MINIMUM",
+          "description": "El importe no llega al mínimo de pedido.",
+          "rules": [
+            "R-002"
+          ]
+        },
+        {
+          "id": "ORDER_WITHOUT_LINES",
+          "description": "El pedido no tiene líneas.",
+          "rules": [
+            "R-003"
+          ]
+        }
       ],
-      "rules": ["R-001", "R-002", "R-003"],
-      "decisions": ["D-001"],
-      "reads": ["order", "customer", "settings"],
-      "writes": ["order"],
-      "trace": [{ "file": "legacy/tienda/routes/api.php", "line": 31, "fact": "operation:5" }],
+      "rules": [
+        "R-001",
+        "R-002",
+        "R-003"
+      ],
+      "decisions": [
+        "D-001"
+      ],
+      "reads": [
+        "order",
+        "customer",
+        "settings"
+      ],
+      "writes": [
+        "order"
+      ],
+      "trace": [
+        {
+          "file": "legacy/tienda/routes/api.php",
+          "line": 31,
+          "fact": "operation:5"
+        }
+      ],
       "confidence": "high",
-      "status": "extracted"
+      "status": "extracted",
+      "flow": [
+        {
+          "step": "load",
+          "as": "order",
+          "term": "order",
+          "key": "input.order_id",
+          "error": "ORDER_NOT_FOUND"
+        },
+        {
+          "step": "load",
+          "as": "settings",
+          "term": "settings"
+        },
+        {
+          "step": "check",
+          "rule": "R-003",
+          "error": "ORDER_WITHOUT_LINES"
+        },
+        {
+          "step": "decide",
+          "decision": "D-001",
+          "as": "discount"
+        },
+        {
+          "step": "set",
+          "target": "order.discount",
+          "value": "discount.discount_rate * sum(order.lines.amount)"
+        },
+        {
+          "step": "derive",
+          "rule": "R-001"
+        },
+        {
+          "step": "check",
+          "rule": "R-002",
+          "error": "ORDER_BELOW_MINIMUM"
+        },
+        {
+          "step": "set",
+          "target": "order.status",
+          "value": "\"confirmed\""
+        },
+        {
+          "step": "save",
+          "var": "order",
+          "key": "input.order_id"
+        },
+        {
+          "step": "return"
+        }
+      ]
     },
     {
       "id": "GetOrder",
       "kind": "query",
       "description": "Devuelve un pedido.",
       "exposure": "internal",
-      "input": [{ "id": "order_id", "type": "string", "required": true }],
-      "output": [{ "id": "order", "type": "ref", "ref": "order", "required": true }],
-      "reads": ["order"],
-      "trace": [{ "file": "legacy/tienda/routes/api.php", "line": 30, "fact": "operation:4" }],
+      "input": [
+        {
+          "id": "order_id",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "output": [
+        {
+          "id": "order",
+          "type": "ref",
+          "ref": "order",
+          "required": true
+        }
+      ],
+      "reads": [
+        "order"
+      ],
+      "trace": [
+        {
+          "file": "legacy/tienda/routes/api.php",
+          "line": 30,
+          "fact": "operation:4"
+        }
+      ],
       "confidence": "high",
-      "status": "extracted"
+      "status": "extracted",
+      "errors": [
+        {
+          "id": "ORDER_NOT_FOUND",
+          "description": "No hay ningún pedido con ese identificador."
+        }
+      ],
+      "flow": [
+        {
+          "step": "load",
+          "as": "order",
+          "term": "order",
+          "key": "input.order_id",
+          "error": "ORDER_NOT_FOUND"
+        },
+        {
+          "step": "return"
+        }
+      ]
     },
     {
       "id": "OrderConfirmed",
@@ -42,10 +175,24 @@
       "description": "Un pedido se ha confirmado.",
       "exposure": "internal",
       "input": [
-        { "id": "order_id", "type": "string", "required": true },
-        { "id": "confirmed_at", "type": "datetime", "required": true }
+        {
+          "id": "order_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "confirmed_at",
+          "type": "datetime",
+          "required": true
+        }
       ],
-      "trace": [{ "file": "legacy/tienda/app/Events/OrderConfirmed.php", "line": 7, "fact": "type:12" }],
+      "trace": [
+        {
+          "file": "legacy/tienda/app/Events/OrderConfirmed.php",
+          "line": 7,
+          "fact": "type:12"
+        }
+      ],
       "confidence": "high",
       "status": "extracted"
     }

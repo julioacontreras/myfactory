@@ -76,6 +76,335 @@
         }
       ]
     },
+    "FlowStep": {
+      "description": "Paso del flujo de una operación.\n\nLas expresiones son FEEL sobre las variables del flujo: `input` (la\npetición, con los campos de `input`) y las que crean los pasos con `as`\n(`order.total`, `input.order_id`). Los errores son ids de `errors` de la\noperación.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Carga una entidad de su término: por su clave (`key`), la primera que\ncumple `where` (atributo → valor) o, sin ninguna de las dos, la única\n(configuración; si no hay, la de por defecto). Si no la encuentra y\nhay `error`, la operación termina con ese error; si no, queda nula.",
+          "properties": {
+            "as": {
+              "type": "string"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "step": {
+              "const": "load",
+              "type": "string"
+            },
+            "term": {
+              "type": "string"
+            },
+            "where": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "step",
+            "as",
+            "term"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Todas las entidades de un término que cumplen `where`.",
+          "properties": {
+            "as": {
+              "type": "string"
+            },
+            "step": {
+              "const": "list",
+              "type": "string"
+            },
+            "term": {
+              "type": "string"
+            },
+            "where": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "step",
+            "as",
+            "term"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Una entidad nueva con esos valores (atributo → expresión). Si el\ntérmino tiene un atributo `id` y no se da, se genera.",
+          "properties": {
+            "as": {
+              "type": "string"
+            },
+            "step": {
+              "const": "create",
+              "type": "string"
+            },
+            "term": {
+              "type": "string"
+            },
+            "values": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            }
+          },
+          "required": [
+            "step",
+            "as",
+            "term"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Comprueba una regla; si no se cumple, termina con `error`. `with`\ndice qué variable es cada término de la regla (por defecto, la que se\nllama como el término).",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "rule": {
+              "type": "string"
+            },
+            "step": {
+              "const": "check",
+              "type": "string"
+            },
+            "with": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "step",
+            "rule",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Termina con `error` si se cumple la condición `when`.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "step": {
+              "const": "fail",
+              "type": "string"
+            },
+            "when": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "when",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Calcula el atributo que deriva una regla de derivación.",
+          "properties": {
+            "rule": {
+              "type": "string"
+            },
+            "step": {
+              "const": "derive",
+              "type": "string"
+            },
+            "with": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "step",
+            "rule"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Evalúa una tabla de decisión; su resultado queda en `as` (sus salidas\nson los atributos: `discount.discount_rate`). Si ninguna fila se\ncumple y hay `error`, termina con él.",
+          "properties": {
+            "as": {
+              "type": "string"
+            },
+            "decision": {
+              "type": "string"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "step": {
+              "const": "decide",
+              "type": "string"
+            },
+            "with": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "step",
+            "decision",
+            "as"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Da un valor a un atributo de una variable (`order.status`).",
+          "properties": {
+            "step": {
+              "const": "set",
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "target",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Guarda una variable en el repositorio de su término, con su clave\n(`key`; por defecto, su atributo `id`).",
+          "properties": {
+            "key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "step": {
+              "const": "save",
+              "type": "string"
+            },
+            "var": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "var"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Borra una variable del repositorio de su término.",
+          "properties": {
+            "key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "step": {
+              "const": "delete",
+              "type": "string"
+            },
+            "var": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "var"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Algo que no se puede decir con reglas (cifrar, firmar un token,\nllamar a otro sistema): una función con este nombre (snake_case) que\nescribe el programador. Puede leer y cambiar las variables y terminar\ncon uno de `errors`.",
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "errors": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "step": {
+              "const": "call",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "name",
+            "description"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "La respuesta: campo de `output` → expresión. Un campo que no está\ntoma la variable que se llama igual. Es el último paso.",
+          "properties": {
+            "step": {
+              "const": "return",
+              "type": "string"
+            },
+            "values": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "type": "object"
+            }
+          },
+          "required": [
+            "step"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Operation": {
       "additionalProperties": false,
       "description": "Contrato de una operación.",
@@ -102,6 +431,13 @@
         },
         "exposure": {
           "$ref": "#/$defs/Exposure"
+        },
+        "flow": {
+          "description": "Qué hace, paso a paso. Con flujo, el código de la operación se genera\nsin LLM (salvo sus pasos `call`). Vacío: la escribe el programador.",
+          "items": {
+            "$ref": "#/$defs/FlowStep"
+          },
+          "type": "array"
         },
         "id": {
           "description": "PascalCase (`ConfirmOrder`).",

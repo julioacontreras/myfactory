@@ -4,6 +4,8 @@
 //! a partir de ellos (ver [`crate::schema`]). Todos rechazan campos
 //! desconocidos, así nadie cuela un campo `code` o `snippet`.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -306,11 +308,118 @@ pub struct Operation {
     /// Términos que escribe.
     #[serde(default)]
     pub writes: Vec<String>,
+    /// Qué hace, paso a paso. Con flujo, el código de la operación se genera
+    /// sin LLM (salvo sus pasos `call`). Vacío: la escribe el programador.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flow: Vec<FlowStep>,
     /// Origen en `legacy/`. Vacío solo si `status` es `edited`.
     #[serde(default)]
     pub trace: Vec<Trace>,
     pub confidence: Confidence,
     pub status: Status,
+}
+
+/// Paso del flujo de una operación.
+///
+/// Las expresiones son FEEL sobre las variables del flujo: `input` (la
+/// petición, con los campos de `input`) y las que crean los pasos con `as`
+/// (`order.total`, `input.order_id`). Los errores son ids de `errors` de la
+/// operación.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FlowStep {
+    /// Carga una entidad de su término: por su clave (`key`), la primera que
+    /// cumple `where` (atributo → valor) o, sin ninguna de las dos, la única
+    /// (configuración; si no hay, la de por defecto). Si no la encuentra y
+    /// hay `error`, la operación termina con ese error; si no, queda nula.
+    Load {
+        #[serde(rename = "as")]
+        var: String,
+        term: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        #[serde(default, rename = "where", skip_serializing_if = "BTreeMap::is_empty")]
+        filter: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Todas las entidades de un término que cumplen `where`.
+    List {
+        #[serde(rename = "as")]
+        var: String,
+        term: String,
+        #[serde(default, rename = "where", skip_serializing_if = "BTreeMap::is_empty")]
+        filter: BTreeMap<String, String>,
+    },
+    /// Una entidad nueva con esos valores (atributo → expresión). Si el
+    /// término tiene un atributo `id` y no se da, se genera.
+    Create {
+        #[serde(rename = "as")]
+        var: String,
+        term: String,
+        #[serde(default)]
+        values: BTreeMap<String, String>,
+    },
+    /// Comprueba una regla; si no se cumple, termina con `error`. `with`
+    /// dice qué variable es cada término de la regla (por defecto, la que se
+    /// llama como el término).
+    Check {
+        rule: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        with: BTreeMap<String, String>,
+        error: String,
+    },
+    /// Termina con `error` si se cumple la condición `when`.
+    Fail { when: String, error: String },
+    /// Calcula el atributo que deriva una regla de derivación.
+    Derive {
+        rule: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        with: BTreeMap<String, String>,
+    },
+    /// Evalúa una tabla de decisión; su resultado queda en `as` (sus salidas
+    /// son los atributos: `discount.discount_rate`). Si ninguna fila se
+    /// cumple y hay `error`, termina con él.
+    Decide {
+        decision: String,
+        #[serde(rename = "as")]
+        var: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        with: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Da un valor a un atributo de una variable (`order.status`).
+    Set { target: String, value: String },
+    /// Guarda una variable en el repositorio de su término, con su clave
+    /// (`key`; por defecto, su atributo `id`).
+    Save {
+        var: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
+    /// Borra una variable del repositorio de su término.
+    Delete {
+        var: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
+    /// Algo que no se puede decir con reglas (cifrar, firmar un token,
+    /// llamar a otro sistema): una función con este nombre (snake_case) que
+    /// escribe el programador. Puede leer y cambiar las variables y terminar
+    /// con uno de `errors`.
+    Call {
+        name: String,
+        description: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        errors: Vec<String>,
+    },
+    /// La respuesta: campo de `output` → expresión. Un campo que no está
+    /// toma la variable que se llama igual. Es el último paso.
+    Return {
+        #[serde(default)]
+        values: BTreeMap<String, String>,
+    },
 }
 
 /// `operations.json`.
