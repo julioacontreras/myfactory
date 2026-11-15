@@ -547,3 +547,18 @@ pub async fn read_blob(
     let _ = child.kill().await;
     Ok(Some((buf, true)))
 }
+
+/// Zip de la carpeta `prefix` en `commit` (`git archive`). Las rutas del zip
+/// empiezan por `prefix/`.
+pub async fn archive_zip(repo: &Path, commit: &str, prefix: &str) -> anyhow::Result<Vec<u8>> {
+    let out = run_raw(
+        repo,
+        ["archive", "--format=zip", commit, "--", prefix],
+        None,
+    )
+    .await?;
+    if out.status != 0 {
+        bail!("git archive falló: {}", out.stderr);
+    }
+    Ok(out.stdout)
+}

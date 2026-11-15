@@ -586,3 +586,80 @@ async fn rules_are_approved_and_lose_approval_when_they_change() {
     let approved = approve(&mut modules).await.unwrap().into_inner();
     assert_eq!(approved.rules_commit, saved.commit);
 }
+
+#[tokio::test]
+async fn module_folder_is_exported_as_a_zip() {
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Exportar".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut ws = WorkspaceServiceClient::new(h.channel.clone());
+    let commit = write_files(
+        &mut ws,
+        &p.id,
+        &[
+            (
+                "pedidos/Cargo.toml",
+                "[package]\nname = \"pedidos\"\n".into(),
+            ),
+            ("pedidos/src/main.rs", "fn main() {}\n".into()),
+            ("pedidos/rules/rules.json", "{}".into()),
+            ("legacy/tienda/a.php", "<?php".into()),
+            ("otro/x.rs", "".into()),
+        ],
+    )
+    .await;
+    let export = |prefix: &str| {
+        let mut ws = ws.clone();
+        let req = myfactory_proto::memory::v1::ExportZipRequest {
+            project_id: p.id.clone(),
+            commit: String::new(),
+            prefix: prefix.into(),
+        };
+        async move { ws.export_zip(req).await }
+    };
+    let mut stream = export("pedidos").await.unwrap().into_inner();
+    let mut bytes = Vec::new();
+    let mut first_commit = None;
+    while let Some(chunk) = stream.message().await.unwrap() {
+        first_commit.get_or_insert(chunk.commit.clone());
+        bytes.extend(chunk.data);
+    }
+    assert_eq!(
+        first_commit.unwrap(),
+        commit,
+        "el primer trozo lleva el commit"
+    );
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut names: Vec<String> = zip
+        .file_names()
+        .map(|n| n.unwrap().into_owned())
+        .filter(|n| !n.ends_with('/'))
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "pedidos/Cargo.toml",
+            "pedidos/rules/rules.json",
+            "pedidos/src/main.rs"
+        ]
+    );
+    let mut main = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("pedidos/src/main.rs").unwrap(), &mut main)
+        .unwrap();
+    assert_eq!(main, "fn main() {}\n");
+
+    let err = export("nada").await.unwrap_err();
+    assert_eq!(err.code(), Code::NotFound);
+    let err = export("").await.unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    let err = export("../x").await.unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+}

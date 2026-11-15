@@ -100,6 +100,8 @@ export const api = {
   /** Guarda reglas editadas (solo los ficheros que cambian); quita la aprobación. */
   saveModuleRules: (moduleId: string, files: Record<string, unknown>) =>
     request<ModuleRulesSaved>("PUT", `${m(moduleId)}/rules`, { files }),
+  /** Zip con la carpeta del módulo tal como está en main (para descargarlo). */
+  moduleZipUrl: (moduleId: string) => `${m(moduleId)}/export.zip`,
   /** Aprueba las reglas tal como están en main; después se puede generar. */
   approveModuleRules: (moduleId: string) => request<Module>("POST", `${m(moduleId)}/rules/approve`),
 
