@@ -6,11 +6,14 @@
 //! - rutas que salen de la carpeta (zip-slip) o absolutas;
 //! - zips con demasiados ficheros o demasiado grandes.
 //!
-//! Se descartan, sin error, los enlaces simbólicos (nunca se crean en disco),
-//! las carpetas `.git`, las de dependencias y cachés (`node_modules`, `.venv`,
-//! `__pycache__`) y los restos de macOS (`__MACOSX`, `.DS_Store`). Si todo el contenido cuelga de una única carpeta raíz
-//! (lo normal en los zips de GitHub), se quita esa carpeta.
+//! Se descartan, sin error, los enlaces simbólicos (nunca se crean en disco)
+//! y todo lo que no es código del proyecto (ver [`junk`]): control de
+//! versiones, dependencias instaladas, cachés, temporales, restos del sistema
+//! y salidas de compilación. Lo descartado no se extrae ni cuenta para los
+//! límites. Si todo el contenido cuelga de una única carpeta raíz (lo normal
+//! en los zips de GitHub), se quita esa carpeta.
 
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -23,6 +26,10 @@ use crate::error::{Error, Result, invalid};
 pub struct Extracted {
     pub file_count: usize,
     pub total_bytes: u64,
+    /// Ficheros del zip descartados por no ser código del proyecto.
+    pub skipped_files: usize,
+    /// Carpetas descartadas enteras (rutas finales, sin la raíz común).
+    pub skipped_dirs: Vec<String>,
 }
 
 /// Entrada aceptada: índice dentro del zip y ruta de destino relativa.
@@ -31,14 +38,250 @@ struct Planned {
     target: PathBuf,
 }
 
-fn ignored(path: &Path) -> bool {
-    path.components().any(|c| match c {
-        Component::Normal(n) => matches!(
-            n.to_str(),
-            Some(".git" | "node_modules" | ".venv" | "__pycache__" | "__MACOSX" | ".DS_Store")
-        ),
-        _ => false,
-    })
+/// Reglas de lo que no es código del proyecto.
+pub mod junk {
+    /// Carpetas que se descartan siempre, estén donde estén.
+    pub const ALWAYS_DIRS: &[&str] = &[
+        // Control de versiones y restos del sistema.
+        ".git",
+        ".svn",
+        ".hg",
+        "__MACOSX",
+        // Dependencias instaladas.
+        "node_modules",
+        "bower_components",
+        "jspm_packages",
+        ".venv",
+        ".pnpm-store",
+        ".yarn",
+        // Cachés y salidas de herramientas.
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".tox",
+        ".nox",
+        ".gradle",
+        ".next",
+        ".nuxt",
+        ".svelte-kit",
+        ".angular",
+        ".turbo",
+        ".parcel-cache",
+        ".cache",
+        ".sass-cache",
+        ".dart_tool",
+        ".terraform",
+        ".idea",
+        // Temporales.
+        "tmp",
+        "temp",
+        ".tmp",
+    ];
+    /// Sufijos de carpeta que se descartan siempre (`mi_paquete.egg-info`).
+    pub const ALWAYS_DIR_SUFFIXES: &[&str] = &[".egg-info"];
+    /// Ficheros que se descartan siempre.
+    pub const ALWAYS_FILES: &[&str] = &[".DS_Store", "Thumbs.db", "desktop.ini"];
+    /// Extensiones de fichero compilado que se descartan siempre.
+    pub const ALWAYS_EXTS: &[&str] = &["pyc", "pyo", "class"];
+
+    /// Fichero que delata el lenguaje de una carpeta.
+    pub enum Marker {
+        Name(&'static str),
+        Ext(&'static str),
+    }
+
+    /// Carpeta de salida de un lenguaje: se descarta solo si, en la carpeta
+    /// donde está, hay un marcador del lenguaje. Así `build/` se borra en un
+    /// proyecto Gradle pero no en uno donde `build/` tiene scripts.
+    pub struct Rule {
+        pub language: &'static str,
+        pub markers: &'static [Marker],
+        /// Ruta relativa a la carpeta del marcador (`vendor/bundle`).
+        pub dirs: &'static [&'static str],
+        /// Si no está vacío, la carpeta solo se descarta si tiene en su raíz
+        /// alguno de estos ficheros (para nombres que a veces son código).
+        pub requires: &'static [&'static str],
+    }
+
+    use Marker::{Ext, Name};
+
+    pub const RULES: &[Rule] = &[
+        Rule {
+            language: "JavaScript/TypeScript",
+            markers: &[Name("package.json")],
+            dirs: &["dist", "coverage", ".output", "storybook-static"],
+            requires: &[],
+        },
+        // En JS, `build/` y `out/` son a veces scripts de build (Vue CLI 2):
+        // solo se descartan si parecen una web compilada.
+        Rule {
+            language: "JavaScript/TypeScript",
+            markers: &[Name("package.json")],
+            dirs: &["build", "out"],
+            requires: &["index.html", "asset-manifest.json"],
+        },
+        Rule {
+            language: "Python",
+            markers: &[
+                Name("pyproject.toml"),
+                Name("setup.py"),
+                Name("setup.cfg"),
+                Name("requirements.txt"),
+                Name("Pipfile"),
+            ],
+            dirs: &["build", "dist", "htmlcov", "venv", "env"],
+            requires: &[],
+        },
+        Rule {
+            language: "Rust",
+            markers: &[Name("Cargo.toml")],
+            dirs: &["target"],
+            requires: &[],
+        },
+        Rule {
+            language: "Java (Maven)",
+            markers: &[Name("pom.xml")],
+            dirs: &["target"],
+            requires: &[],
+        },
+        Rule {
+            language: "Java/Kotlin (Gradle)",
+            markers: &[
+                Name("build.gradle"),
+                Name("build.gradle.kts"),
+                Name("settings.gradle"),
+                Name("settings.gradle.kts"),
+            ],
+            dirs: &["build", "out"],
+            requires: &[],
+        },
+        Rule {
+            language: ".NET",
+            markers: &[Ext("csproj"), Ext("fsproj"), Ext("vbproj"), Ext("sln")],
+            dirs: &["bin", "obj"],
+            requires: &[],
+        },
+        Rule {
+            language: "PHP",
+            markers: &[Name("composer.json")],
+            dirs: &["vendor"],
+            requires: &[],
+        },
+        Rule {
+            language: "Go",
+            markers: &[Name("go.mod")],
+            dirs: &["vendor"],
+            requires: &[],
+        },
+        Rule {
+            language: "Ruby",
+            markers: &[Name("Gemfile")],
+            dirs: &["vendor/bundle", ".bundle", "log"],
+            requires: &[],
+        },
+        Rule {
+            language: "Dart/Flutter",
+            markers: &[Name("pubspec.yaml")],
+            dirs: &["build"],
+            requires: &[],
+        },
+        Rule {
+            language: "Elixir",
+            markers: &[Name("mix.exs")],
+            dirs: &["_build", "deps"],
+            requires: &[],
+        },
+        Rule {
+            language: "Swift",
+            markers: &[Name("Package.swift")],
+            dirs: &[".build"],
+            requires: &[],
+        },
+    ];
+
+    impl Marker {
+        pub fn matches(&self, file_name: &str) -> bool {
+            match self {
+                Name(n) => file_name == *n,
+                Ext(e) => file_name
+                    .rsplit_once('.')
+                    .is_some_and(|(stem, ext)| !stem.is_empty() && ext == *e),
+            }
+        }
+    }
+}
+
+fn name_of(c: Component<'_>) -> Option<&str> {
+    match c {
+        Component::Normal(n) => n.to_str(),
+        _ => None,
+    }
+}
+
+/// Índice de la primera carpeta de `path` que se descarta siempre, o `Some(len)`
+/// si el propio fichero se descarta siempre.
+fn always_junk(path: &Path) -> Option<usize> {
+    let comps: Vec<&str> = path.components().filter_map(name_of).collect();
+    let (file, dirs) = comps.split_last()?;
+    for (i, d) in dirs.iter().enumerate() {
+        if junk::ALWAYS_DIRS.contains(d) || junk::ALWAYS_DIR_SUFFIXES.iter().any(|s| d.ends_with(s))
+        {
+            return Some(i + 1);
+        }
+    }
+    let ext = file.rsplit_once('.').map(|(_, e)| e);
+    if junk::ALWAYS_FILES.contains(file) || ext.is_some_and(|e| junk::ALWAYS_EXTS.contains(&e)) {
+        return Some(comps.len());
+    }
+    None
+}
+
+/// Carpetas que se descartan por el lenguaje (o por ser un entorno virtual de
+/// Python, que tiene `pyvenv.cfg`), calculadas con todas las rutas del zip.
+fn language_junk(paths: &[PathBuf]) -> BTreeSet<PathBuf> {
+    // Ficheros que hay directamente en cada carpeta.
+    let mut files_in: HashMap<PathBuf, Vec<&str>> = HashMap::new();
+    for p in paths {
+        if let (Some(parent), Some(name)) = (p.parent(), p.file_name().and_then(|n| n.to_str())) {
+            files_in.entry(parent.to_path_buf()).or_default().push(name);
+        }
+    }
+    let has = |dir: &Path, names: &[&str]| {
+        files_in
+            .get(dir)
+            .is_some_and(|fs| fs.iter().any(|f| names.contains(f)))
+    };
+    let mut out = BTreeSet::new();
+    for (dir, files) in &files_in {
+        if files.contains(&"pyvenv.cfg") {
+            out.insert(dir.clone());
+        }
+        for rule in junk::RULES {
+            if !files
+                .iter()
+                .any(|f| rule.markers.iter().any(|m| m.matches(f)))
+            {
+                continue;
+            }
+            for d in rule.dirs {
+                let candidate = dir.join(d);
+                if rule.requires.is_empty() || has(&candidate, rule.requires) {
+                    out.insert(candidate);
+                }
+            }
+        }
+    }
+    // Solo las que existen en el zip y no están dentro de otra descartada.
+    let present: BTreeSet<PathBuf> = out
+        .into_iter()
+        .filter(|d| paths.iter().any(|p| p.starts_with(d) && p != d))
+        .collect();
+    present
+        .iter()
+        .filter(|d| !present.iter().any(|o| o != *d && d.starts_with(o)))
+        .cloned()
+        .collect()
 }
 
 /// Revisa el zip y extrae su contenido en `dest` (que debe existir y estar vacía).
@@ -47,9 +290,11 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
     let mut archive =
         zip::ZipArchive::new(file).map_err(|e| invalid(format!("el zip no es válido: {e}")))?;
 
-    // 1. Revisión de todas las entradas, sin escribir nada.
-    let mut planned = Vec::new();
-    let mut declared_total: u64 = 0;
+    // 1. Revisión de todas las entradas, sin escribir nada: rutas válidas y
+    //    descarte de lo que no es código del proyecto.
+    let mut candidates: Vec<(usize, PathBuf, u64, String)> = Vec::new();
+    let mut skipped_files = 0usize;
+    let mut skipped_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     for index in 0..archive.len() {
         let entry = archive
             .by_index_raw(index)
@@ -61,16 +306,39 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
         let Some(path) = entry.enclosed_name() else {
             return Err(invalid(format!("ruta no permitida en el zip: {name}")));
         };
-        if entry.is_dir() || entry.is_symlink() || ignored(&path) {
+        if entry.is_dir() || entry.is_symlink() {
             continue;
         }
-        if entry.size() > limits.max_file_bytes {
+        if let Some(depth) = always_junk(&path) {
+            skipped_files += 1;
+            let dir: PathBuf = path.components().take(depth).collect();
+            if dir != path
+                && !matches!(name_of(path.components().next().unwrap()), Some("__MACOSX"))
+            {
+                skipped_dirs.insert(dir);
+            }
+            continue;
+        }
+        candidates.push((index, path, entry.size(), name));
+    }
+    let paths: Vec<PathBuf> = candidates.iter().map(|c| c.1.clone()).collect();
+    let by_language = language_junk(&paths);
+
+    let mut planned = Vec::new();
+    let mut declared_total: u64 = 0;
+    for (index, path, size, name) in candidates {
+        if let Some(d) = by_language.iter().find(|d| path.starts_with(d)) {
+            skipped_files += 1;
+            skipped_dirs.insert(d.clone());
+            continue;
+        }
+        if size > limits.max_file_bytes {
             return Err(invalid(format!(
                 "{name} supera el tamaño máximo por fichero ({} bytes)",
                 limits.max_file_bytes
             )));
         }
-        declared_total = declared_total.saturating_add(entry.size());
+        declared_total = declared_total.saturating_add(size);
         if declared_total > limits.max_total_bytes {
             return Err(invalid(format!(
                 "el contenido del zip supera {} bytes",
@@ -91,7 +359,19 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
     if planned.is_empty() {
         return Err(invalid("el zip no tiene ficheros"));
     }
-    strip_common_root(&mut planned);
+    let root = strip_common_root(&mut planned);
+    // Las carpetas anidadas en otra descartada no aportan nada al informe.
+    let skipped_dirs: Vec<String> = skipped_dirs
+        .iter()
+        .filter(|d| !skipped_dirs.iter().any(|o| o != *d && d.starts_with(o)))
+        .map(|d| {
+            let d = root
+                .as_deref()
+                .and_then(|r| d.strip_prefix(r).ok())
+                .unwrap_or(d);
+            d.to_string_lossy().replace('\\', "/")
+        })
+        .collect();
 
     // 2. Extracción con límites reales.
     let mut total: u64 = 0;
@@ -134,11 +414,13 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
     Ok(Extracted {
         file_count: planned.len(),
         total_bytes: total,
+        skipped_files,
+        skipped_dirs,
     })
 }
 
-/// Si todas las rutas empiezan por la misma carpeta, la quita.
-fn strip_common_root(planned: &mut [Planned]) {
+/// Si todas las rutas empiezan por la misma carpeta, la quita y la devuelve.
+fn strip_common_root(planned: &mut [Planned]) -> Option<PathBuf> {
     let first_root = |p: &Path| -> Option<PathBuf> {
         let mut comps = p.components();
         let root = comps.next()?;
@@ -146,9 +428,7 @@ fn strip_common_root(planned: &mut [Planned]) {
         comps.next()?;
         Some(PathBuf::from(root.as_os_str()))
     };
-    let Some(root) = planned.first().and_then(|p| first_root(&p.target)) else {
-        return;
-    };
+    let root = planned.first().and_then(|p| first_root(&p.target))?;
     if planned
         .iter()
         .all(|p| first_root(&p.target).as_deref() == Some(root.as_path()))
@@ -160,6 +440,9 @@ fn strip_common_root(planned: &mut [Planned]) {
                 .expect("comparten la raíz")
                 .to_path_buf();
         }
+        Some(root)
+    } else {
+        None
     }
 }
 
@@ -243,6 +526,111 @@ mod tests {
         let r = extract(z.path(), dest.path(), ZipLimits::default()).unwrap();
         assert_eq!(r.file_count, 1);
         assert_eq!(files(dest.path()), ["package.json"]);
+    }
+
+    #[test]
+    fn drops_build_output_by_language() {
+        let z = make_zip(&[
+            // Monorepo: cada carpeta con su lenguaje.
+            ("repo/web/package.json", b"{}"),
+            ("repo/web/src/app.ts", b"x"),
+            ("repo/web/dist/app.js", b"x"),
+            ("repo/web/coverage/lcov.info", b"x"),
+            ("repo/web/.next/cache/x", b"x"),
+            ("repo/api/Cargo.toml", b"x"),
+            ("repo/api/src/main.rs", b"x"),
+            ("repo/api/target/debug/api", b"x"),
+            ("repo/svc/Svc.csproj", b"x"),
+            ("repo/svc/Program.cs", b"x"),
+            ("repo/svc/bin/Debug/svc.dll", b"x"),
+            ("repo/svc/obj/project.assets.json", b"x"),
+            ("repo/py/pyproject.toml", b"x"),
+            ("repo/py/pkg/__init__.py", b"x"),
+            ("repo/py/pkg/__pycache__/m.cpython-312.pyc", b"x"),
+            ("repo/py/pkg.egg-info/PKG-INFO", b"x"),
+            ("repo/py/dist/pkg-1.0.tar.gz", b"x"),
+            ("repo/env1/pyvenv.cfg", b"x"),
+            ("repo/env1/lib/site.py", b"x"),
+            ("repo/tmp/upload.bin", b"x"),
+            // Sin marcador de su lenguaje: `target/` y `bin/` son código.
+            ("repo/scripts/bin/deploy.sh", b"x"),
+            ("repo/docs/target/index.md", b"x"),
+        ]);
+        let dest = tempfile::tempdir().unwrap();
+        let r = extract(z.path(), dest.path(), ZipLimits::default()).unwrap();
+        assert_eq!(
+            files(dest.path()),
+            [
+                "api/Cargo.toml",
+                "api/src/main.rs",
+                "docs/target/index.md",
+                "py/pkg/__init__.py",
+                "py/pyproject.toml",
+                "scripts/bin/deploy.sh",
+                "svc/Program.cs",
+                "svc/Svc.csproj",
+                "web/package.json",
+                "web/src/app.ts",
+            ]
+        );
+        assert_eq!(r.file_count, 10);
+        assert_eq!(r.skipped_files, 12);
+        assert_eq!(
+            r.skipped_dirs,
+            [
+                "api/target",
+                "env1",
+                "py/dist",
+                "py/pkg/__pycache__",
+                "py/pkg.egg-info",
+                "svc/bin",
+                "svc/obj",
+                "tmp",
+                "web/.next",
+                "web/coverage",
+                "web/dist",
+            ]
+        );
+    }
+
+    #[test]
+    fn js_build_dir_only_when_compiled() {
+        let z = make_zip(&[
+            ("a/package.json", b"{}"),
+            ("a/build/webpack.config.js", b"x"),
+            ("b/package.json", b"{}"),
+            ("b/build/index.html", b"x"),
+            ("b/build/static/main.js", b"x"),
+        ]);
+        let dest = tempfile::tempdir().unwrap();
+        extract(z.path(), dest.path(), ZipLimits::default()).unwrap();
+        assert_eq!(
+            files(dest.path()),
+            [
+                "a/build/webpack.config.js",
+                "a/package.json",
+                "b/package.json"
+            ]
+        );
+    }
+
+    #[test]
+    fn junk_does_not_count_for_limits() {
+        let limits = ZipLimits {
+            max_files: 2,
+            ..ZipLimits::default()
+        };
+        let z = make_zip(&[
+            ("package.json", b"{}"),
+            ("index.js", b"x"),
+            ("node_modules/a/i.js", b"x"),
+            ("node_modules/b/i.js", b"x"),
+            ("dist/i.js", b"x"),
+        ]);
+        let dest = tempfile::tempdir().unwrap();
+        let r = extract(z.path(), dest.path(), limits).unwrap();
+        assert_eq!(r.file_count, 2);
+        assert_eq!(r.skipped_dirs, ["dist", "node_modules"]);
     }
 
     #[test]

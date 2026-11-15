@@ -594,8 +594,17 @@ impl Workspace {
             "workspace.import",
             StepStatus::Succeeded,
             format!(
-                "Importado {} en {import_dir} ({} ficheros)",
-                meta.file_name, extracted.file_count
+                "Importado {} en {import_dir} ({} ficheros{})",
+                meta.file_name,
+                extracted.file_count,
+                if extracted.skipped_files > 0 {
+                    format!(
+                        "; descartados {} de dependencias, builds y temporales",
+                        extracted.skipped_files
+                    )
+                } else {
+                    String::new()
+                }
             ),
         );
         step.commit = commit.clone();
@@ -605,6 +614,8 @@ impl Workspace {
             "path": import_dir,
             "file_count": extracted.file_count,
             "total_bytes": extracted.total_bytes,
+            "skipped_files": extracted.skipped_files,
+            "skipped_dirs": extracted.skipped_dirs.iter().take(100).collect::<Vec<_>>(),
         }));
         tracker::record_best_effort(&self.ctx.tracker, step).await;
         self.sync_graph(&project, &main, &commit, &changed).await;
