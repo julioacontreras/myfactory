@@ -126,6 +126,11 @@ pub fn parse_plan(text: &str) -> Result<Vec<NewTask>, String> {
         if t.title.trim().is_empty() {
             return Err(format!("la tarea {seq} no tiene título"));
         }
+        if t.files.is_empty() {
+            return Err(format!(
+                "la tarea {seq} no dice qué ficheros crea o modifica"
+            ));
+        }
         let mut files = Vec::new();
         for f in t.files {
             match tools::clean_path(&f) {
@@ -220,22 +225,40 @@ pub async fn plan(
     req.max_tokens = 32_000;
     req.effort = Some(Effort::High);
     req.json_schema = Some(planner_schema());
-    let resp = caller.call(choice, req).await?;
-    match resp.stop_reason {
-        StopReason::Refusal { category } => {
-            return Err(CallError::Limit(format!(
-                "el modelo rechazó planificar ({})",
-                category.unwrap_or_else(|| "sin categoría".into())
-            )));
+    // Una respuesta que no vale (una tarea vacía, una ruta fuera del módulo)
+    // vuelve al modelo con el motivo, una vez.
+    let mut last = String::new();
+    for attempt in 0..2 {
+        let resp = caller.call(choice, req.clone()).await?;
+        match resp.stop_reason {
+            StopReason::Refusal { category } => {
+                return Err(CallError::Limit(format!(
+                    "el modelo rechazó planificar ({})",
+                    category.unwrap_or_else(|| "sin categoría".into())
+                )));
+            }
+            StopReason::MaxTokens => {
+                return Err(CallError::Limit(
+                    "el plan es demasiado largo para una respuesta: divídelo".into(),
+                ));
+            }
+            _ => {}
         }
-        StopReason::MaxTokens => {
-            return Err(CallError::Limit(
-                "el plan es demasiado largo para una respuesta: divídelo".into(),
-            ));
+        match parse_plan(&resp.text()) {
+            Ok(tasks) => return Ok(tasks),
+            Err(e) if attempt == 0 => {
+                req.messages.push(resp.message.clone());
+                req.messages.push(Message::user_text(format!(
+                    "Esa respuesta no vale: {e}. Vuelve a dividir el plan en tareas con el formato pedido: cada una con un título y una descripción que digan qué hace y los ficheros que toca."
+                )));
+                last = e;
+            }
+            Err(e) => last = e,
         }
-        _ => {}
     }
-    parse_plan(&resp.text()).map_err(|e| CallError::Other(anyhow::anyhow!(e)))
+    Err(CallError::Other(anyhow::anyhow!(
+        "el planificador no dio un plan válido: {last}"
+    )))
 }
 
 // --- Programador ------------------------------------------------------------------
@@ -614,9 +637,15 @@ mod tests {
             .contains("ruta")
         );
         assert!(
-            bad(json!([{"title": "a", "description": "", "files": [],
+            bad(json!([{"title": "a", "description": "", "files": ["x"],
             "acceptance_criteria": [], "complexity": "low", "depends_on": [1]}]))
             .contains("anterior")
+        );
+        // Una tarea vacía (sin ficheros) no es una tarea.
+        assert!(
+            bad(json!([{"title": "x", "description": "x", "files": [],
+            "acceptance_criteria": [], "complexity": "medium", "depends_on": []}]))
+            .contains("ficheros")
         );
         assert!(parse_plan("no es json").is_err());
     }
