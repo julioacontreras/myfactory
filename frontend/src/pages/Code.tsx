@@ -1,6 +1,7 @@
-// Code: árbol de ficheros del workspace, visor y grafo del módulo elegido.
+// Code: tres pestañas. Workspace (árbol de ficheros y visor), Graph (grafo del
+// módulo elegido) y Modules (los módulos del proyecto y la página de cada uno).
 import { useCallback, useEffect, useState } from "react";
-import { useOutletContext } from "react-router";
+import { NavLink, Outlet, useNavigate, useOutletContext, useSearchParams } from "react-router";
 
 import { api, type FileContent, type FileEntry } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
@@ -63,31 +64,68 @@ function Dir({
   );
 }
 
+const TABS = [
+  { to: "", label: "Workspace", end: true },
+  { to: "graph", label: "Graph", end: false },
+  { to: "modules", label: "Modules", end: false },
+];
+
+/** Contenedor de las pestañas; cada pestaña es una ruta hija de `code`. */
 export function Code() {
-  const { project, module } = useOutletContext<ProjectContext>();
+  const ctx = useOutletContext<ProjectContext>();
+  const base = `/p/${ctx.project.id}/code`;
+  return (
+    <>
+      <PageHeader title="Code" />
+      <nav className="mb-6 flex gap-1 border-b border-line/60" aria-label="Pestañas de Code">
+        {TABS.map((t) => (
+          <NavLink
+            key={t.label}
+            to={t.to ? `${base}/${t.to}` : base}
+            end={t.end}
+            className={({ isActive }) =>
+              `-mb-px border-b-2 px-4 py-2 text-sm transition-colors ${isActive ? "border-primary font-medium text-fg" : "border-transparent text-muted hover:text-fg"}`
+            }
+          >
+            {t.label}
+          </NavLink>
+        ))}
+      </nav>
+      <Outlet context={ctx} />
+    </>
+  );
+}
+
+/** Pestaña Workspace: árbol de ficheros y visor. El fichero abierto va en `?file=`. */
+export function CodeWorkspace() {
+  const { project } = useOutletContext<ProjectContext>();
   const commit = project.head_commit;
-  // Sin módulos, el grafo del código importado.
-  const graphPrefix = module?.path ?? "legacy";
-  const [selected, setSelected] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const selected = params.get("file");
   const [file, setFile] = useState<FileContent | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const open = useCallback(
-    async (path: string) => {
-      setSelected(path);
-      setError(null);
-      try {
-        setFile(await api.readFile(project.id, path, commit));
-      } catch (e) {
-        setError((e as Error).message);
-      }
-    },
-    [project.id, commit],
-  );
+  useEffect(() => {
+    if (!selected) {
+      setFile(null);
+      return;
+    }
+    let live = true;
+    setError(null);
+    api
+      .readFile(project.id, selected, commit)
+      .then((f) => live && setFile(f))
+      .catch((e) => live && setError((e as Error).message));
+    return () => {
+      live = false;
+    };
+  }, [project.id, selected, commit]);
+
+  const open = useCallback((path: string) => setParams({ file: path }), [setParams]);
 
   return (
     <>
-      <PageHeader title="Code" description={`Workspace en el commit ${shortCommit(commit)}.`} />
+      <p className="mb-4 text-sm text-muted">Workspace en el commit {shortCommit(commit)}.</p>
       <div className="grid grid-cols-[18rem_1fr] gap-6">
         <Card title="Ficheros">
           <div className="max-h-[70vh] overflow-auto">
@@ -114,14 +152,26 @@ export function Code() {
           )}
         </Card>
       </div>
-      <div className="mt-6">
-        <Card title={`Grafo de ${graphPrefix}/`}>
-          <CodeGraph key={graphPrefix} projectId={project.id} prefix={graphPrefix} onOpenFile={(path) => {
-            open(path);
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          }} />
-        </Card>
-      </div>
     </>
+  );
+}
+
+/** Pestaña Graph: grafo del módulo elegido. Abrir un fichero lleva a Workspace. */
+export function CodeGraphTab() {
+  const { project, module } = useOutletContext<ProjectContext>();
+  // Sin módulos, el grafo del código importado.
+  const graphPrefix = module?.path ?? "legacy";
+  const navigate = useNavigate();
+  return (
+    <Card title={`Grafo de ${graphPrefix}/`}>
+      <CodeGraph
+        key={graphPrefix}
+        projectId={project.id}
+        prefix={graphPrefix}
+        onOpenFile={(path) =>
+          navigate({ pathname: `/p/${project.id}/code`, search: `?${new URLSearchParams({ file: path })}` })
+        }
+      />
+    </Card>
   );
 }
