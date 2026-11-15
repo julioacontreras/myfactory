@@ -171,6 +171,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/modules/{module_id}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reglas del módulo (`<módulo>/rules/` en main), si están aprobadas y la
+         *     última extracción.
+         */
+        get: operations["get_module_rules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/{module_id}/rules/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Aprueba las reglas del módulo tal como están en main. Si no pasan el
+         *     validador, responde 409 con los problemas. Después se puede generar.
+         */
+        post: operations["approve_module_rules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/{module_id}/rules/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extrae (otra vez) las reglas del módulo desde los hechos de su parte del
+         *     análisis. Sustituye las que tenga y quita su aprobación.
+         */
+        post: operations["extract_module_rules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans/{plan_id}": {
         parameters: {
             query?: never;
@@ -387,8 +447,8 @@ export interface paths {
          *     - Desde un análisis (`analysis_id`): cada módulo indica el `source_path`
          *       de la propuesta que confirma. Su carpeta también empieza vacía (el
          *       código legacy no se copia) y su plan es el que propuso el análisis,
-         *       hasta que se extraen sus reglas. Después se encola un análisis de cada
-         *       módulo para tener su grafo.
+         *       hasta que se extraen sus reglas. Después se encola la extracción de
+         *       las reglas de cada uno (myfactory-analyzer).
          */
         post: operations["create_modules"];
         delete?: never;
@@ -905,6 +965,11 @@ export interface components {
             path: string;
             plan_markdown: string;
             project_id: string;
+            /** Format: date-time */
+            rules_approved_at?: string | null;
+            rules_approved_by?: string | null;
+            /** @description Commit con el que se aprobaron sus reglas (`None` si no están aprobadas). */
+            rules_commit?: string | null;
             /** @description Carpeta de legacy/ de la que salió (vacío si se creó a mano). */
             source_path: string;
             /** Format: date-time */
@@ -939,6 +1004,29 @@ export interface components {
         ModuleRename: {
             /** @description Minúsculas, números y guiones; empieza por una letra. No puede ser `legacy`. */
             name: string;
+        };
+        /**
+         * @description Las reglas de un módulo: sus ficheros en main, si están aprobadas y la
+         *     última extracción.
+         */
+        ModuleRules: {
+            /** @description Están aprobadas y no han cambiado desde entonces. */
+            approved: boolean;
+            /** @description Commit de main leído. */
+            commit: string;
+            extraction?: components["schemas"]["RulesExtraction"] | null;
+            /**
+             * @description `vocabulary`, `rules`, `decisions`, `operations` y `screens` (los que
+             *     existan), con su contenido JSON.
+             */
+            files: {
+                [key: string]: unknown;
+            };
+            module_id: string;
+            /** Format: date-time */
+            rules_approved_at?: string | null;
+            rules_approved_by?: string | null;
+            rules_commit?: string | null;
         };
         ModulesIn: {
             /** @description Análisis cuyas propuestas se confirman. */
@@ -981,6 +1069,29 @@ export interface components {
         RollbackIn: {
             reason?: string;
             target_commit: string;
+        };
+        /** @description Extracción de las reglas de un módulo (myfactory-analyzer). */
+        RulesExtraction: {
+            /** @description Commit que escribió `<módulo>/rules/`. */
+            commit: string;
+            /** Format: int64 */
+            cost_micros_usd: number;
+            /** Format: date-time */
+            created_at?: string | null;
+            error: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+            id: string;
+            module_id: string;
+            /** @description Recuentos, avisos, descartes y cobertura (lógica sin cubrir). */
+            report?: {
+                [key: string]: unknown;
+            } | null;
+            requested_by: string;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** @description queued, running, succeeded, failed o blocked. */
+            status: string;
         };
         ServiceUsage: {
             /** Format: int64 */
@@ -1454,6 +1565,109 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_module_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleRules"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve_module_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Module"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    extract_module_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesExtraction"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

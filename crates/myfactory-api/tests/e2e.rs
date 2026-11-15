@@ -270,7 +270,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 35);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 38);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -962,8 +962,9 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         ]
     );
 
-    // Se encola un análisis de la carpeta de cada módulo (para su grafo), y
-    // su resumen queda en el módulo.
+    // Se encola la extracción de las reglas de cada módulo (no un análisis
+    // de su carpeta, que está vacía). Sin proveedor de IA queda bloqueada
+    // con el motivo.
     let list: Value = env
         .http
         .get(env.url(&format!("/api/projects/{pid}/analyses?limit=10")))
@@ -973,30 +974,57 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         .json()
         .await
         .unwrap();
-    let mut roots: Vec<_> = list["analyses"]
+    let roots: Vec<_> = list["analyses"]
         .as_array()
         .unwrap()
         .iter()
         .map(|a| a["path"].as_str().unwrap().to_owned())
         .collect();
-    roots.sort();
-    assert_eq!(roots, ["legacy/shop", "pedidos", "tienda"]);
-    for a in list["analyses"].as_array().unwrap() {
-        let done = wait_analysis(&env, a["id"].as_str().unwrap()).await;
-        assert_eq!(done["status"], "succeeded", "{}", done["error"]);
+    assert_eq!(roots, ["legacy/shop"]);
+    let pedidos_id = pedidos["id"].as_str().unwrap().to_owned();
+    let mut rules = Value::Null;
+    for _ in 0..200 {
+        rules = env
+            .http
+            .get(env.url(&format!("/api/modules/{pedidos_id}/rules")))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let st = rules["extraction"]["status"].as_str().unwrap_or("");
+        if !["", "queued", "running"].contains(&st) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let pedidos: Value = env
+    assert_eq!(rules["extraction"]["status"], "blocked", "{rules}");
+    assert!(
+        rules["extraction"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("proveedor"),
+        "{rules}"
+    );
+    assert_eq!(rules["approved"], false);
+    assert_eq!(rules["files"], json!({}));
+    // Sin reglas no hay nada que aprobar.
+    let r = env
         .http
-        .get(env.url(&format!("/api/modules/{}", pedidos["id"].as_str().unwrap())))
+        .post(env.url(&format!("/api/modules/{pedidos_id}/rules/approve")))
         .send()
         .await
-        .unwrap()
-        .json()
+        .unwrap();
+    assert_eq!(r.status(), 409);
+    // Se puede volver a pedir la extracción.
+    let r = env
+        .http
+        .post(env.url(&format!("/api/modules/{pedidos_id}/rules/extract")))
+        .send()
         .await
         .unwrap();
-    assert_eq!(pedidos["analysis"]["root"], "pedidos");
-    // La carpeta del módulo empieza vacía: solo su .gitkeep.
-    assert_eq!(pedidos["analysis"]["totals"]["files"], 1);
+    assert_eq!(r.status(), 202);
 
     // Ship trabaja sobre el código de cada módulo, que se escribe después
     // (desde sus reglas). Aquí se le da a cada uno el código que tendría,

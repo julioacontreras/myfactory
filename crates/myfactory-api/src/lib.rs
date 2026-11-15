@@ -48,6 +48,9 @@ fn api_router() -> OpenApiRouter<AppState> {
             modules::delete_module
         ))
         .routes(routes!(modules::rename_module))
+        .routes(routes!(modules::get_module_rules))
+        .routes(routes!(modules::extract_module_rules))
+        .routes(routes!(modules::approve_module_rules))
         .routes(routes!(
             projects::get_llm_settings,
             projects::update_llm_settings

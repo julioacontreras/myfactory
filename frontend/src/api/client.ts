@@ -32,6 +32,8 @@ export type Deploy = S["Deploy"];
 export type Ticket = S["Ticket"];
 export type TicketList = S["TicketList"];
 export type JiraCheck = S["JiraCheck"];
+export type ModuleRules = S["ModuleRules"];
+export type RulesExtraction = S["RulesExtraction"];
 
 /** Error de la API, con el mensaje de `detail`. */
 export class ApiError extends Error {
@@ -90,6 +92,12 @@ export const api = {
     request<Module>("PATCH", `${m(moduleId)}`, patch),
   deleteModule: (moduleId: string) => request<void>("DELETE", m(moduleId)),
   renameModule: (moduleId: string, name: string) => request<Module>("POST", `${m(moduleId)}/rename`, { name }),
+  /** Reglas del módulo (rules/ en main), su aprobación y la última extracción. */
+  getModuleRules: (moduleId: string) => request<ModuleRules>("GET", `${m(moduleId)}/rules`),
+  /** Extrae otra vez las reglas desde los hechos del análisis (quita la aprobación). */
+  extractModuleRules: (moduleId: string) => request<RulesExtraction>("POST", `${m(moduleId)}/rules/extract`),
+  /** Aprueba las reglas tal como están en main; después se puede generar. */
+  approveModuleRules: (moduleId: string) => request<Module>("POST", `${m(moduleId)}/rules/approve`),
 
   getLlmSettings: (id: string) => request<LlmSettings>("GET", `${p(id)}/settings/llm`),
   getLlmUsage: (id: string) => request<LlmUsage>("GET", `${p(id)}/settings/llm/usage`),
