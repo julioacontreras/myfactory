@@ -216,3 +216,47 @@ pub async fn list(pool: &PgPool, project_id: Uuid, limit: i64) -> sqlx::Result<V
     .await?;
     rows.iter().map(AnalysisRow::from_row).collect()
 }
+
+/// Guarda (o sustituye, si el análisis se repite) los hechos de una parte.
+pub async fn save_facts(
+    pool: &PgPool,
+    analysis_id: Uuid,
+    part_path: &str,
+    source_path: &str,
+    facts: &crate::analysis::facts::FactSet,
+) -> sqlx::Result<()> {
+    let json = serde_json::to_value(facts).expect("los hechos siempre se serializan");
+    let counts = serde_json::to_value(facts.counts()).expect("un mapa siempre se serializa");
+    sqlx::query(
+        "INSERT INTO facts (analysis_id, part_path, source_path, facts, counts) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (analysis_id, part_path) DO UPDATE \
+         SET source_path = EXCLUDED.source_path, facts = EXCLUDED.facts, \
+             counts = EXCLUDED.counts, created_at = now()",
+    )
+    .bind(analysis_id)
+    .bind(part_path)
+    .bind(source_path)
+    .bind(json)
+    .bind(counts)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Hechos de una parte, buscada por su carpeta en el repositorio
+/// (`source_path` de un módulo). `None` si no hay.
+pub async fn facts_by_source(
+    pool: &PgPool,
+    analysis_id: Uuid,
+    source_path: &str,
+) -> sqlx::Result<Option<crate::analysis::facts::FactSet>> {
+    let row: Option<(serde_json::Value,)> =
+        sqlx::query_as("SELECT facts FROM facts WHERE analysis_id = $1 AND source_path = $2")
+            .bind(analysis_id)
+            .bind(source_path)
+            .fetch_optional(pool)
+            .await?;
+    row.map(|(v,)| serde_json::from_value(v).map_err(|e| sqlx::Error::Decode(Box::new(e))))
+        .transpose()
+}
