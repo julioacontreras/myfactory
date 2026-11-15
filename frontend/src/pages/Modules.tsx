@@ -199,7 +199,7 @@ export function Modules() {
                       {m.plan_markdown.trim() ? "con plan" : "sin plan"} · {formatDate(m.created_at)}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <select
                       aria-label={`Tipo de ${m.name}`}
                       className={`${inputClass} w-44`}
@@ -216,6 +216,14 @@ export function Modules() {
                     <Button variant="secondary" onClick={() => selectModule(m.id)} disabled={module?.id === m.id}>
                       Elegir
                     </Button>
+                    <a
+                      href={api.moduleZipUrl(m.id)}
+                      download
+                      className="inline-flex min-h-9 items-center justify-center rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-fg transition-colors hover:border-muted hover:bg-elevated"
+                      title={`Descarga ${m.path}/ tal como está en main (.zip)`}
+                    >
+                      Descargar
+                    </a>
                     <Button variant="secondary" onClick={() => rename(m)}>
                       Renombrar
                     </Button>
