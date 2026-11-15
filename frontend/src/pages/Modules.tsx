@@ -1,13 +1,13 @@
-// Modules: los módulos del proyecto. Cada uno es un frontend, una API o un
+// Modules (pestaña de Code): los módulos del proyecto. Cada uno es un frontend, una API o un
 // servicio interno, con su carpeta y su plan. Aquí se crean a mano (los que
 // salen de un análisis se crean en Analyze), se cambia su tipo y se borran.
-// El plan de cada módulo está en su propia página (modules/:moduleId).
+// El plan de cada módulo está en su propia página (code/modules/:moduleId).
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useOutletContext } from "react-router";
 
 import { api, type Module, type ModuleKind } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
-import { Button, Card, ErrorText, inputClass, PageHeader } from "../components/ui";
+import { Button, Card, ErrorText, inputClass } from "../components/ui";
 import { formatDate } from "../lib/format";
 import { MODULE_KIND_LABEL, moduleNameError } from "../lib/report";
 
@@ -104,10 +104,10 @@ export function Modules() {
 
   return (
     <>
-      <PageHeader
-        title="Modules"
-        description="Cada módulo es un frontend, una API o un servicio interno, con su carpeta y su propio plan. Entra en un módulo para ver su plan y generar su código."
-      />
+      <p className="mb-4 text-sm text-muted">
+        Cada módulo es un frontend, una API o un servicio interno, con su carpeta y su propio plan. Entra en un módulo
+        para ver su plan y generar su código.
+      </p>
       <div className="space-y-6">
         {hasOldPlan && (
           <div className="rounded-xl border border-warn/40 bg-warn/10 p-4 text-sm">
@@ -163,7 +163,7 @@ export function Modules() {
           </form>
           <p className="mt-3 text-xs text-muted">
             El módulo empieza con la carpeta vacía y sin plan. Para crear módulos a partir de código existente,{" "}
-            <Link to="../analyze" className="text-link hover:underline">
+            <Link to={`/p/${project.id}/analyze`} className="text-link hover:underline">
               importa un zip en Analyze
             </Link>
             : el análisis propone uno por cada parte que detecta.
