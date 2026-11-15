@@ -9,11 +9,14 @@
 //! de validación): son la entrada del agente, no el resultado. Por eso los
 //! fragmentos se recortan a [`MAX_SNIPPET`] caracteres.
 //!
-//! Por ahora: JavaScript, TypeScript y PHP. Los demás lenguajes no dan hechos
-//! (ver [`supports`]); sus endpoints sí, porque salen de [`super::endpoints`].
+//! Por ahora: JavaScript, TypeScript, PHP, Python y Java. Los demás lenguajes
+//! no dan hechos (ver [`supports`]); sus endpoints sí, porque salen de
+//! [`super::endpoints`].
 
+mod java;
 mod js;
 mod php;
+mod py;
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -194,7 +197,7 @@ pub fn counts(facts: &[Fact]) -> BTreeMap<&'static str, usize> {
 pub fn supports(lang: Lang) -> bool {
     matches!(
         lang,
-        Lang::JavaScript | Lang::TypeScript | Lang::Tsx | Lang::Php
+        Lang::JavaScript | Lang::TypeScript | Lang::Tsx | Lang::Php | Lang::Python | Lang::Java
     )
 }
 
@@ -207,6 +210,8 @@ pub fn extract(lang: Lang, root: Node, src: &[u8]) -> Vec<Fact> {
     match lang {
         Lang::JavaScript | Lang::TypeScript | Lang::Tsx => js::walk(&mut cx, root, "", 0),
         Lang::Php => php::walk(&mut cx, root, "", 0),
+        Lang::Python => py::walk(&mut cx, root, "", 0),
+        Lang::Java => java::walk(&mut cx, root, "", 0),
         _ => {}
     }
     cx.facts.sort_by_key(|f| f.line);

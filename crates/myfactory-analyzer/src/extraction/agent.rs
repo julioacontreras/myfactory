@@ -7,6 +7,8 @@
 //! 2. Operaciones, con las funciones públicas, los endpoints y las llamadas
 //!    de fuera (no en un `frontend`).
 //! 3. Reglas y decisiones, con las condiciones, validaciones y constantes.
+//! 4. Pantallas (solo en un `frontend`), con los componentes, sus
+//!    validaciones y las llamadas a la API.
 //!
 //! Después se juntan los trozos, se renumeran los ids, se enlazan reglas y
 //! operaciones y se valida con `myfactory-rules`. Lo que el validador
@@ -70,6 +72,37 @@ pub const FORBIDDEN_WORDS: &[&str] = &[
 #[tonic::async_trait]
 pub trait Ask: Send {
     async fn ask(&mut self, system: &str, prompt: String) -> Result<String, CallError>;
+
+    /// Líneas `from..=to` de un fichero de `legacy/`, numeradas. El agente
+    /// las pide cuando un hecho no le basta. `Err` con el motivo si no se
+    /// puede (fuera de la carpeta de origen, no existe...).
+    async fn read_code(&mut self, _file: &str, _from: u32, _to: u32) -> Result<String, String> {
+        Err("leer código no está disponible".into())
+    }
+}
+
+/// Rondas de lectura de código por llamada, trozos por ronda y líneas por trozo.
+const MAX_READ_ROUNDS: usize = 2;
+const MAX_READS: usize = 3;
+pub const MAX_READ_LINES: u32 = 150;
+
+/// Un fichero que el agente puede leer: dentro de `source/`, sin `..`.
+pub fn readable(source: &str, file: &str) -> bool {
+    file.starts_with(&format!("{source}/"))
+        && !file
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == "..")
+        && !file.contains('\\')
+}
+
+/// Líneas `from..=to` de un texto, numeradas como en un editor.
+pub fn numbered(text: &str, from: u32, to: u32) -> String {
+    text.lines()
+        .enumerate()
+        .skip(from.saturating_sub(1) as usize)
+        .take((to.saturating_sub(from) + 1).min(MAX_READ_LINES) as usize)
+        .map(|(i, l)| format!("{:>5}| {l}\n", i + 1))
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +153,7 @@ Reglas del formato:
 - trace: cada elemento apunta a los hechos de los que sale: {"file": ..., "line": ..., "fact": ...}, copiados tal cual del hecho (el id va entre corchetes al principio de cada hecho).
 - confidence: "high" si los hechos lo dicen claramente; "medium" o "low" si lo deduces. status: "extracted" solo con confidence "high"; si no, "needs_review".
 - Ignora lo técnico: logs, caché, utilidades, configuración, scripts, migraciones y tests.
+- Si un hecho no basta para entender qué hace el código (una condición que llama a una función, un valor que no se ve), puedes pedir el código antes de responder: responde solo {"read": [{"file": "<fichero del hecho>", "from": 80, "to": 130}]} (como mucho 3 trozos de 150 líneas). Recibirás esas líneas y repetirás la petición. Pídelo solo cuando haga falta.
 - Responde solo con un objeto JSON, sin texto alrededor ni bloques de código."#;
 
 // ---------------------------------------------------------------------------
@@ -290,8 +324,39 @@ pub fn parse_json(text: &str) -> Result<Value, String> {
     serde_json::from_str(&text[start..=end]).map_err(|e| format!("JSON no válido: {e}"))
 }
 
-/// Pregunta y lee el JSON. Si no se puede leer, lo pide otra vez una vez.
+/// Pregunta y lee el JSON. Si el modelo pide código (`{"read": [...]}`),
+/// se lo da y repite la pregunta, como mucho [`MAX_READ_ROUNDS`] veces.
 async fn ask_json(ask: &mut dyn Ask, prompt: String) -> Result<Value, CallError> {
+    let mut current = prompt.clone();
+    for round in 0..=MAX_READ_ROUNDS {
+        let v = ask_json_once(ask, current).await?;
+        let reads: Vec<Value> = match v.as_object() {
+            Some(o) if o.len() == 1 && round < MAX_READ_ROUNDS => array(&v, "read"),
+            _ => Vec::new(),
+        };
+        if reads.is_empty() {
+            return Ok(v);
+        }
+        let mut code = String::new();
+        for r in reads.iter().take(MAX_READS) {
+            let file = r["file"].as_str().unwrap_or_default();
+            let from = r["from"].as_u64().unwrap_or(1).max(1) as u32;
+            let to = (r["to"].as_u64().unwrap_or(u64::from(from) + 50) as u32)
+                .clamp(from, from + MAX_READ_LINES - 1);
+            match ask.read_code(file, from, to).await {
+                Ok(text) => code.push_str(&format!("--- {file}:{from}-{to}\n{text}")),
+                Err(e) => code.push_str(&format!("--- {file}: no se puede leer: {e}\n")),
+            }
+        }
+        current = format!(
+            "{prompt}\n\n<codigo>\n{code}</codigo>\n\nYa tienes el código que pediste. Responde ahora con el formato pedido; pide más código solo si es imprescindible."
+        );
+    }
+    unreachable!("la última ronda siempre devuelve")
+}
+
+/// Pregunta y lee el JSON. Si no se puede leer, lo pide otra vez una vez.
+async fn ask_json_once(ask: &mut dyn Ask, prompt: String) -> Result<Value, CallError> {
     let text = ask.ask(SYSTEM, prompt.clone()).await?;
     match parse_json(&text) {
         Ok(v) => Ok(v),
@@ -417,6 +482,12 @@ pub fn operations_summary(ops: &[Value]) -> String {
 // ---------------------------------------------------------------------------
 // Unir trozos
 
+/// La lista `key` de un objeto, para cambiarla. A diferencia de
+/// `v[key].as_array_mut()`, no crea el campo (con `null`) si no existe.
+fn list_mut<'v>(v: &'v mut Value, key: &str) -> Option<&'v mut Vec<Value>> {
+    v.get_mut(key)?.as_array_mut()
+}
+
 fn array(v: &Value, key: &str) -> Vec<Value> {
     v[key].as_array().cloned().unwrap_or_default()
 }
@@ -454,15 +525,20 @@ pub fn merge_terms(parts: &[Value]) -> Vec<Value> {
     out
 }
 
-/// Une operaciones: si un id se repite, se queda la primera.
-pub fn merge_operations(parts: &[Value]) -> Vec<Value> {
+/// Une la lista `key` de los trozos: si un id se repite, se queda el primero.
+pub fn merge_by_id(parts: &[Value], key: &str) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
-    for o in parts.iter().flat_map(|p| array(p, "operations")) {
+    for o in parts.iter().flat_map(|p| array(p, key)) {
         if !out.iter().any(|x| id_of(x) == id_of(&o)) {
             out.push(o);
         }
     }
     out
+}
+
+/// Une operaciones: si un id se repite, se queda la primera.
+pub fn merge_operations(parts: &[Value]) -> Vec<Value> {
+    merge_by_id(parts, "operations")
 }
 
 /// Primera línea de origen de un elemento, para ordenar.
@@ -550,7 +626,7 @@ pub fn link_operations(
                 .map(|d| d["id"].clone())
                 .collect(),
         );
-        if let Some(errors) = op["errors"].as_array_mut() {
+        if let Some(errors) = list_mut(op, "errors") {
             for e in errors.iter_mut() {
                 let eid = id_of(e);
                 let rs: Vec<Value> = links
@@ -635,17 +711,30 @@ pub fn normalize(files: &mut Files, kind: Kind, known_facts: &BTreeSet<String>) 
     for (file, v) in files.iter_mut() {
         v["version"] = Value::String(VERSION.into());
         let Some(key) = list_key(file) else { continue };
-        let Some(list) = v[key].as_array_mut() else {
+        let Some(list) = list_mut(v, key) else {
             continue;
         };
         for el in list.iter_mut() {
             if file == myfactory_rules::OPERATIONS {
                 el["exposure"] = Value::String(kind.exposure().into());
             }
+            // Un frontend no tiene operaciones propias: una acción solo puede
+            // citar la de otro módulo (`<módulo>/<Operación>`).
+            if file == myfactory_rules::SCREENS
+                && let Some(actions) = list_mut(el, "actions")
+            {
+                for a in actions.iter_mut() {
+                    if a["operation"].as_str().is_some_and(|o| !o.contains('/'))
+                        && let Some(o) = a.as_object_mut()
+                    {
+                        o.remove("operation");
+                    }
+                }
+            }
             if el["status"] == "extracted" && el["confidence"] != "high" {
                 el["status"] = Value::String("needs_review".into());
             }
-            if let Some(trace) = el["trace"].as_array_mut() {
+            if let Some(trace) = list_mut(el, "trace") {
                 for t in trace.iter_mut() {
                     if t["fact"].as_str().is_some_and(|f| !known_facts.contains(f))
                         && let Some(o) = t.as_object_mut()
@@ -672,45 +761,45 @@ pub fn prune_references(files: &mut Files) {
     let decisions = ids(myfactory_rules::DECISIONS, files);
     let ops = ids(myfactory_rules::OPERATIONS, files);
     let keep = |v: &mut Value, key: &str, valid: &BTreeSet<String>| {
-        if let Some(a) = v[key].as_array_mut() {
+        if let Some(a) = list_mut(v, key) {
             a.retain(|x| x.as_str().is_some_and(|s| valid.contains(s)));
         }
     };
     let term_root = |s: &str| s.split('.').next().unwrap_or_default().to_owned();
-    let drop_bad_refs = |attrs: &mut Value| {
-        if let Some(a) = attrs.as_array_mut() {
+    let drop_bad_refs = |attrs: Option<&mut Vec<Value>>| {
+        if let Some(a) = attrs {
             a.retain(|x| {
                 x["type"] != "ref" || x["ref"].as_str().is_some_and(|r| terms.contains(r))
             });
         }
     };
     if let Some(v) = files.get_mut(myfactory_rules::VOCABULARY) {
-        for t in v["terms"].as_array_mut().into_iter().flatten() {
-            drop_bad_refs(&mut t["attributes"]);
+        for t in list_mut(v, "terms").into_iter().flatten() {
+            drop_bad_refs(list_mut(t, "attributes"));
         }
     }
     if let Some(v) = files.get_mut(myfactory_rules::RULES) {
-        for r in v["rules"].as_array_mut().into_iter().flatten() {
+        for r in list_mut(v, "rules").into_iter().flatten() {
             keep(r, "applies_to", &ops);
-            if let Some(a) = r["terms"].as_array_mut() {
+            if let Some(a) = list_mut(r, "terms") {
                 a.retain(|x| x.as_str().is_some_and(|s| terms.contains(&term_root(s))));
             }
         }
     }
     if let Some(v) = files.get_mut(myfactory_rules::DECISIONS) {
-        for d in v["decisions"].as_array_mut().into_iter().flatten() {
+        for d in list_mut(v, "decisions").into_iter().flatten() {
             keep(d, "applies_to", &ops);
         }
     }
     if let Some(v) = files.get_mut(myfactory_rules::OPERATIONS) {
-        for o in v["operations"].as_array_mut().into_iter().flatten() {
+        for o in list_mut(v, "operations").into_iter().flatten() {
             keep(o, "rules", &rules);
             keep(o, "decisions", &decisions);
             keep(o, "reads", &terms);
             keep(o, "writes", &terms);
-            drop_bad_refs(&mut o["input"]);
-            drop_bad_refs(&mut o["output"]);
-            for e in o["errors"].as_array_mut().into_iter().flatten() {
+            drop_bad_refs(list_mut(o, "input"));
+            drop_bad_refs(list_mut(o, "output"));
+            for e in list_mut(o, "errors").into_iter().flatten() {
                 keep(e, "rules", &rules);
             }
         }
@@ -730,7 +819,7 @@ fn discard(
     }
     for (file, mut idxs) in by_file {
         let key = list_key(file).unwrap_or_default();
-        let Some(list) = files.get_mut(file).and_then(|v| v[key].as_array_mut()) else {
+        let Some(list) = files.get_mut(file).and_then(|v| list_mut(v, key)) else {
             continue;
         };
         idxs.sort_unstable();
@@ -795,7 +884,7 @@ async fn repair(
             continue;
         }
         let key = list_key(file).unwrap_or_default();
-        let Some(list) = files.get_mut(file).and_then(|v| v[key].as_array_mut()) else {
+        let Some(list) = files.get_mut(file).and_then(|v| list_mut(v, key)) else {
             continue;
         };
         if idx >= list.len() {
@@ -812,7 +901,7 @@ async fn repair(
     }
     for (file, mut idxs) in removals {
         let key = list_key(&file).unwrap_or_default();
-        if let Some(list) = files.get_mut(&file).and_then(|v| v[key].as_array_mut()) {
+        if let Some(list) = files.get_mut(&file).and_then(|v| list_mut(v, key)) {
             idxs.sort_unstable();
             for idx in idxs.into_iter().rev() {
                 list.remove(idx);
@@ -848,6 +937,11 @@ pub fn coverage(facts: &[Fact], set: &RuleSet) -> Value {
             set.operations
                 .iter()
                 .flat_map(|o| o.operations.iter().flat_map(|x| &x.trace)),
+        )
+        .chain(
+            set.screens
+                .iter()
+                .flat_map(|s| s.screens.iter().flat_map(|x| &x.trace)),
         );
     for t in traces {
         if let Some(f) = &t.fact {
@@ -1002,6 +1096,36 @@ pub async fn extract(
     };
     link_operations(&mut ops, &rules, &decisions, &links);
 
+    // 4. Pantallas (frontend).
+    let mut screens: Vec<Value> = Vec::new();
+    if input.kind == Kind::Frontend {
+        let screen_lines = pick(&|d| {
+            matches!(
+                d,
+                FactData::Operation { .. }
+                    | FactData::ExternalCall { .. }
+                    | FactData::Validation { .. }
+                    | FactData::Type { .. }
+            )
+        });
+        if !screen_lines.is_empty() {
+            progress("Reglas: pantallas".into());
+            let vocab = vocabulary_summary(&terms);
+            let rule_list = rules
+                .iter()
+                .map(|r| format!("- {}: {}", id_of(r), r["statement"].as_str().unwrap_or("")))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let prompt = |chunk: &str, n: usize, total: usize| {
+                format!(
+                    "{header}\nPaso 4 de 4 (trozo {n} de {total}): las pantallas. Vocabulario:\n{vocab}\n\nReglas:\n{rule_list}\n\nCon estos hechos (componentes, formularios y sus validaciones, llamadas a la API) escribe las pantallas de la aplicación: lo que ve y hace la persona, no los componentes técnicos. fields: los datos que muestra o pide, con term (ruta del vocabulario) y rules (ids de las reglas que valida). actions: lo que puede hacer, con navigates_to (id de otra pantalla) y, solo si sabes el módulo que la sirve, operation como `<módulo>/<Operación>`; si no, sin operation.\n\nFormato: {{\"screens\": [{{\"id\": \"checkout\", \"name\": \"Confirmar pedido\", \"description\": \"...\", \"fields\": [{{\"id\": \"total\", \"label\": \"Total\", \"term\": \"order.total\", \"rules\": [\"R-001\"]}}], \"actions\": [{{\"id\": \"confirm\", \"label\": \"Confirmar\", \"navigates_to\": \"done\"}}], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\nHechos:\n{chunk}"
+                )
+            };
+            let parts = ask_chunks(ask, &screen_lines, &prompt).await?;
+            screens = merge_by_id(&parts, "screens");
+        }
+    }
+
     // Ficheros.
     let mut files: Files = BTreeMap::new();
     files.insert(
@@ -1024,6 +1148,12 @@ pub async fn extract(
         files.insert(
             myfactory_rules::OPERATIONS.into(),
             json!({"version": VERSION, "operations": ops}),
+        );
+    }
+    if !screens.is_empty() {
+        files.insert(
+            myfactory_rules::SCREENS.into(),
+            json!({"version": VERSION, "screens": screens}),
         );
     }
     normalize(&mut files, input.kind, &known);
@@ -1083,6 +1213,7 @@ pub async fn extract(
             "rules": set.rules.as_ref().map_or(0, |r| r.rules.len()),
             "decisions": set.decisions.as_ref().map_or(0, |d| d.decisions.len()),
             "operations": set.operations.as_ref().map_or(0, |o| o.operations.len()),
+            "screens": set.screens.as_ref().map_or(0, |s| s.screens.len()),
         },
         "needs_review": needs_review,
         "repaired": repaired,
@@ -1119,6 +1250,12 @@ fn count_needs_review(set: &RuleSet) -> usize {
             .flat_map(|o| &o.operations)
             .map(|x| n(x.status))
             .sum::<usize>()
+        + set
+            .screens
+            .iter()
+            .flat_map(|x| &x.screens)
+            .map(|x| n(x.status))
+            .sum::<usize>()
 }
 
 #[cfg(test)]
@@ -1140,6 +1277,14 @@ mod tests {
             self.answers
                 .pop_front()
                 .ok_or_else(|| CallError::Other(anyhow::anyhow!("sin más respuestas")))
+        }
+
+        /// Un fichero de tres líneas dentro de legacy/shop/.
+        async fn read_code(&mut self, file: &str, from: u32, to: u32) -> Result<String, String> {
+            if !readable("legacy/shop", file) {
+                return Err("fuera del origen".into());
+            }
+            Ok(numbered("<?php\nclass Order {}\n// fin\n", from, to))
         }
     }
 
@@ -1250,6 +1395,52 @@ mod tests {
                  "trace": trace("branch:2", 25), "confidence": "high", "status": "extracted"}
             ], "decisions": [], "error_links": [{"operation": "ConfirmOrder", "error": "ORDER_BELOW_MINIMUM", "rule": "R-001"}]}).to_string(),
         ]
+    }
+
+    #[test]
+    fn reading_code_is_limited_to_the_source() {
+        assert!(readable("legacy/shop", "legacy/shop/app/Order.php"));
+        assert!(!readable("legacy/shop", "legacy/shopping/x.php"));
+        assert!(!readable("legacy/shop", "legacy/shop/../../etc/passwd"));
+        assert!(!readable("legacy/shop", "other/x.php"));
+        assert_eq!(numbered("a\nb\nc\n", 2, 3), "    2| b\n    3| c\n");
+        assert_eq!(numbered("a\n", 5, 9), "");
+    }
+
+    #[tokio::test]
+    async fn the_model_can_ask_for_code() {
+        let facts = shop_facts();
+        let mut answers: VecDeque<String> = shop_answers().into();
+        // Antes del vocabulario pide dos trozos: uno válido y otro fuera.
+        answers.push_front(
+            json!({"read": [
+                {"file": "legacy/shop/app/Models/Order.php", "from": 1, "to": 2},
+                {"file": "/etc/passwd", "from": 1, "to": 5}
+            ]})
+            .to_string(),
+        );
+        answers.push_back(
+            json!({"fixes": [{"file": "rules.json", "index": 1, "element": null}]}).to_string(),
+        );
+        let mut fake = Fake {
+            answers,
+            prompts: vec![],
+        };
+        let input = Input {
+            module: "orders",
+            kind: Kind::Service,
+            source: "legacy/shop",
+            facts: &facts,
+        };
+        let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
+        assert_eq!(out.report["counts"]["terms"], 2);
+        let second = &fake.prompts[1];
+        assert!(second.starts_with(&fake.prompts[0]), "la misma pregunta");
+        assert!(second.contains("<codigo>\n--- legacy/shop/app/Models/Order.php:1-2\n    1| <?php\n    2| class Order {}\n"), "{second}");
+        assert!(
+            second.contains("--- /etc/passwd: no se puede leer: fuera del origen"),
+            "{second}"
+        );
     }
 
     #[test]
@@ -1405,8 +1596,19 @@ mod tests {
              "condition": "order.total >= 0", "terms": ["order.total"], "applies_to": [],
              "trace": trace("branch:1", 20), "confidence": "high", "status": "extracted"}
         ]}).to_string();
+        let screens_answer = json!({"screens": [
+            {"id": "checkout", "name": "Confirmar pedido",
+             "fields": [{"id": "total", "label": "Total", "term": "order.total", "rules": ["R-001"]}],
+             "actions": [
+                {"id": "confirm", "label": "Confirmar", "operation": "shop-api/ConfirmOrder", "navigates_to": "done"},
+                {"id": "pay", "label": "Pagar", "operation": "Pay"}
+             ],
+             "trace": [{"file": "legacy/shop/web/Checkout.jsx", "line": 3}], "confidence": "high", "status": "extracted"},
+            {"id": "done", "name": "Pedido confirmado",
+             "trace": [{"file": "legacy/shop/web/Done.jsx", "line": 1}], "confidence": "medium", "status": "extracted"}
+        ]}).to_string();
         let mut fake = Fake {
-            answers: vec![answers[0].clone(), rules_answer].into(),
+            answers: vec![answers[0].clone(), rules_answer, screens_answer].into(),
             prompts: vec![],
         };
         let input = Input {
@@ -1416,9 +1618,51 @@ mod tests {
             facts: &facts,
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
-        assert_eq!(fake.prompts.len(), 2);
+        assert_eq!(fake.prompts.len(), 3, "vocabulario, reglas y pantallas");
+        assert!(fake.prompts[2].contains("Paso 4 de 4") && fake.prompts[2].contains("R-001"));
         assert!(out.set.operations.is_none());
         assert_eq!(out.report["counts"]["rules"], 1);
+        assert_eq!(out.report["counts"]["screens"], 2);
+        assert_eq!(out.report["needs_review"], 2, "settings y la pantalla done");
+        let screens = &out.set.screens.as_ref().unwrap().screens;
+        assert_eq!(
+            screens[0].actions[0].operation.as_deref(),
+            Some("shop-api/ConfirmOrder")
+        );
+        assert_eq!(
+            screens[0].actions[1].operation, None,
+            "sin módulo no se puede citar"
+        );
+    }
+
+    /// Las listas opcionales que faltan siguen faltando (no se convierten
+    /// en `null`, que no se puede leer).
+    #[test]
+    fn missing_lists_stay_missing() {
+        let mut files: Files = BTreeMap::new();
+        files.insert("vocabulary.json".into(), json!({"version": VERSION, "terms": [
+            {"id": "order", "name": "Pedido", "attributes": [{"id": "total", "type": "decimal"}],
+             "confidence": "high", "status": "edited"}
+        ]}));
+        files.insert(
+            "rules.json".into(),
+            json!({"version": VERSION, "rules": [
+                {"id": "R-001", "kind": "obligation", "statement": "El total no es negativo.",
+                 "condition": "order.total >= 0", "confidence": "high", "status": "edited"}
+            ]}),
+        );
+        files.insert(
+            "screens.json".into(),
+            json!({"version": VERSION, "screens": [
+                {"id": "home", "name": "Inicio", "confidence": "high", "status": "edited"}
+            ]}),
+        );
+        normalize(&mut files, Kind::Frontend, &BTreeSet::new());
+        prune_references(&mut files);
+        let (_, issues) = to_ruleset(&files);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(files["rules.json"]["rules"][0].get("applies_to").is_none());
+        assert!(files["screens.json"]["screens"][0].get("actions").is_none());
     }
 
     #[test]

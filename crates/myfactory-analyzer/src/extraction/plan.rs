@@ -99,6 +99,50 @@ pub fn generate(module: &str, kind: Kind, source: &str, set: &RuleSet, report: &
         }
         task(&mut md, &format!("Operación `{}`", op.id), &body);
     }
+    for screen in set.screens.iter().flat_map(|x| &x.screens) {
+        let mut body = screen
+            .description
+            .as_deref()
+            .map(text)
+            .unwrap_or_else(|| text(&screen.name));
+        let fields: Vec<String> = screen
+            .fields
+            .iter()
+            .map(|f| match &f.term {
+                Some(t) => format!("{} ({t})", text(&f.label)),
+                None => text(&f.label),
+            })
+            .collect();
+        if !fields.is_empty() {
+            let _ = write!(body, "\n- Campos: {}.", fields.join(", "));
+        }
+        let rules: Vec<&str> = screen
+            .fields
+            .iter()
+            .flat_map(|f| f.rules.iter().map(String::as_str))
+            .collect();
+        if !rules.is_empty() {
+            let _ = write!(body, "\n- Valida: {}.", rules.join(", "));
+        }
+        let actions: Vec<String> = screen
+            .actions
+            .iter()
+            .map(|a| {
+                let mut s = text(&a.label);
+                if let Some(op) = &a.operation {
+                    s.push_str(&format!(" → `{op}`"));
+                }
+                if let Some(to) = &a.navigates_to {
+                    s.push_str(&format!(" → pantalla `{to}`"));
+                }
+                s
+            })
+            .collect();
+        if !actions.is_empty() {
+            let _ = write!(body, "\n- Acciones: {}.", actions.join("; "));
+        }
+        task(&mut md, &format!("Pantalla `{}`", screen.id), &body);
+    }
     if kind == Kind::Frontend
         && let Some(r) = &set.rules
     {
@@ -150,6 +194,37 @@ mod tests {
             md.contains("Al menos un test por regla (3) y por fila de decisión (4)"),
             "{md}"
         );
+        // Un frontend: una tarea por pantalla.
+        let mut web = set.clone();
+        web.operations = None;
+        web.screens = Some(myfactory_rules::Screens {
+            version: "rules/v1".into(),
+            screens: vec![myfactory_rules::Screen {
+                id: "checkout".into(),
+                name: "Confirmar pedido".into(),
+                description: None,
+                fields: vec![myfactory_rules::ScreenField {
+                    id: "total".into(),
+                    label: "Total".into(),
+                    term: Some("order.total".into()),
+                    rules: vec!["R-002".into()],
+                }],
+                actions: vec![myfactory_rules::ScreenAction {
+                    id: "confirm".into(),
+                    label: "Confirmar".into(),
+                    operation: Some("shop-api/ConfirmOrder".into()),
+                    navigates_to: None,
+                }],
+                trace: vec![],
+                confidence: myfactory_rules::Confidence::High,
+                status: myfactory_rules::Status::Edited,
+            }],
+        });
+        let md = generate("web", Kind::Frontend, "legacy/shop/web", &web, &report);
+        assert!(md.contains("Pantalla `checkout`"), "{md}");
+        assert!(md.contains("- Campos: Total (order.total)."), "{md}");
+        assert!(md.contains("- Valida: R-002."), "{md}");
+        assert!(md.contains("Confirmar → `shop-api/ConfirmOrder`"), "{md}");
         let api = generate("shop-api", Kind::Api, "legacy/shop", &set, &report);
         assert!(!api.contains("Contrato gRPC"));
         assert!(api.contains("`axum`"));

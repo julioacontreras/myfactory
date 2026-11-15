@@ -23,7 +23,8 @@ use myfactory_llm::settings::LlmSettings;
 use myfactory_llm::{Effort, Message, Request, StopReason};
 use myfactory_proto::memory::v1::{
     AcquireWorktreeRequest, GetLlmSettingsRequest, GetModuleRequest, IntegrateRequest, ModuleKind,
-    ReleaseWorktreeRequest, UpdateModuleRequest, WorktreeMode, integrate_response,
+    ReadFilesRequest, ReleaseWorktreeRequest, UpdateModuleRequest, WorktreeMode,
+    integrate_response,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use serde_json::Value;
@@ -190,6 +191,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         .unwrap_or_default();
     let settings = LlmSettings::from_json(&effective).context("ajustes de IA no válidos")?;
     let mut caller = Caller::new(ctx.clone(), job.project_id, job.id, settings)?;
+    caller.read_prefix = module.source_path.clone();
 
     // El progreso se registra según llega, sin parar al agente.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -362,5 +364,34 @@ impl agent::Ask for Caller {
             StopReason::MaxTokens => Err(CallError::TooLong),
             _ => Ok(r.text()),
         }
+    }
+
+    async fn read_code(&mut self, file: &str, from: u32, to: u32) -> Result<String, String> {
+        if self.read_prefix.is_empty() || !agent::readable(&self.read_prefix, file) {
+            return Err(format!(
+                "solo se puede leer dentro de {}/",
+                self.read_prefix
+            ));
+        }
+        let read = self
+            .ctx
+            .memory
+            .workspace
+            .clone()
+            .read_files(ReadFilesRequest {
+                project_id: self.project_id.to_string(),
+                commit: String::new(),
+                paths: vec![file.to_owned()],
+            })
+            .await
+            .map_err(|s| s.message().to_owned())?
+            .into_inner();
+        let f = read.files.into_iter().next().ok_or("no existe")?;
+        let text = String::from_utf8_lossy(&f.content);
+        let out = agent::numbered(&text, from, to);
+        if out.is_empty() {
+            return Err(format!("el fichero no tiene la línea {from}"));
+        }
+        Ok(out)
     }
 }

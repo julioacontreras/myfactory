@@ -347,6 +347,17 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
                 "    environment:\n      PORT: {}\n",
                 q(&m.spec.port.to_string())
             ));
+            // Dónde está cada servicio gRPC cuyo contrato usa:
+            // <SERVICIO>_GRPC_ADDR, dentro de la red interna.
+            for dep in &m.spec.proto_deps {
+                if let Some(d) = deployable.iter().find(|d| d.name == *dep) {
+                    c.push_str(&format!(
+                        "      {}: {}\n",
+                        grpc_addr_var(dep),
+                        q(&format!("http://{dep}:{}", d.spec.port))
+                    ));
+                }
+            }
         }
         c.push_str(&format!(
             "    expose:\n      - {}\n",
@@ -469,6 +480,15 @@ jobs:
         ),
     });
     files
+}
+
+/// Variable con la dirección gRPC de un módulo: `pedidos-core` →
+/// `PEDIDOS_CORE_GRPC_ADDR`.
+pub fn grpc_addr_var(module: &str) -> String {
+    format!(
+        "{}_GRPC_ADDR",
+        module.to_ascii_uppercase().replace('-', "_")
+    )
 }
 
 /// El fichero lo generó myfactory-ship y nadie le quitó la marca.
@@ -762,6 +782,16 @@ mod tests {
             "../pedidos/proto"
         );
         assert!(compose["services"]["pedidos"]["build"]["additional_contexts"].is_null());
+        // El api sabe dónde está el servicio en la red interna.
+        let port = compose["services"]["pedidos"]["expose"][0]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            compose["services"]["tienda-api"]["environment"]["PEDIDOS_GRPC_ADDR"],
+            format!("http://pedidos:{port}").as_str()
+        );
+        assert_eq!(grpc_addr_var("pedidos-core"), "PEDIDOS_CORE_GRPC_ADDR");
         assert_eq!(
             compose["services"]["tienda-api"]["image"],
             "tienda/tienda-api:latest"
