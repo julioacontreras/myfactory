@@ -603,6 +603,17 @@ pub async fn finish_plans(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
     .await
 }
 
+/// El último plan terminado de cada módulo.
+pub async fn latest_done_plans(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT id FROM (SELECT DISTINCT ON (module_id) id, module_id FROM plans \
+         WHERE status = 'done' AND module_id IS NOT NULL \
+         ORDER BY module_id, updated_at DESC) last",
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// Al arrancar: lo que estaba en marcha vuelve a la cola.
 pub async fn recover(pool: &PgPool) -> sqlx::Result<u64> {
     let t = sqlx::query(
