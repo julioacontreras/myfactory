@@ -12,7 +12,6 @@
 
 pub mod agent;
 pub mod llm;
-pub mod plan;
 pub mod store;
 
 use std::path::Path;
@@ -23,8 +22,7 @@ use myfactory_llm::settings::LlmSettings;
 use myfactory_llm::{Effort, Message, Request, StopReason};
 use myfactory_proto::memory::v1::{
     AcquireWorktreeRequest, GetLlmSettingsRequest, GetModuleRequest, IntegrateRequest, ModuleKind,
-    ReadFilesRequest, ReleaseWorktreeRequest, UpdateModuleRequest, WorktreeMode,
-    integrate_response,
+    ReadFilesRequest, ReleaseWorktreeRequest, WorktreeMode, integrate_response,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use serde_json::Value;
@@ -151,27 +149,34 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         .await
         .map_err(|s| anyhow::anyhow!("no se pudo leer el módulo: {}", s.message()))?
         .into_inner();
-    if module.source_path.is_empty() || module.analysis_id.is_empty() {
-        return Err(anyhow::anyhow!(
-            "el módulo {} no viene de un análisis: sus reglas las escribe una persona",
-            module.name
-        )
-        .into());
-    }
     let kind = kind_of(module.kind)?;
-    let analysis_id: Uuid = module
-        .analysis_id
-        .parse()
-        .context("analysis_id del módulo no válido")?;
-    let facts = crate::store::facts_by_source(&ctx.pool, analysis_id, &module.source_path)
-        .await
-        .context("no se pudieron leer los hechos")?
-        .with_context(|| {
-            format!(
-                "no hay hechos de {}/: vuelve a analizar la importación (los análisis anteriores a los hechos no los guardaron)",
-                module.source_path
+    // Un módulo migrado parte de los hechos de su legacy (y su plan los
+    // ajusta); uno nuevo, solo de su plan.
+    let migrated = !module.source_path.is_empty() && !module.analysis_id.is_empty();
+    let facts = if migrated {
+        let analysis_id: Uuid = module
+            .analysis_id
+            .parse()
+            .context("analysis_id del módulo no válido")?;
+        crate::store::facts_by_source(&ctx.pool, analysis_id, &module.source_path)
+            .await
+            .context("no se pudieron leer los hechos")?
+            .with_context(|| {
+                format!(
+                    "no hay hechos de {}/: vuelve a analizar la importación (los análisis anteriores a los hechos no los guardaron)",
+                    module.source_path
+                )
+            })?
+    } else {
+        if myfactory_rules::plan::is_blank(&module.plan_markdown) {
+            return Err(anyhow::anyhow!(
+                "el módulo {} no tiene plan: escríbelo y sus reglas saldrán de él",
+                module.name
             )
-        })?;
+            .into());
+        }
+        Default::default()
+    };
 
     // Copia de los ajustes de IA al empezar: no cambian a mitad.
     let settings = ctx
@@ -215,6 +220,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         kind,
         source: &module.source_path,
         facts: &facts,
+        plan: Some(&module.plan_markdown),
     };
     let result = agent::extract(&mut caller, &input, &progress).await;
     drop(progress);
@@ -223,29 +229,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
 
     let commit = write_rules(ctx, job, &module.name, &module.source_path, &outcome.set).await?;
 
-    // El plan del módulo pasa a ser el de las reglas.
-    let plan_md = plan::generate(
-        &module.name,
-        kind,
-        &module.source_path,
-        &outcome.set,
-        &outcome.report,
-    );
-    let plan_updated = ctx
-        .memory
-        .modules
-        .clone()
-        .update_module(UpdateModuleRequest {
-            module_id: module.id.clone(),
-            plan_markdown: Some(plan_md),
-            ..Default::default()
-        })
-        .await;
-    if let Err(s) = &plan_updated {
-        tracing::warn!(error = %s.message(), "no se pudo guardar el plan del módulo");
-    }
     if let Value::Object(map) = &mut outcome.report {
-        map.insert("plan_updated".into(), plan_updated.is_ok().into());
         map.insert("calls".into(), caller.calls.into());
         map.insert("cost_micros_usd".into(), caller.spent_micros.into());
         map.insert("model".into(), caller.choice.model.clone().into());

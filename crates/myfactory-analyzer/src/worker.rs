@@ -240,8 +240,7 @@ async fn analyze_worktree(
     let plan_markdown = plan::generate(root_title, root_rel, commit, report, &security, &[]);
     let proposed = if is_import {
         progress("Módulos propuestos".into()).await;
-        let parts =
-            propose_modules(&scan, root_rel, commit, report, &security, &output.facts).await;
+        let parts = propose_modules(&scan, root_rel, report, &security, &output.facts).await;
         // Hechos de cada parte, con las rutas relativas al repositorio: son
         // la entrada de la extracción de reglas de su módulo.
         let mut proposed = Vec::with_capacity(parts.len());
@@ -436,13 +435,13 @@ pub fn suggest_kind(detected: &str, endpoints: usize) -> Option<&'static str> {
 }
 
 /// Un módulo propuesto por cada parte detectada, con su tipo, su resumen y
-/// su plan, y los hechos de esa parte (rutas relativas a su carpeta). El
-/// plan y los hechos de cada parte salen del análisis de su carpeta; si esa
-/// carpeta es la raíz, son los del análisis completo (`root_facts`).
+/// sus notas (decisiones pendientes), y los hechos de esa parte (rutas
+/// relativas a su carpeta). El plan del módulo lo escribe la persona al
+/// crearlo. Los hechos de cada parte salen del análisis de su carpeta; si
+/// esa carpeta es la raíz, son los del análisis completo (`root_facts`).
 async fn propose_modules(
     scan: &Arc<analysis::Scan>,
     root_rel: &str,
-    commit: &str,
     report: &Report,
     security: &Security,
     root_facts: &[facts::Fact],
@@ -495,7 +494,6 @@ async fn propose_modules(
         } else {
             m.name.clone()
         };
-        let plan_md = plan::generate(&title, &source, commit, &part, &part_security, &notes);
         out.push((
             serde_json::json!({
                 "source_path": source,
@@ -510,8 +508,8 @@ async fn propose_modules(
                 "lines": m.lines,
                 "endpoints": m.endpoints,
                 "analysis": summarize(&part, &part_security),
-                "plan_markdown": plan_md,
-                "tasks": plan::tasks(&plan_md),
+                // Decisiones pendientes para quien escriba su plan.
+                "notes": notes,
                 "duplication_percent": part.duplication.percent,
                 "accessibility_issues": part.accessibility.total,
                 "security": part_summary_security(&part_security),
@@ -529,7 +527,6 @@ async fn propose_modules(
             "service"
         };
         let title = root_rel.rsplit('/').next().unwrap_or(root_rel);
-        let plan_md = plan::generate(title, root_rel, commit, report, security, &[]);
         out.push((serde_json::json!({
             "source_path": root_rel,
             "part_path": "",
@@ -543,8 +540,7 @@ async fn propose_modules(
             "lines": report.totals.lines,
             "endpoints": report.totals.endpoints,
             "analysis": summarize(report, security),
-            "plan_markdown": plan_md,
-            "tasks": plan::tasks(&plan_md),
+            "notes": [],
             "duplication_percent": report.duplication.percent,
             "accessibility_issues": report.accessibility.total,
             "security": part_summary_security(security),
@@ -632,18 +628,11 @@ mod tests {
         let scan = Arc::new(analysis::scan(d.path(), |_| {}).unwrap());
         let report = analysis::build(&scan, |_| {}).report;
         let security = Security::unavailable("trivy", "no instalado");
-        let proposed: Vec<_> = propose_modules(
-            &scan,
-            "legacy/shop",
-            "0123456789abcdef",
-            &report,
-            &security,
-            &[],
-        )
-        .await
-        .into_iter()
-        .map(|(p, _)| p)
-        .collect();
+        let proposed: Vec<_> = propose_modules(&scan, "legacy/shop", &report, &security, &[])
+            .await
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
         assert_eq!(proposed.len(), 2);
         assert!(
             proposed
@@ -704,15 +693,7 @@ mod tests {
         let out = analysis::build(&scan, |_| {});
         assert!(out.report.totals.facts >= 3, "{:?}", out.report.facts);
         let security = Security::unavailable("trivy", "no instalado");
-        let parts = propose_modules(
-            &scan,
-            "legacy/shop",
-            "c0ffee",
-            &out.report,
-            &security,
-            &out.facts,
-        )
-        .await;
+        let parts = propose_modules(&scan, "legacy/shop", &out.report, &security, &out.facts).await;
         assert_eq!(parts.len(), 2);
         for (prop, part_facts) in &parts {
             assert!(!part_facts.is_empty(), "{prop}");

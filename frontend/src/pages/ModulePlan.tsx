@@ -5,12 +5,13 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Link, Navigate, useOutletContext, useParams } from "react-router";
 
-import { api, type CodePlan, type Module, type ModuleRules } from "../api/client";
+import { api, type CodePlan, type Module, type ModuleKind, type ModuleRules } from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
 import { ModuleRulesCard } from "../components/ModuleRules";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
+import { planIsBlank, planTemplate, withoutComments } from "../lib/planTemplates";
 import { extracting, needsApproval } from "../lib/rules";
 
 /** Ruta antigua `plan`: lleva al plan del módulo elegido, o a la lista si no hay. */
@@ -112,8 +113,18 @@ function ModulePlan({ module }: { module: Module }) {
     }
     void rulesAction(() => api.extractModuleRules(module.id));
   };
-  const showRules = !!module.source_path || Object.keys(rules?.files ?? {}).length > 0;
-  const blockedByRules = needsApproval(rules) || extracting(rules);
+  // Todo módulo se genera desde sus reglas aprobadas: salen de su legacy (si
+  // es migrado) o de su plan.
+  const migrated = !!module.source_path;
+  const hasRules = Object.keys(rules?.files ?? {}).length > 0;
+  const blockedByRules = !rules?.approved || needsApproval(rules) || extracting(rules);
+  const blockedReason = extracting(rules)
+    ? "Sus reglas se están escribiendo"
+    : !hasRules
+      ? migrated
+        ? "Extrae sus reglas del legacy y apruébalas antes de generar"
+        : "Escribe el plan: de él salen sus reglas, que apruebas antes de generar"
+      : "Aprueba las reglas del módulo antes de generar";
 
   const generate = async () => {
     if (codePlan && ["planning", "proposed", "running"].includes(codePlan.status)) {
@@ -129,11 +140,20 @@ function ModulePlan({ module }: { module: Module }) {
   };
 
   const save = async () => {
+    // Un plan nuevo vuelve a escribir las reglas y quita su aprobación.
+    const rewrites = draft !== module.plan_markdown && (migrated || !planIsBlank(draft));
+    if (
+      rewrites &&
+      !confirm(
+        `Al guardar el plan se volverán a escribir las reglas de ${module.name}${migrated ? " (del legacy, con estas instrucciones)" : ""} y habrá que aprobarlas otra vez. ¿Seguir?`,
+      )
+    )
+      return;
     setBusy(true);
     setError(null);
     try {
       await api.updateModule(module.id, { plan_markdown: draft });
-      await reloadModules();
+      await Promise.all([reloadModules(), loadRules()]);
       setEditing(false);
     } catch (e) {
       setError((e as Error).message);
@@ -165,10 +185,11 @@ function ModulePlan({ module }: { module: Module }) {
           Descargar código (.zip)
         </a>
       </div>
-      {showRules && (
+      {(migrated || hasRules || !!rules?.extraction) && (
         <div className="mb-6">
           <ModuleRulesCard
             projectId={project.id}
+            source={migrated ? "legacy" : "plan"}
             rules={rules}
             error={rulesError}
             busy={rulesBusy}
@@ -205,7 +226,8 @@ function ModulePlan({ module }: { module: Module }) {
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    setDraft(module.plan_markdown);
+                    // Sin plan, se empieza por la plantilla de su tipo.
+                    setDraft(module.plan_markdown || planTemplate(module.kind as ModuleKind, module.name));
                     setEditing(true);
                   }}
                 >
@@ -213,11 +235,11 @@ function ModulePlan({ module }: { module: Module }) {
                 </Button>
                 <Button
                   onClick={generate}
-                  disabled={!module.plan_markdown.trim() || codePlan?.status === "planning" || blockedByRules}
+                  disabled={codePlan?.status === "planning" || blockedByRules}
                   title={
                     blockedByRules
-                      ? "Aprueba las reglas del módulo antes de generar"
-                      : "El planificador divide el plan en tareas; después las apruebas"
+                      ? blockedReason
+                      : "Genera el código desde sus reglas aprobadas; lo que no sale de ellas lo planifica el LLM en tareas que apruebas"
                   }
                 >
                   Generar
@@ -228,17 +250,30 @@ function ModulePlan({ module }: { module: Module }) {
         }
       >
         {editing ? (
-          <textarea
-            className={`${inputClass} h-[60vh] font-mono`}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-        ) : module.plan_markdown ? (
+          <>
+            <textarea
+              className={`${inputClass} h-[60vh] font-mono text-xs`}
+              value={draft}
+              spellCheck={false}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            <p className="mt-1 text-xs text-muted">
+              {migrated
+                ? "Instrucciones para extraer sus reglas del legacy: mandan sobre él (qué añadir, cambiar o dejar fuera)."
+                : "De este plan salen las reglas del módulo."}{" "}
+              Los comentarios <code>&lt;!-- --&gt;</code> no forman parte del plan.
+            </p>
+          </>
+        ) : !planIsBlank(module.plan_markdown) ? (
           <article className="prose-plan">
-            <Markdown remarkPlugins={[remarkGfm]}>{module.plan_markdown}</Markdown>
+            <Markdown remarkPlugins={[remarkGfm]}>{withoutComments(module.plan_markdown)}</Markdown>
           </article>
         ) : (
-          <p className="text-sm text-muted">Este módulo todavía no tiene plan. Pulsa Editar para escribirlo.</p>
+          <p className="text-sm text-muted">
+            {migrated
+              ? "Sin instrucciones: sus reglas salen solo del legacy. Pulsa Editar para añadir qué cambiar al migrarlo."
+              : "Este módulo todavía no tiene plan. Pulsa Editar para escribirlo con la plantilla de su tipo: de él salen sus reglas."}
+          </p>
         )}
         <ErrorText error={error} />
       </Card>

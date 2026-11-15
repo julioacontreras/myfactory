@@ -46,11 +46,15 @@ describe("api", () => {
 
   it("crea módulos confirmando las propuestas de un análisis", async () => {
     const f = mockFetch(201, { modules: [], commit: "c" });
-    await api.createModules("p1", [{ name: "web", kind: "frontend", source_path: "legacy/shop/web" }], "a1");
+    await api.createModules(
+      "p1",
+      [{ name: "web", kind: "frontend", source_path: "legacy/shop/web", plan_markdown: "Sin cupones." }],
+      "a1",
+    );
     const [url, init] = f.mock.calls[0]!;
     expect(url).toBe("/api/projects/p1/modules");
     expect(JSON.parse(init?.body as string)).toEqual({
-      modules: [{ name: "web", kind: "frontend", source_path: "legacy/shop/web" }],
+      modules: [{ name: "web", kind: "frontend", source_path: "legacy/shop/web", plan_markdown: "Sin cupones." }],
       analysis_id: "a1",
     });
   });
