@@ -1,0 +1,99 @@
+// Generado por myfactory-rules desde rules/operations.json.
+// No se edita a mano: se cambian las reglas y se vuelve a generar.
+
+syntax = "proto3";
+
+package order_service.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service OrderService {
+  // Confirma un pedido en borrador y calcula su importe final.
+  // Reglas: R-001, R-002, R-003. Decisiones: D-001. Errores: ORDER_BELOW_MINIMUM, ORDER_WITHOUT_LINES.
+  rpc ConfirmOrder(ConfirmOrderRequest) returns (ConfirmOrderResponse);
+
+  // Devuelve un pedido.
+  rpc GetOrder(GetOrderRequest) returns (GetOrderResponse);
+}
+
+message ConfirmOrderRequest {
+  string order_id = 1;
+}
+
+message ConfirmOrderResponse {
+  Order order = 1;
+}
+
+message GetOrderRequest {
+  string order_id = 1;
+}
+
+message GetOrderResponse {
+  Order order = 1;
+}
+
+// Evento. Un pedido se ha confirmado.
+message OrderConfirmed {
+  string order_id = 1;
+
+  google.protobuf.Timestamp confirmed_at = 2;
+}
+
+// Pedido. Compra de un cliente, con sus líneas.
+message Order {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_DRAFT = 1;
+    STATUS_CONFIRMED = 2;
+    STATUS_CANCELLED = 3;
+  }
+
+  Customer customer = 1;
+
+  repeated OrderLine lines = 2;
+
+  // Importe total (decimal exacto, en texto: "12.50")
+  string total = 3;
+
+  // Descuento (decimal exacto, en texto: "12.50")
+  optional string discount = 4;
+
+  Status status = 5;
+
+  google.protobuf.Timestamp created_at = 6;
+}
+
+// Cliente
+message Customer {
+  enum Tier {
+    TIER_UNSPECIFIED = 0;
+    TIER_BASIC = 1;
+    TIER_GOLD = 2;
+    TIER_VIP = 3;
+  }
+
+  // Correo
+  string email = 1;
+
+  // Categoría
+  Tier tier = 2;
+}
+
+// Línea de pedido
+message OrderLine {
+  string product_code = 1;
+
+  int64 quantity = 2;
+
+  // (decimal exacto, en texto: "12.50")
+  string amount = 3;
+}
+
+// Errores de negocio. Van en google.rpc.ErrorInfo.reason.
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+  // El importe no llega al mínimo de pedido.
+  ORDER_BELOW_MINIMUM = 1;
+  // El pedido no tiene líneas.
+  ORDER_WITHOUT_LINES = 2;
+}

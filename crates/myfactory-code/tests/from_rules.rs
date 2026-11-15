@@ -280,21 +280,22 @@ async fn service_module_is_written_from_its_rules_in_rust() {
     llm.push(scripted::text(
         OPUS,
         &json!({"tasks": [
-            {"title": "Esqueleto del servicio en Rust",
-             "description": "Cargo.toml, build.rs con el .proto y servidor tonic vacío.",
-             "files": ["pedidos/Cargo.toml", "pedidos/build.rs", "pedidos/src/main.rs"],
-             "acceptance_criteria": ["cargo build pasa"],
-             "complexity": "medium", "depends_on": []},
             {"title": "Operación ConfirmOrder",
-             "description": "Implementa ConfirmOrder con R-002 y la decisión D-001.",
-             "files": ["pedidos/src/orders.rs"],
-             "acceptance_criteria": ["test r_002_... y d_001_..."],
-             "complexity": "medium", "depends_on": [1]}
+             "description": "Implementa ConfirmOrder con R-002 y la decisión D-001 generadas.",
+             "files": ["pedidos/src/ops/confirm_order.rs"],
+             "acceptance_criteria": ["cargo test pasa"],
+             "complexity": "medium", "depends_on": []},
+            {"title": "Operación GetOrder",
+             "description": "Implementa GetOrder.",
+             "files": ["pedidos/src/ops/get_order.rs"],
+             "acceptance_criteria": ["cargo test pasa"],
+             "complexity": "low", "depends_on": []}
         ]})
         .to_string(),
         50_000,
     ));
-    // Tarea 1: intenta cambiar una regla (no puede), escribe el esqueleto.
+    // Tarea 1: intenta cambiar una regla y el código generado (no puede) y
+    // escribe su operación.
     llm.push(scripted::tool_calls(
         SONNET,
         &[(
@@ -309,39 +310,34 @@ async fn service_module_is_written_from_its_rules_in_rust() {
         &[(
             "b",
             "write_file",
-            json!({"path": "pedidos/Cargo.toml",
-                   "content": "[package]\nname = \"pedidos\"\nedition = \"2024\"\n"}),
+            json!({"path": "pedidos/src/generated/rules.rs", "content": "// otra cosa\n"}),
         )],
         1_000,
     ));
-    llm.push(scripted::text(SONNET, "Esqueleto creado.", 1_000));
-    llm.push(approve());
-    // Tarea 2: primero sin tests de sus reglas; el verificador la devuelve.
     llm.push(scripted::tool_calls(
         SONNET,
         &[(
             "c",
             "write_file",
-            json!({"path": "pedidos/src/orders.rs", "content": "pub fn confirm() {}\n"}),
+            json!({"path": "pedidos/src/ops/confirm_order.rs",
+                   "content": "// ConfirmOrder con crate::generated::rules::r_002\npub async fn handle() {}\n"}),
         )],
         1_000,
     ));
     llm.push(scripted::text(SONNET, "ConfirmOrder hecha.", 1_000));
+    llm.push(approve());
+    // Tarea 2.
     llm.push(scripted::tool_calls(
         SONNET,
         &[(
             "d",
             "write_file",
-            json!({"path": "pedidos/src/orders.rs",
-                   "content": "pub fn confirm() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn r_002_rejects_orders_below_minimum() {}\n    #[test]\n    fn d_001_row_1_basic_has_no_discount() {}\n}\n"}),
+            json!({"path": "pedidos/src/ops/get_order.rs",
+                   "content": "// GetOrder\npub async fn handle() {}\n"}),
         )],
         1_000,
     ));
-    llm.push(scripted::text(
-        SONNET,
-        "Añadidos los tests de R-002 y D-001.",
-        1_000,
-    ));
+    llm.push(scripted::text(SONNET, "GetOrder hecha.", 1_000));
     llm.push(approve());
 
     // --- Flujo ---------------------------------------------------------------
@@ -365,8 +361,18 @@ async fn service_module_is_written_from_its_rules_in_rust() {
     };
     assert_eq!(plan.status(), PlanStatus::Proposed, "{}", plan.error);
 
-    // El .proto se generó desde las reglas antes de planificar.
+    // Lo que sale de las reglas se generó antes de planificar: el .proto,
+    // el código de src/generated y el esqueleto.
     let proto = read(mem.clone(), &p.id, "pedidos/proto/pedidos.proto").await;
+    let rules_rs = read(mem.clone(), &p.id, "pedidos/src/generated/rules.rs").await;
+    assert!(rules_rs.contains("pub fn r_002("), "{rules_rs}");
+    assert!(
+        read(mem.clone(), &p.id, "pedidos/src/server.rs")
+            .await
+            .contains("Generado por myfactory-codegen")
+    );
+    let stub = read(mem.clone(), &p.id, "pedidos/src/ops/confirm_order.rs").await;
+    assert!(stub.contains("unimplemented"), "{stub}");
     assert!(proto.contains("service PedidosService {"), "{proto}");
     assert!(
         proto.contains("rpc ConfirmOrder(ConfirmOrderRequest)"),
@@ -388,6 +394,7 @@ async fn service_module_is_written_from_its_rules_in_rust() {
             "{planner}"
         );
         assert!(planner.contains("pedidos/proto/pedidos.proto"), "{planner}");
+        assert!(planner.contains("pedidos/src/generated/"), "{planner}");
         assert!(
             planner.contains("<reglas>") && planner.contains("\"R-002\""),
             "{planner}"
@@ -423,8 +430,8 @@ async fn service_module_is_written_from_its_rules_in_rust() {
     assert_eq!(t1.status(), TaskStatus::Integrated, "{}", t1.status_reason);
     assert_eq!(t2.status(), TaskStatus::Integrated, "{}", t2.status_reason);
     assert_eq!(
-        t2.cycles, 2,
-        "volvió una vez por faltar los tests de sus reglas"
+        t1.cycles, 1,
+        "las reglas que cita están en el código generado"
     );
     assert_eq!(llm.remaining(), 0, "se usó todo el guion");
 
@@ -435,6 +442,24 @@ async fn service_module_is_written_from_its_rules_in_rust() {
             matches!(b, Block::ToolResult { is_error: true, content, .. } if content.contains("solo lectura"))
         });
         assert!(denied, "la escritura en rules/ se rechazó");
+        let denied_generated = requests
+            .iter()
+            .flat_map(|r| &r.messages)
+            .flat_map(|m| &m.content)
+            .filter_map(|b| match b {
+                Block::ToolResult {
+                    tool_use_id,
+                    is_error: true,
+                    content,
+                } if content.contains("solo lectura") => Some(tool_use_id.clone()),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        assert_eq!(
+            denied_generated, 2,
+            "rules/ y src/generated/ son de solo lectura"
+        );
         let brief = requests[1].messages[0]
             .content
             .iter()
@@ -443,30 +468,40 @@ async fn service_module_is_written_from_its_rules_in_rust() {
                 _ => None,
             });
         assert!(brief.unwrap().contains("<stack>"));
-        let feedback = requests.iter().flat_map(|r| &r.messages).flat_map(|m| &m.content).any(|b| {
-            matches!(b, Block::Text(t) if t.contains("R-002, D-001") && t.contains("r_002_..."))
-        });
-        assert!(feedback, "el verificador pidió los tests de R-002 y D-001");
     }
+    assert!(
+        !tracker
+            .steps
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.action == "task.rules"),
+        "no faltan tests de reglas: están generados"
+    );
     assert!(
         tracker
             .steps
             .lock()
             .unwrap()
             .iter()
-            .any(|s| s.action == "task.rules")
+            .any(|s| s.action == "plan.codegen")
     );
 
-    // En main: el código Rust nuevo; las reglas, intactas y aún aprobadas.
+    // En main: las operaciones escritas, lo generado intacto; las reglas,
+    // intactas y aún aprobadas.
     assert!(
         read(mem.clone(), &p.id, "pedidos/Cargo.toml")
             .await
             .contains("edition = \"2024\"")
     );
     assert!(
-        read(mem.clone(), &p.id, "pedidos/src/orders.rs")
+        read(mem.clone(), &p.id, "pedidos/src/ops/confirm_order.rs")
             .await
-            .contains("fn r_002_rejects_orders_below_minimum")
+            .contains("r_002")
+    );
+    assert_eq!(
+        read(mem.clone(), &p.id, "pedidos/src/generated/rules.rs").await,
+        rules_rs
     );
     let rules_now = read(mem.clone(), &p.id, "pedidos/rules/rules.json").await;
     assert!(rules_now.contains("R-002"), "rules.json no cambió");

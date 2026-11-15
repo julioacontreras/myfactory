@@ -147,7 +147,7 @@ pub fn matches(cell: &UnaryTests, v: &Value) -> bool {
 }
 
 /// Valores que hay que probar para saber si dos celdas comparten alguno.
-fn candidates(kind: Kind, lits: &[Value]) -> Vec<Value> {
+pub fn candidates(kind: Kind, lits: &[Value]) -> Vec<Value> {
     match kind {
         Kind::Bool => vec![Value::Bool(false), Value::Bool(true)],
         Kind::Num => {
