@@ -259,6 +259,11 @@ pub fn generate(
         let _ = writeln!(md, "- [ ] {}", text(n));
     }
     match a.style.as_str() {
+        "monolith" | "monolith_with_frontend" if !report.domains.is_empty() => {
+            for split in &report.domains {
+                domains_section(&mut md, split);
+            }
+        }
         "monolith" | "monolith_with_frontend" if a.route_groups.len() > 1 => {
             let _ = writeln!(
                 md,
@@ -397,6 +402,101 @@ pub fn generate(
 
 /// Tareas del plan (`- [ ] ...`) como texto plano, sin marcado markdown, para
 /// el informe PDF (la plantilla muestra texto, nunca interpreta marcado).
+/// Dominios que propone el grafo para un backend.
+fn domains_section(md: &mut String, split: &crate::analysis::domains::Split) {
+    const MAX_DOMAINS: usize = 15;
+    const MAX_SHARED: usize = 6;
+    const MAX_STEPS: usize = 12;
+    let reading = if split.modularity >= 0.6 {
+        "bien separados"
+    } else if split.modularity >= 0.3 {
+        "separables con trabajo"
+    } else {
+        "muy entrelazados: dividir cuesta"
+    };
+    let place = if split.module.is_empty() {
+        String::new()
+    } else {
+        format!(" de {}", code(&split.module))
+    };
+    let _ = writeln!(
+        md,
+        "- [ ] Decidir si el backend{place} se divide (decisión del LLM con revisión humana). \
+         El grafo de imports, tablas y rutas propone {} dominios (modularidad {:.2}, {reading}):",
+        split.domains.len(),
+        split.modularity
+    );
+    let mut domains: Vec<_> = split.domains.iter().collect();
+    domains.sort_by(|a, b| b.files.len().cmp(&a.files.len()).then(a.name.cmp(&b.name)));
+    for d in domains.iter().take(MAX_DOMAINS) {
+        let mut line = format!(
+            "  - {}: {} ficheros, {} líneas, {} endpoints",
+            code(&d.name),
+            d.files.len(),
+            d.lines,
+            d.endpoints
+        );
+        if !d.entities.is_empty() {
+            let es: Vec<String> = d.entities.iter().map(|e| code(e)).collect();
+            line.push_str(&format!("; tablas {}", es.join(", ")));
+        }
+        if !d.routes.is_empty() {
+            let rs: Vec<String> = d.routes.iter().map(|r| code(r)).collect();
+            line.push_str(&format!("; rutas {}", rs.join(", ")));
+        }
+        let _ = writeln!(md, "{line}");
+    }
+    if domains.len() > MAX_DOMAINS {
+        let _ = writeln!(md, "  - y {} más", domains.len() - MAX_DOMAINS);
+    }
+    let shared: Vec<String> = split
+        .shared
+        .iter()
+        .filter(|s| s.used_by.len() >= 2)
+        .take(MAX_SHARED)
+        .map(|s| format!("{} ({} dominios)", code(&s.name), s.used_by.len()))
+        .collect();
+    if !shared.is_empty() {
+        let _ = writeln!(
+            md,
+            "- [ ] Decidir qué se hace con el núcleo compartido: {}.",
+            shared.join(", ")
+        );
+    }
+    if split.order.len() > 1 {
+        let steps: Vec<String> = split
+            .order
+            .iter()
+            .take(MAX_STEPS)
+            .enumerate()
+            .map(|(i, step)| {
+                let names: Vec<String> = step.iter().map(|n| code(n)).collect();
+                if step.len() > 1 {
+                    format!("{}. {} (ciclo)", i + 1, names.join(" + "))
+                } else {
+                    format!("{}. {}", i + 1, names.join(""))
+                }
+            })
+            .collect();
+        let more = if split.order.len() > MAX_STEPS {
+            "; …"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            md,
+            "- Orden de extracción propuesto, primero de lo que dependen los demás: {}{more}",
+            steps.join("; ")
+        );
+    }
+    if split.order.iter().any(|s| s.len() > 1) {
+        let _ = writeln!(
+            md,
+            "- [ ] Romper los ciclos entre dominios o decidir moverlos juntos."
+        );
+    }
+}
+
 pub fn tasks(markdown: &str) -> Vec<String> {
     markdown
         .lines()
