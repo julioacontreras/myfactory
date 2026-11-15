@@ -596,6 +596,11 @@ impl Modules {
         let (set, mut issues) = myfactory_rules::RuleSet::parse(&files);
         let mut report = myfactory_rules::validate(&set, &myfactory_rules::Options::default());
         issues.append(&mut report.issues);
+        // Si pasan el validador, también tienen que tener tipos coherentes
+        // (los necesita el generador de código).
+        if issues.iter().all(|i| i.severity != myfactory_rules::Severity::Error) {
+            issues.extend(myfactory_ir::type_issues(&module.name, &set));
+        }
         let report = myfactory_rules::Report { issues };
         if !report.is_valid() {
             let errors: Vec<String> = report.errors().take(20).map(ToString::to_string).collect();
@@ -703,6 +708,11 @@ impl Modules {
         let (set, mut issues) = myfactory_rules::RuleSet::parse(&all);
         let mut report = myfactory_rules::validate(&set, &myfactory_rules::Options::default());
         issues.append(&mut report.issues);
+        // Si pasan el validador, también tienen que tener tipos coherentes
+        // (los necesita el generador de código).
+        if issues.iter().all(|i| i.severity != myfactory_rules::Severity::Error) {
+            issues.extend(myfactory_ir::type_issues(&module.name, &set));
+        }
         let report = myfactory_rules::Report { issues };
         if !report.is_valid() {
             let errors: Vec<String> = report.errors().take(30).map(ToString::to_string).collect();
