@@ -14,6 +14,7 @@ pub mod llm;
 pub mod lock;
 pub mod modules;
 pub mod projects;
+pub mod rulesgraph;
 pub mod tracker;
 pub mod values;
 pub mod workspace;
