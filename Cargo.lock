@@ -1863,6 +1863,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "myfactory-ir",
  "myfactory-llm",
  "myfactory-memory",
  "myfactory-proto",
@@ -1969,6 +1970,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "myfactory-ir"
+version = "0.1.0"
+dependencies = [
+ "myfactory-rules",
+ "serde_json",
+]
+
+[[package]]
 name = "myfactory-llm"
 version = "0.1.0"
 dependencies = [
@@ -1989,6 +1998,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "myfactory-ir",
  "myfactory-proto",
  "myfactory-rpc",
  "myfactory-rules",
