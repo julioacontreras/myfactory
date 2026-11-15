@@ -653,9 +653,14 @@ fn to_pb(t: &TypeDef, f: &FieldDef) -> String {
     };
     match &f.ty {
         IrType::List(inner) => {
+            // `x` es una referencia a cada elemento.
             let body = match &**inner {
                 IrType::Ref(r) => format!("pb::{}::from(x)", pascal(r)),
-                other => one("(*x)", other).replace("(*x).clone()", "x.clone()"),
+                IrType::Decimal | IrType::Date => "x.to_string()".to_owned(),
+                IrType::DateTime => "ts(x)".to_owned(),
+                IrType::Enum(_) => format!("{}_{}_to_pb(*x)", t.term, f.name),
+                IrType::String => "x.clone()".to_owned(),
+                _ => "*x".to_owned(),
             };
             format!("{v}.iter().map(|x| {body}).collect()")
         }
