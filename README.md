@@ -6,7 +6,7 @@ Fábrica de software: analiza código existente, planifica, genera código con a
 
 Fase 1 terminada: `myfactory-memory`, `myfactory-tracking`, `myfactory-api` y el frontend, con Docker Compose.
 Fase 2 terminada: `myfactory-analyzer` con el análisis estático, el grafo de `legacy/`, las vulnerabilidades (Trivy), el informe de auditoría en PDF (Typst) y un borrador de plan.
-Fase 3 terminada: `myfactory-code` (planificador, programador y verificador con Claude), `myfactory-llm` y `myfactory-sandbox-proxy`. Falta poner la clave de Claude en `secrets/anthropic_api_key`.
+Fase 3 terminada: `myfactory-code` (planificador, programador y verificador con Claude), `myfactory-llm` y `myfactory-sandbox-proxy`. La clave de Claude va en `CLAUDE_KEY` del `.env`.
 Fase 4 terminada: módulos. Un proyecto tiene varios módulos (frontend, API o servicio interno), cada uno con su carpeta y su plan. El análisis de un zip propone un módulo por cada parte detectada y una persona les pone nombre.
 Fase 5 terminada: `myfactory-ship` genera los ficheros de despliegue de cada módulo (Dockerfile, Docker Compose, NGINX y GitHub Actions) y los despliega en una EC2 con Docker Compose por SSH.
 
@@ -51,8 +51,8 @@ Un módulo se crea desde Analyze (el análisis lo propone y la persona pone el n
 ## Arrancar con Docker
 
 ```sh
-./scripts/setup.sh            # .env, claves age, secrets/anthropic_api_key vacío e imágenes del sandbox
-# Pon la clave de Claude en secrets/anthropic_api_key (sin ella, Plan → Generar avisa)
+./scripts/setup.sh            # .env, claves age e imágenes del sandbox
+# Pon la clave de Claude en CLAUDE_KEY del .env (sin ella, la extracción de reglas y Generar avisan)
 docker compose up -d --build
 ```
 
