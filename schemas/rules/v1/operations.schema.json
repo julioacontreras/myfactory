@@ -308,6 +308,28 @@
         },
         {
           "additionalProperties": false,
+          "description": "Añade un elemento a un atributo que es una lista (`order.lines`): una\nvariable entera si es una lista de `ref`, o un valor.",
+          "properties": {
+            "step": {
+              "const": "append",
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "target",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Guarda una variable en el repositorio de su término, con su clave\n(`key`; por defecto, su atributo `id`).",
           "properties": {
             "key": {

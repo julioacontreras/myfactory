@@ -741,8 +741,17 @@ impl Lower<'_> {
                         continue;
                     };
                     let target_ty = target.ty.clone();
+                    // Un texto literal vale para un enum si es uno de sus valores
+                    // (`order.status = "confirmed"`).
+                    let enum_literal = match (&target_ty, &value.kind) {
+                        (IrType::Enum(name), ExprKind::Lit(Lit::String(v))) => self
+                            .enum_values(name)
+                            .is_some_and(|values| values.contains(v)),
+                        _ => false,
+                    };
                     let ok = target_ty == value.ty
-                        || (target_ty == IrType::Decimal && value.ty == IrType::Integer);
+                        || (target_ty == IrType::Decimal && value.ty == IrType::Integer)
+                        || enum_literal;
                     if !ok {
                         self.issue(
                             RULES,

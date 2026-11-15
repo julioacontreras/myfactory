@@ -578,6 +578,42 @@ impl Lower<'_> {
                     value: v,
                 })
             }
+            FlowStep::Append { target, value } => {
+                let (var, attr) = target.split_once('.')?;
+                let term = match cx.var(var).map(|v| &v.kind) {
+                    Some(VarKind::One(t)) => t.clone(),
+                    _ => {
+                        self.issue(
+                            OPERATIONS,
+                            &format!("{at}.target"),
+                            format!("`{var}` no es una entidad del flujo: solo se cambian las cargadas o creadas"),
+                        );
+                        return None;
+                    }
+                };
+                let field = self.type_def(cx, at, &term)?.field(attr)?.clone();
+                let Some(elem) = field.ty.element().cloned() else {
+                    self.issue(
+                        OPERATIONS,
+                        &format!("{at}.target"),
+                        format!("`{term}.{attr}` no es una lista: usa `set`"),
+                    );
+                    return None;
+                };
+                // El valor, como un elemento de la lista.
+                let item = FieldDef {
+                    name: field.name.clone(),
+                    ty: elem,
+                    optional: true,
+                    doc: String::new(),
+                };
+                let v = self.field_value(cx, &format!("{at}.value"), &term, &item, value)?;
+                Some(StepIr::Append {
+                    var: var.to_owned(),
+                    field,
+                    value: v,
+                })
+            }
             FlowStep::Save { var, key } | FlowStep::Delete { var, key } => {
                 let term = match cx.var(var).map(|v| &v.kind) {
                     Some(VarKind::One(t)) => t.clone(),
