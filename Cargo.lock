@@ -1976,6 +1976,8 @@ version = "0.1.0"
 dependencies = [
  "myfactory-ir",
  "myfactory-rules",
+ "prettyplease 0.2.37",
+ "syn 2.0.119",
  "tempfile",
  "thiserror 2.0.21",
 ]
