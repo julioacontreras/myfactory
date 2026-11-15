@@ -99,6 +99,7 @@ async fn analyzes_the_imported_code() {
     // myfactory-analyzer.
     let an_pool = pool(&url, "analyzer_test").await;
     myfactory_analyzer::MIGRATOR.run(&an_pool).await.unwrap();
+    let facts_pool = an_pool.clone();
     let tracker = Arc::new(MemoryTracker::default());
     let ctx = Arc::new(myfactory_analyzer::Ctx {
         pool: an_pool,
@@ -234,6 +235,28 @@ async fn analyzes_the_imported_code() {
     assert_eq!(prop["analysis"]["totals"]["files"], 3);
     let plan = prop["plan_markdown"].as_str().unwrap();
     assert!(plan.contains("de `legacy/auth/`"), "{plan}");
+
+    // Sus hechos quedan guardados, con rutas del repositorio: la función
+    // `routes` y los dos endpoints son operaciones.
+    assert_eq!(prop["facts"]["operation"], 3, "{prop}");
+    let stored = myfactory_analyzer::store::facts_by_source(
+        &facts_pool,
+        started.id.parse().unwrap(),
+        "legacy/auth",
+    )
+    .await
+    .unwrap()
+    .expect("hechos de la parte");
+    assert_eq!(stored.version, "facts/v1");
+    assert_eq!(stored.facts.len(), 3);
+    assert!(
+        stored
+            .facts
+            .iter()
+            .all(|f| f.file.starts_with("legacy/auth/src/") && !f.id.is_empty()),
+        "{:?}",
+        stored.facts
+    );
 
     // El analizador no crea módulos: los crea myfactory-memory con el nombre
     // que pone la persona. Analizar después la carpeta del módulo deja su

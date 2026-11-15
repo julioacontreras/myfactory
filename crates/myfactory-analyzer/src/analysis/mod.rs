@@ -7,6 +7,7 @@
 pub mod a11y;
 pub mod duplicates;
 pub mod endpoints;
+pub mod facts;
 pub mod files;
 pub mod modules;
 pub mod parse;
@@ -38,6 +39,8 @@ pub struct Totals {
     /// Dependencias externas distintas que usa el código.
     pub external_packages: usize,
     pub endpoints: usize,
+    /// Hechos (`facts/v1`) extraídos, de todos los tipos.
+    pub facts: usize,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -52,6 +55,8 @@ pub struct Report {
     pub accessibility: a11y::Accessibility,
     /// Ficheros con más dependencias internas (entrantes): los más acoplados.
     pub most_imported: Vec<Hotspot>,
+    /// Hechos por tipo (`branch`, `validation`...).
+    pub facts: std::collections::BTreeMap<&'static str, usize>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -76,6 +81,8 @@ pub struct CodeFileInfo {
 pub struct Output {
     pub report: Report,
     pub files: Vec<CodeFileInfo>,
+    /// Hechos de toda la carpeta, con `file` relativo a ella y sus ids.
+    pub facts: Vec<facts::Fact>,
 }
 
 /// Resultado de analizar un fichero con gramática.
@@ -179,12 +186,20 @@ pub fn analyze(root: &Path, mut progress: impl FnMut(&str)) -> std::io::Result<O
         })
         .collect();
     let mut packages = std::collections::BTreeSet::new();
+    let mut all_facts: Vec<facts::Fact> = Vec::new();
     for c in code {
         let info = &mut infos[c.index];
         totals.parsed_files += 1;
-        if let Some(p) = c.parsed {
+        if let Some(mut p) = c.parsed {
             if p.has_errors {
                 totals.files_with_syntax_errors += 1;
+            }
+            // Los ficheros de pruebas no describen lo que hace el sistema.
+            if !files[c.index].is_test() {
+                for mut f in p.facts.drain(..) {
+                    f.file = info.path.clone();
+                    all_facts.push(f);
+                }
             }
             totals.symbols += p.symbols.len();
             info.symbols = p.symbols;
@@ -194,6 +209,28 @@ pub fn analyze(root: &Path, mut progress: impl FnMut(&str)) -> std::io::Result<O
         info.imports = c.resolved.files.into_iter().collect();
         info.packages = c.resolved.packages.into_iter().collect();
     }
+    // Los endpoints también son operaciones, en cualquier lenguaje.
+    for e in &all_endpoints {
+        all_facts.push(facts::Fact {
+            id: String::new(),
+            file: e.file.clone(),
+            line: e.line,
+            scope: String::new(),
+            data: facts::FactData::Operation {
+                name: String::new(),
+                params: Vec::new(),
+                returns: String::new(),
+                exported: true,
+                http: Some(facts::Http {
+                    method: e.method.clone(),
+                    route: e.route.clone(),
+                }),
+            },
+        });
+    }
+    all_facts.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+    facts::assign_ids(&mut all_facts);
+    totals.facts = all_facts.len();
     for (info, eps) in infos.iter_mut().zip(per_file_endpoints) {
         info.endpoints = eps;
     }
@@ -249,8 +286,10 @@ pub fn analyze(root: &Path, mut progress: impl FnMut(&str)) -> std::io::Result<O
             duplication,
             accessibility,
             most_imported,
+            facts: facts::counts(&all_facts),
         },
         files: infos,
+        facts: all_facts,
     })
 }
 
