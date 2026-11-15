@@ -406,13 +406,20 @@ pub enum FlowStep {
     },
     /// Algo que no se puede decir con reglas (cifrar, firmar un token,
     /// llamar a otro sistema): una función con este nombre (snake_case) que
-    /// escribe el programador. Puede leer y cambiar las variables y terminar
-    /// con uno de `errors`.
+    /// escribe el programador. Puede leer y cambiar las variables, dejar lo
+    /// que produce en `as` (con los campos de `outputs`) y terminar con uno
+    /// de `errors`.
     Call {
         name: String,
         description: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         errors: Vec<String>,
+        /// Variable donde deja lo que produce (`tokens`), con sus campos en
+        /// `outputs` (`tokens.access_token`).
+        #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+        var: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outputs: Vec<Attribute>,
     },
     /// La respuesta: campo de `output` → expresión. Un campo que no está
     /// toma la variable que se llama igual. Es el último paso.
