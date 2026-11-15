@@ -126,7 +126,7 @@ export function AnalysisReport({
           <Tag tone="violet">{STYLE_LABEL[a.style] ?? a.style}</Tag> <span className="ml-1">{a.summary}</span>
         </p>
         <p className="mt-3 text-sm">
-          <Link to={`/p/${projectId}/code`} className="text-link hover:underline">
+          <Link to={`/p/${projectId}/code/graph`} className="text-link hover:underline">
             Ver el grafo en Code →
           </Link>
         </p>

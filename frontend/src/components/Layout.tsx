@@ -10,7 +10,6 @@ import { inputClass } from "./ui";
 
 const PAGES = [
   { to: "analyze", label: "Analyze" },
-  { to: "modules", label: "Modules" },
   { to: "code", label: "Code" },
   { to: "ship", label: "Ship" },
   { to: "tracking", label: "Tracking" },
@@ -97,7 +96,7 @@ export function Layout() {
           {modules.length === 0 ? (
             <p className="text-xs text-muted/80">
               Sin módulos.{" "}
-              <Link to="modules" className="text-link hover:underline">
+              <Link to="code/modules" className="text-link hover:underline">
                 Crear uno
               </Link>
             </p>
