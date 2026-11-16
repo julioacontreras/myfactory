@@ -104,8 +104,8 @@ async fn analyzes_the_imported_code() {
     myfactory_analyzer::MIGRATOR.run(&an_pool).await.unwrap();
     let facts_pool = an_pool.clone();
     let tracker = Arc::new(MemoryTracker::default());
-    // El "modelo" de la extracción de reglas: tres respuestas guionizadas
-    // (vocabulario, operaciones y reglas).
+    // El "modelo" de la extracción de reglas: cuatro respuestas guionizadas
+    // (vocabulario, operaciones, reglas y flujos).
     let llm = Arc::new(Scripted::new());
     let model = "claude-opus-5-5";
     let tr = |line: u32, fact: &str| serde_json::json!([{"file": "legacy/auth/src/routes.ts", "line": line, "fact": fact}]);
@@ -136,6 +136,16 @@ async fn analyzes_the_imported_code() {
             "applies_to": ["Login"], "trace": tr(5, "branch:1"),
             "confidence": "medium", "status": "extracted"}],
             "error_links": [{"operation": "Login", "error": "EMPTY_USER", "rule": "R-001"}]})
+        .to_string(),
+        1_000,
+    ))
+    // Una api también lleva flujos.
+    .push(scripted::text(
+        model,
+        &serde_json::json!({"flows": [{"operation": "Login", "flow": [
+            {"step": "fail", "when": "input.user = \"\"", "error": "EMPTY_USER"},
+            {"step": "return"}
+        ]}]})
         .to_string(),
         1_000,
     ));
@@ -393,8 +403,8 @@ async fn analyzes_the_imported_code() {
         "{}",
         extraction.error
     );
-    assert_eq!(llm.remaining(), 0, "las tres respuestas usadas");
-    assert_eq!(extraction.cost_micros_usd, 3_000);
+    assert_eq!(llm.remaining(), 0, "las cuatro respuestas usadas");
+    assert_eq!(extraction.cost_micros_usd, 4_000);
     let report = myfactory_rpc::json::struct_to_json(extraction.report.as_ref().unwrap());
     assert_eq!(report["counts"]["rules"], 1, "{report}");
     assert_eq!(report["needs_review"], 1, "confianza media: para revisar");
@@ -458,7 +468,7 @@ async fn analyzes_the_imported_code() {
         .filter(|s| s.job_id == extraction.id && s.action == "llm.call")
         .filter_map(|s| s.llm_usage.clone())
         .collect();
-    assert_eq!(calls.len(), 3);
+    assert_eq!(calls.len(), 4);
     assert!(
         calls
             .iter()

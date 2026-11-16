@@ -129,7 +129,9 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             let (files, set) = rules::load(ctx, &project, &plan.base_commit, &plan.module_name)
                 .await
                 .map_err(CallError::Other)?;
-            if plan.module_kind == "service" {
+            // Un service (gRPC) o una api (HTTP): su código sale de las reglas.
+            let generated = matches!(plan.module_kind.as_str(), "service" | "api");
+            if generated {
                 let (commit, written) =
                     rules::write_generated(ctx, &project, &job, &plan.module_name, &set)
                         .await
@@ -142,9 +144,8 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                     "plan.codegen",
                     StepStatus::Progress,
                     format!(
-                        "Código generado desde las reglas ({written} ficheros): contrato {}, \
-                         tipos, reglas, decisiones y esqueleto en {}/src/generated",
-                        rules::proto_path(&plan.module_name),
+                        "Código generado desde las reglas ({written} ficheros): tipos, reglas, \
+                         decisiones, flujos, tablas y servidor en {}/src/generated",
                         plan.module_name
                     ),
                     &listing_commit,
@@ -157,9 +158,7 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                 rules::stack(&plan.module_kind, &plan.module_name),
                 rules::prompt(&files)
             );
-            if plan.module_kind == "service"
-                && let Some(p) = rules::pending(&plan.module_name, &set)
-            {
+            if generated && let Some(p) = rules::pending(&plan.module_name, &set) {
                 rules_context.push_str(&format!("<generado>\n{}</generado>\n\n", p.text));
                 nothing_left = p.nothing;
             }
