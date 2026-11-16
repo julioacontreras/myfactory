@@ -184,6 +184,14 @@ impl RulesPlan {
                     ("key", s(&o.id)),
                     ("name", s(&o.description)),
                     ("kind", s(format!("{:?}", o.kind).to_lowercase())),
+                    // Su ruta HTTP (api), para encontrarla desde una llamada.
+                    (
+                        "route",
+                        s(o.http
+                            .as_ref()
+                            .map(|h| format!("{} {}", h.method.as_str(), h.path))
+                            .unwrap_or_default()),
+                    ),
                     ("module", s(module)),
                     ("path", s(&dir)),
                     ("file", s(file(myfactory_rules::OPERATIONS))),
