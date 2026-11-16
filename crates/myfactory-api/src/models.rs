@@ -369,6 +369,8 @@ pub struct ProjectValue {
     pub updated_at: Option<DateTime<Utc>>,
     /// Solo para valores que no son secretos.
     pub value: Option<String>,
+    /// Módulo al que pertenece (`None`: del proyecto, compartido).
+    pub module_id: Option<String>,
 }
 
 impl From<mem::ValueMetadata> for ProjectValue {
@@ -380,6 +382,7 @@ impl From<mem::ValueMetadata> for ProjectValue {
             is_secret: v.is_secret,
             destination: v.destination,
             environment: v.environment,
+            module_id: (!v.module_id.is_empty()).then_some(v.module_id),
         }
     }
 }

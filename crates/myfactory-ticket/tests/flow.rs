@@ -271,6 +271,7 @@ async fn setup(url: &str, jira: FakeJira, plan: impl FnOnce(&str) -> Plan) -> En
     ] {
         values
             .set_value(SetValueRequest {
+                module_id: String::new(),
                 project_id: p.id.clone(),
                 name: name.into(),
                 is_secret: secret,
