@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # El binario oficial, para la IA con la suscripción (LLM_PROVIDER=claude-code):
 # lo ejecutan analyzer, code y ship con `claude -p`.
 FROM debian:bookworm-slim AS claude-cli
-ARG CLAUDE_CODE_VERSION=2.1.278
+ARG CLAUDE_CODE_VERSION=2.1.325
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/* \
