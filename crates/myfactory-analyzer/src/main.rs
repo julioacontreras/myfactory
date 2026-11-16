@@ -28,6 +28,11 @@ fn env(name: &str) -> Option<String> {
 
 fn api_key() -> anyhow::Result<Option<String>> {
     if let Some(path) = env("ANTHROPIC_API_KEY_FILE") {
+        // Sin clave (CLAUDE_KEY vacía), Docker no crea el fichero: no hay
+        // clave de API (la IA puede ir por la suscripción de Claude Code).
+        if !std::path::Path::new(&path).exists() {
+            return Ok(None);
+        }
         let key = std::fs::read_to_string(&path)
             .with_context(|| format!("no se pudo leer {path}"))?
             .trim()
