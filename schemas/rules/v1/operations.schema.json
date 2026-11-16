@@ -440,6 +440,34 @@
         }
       ]
     },
+    "HttpMethod": {
+      "enum": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ],
+      "type": "string"
+    },
+    "HttpRoute": {
+      "additionalProperties": false,
+      "description": "Método y ruta de una operación pública.",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/HttpMethod"
+        },
+        "path": {
+          "description": "Empieza por `/`; los parámetros entre llaves son campos de `input`\n(`/orders/{order_id}/confirm`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "path"
+      ],
+      "type": "object"
+    },
     "Operation": {
       "additionalProperties": false,
       "description": "Contrato de una operación.",
@@ -473,6 +501,17 @@
             "$ref": "#/$defs/FlowStep"
           },
           "type": "array"
+        },
+        "http": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HttpRoute"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ruta HTTP de una operación pública (módulo `api`). En un módulo migrado\nes la del endpoint del legacy (así sus clientes no cambian). Sin ella,\n`POST /<operación>`."
         },
         "id": {
           "description": "PascalCase (`ConfirmOrder`).",

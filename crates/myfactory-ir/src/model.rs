@@ -372,6 +372,9 @@ pub struct OperationIr {
     pub writes: Vec<String>,
     /// Su flujo, si lo tiene: entonces su código se genera.
     pub flow: Option<FlowIr>,
+    /// Ruta HTTP de una operación pública: (método, ruta). Por defecto
+    /// `POST /<operación>` (`/confirm-order`).
+    pub http: Option<(String, String)>,
 }
 
 /// Flujo de una operación, con tipos.

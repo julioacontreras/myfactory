@@ -254,7 +254,7 @@ fn step(ir: &Ir, op: &OperationIr, s: &StepIr) -> String {
                 _ => format!("state.{}.delete(&key).await?;", ident(term)),
             };
             format!(
-                "let key = {};\nif let (Some(key), Some(value)) = (key, flow.{v}.as_ref()) {{ {action} }} else {{ return Err(Status::invalid_argument({})); }}\n",
+                "let key = {};\nif let (Some(key), Some(value)) = (key, flow.{v}.as_ref()) {{ {action} }} else {{ return Err(OpError::Invalid(String::from({}))); }}\n",
                 compile(key),
                 quoted(&format!("{}: falta la clave de `{var}`", op.id))
             )
@@ -282,10 +282,9 @@ fn step(ir: &Ir, op: &OperationIr, s: &StepIr) -> String {
                 .collect();
             values.push("..Default::default()".into());
             format!(
-                "let response = {} {{ {} }};\nreturn Ok(pb::{}::from(&response));\n",
+                "return Ok({} {{ {} }});\n",
                 flow.response.name,
-                values.join(", "),
-                flow.response.name
+                values.join(", ")
             )
         }
     }
@@ -330,14 +329,14 @@ pub fn flows(ir: &Ir) -> String {
     let mut s = header();
     s.push_str(
         "//! Operaciones con flujo (`flow` en `rules/operations.json`): cada una es\n\
-         //! una función que hace sus pasos en orden. Los pasos `call` están en\n\
-         //! `crate::ops`.\n",
+         //! una función que hace sus pasos en orden, con los tipos del dominio (el\n\
+         //! servidor gRPC o HTTP convierte la entrada, la salida y los errores).\n\
+         //! Los pasos `call` están en `crate::ops`.\n",
     );
     s.push_str(PRELUDE);
     s.push_str(
-        "use tonic::Status;\n\n\
-         use super::decisions::{self, *};\nuse super::errors::BusinessError;\nuse super::rules;\nuse super::store::Repository;\n\
-         use crate::pb;\nuse crate::state::AppState;\n",
+        "use super::decisions::{self, *};\nuse super::errors::{BusinessError, OpError};\nuse super::rules;\nuse super::store::Repository;\n\
+         use crate::state::AppState;\n",
     );
     for op in &ir.operations {
         let Some(flow) = &op.flow else { continue };
@@ -391,12 +390,12 @@ pub fn flows(ir: &Ir) -> String {
         s.push_str(&doc("", &format!("Pasos: {}.", steps.join(" → "))));
         let _ = writeln!(
             s,
-            "pub async fn {f}(state: &AppState, request: pb::{id}Request) -> Result<pb::{id}Response, Status> {{\n\
-             \x20   let mut flow = {ty} {{ input: {req}::try_from(request)?, ..Default::default() }};",
+            "pub async fn {f}(state: &AppState, input: {req}) -> Result<{resp}, OpError> {{\n\
+             \x20   let mut flow = {ty} {{ input, ..Default::default() }};",
             f = op.fn_name,
-            id = op.id,
             ty = flow_type(op),
-            req = flow.request.name
+            req = flow.request.name,
+            resp = flow.response.name
         );
         let body = with_roots(roots(flow), || {
             flow.steps
@@ -417,9 +416,8 @@ pub fn hooks_stub(op: &OperationIr, flow: &FlowIr) -> String {
         "//! {id}: los pasos que no salen de las reglas. El resto del flujo está\n\
          //! generado en `crate::generated::flows::{f}`, que llama a estas\n\
          //! funciones en su orden. Cada una puede leer y cambiar las variables\n\
-         //! del flujo (`flow`) y terminar con un `BusinessError`.\n\n\
-         use tonic::Status;\n\n\
-         use crate::generated::errors::BusinessError;\nuse crate::generated::flows::*;\nuse crate::state::AppState;\n",
+         //! del flujo (`flow`) y terminar con un error (`BusinessError::X.into()`).\n\n\
+         use crate::generated::errors::{{BusinessError, OpError}};\nuse crate::generated::flows::*;\nuse crate::state::AppState;\n",
         id = op.id,
         f = op.fn_name,
     );
@@ -450,9 +448,9 @@ pub fn hooks_stub(op: &OperationIr, flow: &FlowIr) -> String {
         }
         let _ = write!(
             s,
-            "pub async fn {name}(state: &AppState, flow: &mut {ty}) -> Result<(), Status> {{\n\
+            "pub async fn {name}(state: &AppState, flow: &mut {ty}) -> Result<(), OpError> {{\n\
              \x20   let _ = (state, flow);\n\
-             \x20   Err(Status::unimplemented({msg}))\n}}\n",
+             \x20   Err(OpError::NotImplemented(String::from({msg})))\n}}\n",
             name = ident(&h.name),
             ty = flow_type(op),
             msg = quoted(&format!(
