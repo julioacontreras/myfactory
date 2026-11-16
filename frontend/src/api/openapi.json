@@ -717,6 +717,54 @@
         }
       }
     },
+    "/api/modules/{module_id}/rules/stop": {
+      "post": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Para la escritura de las reglas del módulo (en cola o en marcha): se\ncorta su trabajo, no se escriben reglas y el módulo queda `stopped`.",
+        "operationId": "stop_module_rules",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesExtraction"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/plans/{plan_id}": {
       "get": {
         "tags": [
@@ -1443,7 +1491,7 @@
           "modules"
         ],
         "summary": "Crea uno o varios módulos en un solo commit.",
-        "description": "- A mano: nombre y tipo; la carpeta empieza vacía.\n- Desde un análisis (`analysis_id`): cada módulo indica el `source_path`\n  de la propuesta que confirma. Su carpeta también empieza vacía (el\n  código legacy no se copia) y su plan es el que propuso el análisis,\n  hasta que se extraen sus reglas. Después se encola la extracción de\n  las reglas de cada uno (myfactory-analyzer).",
+        "description": "- A mano: nombre, tipo y su plan (lo escribe la persona con la plantilla\n  de su tipo); la carpeta empieza vacía y sus reglas salen del plan.\n- Desde un análisis (`analysis_id`): cada módulo indica el `source_path`\n  de la propuesta que confirma. Su carpeta también empieza vacía (el\n  código legacy no se copia); sus reglas salen del legacy, y su plan, si\n  lo tiene, son instrucciones para esa extracción.\n\nDespués se encola la escritura de las reglas de cada uno\n(myfactory-analyzer): así un módulo nuevo y uno migrado llegan al mismo\npunto, reglas que se revisan y aprueban antes de generar.",
         "operationId": "create_modules",
         "parameters": [
           {
@@ -3029,6 +3077,20 @@
             "type": "string",
             "description": "Carpeta de legacy/ de la que salió (vacío si se creó a mano)."
           },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "En qué punto está: `new` (sus reglas aún no se han escrito),\n`processing` (se están escribiendo), `done` (escritas), `stopped` (las\nparó una persona) o `failed`. Solo en el listado."
+          },
+          "status_detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "El paso en curso mientras se procesa (`Reglas: operaciones`), o el\nmotivo si falló."
+          },
           "updated_at": {
             "type": [
               "string",
@@ -3083,7 +3145,7 @@
               "string",
               "null"
             ],
-            "description": "Plan inicial. Si se confirma una propuesta y va vacío, el del análisis."
+            "description": "Plan del módulo, en markdown (con la plantilla de su tipo). En uno\nnuevo es la fuente de sus reglas; en uno migrado, instrucciones para\nextraerlas del legacy."
           },
           "source_path": {
             "type": [

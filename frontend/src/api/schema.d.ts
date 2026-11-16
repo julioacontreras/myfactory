@@ -256,6 +256,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/modules/{module_id}/rules/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Para la escritura de las reglas del módulo (en cola o en marcha): se
+         *     corta su trabajo, no se escriben reglas y el módulo queda `stopped`.
+         */
+        post: operations["stop_module_rules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans/{plan_id}": {
         parameters: {
             query?: never;
@@ -468,12 +488,16 @@ export interface paths {
         put?: never;
         /**
          * Crea uno o varios módulos en un solo commit.
-         * @description - A mano: nombre y tipo; la carpeta empieza vacía.
+         * @description - A mano: nombre, tipo y su plan (lo escribe la persona con la plantilla
+         *       de su tipo); la carpeta empieza vacía y sus reglas salen del plan.
          *     - Desde un análisis (`analysis_id`): cada módulo indica el `source_path`
          *       de la propuesta que confirma. Su carpeta también empieza vacía (el
-         *       código legacy no se copia) y su plan es el que propuso el análisis,
-         *       hasta que se extraen sus reglas. Después se encola la extracción de
-         *       las reglas de cada uno (myfactory-analyzer).
+         *       código legacy no se copia); sus reglas salen del legacy, y su plan, si
+         *       lo tiene, son instrucciones para esa extracción.
+         *
+         *     Después se encola la escritura de las reglas de cada uno
+         *     (myfactory-analyzer): así un módulo nuevo y uno migrado llegan al mismo
+         *     punto, reglas que se revisan y aprueban antes de generar.
          */
         post: operations["create_modules"];
         delete?: never;
@@ -997,6 +1021,17 @@ export interface components {
             rules_commit?: string | null;
             /** @description Carpeta de legacy/ de la que salió (vacío si se creó a mano). */
             source_path: string;
+            /**
+             * @description En qué punto está: `new` (sus reglas aún no se han escrito),
+             *     `processing` (se están escribiendo), `done` (escritas), `stopped` (las
+             *     paró una persona) o `failed`. Solo en el listado.
+             */
+            status?: string | null;
+            /**
+             * @description El paso en curso mientras se procesa (`Reglas: operaciones`), o el
+             *     motivo si falló.
+             */
+            status_detail?: string | null;
             /** Format: date-time */
             updated_at?: string | null;
         };
@@ -1011,7 +1046,11 @@ export interface components {
             kind: string;
             /** @description Minúsculas, números y guiones; empieza por una letra. No puede ser `legacy`. */
             name: string;
-            /** @description Plan inicial. Si se confirma una propuesta y va vacío, el del análisis. */
+            /**
+             * @description Plan del módulo, en markdown (con la plantilla de su tipo). En uno
+             *     nuevo es la fuente de sus reglas; en uno migrado, instrucciones para
+             *     extraerlas del legacy.
+             */
             plan_markdown?: string | null;
             /** @description Carpeta de origen de la propuesta que se confirma (con `analysis_id`). */
             source_path?: string | null;
@@ -1771,6 +1810,43 @@ export interface operations {
         requestBody?: never;
         responses: {
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesExtraction"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stop_module_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
