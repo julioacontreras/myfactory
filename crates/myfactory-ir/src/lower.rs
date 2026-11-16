@@ -9,7 +9,9 @@
 
 use myfactory_rules::feel::{self, BinOp, Expr, Range, Test, UnaryTests};
 use myfactory_rules::proto::{pascal, screaming};
-use myfactory_rules::{Attribute, DECISIONS, Issue, RULES, RuleKind, RuleSet, ValueType};
+use myfactory_rules::{
+    Attribute, DECISIONS, Exposure, Issue, OperationKind, RULES, RuleKind, RuleSet, ValueType,
+};
 
 use crate::model::*;
 
@@ -1025,6 +1027,12 @@ impl Lower<'_> {
                 reads: o.reads.clone(),
                 writes: o.writes.clone(),
                 flow: self.flow(o, &owner, types, rules, decisions),
+                http: (o.exposure == Exposure::Public && o.kind != OperationKind::Event).then(
+                    || match &o.http {
+                        Some(h) => (h.method.as_str().to_owned(), h.path.clone()),
+                        None => ("POST".to_owned(), format!("/{}", owner.replace('_', "-"))),
+                    },
+                ),
             });
         }
         (ops, errors, enums)
