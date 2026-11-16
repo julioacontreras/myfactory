@@ -416,8 +416,9 @@ pub fn hooks_stub(op: &OperationIr, flow: &FlowIr) -> String {
         "//! {id}: los pasos que no salen de las reglas. El resto del flujo está\n\
          //! generado en `crate::generated::flows::{f}`, que llama a estas\n\
          //! funciones en su orden. Cada una puede leer y cambiar las variables\n\
-         //! del flujo (`flow`) y terminar con un error (`BusinessError::X.into()`).\n\n\
-         use crate::generated::errors::{{BusinessError, OpError}};\nuse crate::generated::flows::*;\nuse crate::state::AppState;\n",
+         //! del flujo (`flow`) y terminar con un error\n\
+         //! (`crate::generated::errors::BusinessError::X.into()`).\n\n\
+         use crate::generated::errors::OpError;\nuse crate::generated::flows::*;\nuse crate::state::AppState;\n",
         id = op.id,
         f = op.fn_name,
     );

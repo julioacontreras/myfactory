@@ -698,7 +698,7 @@ fn proto_conv(ir: &Ir) -> String {
         "//! Conversiones entre los mensajes del .proto (`crate::pb`) y los tipos\n\
          //! del dominio. Decimales y fechas viajan como texto; las fechas y horas,\n\
          //! como `Timestamp`.\n\
-         #![allow(unused_imports, clippy::all)]\n\n\
+         #![allow(unused_imports, unused_variables, clippy::all)]\n\n\
          use chrono::{DateTime, NaiveDate, Utc};\nuse rust_decimal::Decimal;\nuse tonic::Status;\n\n\
          use super::feel;\nuse super::types::*;\nuse crate::pb;\n\n\
          fn bad(field: &str, value: &str) -> Status {\n    Status::invalid_argument(format!(\"{field}: valor no válido: {value}\"))\n}\n\n\
@@ -1240,7 +1240,7 @@ fn api_op_stub(op: &OperationIr) -> String {
         "//! {id}: {desc}\n//!\n//! Reglas: {rules}. Decisiones: {decisions}. Errores: {errors}.\n\
          //! Usa `crate::generated`: tipos, reglas y decisiones compiladas, `BusinessError`\n\
          //! y repositorios (`state`). La ruta HTTP y la conversión a JSON ya están.\n\n\
-         use crate::generated::errors::{{BusinessError, OpError}};\nuse crate::generated::types::*;\nuse crate::state::AppState;\n\n\
+         use crate::generated::errors::OpError;\nuse crate::generated::types::*;\nuse crate::state::AppState;\n\n\
          pub async fn handle(state: &AppState, input: {id}Request) -> Result<{id}Response, OpError> {{\n\
          \x20   let _ = (state, input);\n    Err(OpError::NotImplemented(String::from(\"{id} todavía no está implementada\")))\n}}\n",
         id = op.id,
