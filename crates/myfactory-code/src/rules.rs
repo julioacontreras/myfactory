@@ -62,9 +62,20 @@ pub fn stack(kind: &str, module: &str) -> String {
              Llaman a las reglas y decisiones generadas: no las reimplementan.\n\
              - `cargo build` y `cargo test` deben pasar."
         ),
-        "api" => "API pública en Rust (edición 2024) con `axum` sobre `tokio` y `utoipa` para el \
-             OpenAPI (en `/openapi.json`).\n\
-             - Escucha en el puerto de la variable `PORT` (por defecto 8080).\n\
+        "api" => "API pública en Rust (edición 2024) con `axum` sobre `tokio`. Casi todo sale de \
+             las reglas sin LLM y ya está en el repositorio:\n\
+             - `src/generated/`: no se edita (se regenera cuando cambian las reglas). Tipos (en \
+             JSON con serde), reglas y decisiones compiladas, `errors.rs` (`BusinessError` y \
+             `OpError`), repositorios (Postgres con `DATABASE_URL`, memoria sin ella), \
+             `flows.rs` (las operaciones con flujo) y `http.rs`: una ruta por operación (método y \
+             ruta de `http` en `operations.json`), la entrada armada desde el cuerpo, la ruta y \
+             la query, los errores como códigos HTTP y el OpenAPI en `/openapi.json` \
+             (`openapi.json`, generado).\n\
+             - El esqueleto: `Cargo.toml`, `src/main.rs` (puerto `PORT`, 8080), `src/lib.rs`, \
+             `src/state.rs` y `src/ops/mod.rs`.\n\
+             - Lo que falta: los pasos `call` de las operaciones con flujo y las operaciones sin \
+             flujo, en `src/ops/<op>.rs` (`pub async fn handle(state: &AppState, input: \
+             XRequest) -> Result<XResponse, OpError>`), con sus tests.\n\
              - Si llama a un módulo `service`, lo hace por gRPC con `tonic`, compilando su .proto \
              (`../<servicio>/proto/`) en `build.rs` con `tonic-prost-build` y `protoc-bin-vendored`. \
              Su dirección está en la variable `<SERVICIO>_GRPC_ADDR` (en mayúsculas y con `_`: \
@@ -281,14 +292,14 @@ pub struct Pending {
 /// Qué operaciones están generadas enteras, cuáles solo les faltan sus pasos
 /// `call` y cuáles se escriben a mano.
 pub fn pending(module: &str, set: &RuleSet) -> Option<Pending> {
-    use myfactory_rules::{Exposure, OperationKind};
+    use myfactory_rules::OperationKind;
     let ir = myfactory_ir::lower(module, set).ok()?;
     let mut text = String::new();
     let mut nothing = true;
     for op in ir
         .operations
         .iter()
-        .filter(|o| o.exposure == Exposure::Internal && o.kind != OperationKind::Event)
+        .filter(|o| o.kind != OperationKind::Event)
     {
         let file = format!("{module}/src/ops/{}.rs", op.fn_name);
         let line = match &op.flow {

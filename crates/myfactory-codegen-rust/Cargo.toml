@@ -12,8 +12,8 @@ myfactory-ir.workspace = true
 myfactory-rules.workspace = true
 prettyplease.workspace = true
 syn.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true

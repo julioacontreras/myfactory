@@ -293,6 +293,93 @@ fn extra_rules() -> RuleSet {
     set
 }
 
+/// La tienda como api: operaciones públicas con su ruta HTTP.
+fn api_rules() -> RuleSet {
+    let mut files = read_rules(&shop_dir());
+    let mut ops: serde_json::Value = serde_json::from_str(&files["operations.json"]).unwrap();
+    for op in ops["operations"].as_array_mut().unwrap() {
+        op["exposure"] = "public".into();
+        match op["id"].as_str() {
+            Some("ConfirmOrder") => {
+                op["http"] =
+                    serde_json::json!({"method": "POST", "path": "/orders/{order_id}/confirm"})
+            }
+            Some("GetOrder") => {
+                op["http"] = serde_json::json!({"method": "GET", "path": "/orders/{order_id}"})
+            }
+            _ => {}
+        }
+    }
+    files.insert("operations.json".into(), ops.to_string());
+    let (set, issues) = RuleSet::parse(&files);
+    assert!(
+        issues
+            .iter()
+            .all(|i| i.severity != myfactory_rules::Severity::Error),
+        "{issues:?}"
+    );
+    set
+}
+
+/// Llamadas HTTP de verdad (con tower) a la api generada.
+const API_HTTP: &str = r#"
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use tienda_api::generated::{feel, http, store::Repository, types::*};
+use tienda_api::state::AppState;
+use tower::ServiceExt;
+
+async fn call(app: &axum::Router, method: &str, uri: &str) -> (StatusCode, serde_json::Value) {
+    let res = app
+        .clone()
+        .oneshot(Request::builder().method(method).uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+}
+
+#[tokio::test]
+async fn confirm_and_get_over_http() {
+    let state = Arc::new(AppState::default());
+    state.settings.save("default", Settings { min_order_amount: feel::dec("50").unwrap(), ..Default::default() }).await.unwrap();
+    let order = Order {
+        customer: Some(Box::new(Customer { email: "ana@example.com".into(), tier: CustomerTier::Gold, ..Default::default() })),
+        lines: vec![OrderLine { product_code: "P-1".into(), quantity: 1, amount: feel::dec("150").unwrap(), ..Default::default() }],
+        status: OrderStatus::Draft,
+        ..Default::default()
+    };
+    state.order.save("o1", order).await.unwrap();
+    let app = http::router(state.clone());
+
+    // POST con el parámetro en la ruta: descuento de oro y total.
+    let (status, v) = call(&app, "POST", "/orders/o1/confirm").await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(feel::dec(v["order"]["total"].as_str().unwrap()), feel::dec("135"));
+    assert_eq!(v["order"]["status"], "confirmed");
+    assert_eq!(v["order"]["customer"]["tier"], "gold");
+
+    // GET lo devuelve confirmado.
+    let (status, v) = call(&app, "GET", "/orders/o1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["order"]["status"], "confirmed");
+
+    // Un pedido que no existe: 404 con su motivo.
+    let (status, v) = call(&app, "POST", "/orders/nope/confirm").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(v["reason"], "ORDER_NOT_FOUND");
+
+    // El OpenAPI, con las rutas.
+    let (status, v) = call(&app, "GET", "/openapi.json").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(v["paths"]["/orders/{order_id}/confirm"]["post"].is_object(), "{v}");
+    assert_eq!(v["paths"]["/orders/{order_id}"]["get"]["parameters"][0]["in"], "path");
+}
+"#;
+
 /// El paso `call` escrito "a mano", como lo haría el programador.
 const EXTRA_HOOK: &str = r#"
 use tonic::Status;
@@ -453,6 +540,21 @@ fn compiles_and_tests_pass() {
         "sin pasos call no hay nada que escribir"
     );
     cargo_test("shop-extra", &extra, Some(EXTRA_FLOWS));
+    // La tienda como api (HTTP con axum).
+    let api = generate("tienda-api", &api_rules()).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        api.iter()
+            .any(|f| f.path == "tienda-api/src/generated/http.rs")
+    );
+    assert!(
+        api.iter()
+            .any(|f| f.path == "tienda-api/src/generated/openapi.json")
+    );
+    assert!(
+        !api.iter()
+            .any(|f| f.path.ends_with(".proto") || f.path.ends_with("build.rs"))
+    );
+    cargo_test("tienda-api", &api, Some(API_HTTP));
     if let Ok(dir) = std::env::var("TEST_RULES_DIR") {
         let module = std::env::var("TEST_RULES_MODULE").unwrap_or_else(|_| "real-service".into());
         cargo_test(&module, &gen_from(&module, Path::new(&dir)), None);

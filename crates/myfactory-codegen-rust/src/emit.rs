@@ -43,12 +43,9 @@ pub fn files(ir: &Ir, proto: &str) -> Vec<File> {
         content,
         overwrite: Overwrite::IfGenerated,
     };
+    let api = is_api(ir);
     let mut out = vec![
-        g(
-            &format!("proto/{}.proto", crate_name(&ir.module)),
-            proto.to_owned(),
-        ),
-        g("src/generated/mod.rs", generated_mod()),
+        g("src/generated/mod.rs", generated_mod(api)),
         g(
             "src/generated/feel.rs",
             include_str!("../runtime/feel.rs").to_owned(),
@@ -63,22 +60,41 @@ pub fn files(ir: &Ir, proto: &str) -> Vec<File> {
         ),
         g("src/generated/schema.sql", crate::pg::schema_sql(ir)),
         g("src/generated/pg.rs", crate::pg::pg_rs(ir)),
-        g("src/generated/proto_conv.rs", proto_conv(ir)),
-        g("src/generated/grpc.rs", grpc(ir)),
         g("src/generated/flows.rs", crate::flow::flows(ir)),
         g("src/generated/tests.rs", tests(ir)),
-        s("Cargo.toml", cargo_toml(ir)),
-        s("build.rs", build_rs(ir)),
-        s("src/main.rs", main_rs(ir)),
-        s("src/lib.rs", lib_rs(ir)),
         s("src/state.rs", state_rs(ir)),
-        s("src/server.rs", server_rs(ir)),
         s("src/ops/mod.rs", ops_mod(ir)),
     ];
+    if api {
+        // HTTP con axum y su OpenAPI.
+        out.extend([
+            g("src/generated/http.rs", crate::http::http_rs(ir)),
+            g("src/generated/openapi.json", crate::http::openapi_json(ir)),
+            s("Cargo.toml", cargo_toml_api(ir)),
+            s("src/main.rs", main_rs_api(ir)),
+            s("src/lib.rs", lib_rs_api(ir)),
+        ]);
+    } else {
+        // gRPC con tonic y su .proto.
+        out.extend([
+            g(
+                &format!("proto/{}.proto", crate_name(&ir.module)),
+                proto.to_owned(),
+            ),
+            g("src/generated/proto_conv.rs", proto_conv(ir)),
+            g("src/generated/grpc.rs", grpc(ir)),
+            s("Cargo.toml", cargo_toml(ir)),
+            s("build.rs", build_rs(ir)),
+            s("src/main.rs", main_rs(ir)),
+            s("src/lib.rs", lib_rs(ir)),
+            s("src/server.rs", server_rs(ir)),
+        ]);
+    }
     // Lo que escribe el programador: la operación entera si no tiene flujo,
     // o solo sus pasos `call`.
     for op in rpcs(ir) {
         let content = match &op.flow {
+            None if api => api_op_stub(op),
             None => op_stub(op),
             Some(f) if !f.hooks.is_empty() => crate::flow::hooks_stub(op, f),
             Some(_) => continue,
@@ -97,11 +113,17 @@ fn with_ops(ir: &Ir) -> impl Iterator<Item = &OperationIr> {
     rpcs(ir).filter(|o| o.flow.as_ref().is_none_or(|f| !f.hooks.is_empty()))
 }
 
-/// Tipos de la petición y la respuesta de las operaciones con flujo.
-fn flow_types(ir: &Ir) -> impl Iterator<Item = &TypeDef> {
+/// Tipos de la petición y la respuesta: en un service, de las operaciones
+/// con flujo (las demás usan los mensajes del .proto); en una api, de todas.
+fn flow_types(ir: &Ir) -> Vec<TypeDef> {
+    let api = is_api(ir);
     rpcs(ir)
-        .filter_map(|o| o.flow.as_ref())
-        .flat_map(|f| [&f.request, &f.response])
+        .filter(|o| api || o.flow.is_some())
+        .flat_map(|o| {
+            let (a, b) = op_types(o);
+            [a, b]
+        })
+        .collect()
 }
 
 /// Formatea un fichero de Rust generado (como rustfmt, sin depender de él):
@@ -138,28 +160,77 @@ fn spaced(code: &str) -> String {
     out
 }
 
-/// Operaciones que son un `rpc` (internas y que no son eventos).
-fn rpcs(ir: &Ir) -> impl Iterator<Item = &OperationIr> {
+/// Operaciones del módulo que se llaman (no los eventos): los `rpc` de un
+/// service o los endpoints de una api.
+pub(crate) fn rpcs(ir: &Ir) -> impl Iterator<Item = &OperationIr> {
     ir.operations
         .iter()
-        .filter(|o| o.exposure == Exposure::Internal && o.kind != OperationKind::Event)
+        .filter(|o| o.kind != OperationKind::Event)
 }
 
-fn generated_mod() -> String {
+/// Es un módulo `api`: sus operaciones tienen ruta HTTP.
+pub(crate) fn is_api(ir: &Ir) -> bool {
+    ir.operations.iter().any(|o| o.http.is_some())
+}
+
+/// Petición y respuesta de una operación como tipos del dominio: las de su
+/// flujo o, sin flujo, con sus campos.
+pub(crate) fn op_types(op: &OperationIr) -> (TypeDef, TypeDef) {
+    if let Some(f) = &op.flow {
+        return (f.request.clone(), f.response.clone());
+    }
+    let def = |suffix: &str, fields: &[FieldDef]| TypeDef {
+        term: format!("{}_{}", op.fn_name, suffix.to_ascii_lowercase()),
+        name: format!("{}{suffix}", op.id),
+        doc: format!(
+            "{} de {}.",
+            if suffix == "Request" {
+                "Petición"
+            } else {
+                "Respuesta"
+            },
+            op.id
+        ),
+        fields: fields.to_vec(),
+    };
+    (def("Request", &op.input), def("Response", &op.output))
+}
+
+fn generated_mod(api: bool) -> String {
     let mut s = header();
     s.push_str(
         "//! Lo que sale de las reglas sin LLM: tipos, reglas, decisiones, errores,\n\
-         //! repositorios y conversiones con el .proto. Las operaciones (`crate::ops`)\n\
-         //! lo usan.\n\n\
-         pub mod decisions;\npub mod errors;\npub mod feel;\npub mod flows;\npub mod grpc;\npub mod pg;\npub mod proto_conv;\npub mod rules;\npub mod store;\npub mod types;\n\n\
-         #[cfg(test)]\nmod tests;\n",
+         //! repositorios, flujos y el servidor (gRPC o HTTP). Las operaciones\n\
+         //! (`crate::ops`) lo usan.\n\n",
     );
+    let mut mods = vec![
+        "decisions",
+        "errors",
+        "feel",
+        "flows",
+        "pg",
+        "rules",
+        "store",
+        "types",
+    ];
+    if api {
+        mods.push("http");
+    } else {
+        mods.extend(["grpc", "proto_conv"]);
+    }
+    mods.sort_unstable();
+    for m in mods {
+        let _ = writeln!(s, "pub mod {m};");
+    }
+    s.push_str("\n#[cfg(test)]\nmod tests;\n");
     s
 }
 
 // --- Tipos -----------------------------------------------------------------
 
 fn types(ir: &Ir) -> String {
+    // En una api, los tipos van y vienen en JSON.
+    let api = is_api(ir);
     let mut s = header();
     s.push_str("//! Tipos del dominio, de `rules/vocabulary.json`.\n");
     s.push_str("#![allow(unused_imports, clippy::all)]\n\nuse chrono::{DateTime, NaiveDate, TimeDelta, Utc};\nuse rust_decimal::Decimal;\n\nuse super::store::Keyed;\n");
@@ -168,10 +239,16 @@ fn types(ir: &Ir) -> String {
             s,
             "\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]"
         );
+        if api {
+            s.push_str("#[derive(serde::Serialize, serde::Deserialize)]\n");
+        }
         let _ = writeln!(s, "pub enum {} {{", e.name);
         for (i, v) in e.values.iter().enumerate() {
             if i == 0 {
                 s.push_str("    #[default]\n");
+            }
+            if api {
+                let _ = writeln!(s, "    #[serde(rename = {})]", quoted(v));
             }
             let _ = writeln!(s, "    {},", variant(v));
         }
@@ -194,18 +271,26 @@ fn types(ir: &Ir) -> String {
         }
         s.push_str("            _ => None,\n        }\n    }\n}\n");
     }
-    for t in ir.types.iter().chain(flow_types(ir)) {
+    let extra = flow_types(ir);
+    for t in ir.types.iter().chain(extra.iter()) {
         let entity = ir.type_def(&t.term).is_some();
         s.push('\n');
         s.push_str(&doc("", &t.doc));
         s.push_str("#[derive(Debug, Clone, PartialEq, Default)]\n");
+        if api {
+            s.push_str("#[derive(serde::Serialize, serde::Deserialize)]\n#[serde(default)]\n");
+        }
         let _ = writeln!(s, "pub struct {} {{", t.name);
         for f in &t.fields {
             s.push_str(&doc("    ", &f.doc));
             let _ = writeln!(s, "    pub {}: {},", ident(&f.name), field_type(f));
         }
         if entity {
-            s.push_str("    /// Clave con la que está guardada (la pone el almacén al leerla).\n    pub stored_key: Option<String>,\n");
+            s.push_str("    /// Clave con la que está guardada (la pone el almacén al leerla).\n");
+            if api {
+                s.push_str("    #[serde(skip)]\n");
+            }
+            s.push_str("    pub stored_key: Option<String>,\n");
         }
         s.push_str("}\n");
         if entity {
@@ -620,7 +705,8 @@ fn proto_conv(ir: &Ir) -> String {
          fn ts(v: &DateTime<Utc>) -> prost_types::Timestamp {\n    prost_types::Timestamp { seconds: v.timestamp(), nanos: v.timestamp_subsec_nanos() as i32 }\n}\n\n\
          fn from_ts(field: &str, v: &prost_types::Timestamp) -> Result<DateTime<Utc>, Status> {\n    DateTime::from_timestamp(v.seconds, v.nanos.max(0) as u32).ok_or_else(|| bad(field, &format!(\"{v:?}\")))\n}\n",
     );
-    for t in proto_terms(ir).into_iter().chain(flow_types(ir)) {
+    let extra = flow_types(ir);
+    for t in proto_terms(ir).into_iter().chain(extra.iter()) {
         // Enums de los atributos: de un lado a otro.
         for f in &t.fields {
             let IrType::Enum(name) = scalar_of(&f.ty) else {
@@ -1097,6 +1183,76 @@ fn ops_mod(ir: &Ir) -> String {
         let _ = writeln!(s, "pub mod {};", op.fn_name);
     }
     s
+}
+
+fn cargo_toml_api(ir: &Ir) -> String {
+    format!(
+        "# {MARK}. Si lo editas, borra esta línea para que no se vuelva a generar.\n\
+         [package]\nname = {name}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\n\
+         axum = \"0.8\"\n\
+         chrono = {{ version = \"0.4\", default-features = false, features = [\"clock\", \"std\", \"serde\"] }}\n\
+         rust_decimal = {{ version = \"1\", features = [\"serde\"] }}\n\
+         serde = {{ version = \"1\", features = [\"derive\"] }}\nserde_json = \"1\"\n\
+         sqlx = {{ version = \"0.9\", default-features = false, features = [\"runtime-tokio\", \"postgres\", \"rust_decimal\", \"chrono\"] }}\n\
+         tokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\", \"net\", \"sync\"] }}\n\n\
+         [dev-dependencies]\ntower = {{ version = \"0.5\", features = [\"util\"] }}\n",
+        name = quoted(&ir.module)
+    )
+}
+
+fn main_rs_api(ir: &Ir) -> String {
+    format!(
+        "{}//! API HTTP de {module}. Escucha en `PORT` (por defecto 8080); el OpenAPI está en `/openapi.json`.\n\n\
+         #[tokio::main]\nasync fn main() -> Result<(), Box<dyn std::error::Error>> {{\n\
+         \x20   let port: u16 = std::env::var(\"PORT\").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);\n\
+         \x20   // Con DATABASE_URL, en Postgres (crea o pone al día sus tablas); sin ella, en memoria.\n\
+         \x20   let state = std::sync::Arc::new({krate}::state::AppState::from_env().await?);\n\
+         \x20   let listener = tokio::net::TcpListener::bind((\"0.0.0.0\", port)).await?;\n\
+         \x20   println!(\"{module} escuchando en el puerto {{port}} ({{}})\", state.store_name());\n\
+         \x20   axum::serve(listener, {krate}::generated::http::router(state)).await?;\n    Ok(())\n}}\n",
+        scaffold_header(),
+        module = ir.module,
+        krate = crate_name(&ir.module)
+    )
+}
+
+fn lib_rs_api(ir: &Ir) -> String {
+    format!(
+        "{}//! {module}: API HTTP escrita desde sus reglas (`rules/`).\n//! `generated` sale de las reglas sin LLM; `ops` son las operaciones.\n\n\
+         pub mod generated;\npub mod ops;\npub mod state;\n",
+        scaffold_header(),
+        module = ir.module,
+    )
+}
+
+/// Una operación de una api sin flujo: la escribe el programador, con los
+/// tipos del dominio.
+fn api_op_stub(op: &OperationIr) -> String {
+    let list = |xs: &[String]| {
+        if xs.is_empty() {
+            "ninguna".to_owned()
+        } else {
+            xs.join(", ")
+        }
+    };
+    format!(
+        "//! {id}: {desc}\n//!\n//! Reglas: {rules}. Decisiones: {decisions}. Errores: {errors}.\n\
+         //! Usa `crate::generated`: tipos, reglas y decisiones compiladas, `BusinessError`\n\
+         //! y repositorios (`state`). La ruta HTTP y la conversión a JSON ya están.\n\n\
+         use crate::generated::errors::{{BusinessError, OpError}};\nuse crate::generated::types::*;\nuse crate::state::AppState;\n\n\
+         pub async fn handle(state: &AppState, input: {id}Request) -> Result<{id}Response, OpError> {{\n\
+         \x20   let _ = (state, input);\n    Err(OpError::NotImplemented(String::from(\"{id} todavía no está implementada\")))\n}}\n",
+        id = op.id,
+        desc = op
+            .description
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        rules = list(&op.rules),
+        decisions = list(&op.decisions),
+        errors = list(&op.errors),
+    )
 }
 
 fn op_stub(op: &OperationIr) -> String {

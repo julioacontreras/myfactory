@@ -1026,6 +1026,12 @@ pub fn normalize(files: &mut Files, kind: Kind, known_facts: &BTreeSet<String>) 
         for el in list.iter_mut() {
             if file == myfactory_rules::OPERATIONS {
                 el["exposure"] = Value::String(kind.exposure().into());
+                // La ruta HTTP solo es de una api.
+                if kind != Kind::Api
+                    && let Some(o) = el.as_object_mut()
+                {
+                    o.remove("http");
+                }
                 normalize_flow(el);
             }
             // Un frontend no tiene operaciones propias: una acción solo puede
@@ -1442,9 +1448,15 @@ pub async fn extract(
         });
         let vocab = vocabulary_summary(&terms);
         let exposure = input.kind.exposure();
+        // En una api, cada operación lleva su ruta HTTP (la del endpoint).
+        let http = if input.kind == Kind::Api {
+            " http: el método y la ruta del endpoint ({\"method\": \"POST\", \"path\": \"/orders/{order_id}/confirm\"}); los parámetros entre llaves son campos de input, y GET o DELETE no llevan cuerpo (sus input van en la ruta o la query, sin listas ni ref)."
+        } else {
+            ""
+        };
         let prompt = |chunk: &str, n: usize, total: usize| {
             format!(
-                "{header}\nPaso 2 de 3 (trozo {n} de {total}): las operaciones. Vocabulario:\n{vocab}\n\n{intro_ops} escribe las operaciones de negocio que expone esta parte. Une en una operación lo que el legacy reparte (ruta, controlador y servicio). Ignora las funciones de utilidad. exposure: \"{exposure}\". kind: \"command\" si cambia algo, \"query\" si solo lee, \"event\" si avisa de algo que ha pasado (sin output). input y output con los mismos tipos que los atributos (\"ref\" para un término). errors: los errores de negocio que puede devolver, con id y descripción (deja sus rules vacías). reads y writes: ids de términos. Deja rules y decisions vacías: se rellenan en el paso 3.\n\nFormato: {{\"operations\": [{{\"id\": \"ConfirmOrder\", \"kind\": \"command\", \"description\": \"...\", \"exposure\": \"{exposure}\", \"input\": [{{\"id\": \"order_id\", \"type\": \"string\", \"required\": true}}], \"output\": [{{\"id\": \"order\", \"type\": \"ref\", \"ref\": \"order\", \"required\": true}}], \"errors\": [{{\"id\": \"ORDER_BELOW_MINIMUM\", \"description\": \"...\", \"rules\": []}}], \"rules\": [], \"decisions\": [], \"reads\": [\"order\"], \"writes\": [\"order\"], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\n{label}:\n{chunk}"
+                "{header}\nPaso 2 de 3 (trozo {n} de {total}): las operaciones. Vocabulario:\n{vocab}\n\n{intro_ops} escribe las operaciones de negocio que expone esta parte. Une en una operación lo que el legacy reparte (ruta, controlador y servicio). Ignora las funciones de utilidad. exposure: \"{exposure}\". kind: \"command\" si cambia algo, \"query\" si solo lee, \"event\" si avisa de algo que ha pasado (sin output). input y output con los mismos tipos que los atributos (\"ref\" para un término). errors: los errores de negocio que puede devolver, con id y descripción (deja sus rules vacías). reads y writes: ids de términos. Deja rules y decisions vacías: se rellenan en el paso 3.{http}\n\nFormato: {{\"operations\": [{{\"id\": \"ConfirmOrder\", \"kind\": \"command\", \"description\": \"...\", \"exposure\": \"{exposure}\", \"input\": [{{\"id\": \"order_id\", \"type\": \"string\", \"required\": true}}], \"output\": [{{\"id\": \"order\", \"type\": \"ref\", \"ref\": \"order\", \"required\": true}}], \"errors\": [{{\"id\": \"ORDER_BELOW_MINIMUM\", \"description\": \"...\", \"rules\": []}}], \"rules\": [], \"decisions\": [], \"reads\": [\"order\"], \"writes\": [\"order\"], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\n{label}:\n{chunk}"
             )
         };
         if !op_lines.is_empty() {
@@ -1476,9 +1488,9 @@ pub async fn extract(
     };
     link_operations(&mut ops, &rules, &decisions, &links);
 
-    // 3b. Flujos (service): qué hace cada operación, paso a paso, para
+    // 3b. Flujos (service y api): qué hace cada operación, paso a paso, para
     // generar su código sin LLM.
-    if input.kind == Kind::Service && !ops.is_empty() {
+    if matches!(input.kind, Kind::Service | Kind::Api) && !ops.is_empty() {
         progress("Reglas: flujos de las operaciones".into());
         let vocab = vocabulary_summary(&terms);
         let rules_text = rules_summary(&rules);
@@ -2203,7 +2215,7 @@ mod tests {
     #[tokio::test]
     async fn discards_what_cannot_be_repaired() {
         let facts = shop_facts();
-        let mut answers: VecDeque<String> = shop_answers().into();
+        let mut answers: VecDeque<String> = service_answers();
         // El modelo no corrige nada en ninguna ronda.
         for _ in 0..REPAIR_ROUNDS {
             answers.push_back(json!({"fixes": []}).to_string());
