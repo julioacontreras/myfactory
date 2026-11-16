@@ -104,6 +104,60 @@ fn singular(word: &str) -> String {
 /// `GET /orders` → `ListOrders`, `GET /orders/{id}` → `GetOrder`,
 /// `POST /orders` → `CreateOrder`, `POST /orders/{id}/confirm` →
 /// `ConfirmOrder`, `PUT|PATCH` → `Update…`, `DELETE` → `Delete…`.
+/// Rutas que son acciones, no recursos.
+const VERBS: &[&str] = &[
+    "login",
+    "logout",
+    "signin",
+    "signout",
+    "signup",
+    "register",
+    "refresh",
+    "verify",
+    "validate",
+    "authorize",
+    "authenticate",
+    "reset",
+    "search",
+    "export",
+    "import",
+    "sync",
+    "confirm",
+    "cancel",
+    "approve",
+    "reject",
+    "activate",
+    "deactivate",
+    "send",
+    "upload",
+];
+
+/// Rutas técnicas (salud, métricas, documentación): no son operaciones de
+/// negocio.
+fn technical(path: &str) -> bool {
+    let first = path.split('/').find(|s| !s.is_empty()).unwrap_or("");
+    [
+        "health",
+        "healthz",
+        "healthcheck",
+        "ready",
+        "readyz",
+        "live",
+        "livez",
+        "ping",
+        "metrics",
+        "status",
+        "version",
+        "docs",
+        "swagger",
+        "openapi",
+        "openapi.json",
+        "favicon.ico",
+    ]
+    .contains(&first.to_ascii_lowercase().as_str())
+        || path.contains("swagger")
+}
+
 pub fn op_name(method: &str, path: &str) -> String {
     let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     // Los tramos fijos, sin `api` ni versiones (`v1`).
@@ -129,6 +183,12 @@ pub fn op_name(method: &str, path: &str) -> String {
                     .any(|s| s.starts_with('{')) =>
         {
             format!("{}{}", pascal_of(action), pascal_of(&singular(resource)))
+        }
+        // Un verbo como ruta: POST /auth/login → Login.
+        ([.., action], "POST" | "PUT" | "PATCH")
+            if !last_is_param && VERBS.contains(&action.to_ascii_lowercase().as_str()) =>
+        {
+            pascal_of(action)
         }
         ([.., resource], "GET") if last_is_param => {
             format!("Get{}", pascal_of(&singular(resource)))
@@ -161,6 +221,9 @@ pub fn skeletons(facts: &[&Fact]) -> Vec<Skeleton> {
         };
         let method = h.method.to_ascii_uppercase();
         let (path, route_params) = normalize_route(&h.route);
+        if technical(&path) {
+            continue;
+        }
         let id = if name.is_empty() {
             op_name(&method, &path)
         } else {
@@ -303,6 +366,9 @@ mod tests {
         assert_eq!(op_name("POST", "/orders/{id}/confirm"), "ConfirmOrder");
         assert_eq!(op_name("DELETE", "/api/users/{id}"), "DeleteUser");
         assert_eq!(op_name("PATCH", "/categories/{id}"), "UpdateCategory");
+        assert_eq!(op_name("POST", "/auth/login"), "Login");
+        assert_eq!(op_name("POST", "/api/v1/users/refresh"), "Refresh");
+        assert!(technical("/health") && technical("/metrics") && !technical("/orders"));
     }
 
     fn endpoint(id: &str, line: usize, name: &str, method: &str, route: &str) -> Fact {

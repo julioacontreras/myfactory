@@ -7,6 +7,7 @@ import { Link } from "react-router";
 import type { ModuleRules as Rules } from "../api/client";
 import {
   decisions,
+  dependencies,
   extracting,
   extractionSummary,
   operations,
@@ -138,6 +139,18 @@ function Section({ title, count, children }: { title: string; count: number; chi
   );
 }
 
+const DEPENDENCY_LABEL: Record<string, string> = {
+  module: "módulo",
+  pending: "pendiente",
+  external: "externo",
+};
+
+const DEPENDENCY_HELP: Record<string, string> = {
+  module: "Otro módulo del proyecto: se le llama por gRPC",
+  pending: "Un servicio interno que aún no existe en el proyecto: queda un stub para implementarlo después",
+  external: "Un sistema de fuera (una API pública, correo, colas)",
+};
+
 export function ModuleRulesCard({
   projectId,
   rules,
@@ -165,6 +178,7 @@ export function ModuleRulesCard({
   const ds = rules ? decisions(rules) : [];
   const os = rules ? operations(rules) : [];
   const ss = rules ? screens(rules) : [];
+  const deps = rules ? dependencies(rules) : [];
   const missing = uncovered(rules?.extraction);
   const hasRules = ts.length > 0;
   const running = extracting(rules);
@@ -292,6 +306,32 @@ export function ModuleRulesCard({
           ))}
         </ul>
       </Section>
+
+      {deps.length > 0 && (
+        <Section title="Dependencias" count={deps.length}>
+          <ul className="space-y-2 text-sm">
+            {deps.map((d) => (
+              <li key={d.id}>
+                <span className="font-mono font-semibold">{d.id}</span>
+                <span
+                  className={`ml-2 rounded px-1.5 py-0.5 text-xs ${
+                    d.kind === "pending" ? "bg-warn/15 text-warn" : d.kind === "module" ? "bg-ok/15 text-ok" : "bg-elevated text-muted"
+                  }`}
+                  title={DEPENDENCY_HELP[d.kind] ?? ""}
+                >
+                  {DEPENDENCY_LABEL[d.kind] ?? d.kind}
+                </span>
+                <span className="ml-2 text-xs text-muted">{d.via}</span>
+                <Origin projectId={projectId} trace={d.trace} />
+                <p className="text-muted">
+                  {d.kind === "module" && d.module ? `${d.module}${d.operation ? ` / ${d.operation}` : ""}` : d.target}
+                </p>
+                {d.used_by.length > 0 && <p className="text-xs text-muted">la usan {d.used_by.join(", ")}</p>}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
 
       <Section title="Reglas de negocio" count={rs.length}>
         <ul className="space-y-3 text-sm">

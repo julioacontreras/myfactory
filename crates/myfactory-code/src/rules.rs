@@ -292,7 +292,7 @@ pub struct Pending {
 /// Qué operaciones están generadas enteras, cuáles solo les faltan sus pasos
 /// `call` y cuáles se escriben a mano.
 pub fn pending(module: &str, set: &RuleSet) -> Option<Pending> {
-    use myfactory_rules::OperationKind;
+    use myfactory_rules::{DependencyKind, OperationKind};
     let ir = myfactory_ir::lower(module, set).ok()?;
     let mut text = String::new();
     let mut nothing = true;
@@ -329,6 +329,39 @@ pub fn pending(module: &str, set: &RuleSet) -> Option<Pending> {
             }
         };
         text.push_str(&line);
+        text.push('\n');
+    }
+    // A quién llama: los pasos `call` que lo usan lo hacen con esto.
+    let deps = set.operations.iter().flat_map(|o| &o.dependencies);
+    let mut lines = Vec::new();
+    for d in deps {
+        let used = if d.used_by.is_empty() {
+            String::new()
+        } else {
+            format!(" (la usan {})", d.used_by.join(", "))
+        };
+        lines.push(match d.kind {
+            DependencyKind::Module => {
+                let m = d.module.as_deref().unwrap_or(&d.id);
+                format!(
+                    "- {}: el módulo `{m}`{}{used}; llámalo por gRPC con su proto (`{m}/proto/{m}.proto`), dirección por variable de entorno.",
+                    d.id,
+                    d.operation.as_deref().map(|o| format!(", operación {o}")).unwrap_or_default()
+                )
+            }
+            DependencyKind::Pending => format!(
+                "- {}: servicio interno PENDIENTE ({} {}){used}. Aún no existe: déjalo como un trait con un cliente stub que devuelve error \"no implementado\", para implementarlo después. No lo inventes.",
+                d.id, d.via, d.target
+            ),
+            DependencyKind::External => format!(
+                "- {}: sistema externo ({} {}){used}; su URL y credenciales por variables de entorno.",
+                d.id, d.via, d.target
+            ),
+        });
+    }
+    if !lines.is_empty() {
+        text.push_str("\nDependencias:\n");
+        text.push_str(&lines.join("\n"));
         text.push('\n');
     }
     Some(Pending { text, nothing })
@@ -513,6 +546,19 @@ mod tests {
         let (set, _) = RuleSet::parse(&files);
         let p = pending("pedidos", &set).unwrap();
         assert!(p.nothing, "{}", p.text);
+        // Sus dependencias van al planificador; las pendientes, como stub.
+        let mut v: serde_json::Value = serde_json::from_str(&files["operations.json"]).unwrap();
+        v["dependencies"] = serde_json::json!([{"id": "payment_service", "kind": "pending", "target": "PaymentService", "via": "grpc", "used_by": ["ConfirmOrder"], "description": "d"}]);
+        let mut with_deps = files.clone();
+        with_deps.insert("operations.json".into(), v.to_string());
+        let (set2, _) = RuleSet::parse(&with_deps);
+        let p2 = pending("pedidos", &set2).unwrap();
+        assert!(
+            p2.text
+                .contains("- payment_service: servicio interno PENDIENTE"),
+            "{}",
+            p2.text
+        );
         assert!(p.text.contains("- GetOrder: generada entera"), "{}", p.text);
         // Sin el flujo de GetOrder, hay que escribirla.
         let mut v: serde_json::Value = serde_json::from_str(&files["operations.json"]).unwrap();

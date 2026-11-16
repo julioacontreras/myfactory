@@ -198,6 +198,8 @@ pub struct Input<'a> {
     /// El plan que escribió la persona: la fuente de las reglas en un módulo
     /// nuevo, e instrucciones que mandan sobre el legacy en uno migrado.
     pub plan: Option<&'a str>,
+    /// Los otros módulos del proyecto: a quién llama este.
+    pub others: &'a [crate::extraction::connections::OtherModule],
 }
 
 pub struct Outcome {
@@ -1550,6 +1552,14 @@ pub async fn extract(
         } else {
             " Cada línea `endpoint` ya es una operación, con el nombre propuesto tras la flecha: escríbela con ese id (o con uno de negocio mejor, y entonces pon en \"endpoint\" su método y ruta tal cual: \"POST /orders/{order_id}/confirm\"). Sus parámetros de ruta ya son campos de input: añade los del cuerpo. Las llamadas de fuera dicen qué usa cada operación (otro sistema o servicio)."
         };
+        let others_note = if input.others.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n\nOtros módulos del proyecto (si esta parte llama a uno, no rehagas su trabajo: es una dependencia):\n{}",
+                crate::extraction::connections::summary(input.others)
+            )
+        };
         let vocab = vocabulary_summary(&terms);
         let exposure = input.kind.exposure();
         // En una api, cada operación lleva su ruta HTTP (la del endpoint).
@@ -1560,7 +1570,7 @@ pub async fn extract(
         };
         let prompt = |chunk: &str, n: usize, total: usize| {
             format!(
-                "{header}\nPaso 2 de 3 (trozo {n} de {total}): las operaciones. Vocabulario:\n{vocab}\n\n{intro_ops} escribe las operaciones de negocio que expone esta parte. Une en una operación lo que el legacy reparte (ruta, controlador y servicio). Ignora las funciones de utilidad. exposure: \"{exposure}\". kind: \"command\" si cambia algo, \"query\" si solo lee, \"event\" si avisa de algo que ha pasado (sin output). input y output con los mismos tipos que los atributos (\"ref\" para un término). errors: los errores de negocio que puede devolver, con id y descripción (deja sus rules vacías). reads y writes: ids de términos. Deja rules y decisions vacías: se rellenan en el paso 3.{http}{endpoints_note}\n\nFormato: {{\"operations\": [{{\"id\": \"ConfirmOrder\", \"kind\": \"command\", \"description\": \"...\", \"exposure\": \"{exposure}\", \"input\": [{{\"id\": \"order_id\", \"type\": \"string\", \"required\": true}}], \"output\": [{{\"id\": \"order\", \"type\": \"ref\", \"ref\": \"order\", \"required\": true}}], \"errors\": [{{\"id\": \"ORDER_BELOW_MINIMUM\", \"description\": \"...\", \"rules\": []}}], \"rules\": [], \"decisions\": [], \"reads\": [\"order\"], \"writes\": [\"order\"], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\n{label}:\n{chunk}"
+                "{header}\nPaso 2 de 3 (trozo {n} de {total}): las operaciones. Vocabulario:\n{vocab}\n\n{intro_ops} escribe las operaciones de negocio que expone esta parte. Une en una operación lo que el legacy reparte (ruta, controlador y servicio). Ignora las funciones de utilidad. exposure: \"{exposure}\". kind: \"command\" si cambia algo, \"query\" si solo lee, \"event\" si avisa de algo que ha pasado (sin output). input y output con los mismos tipos que los atributos (\"ref\" para un término). errors: los errores de negocio que puede devolver, con id y descripción (deja sus rules vacías). reads y writes: ids de términos. Deja rules y decisions vacías: se rellenan en el paso 3.{http}{endpoints_note}{others_note}\n\nFormato: {{\"operations\": [{{\"id\": \"ConfirmOrder\", \"kind\": \"command\", \"description\": \"...\", \"exposure\": \"{exposure}\", \"input\": [{{\"id\": \"order_id\", \"type\": \"string\", \"required\": true}}], \"output\": [{{\"id\": \"order\", \"type\": \"ref\", \"ref\": \"order\", \"required\": true}}], \"errors\": [{{\"id\": \"ORDER_BELOW_MINIMUM\", \"description\": \"...\", \"rules\": []}}], \"rules\": [], \"decisions\": [], \"reads\": [\"order\"], \"writes\": [\"order\"], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\n{label}:\n{chunk}"
             )
         };
         if !op_lines.is_empty() {
@@ -1570,6 +1580,9 @@ pub async fn extract(
         // Rutas exactas, parámetros de ruta y los endpoints que faltaran.
         crate::extraction::skeleton::apply(&mut ops, &skeletons, input.kind == Kind::Api, exposure);
     }
+    // A quién llama el módulo (sin LLM): otros módulos, servicios pendientes
+    // y sistemas externos.
+    let dependencies = crate::extraction::connections::dependencies(&facts, &ops, input.others);
 
     meter.mark("operaciones", ask.spent());
 
@@ -1605,6 +1618,7 @@ pub async fn extract(
         let vocab = vocabulary_summary(&terms);
         let rules_text = rules_summary(&rules);
         let decisions_text = decisions_summary(&decisions);
+        let deps_text = crate::extraction::connections::deps_summary(&dependencies);
         let lines: Vec<String> = ops
             .iter()
             .filter(|o| o["kind"] != "event")
@@ -1620,7 +1634,7 @@ pub async fn extract(
             .collect();
         let prompt = |chunk: &str, n: usize, total: usize| {
             format!(
-                "{header}\nPaso de flujos (trozo {n} de {total}). Vocabulario:\n{vocab}\n\nReglas:\n{rules_text}\n\nDecisiones:\n{decisions_text}\n\n{FLOW_STEPS}\n\n{FLOW_FORMAT}\n\nOperaciones (una por línea):\n{chunk}"
+                "{header}\nPaso de flujos (trozo {n} de {total}). Vocabulario:\n{vocab}\n\nReglas:\n{rules_text}\n\nDecisiones:\n{decisions_text}\n\n{FLOW_STEPS}\n\nDependencias (otros módulos, servicios pendientes y sistemas externos):\n{deps_text}\nSi un paso llama a una, usa `call` con su id como name (\"pedidos\", \"payment_service\") y di en description qué operación usa y qué deja.\n\n{FLOW_FORMAT}\n\nOperaciones (una por línea):\n{chunk}"
             )
         };
         let parts = ask_chunks(ask, &lines, &prompt).await?;
@@ -1682,7 +1696,11 @@ pub async fn extract(
     if !ops.is_empty() {
         files.insert(
             myfactory_rules::OPERATIONS.into(),
-            json!({"version": VERSION, "operations": ops}),
+            if dependencies.is_empty() {
+                json!({"version": VERSION, "operations": ops})
+            } else {
+                json!({"version": VERSION, "operations": ops, "dependencies": dependencies})
+            },
         );
     }
     if !screens.is_empty() {
@@ -1746,6 +1764,7 @@ pub async fn extract(
         file == myfactory_rules::VOCABULARY
             || list_key(file).is_some_and(|k| !array(v, k).is_empty())
     });
+    prune_dependencies(&mut files);
     let (set, _) = to_ruleset(&files);
     if set.vocabulary.as_ref().is_none_or(|v| v.terms.is_empty()) {
         return Err(CallError::Other(anyhow::anyhow!(
@@ -1774,6 +1793,22 @@ pub async fn extract(
         "passes": meter.passes,
     });
     Ok(Outcome { set, report })
+}
+
+/// Las dependencias solo citan operaciones que siguen ahí.
+fn prune_dependencies(files: &mut Files) {
+    let Some(v) = files.get_mut(myfactory_rules::OPERATIONS) else {
+        return;
+    };
+    let ids: BTreeSet<String> = array(v, "operations")
+        .iter()
+        .filter_map(|o| o["id"].as_str().map(str::to_owned))
+        .collect();
+    for d in list_mut(v, "dependencies").into_iter().flatten() {
+        if let Some(u) = d["used_by"].as_array_mut() {
+            u.retain(|x| x.as_str().is_some_and(|x| ids.contains(x)));
+        }
+    }
 }
 
 fn count_needs_review(set: &RuleSet) -> usize {
@@ -2005,6 +2040,7 @@ mod tests {
             kind: Kind::Service,
             source: "",
             facts: &empty,
+            others: &[],
             plan: Some(SHOP_PLAN),
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
@@ -2051,6 +2087,7 @@ mod tests {
             kind: Kind::Service,
             source: "",
             facts: &empty,
+            others: &[],
             plan: Some("# Plan de orders\n<!-- rellena -->\n## Responsabilidad\n- \n"),
         };
         let Err(CallError::Other(e)) = extract(&mut fake, &input, &|_| {}).await else {
@@ -2076,6 +2113,7 @@ mod tests {
             kind: Kind::Service,
             source: "legacy/shop",
             facts: &facts,
+            others: &[],
             plan: Some("No migres los cupones.\n<!-- comentario -->"),
         };
         extract(&mut fake, &input, &|_| {}).await.unwrap();
@@ -2212,6 +2250,7 @@ mod tests {
             source: "legacy/shop",
             facts: &facts,
             plan: None,
+            others: &[],
         };
         extract(&mut fake, &input, &|_| {}).await.unwrap();
         let second = &fake.prompts[1];
@@ -2244,6 +2283,7 @@ mod tests {
             source: "legacy/shop",
             facts: &facts,
             plan: None,
+            others: &[],
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(out.report["counts"]["terms"], 2);
@@ -2327,6 +2367,7 @@ mod tests {
             source: "legacy/shop",
             facts: &facts,
             plan: None,
+            others: &[],
         };
         let stages = std::sync::Mutex::new(Vec::new());
         let progress = |s: String| stages.lock().unwrap().push(s);
@@ -2411,6 +2452,7 @@ mod tests {
             source: "legacy/shop",
             facts: &facts,
             plan: None,
+            others: &[],
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(out.report["counts"]["rules"], 1);
@@ -2453,6 +2495,7 @@ mod tests {
             source: "legacy/shop/web",
             facts: &facts,
             plan: None,
+            others: &[],
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(fake.prompts.len(), 3, "vocabulario, reglas y pantallas");
