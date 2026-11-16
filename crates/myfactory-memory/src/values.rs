@@ -1,5 +1,8 @@
 //! Servicio `ValueService`: valores de cada proyecto (tabla `project_values`).
 //!
+//! Cada valor es del proyecto (compartido por sus módulos) o de un módulo (sus
+//! variables de entorno, que mandan sobre las compartidas al desplegarlo).
+//!
 //! Los secretos llegan ya cifrados con `age` (clave pública) y se guardan tal
 //! cual: myfactory-memory no tiene la clave privada y nunca los descifra.
 //! Cada lectura y cada cambio de un secreto se registra en myfactory-tracking;
@@ -40,6 +43,7 @@ pub fn looks_encrypted(value: &[u8]) -> bool {
 }
 
 struct ValueRow {
+    module_id: Option<Uuid>,
     name: String,
     is_secret: bool,
     value: Vec<u8>,
@@ -51,6 +55,7 @@ struct ValueRow {
 impl ValueRow {
     fn from_row(row: &PgRow) -> sqlx::Result<Self> {
         Ok(Self {
+            module_id: row.try_get("module_id")?,
             name: row.try_get("name")?,
             is_secret: row.try_get("is_secret")?,
             value: row.try_get("value")?,
@@ -71,6 +76,7 @@ impl ValueRow {
             // El valor de un secreto nunca sale en la metadata.
             plain_value: (!self.is_secret)
                 .then(|| String::from_utf8_lossy(&self.value).into_owned()),
+            module_id: self.module_id.map(|m| m.to_string()).unwrap_or_default(),
         }
     }
 }
@@ -103,7 +109,29 @@ pub struct Values {
     pub ctx: Arc<Ctx>,
 }
 
+const COLUMNS: &str = "module_id, name, is_secret, value, destination, environment, updated_at";
+
 impl Values {
+    /// El ámbito de un valor: `None` (del proyecto) o un módulo del proyecto.
+    async fn scope<'e, E>(&self, db: E, project_id: Uuid, module_id: &str) -> Result<Option<Uuid>>
+    where
+        E: sqlx::PgExecutor<'e>,
+    {
+        if module_id.is_empty() {
+            return Ok(None);
+        }
+        let id = parse_uuid(module_id, "module_id")?;
+        let found: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM modules WHERE id = $1 AND project_id = $2")
+                .bind(id)
+                .bind(project_id)
+                .fetch_optional(db)
+                .await?;
+        found
+            .map(Some)
+            .ok_or_else(|| not_found("el módulo no existe en este proyecto"))
+    }
+
     /// Registra un paso de auditoría; si falla, la operación no debe seguir.
     async fn audit(
         &self,
@@ -147,21 +175,23 @@ impl Values {
 
         let mut tx = self.ctx.pool.begin().await?;
         load(&mut *tx, project_id).await?;
-        let row = sqlx::query(
-            "INSERT INTO project_values (project_id, name, is_secret, value, destination, environment) \
-             VALUES ($1, $2, $3, $4, $5, $6) \
-             ON CONFLICT (project_id, name) DO UPDATE SET \
+        let module_id = self.scope(&mut *tx, project_id, &req.module_id).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO project_values (project_id, module_id, name, is_secret, value, destination, environment) \
+             VALUES ($1, $7, $2, $3, $4, $5, $6) \
+             ON CONFLICT (project_id, module_id, name) DO UPDATE SET \
                is_secret = EXCLUDED.is_secret, value = EXCLUDED.value, \
                destination = EXCLUDED.destination, environment = EXCLUDED.environment, \
                updated_at = now() \
-             RETURNING name, is_secret, value, destination, environment, updated_at",
-        )
+             RETURNING {COLUMNS}"
+        )))
         .bind(project_id)
         .bind(&req.name)
         .bind(req.is_secret)
         .bind(&req.value)
         .bind(&req.destination)
         .bind(&req.environment)
+        .bind(module_id)
         .fetch_one(&mut *tx)
         .await?;
         let row = ValueRow::from_row(&row)?;
@@ -172,6 +202,7 @@ impl Values {
         };
         let details = serde_json::json!({
             "name": req.name,
+            "module_id": req.module_id,
             "destination": req.destination,
             "environment": req.environment,
             "requested_by": req.requested_by,
@@ -191,11 +222,15 @@ impl Values {
     async fn list(&self, req: ListValuesRequest) -> Result<ListValuesResponse> {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         load(&self.ctx.pool, project_id).await?;
-        let rows = sqlx::query(
-            "SELECT name, is_secret, value, destination, environment, updated_at \
-             FROM project_values WHERE project_id = $1 ORDER BY name",
-        )
+        let module_id = self
+            .scope(&self.ctx.pool, project_id, &req.module_id)
+            .await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM project_values \
+             WHERE project_id = $1 AND module_id IS NOT DISTINCT FROM $2 ORDER BY name"
+        )))
         .bind(project_id)
+        .bind(module_id)
         .fetch_all(&self.ctx.pool)
         .await?;
         let values = rows
@@ -209,12 +244,16 @@ impl Values {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         validate_name(&req.name)?;
         require_requester(&req.requested_by)?;
-        let row = sqlx::query(
-            "SELECT name, is_secret, value, destination, environment, updated_at \
-             FROM project_values WHERE project_id = $1 AND name = $2",
-        )
+        let module_id = self
+            .scope(&self.ctx.pool, project_id, &req.module_id)
+            .await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM project_values \
+             WHERE project_id = $1 AND name = $2 AND module_id IS NOT DISTINCT FROM $3"
+        )))
         .bind(project_id)
         .bind(&req.name)
+        .bind(module_id)
         .fetch_optional(&self.ctx.pool)
         .await?
         .ok_or_else(|| not_found("el valor no existe"))?;
@@ -229,7 +268,7 @@ impl Values {
             project_id,
             "secret.read",
             format!("Secreto {} leído por {}", req.name, req.requested_by),
-            serde_json::json!({"name": req.name, "requested_by": req.requested_by}),
+            serde_json::json!({"name": req.name, "module_id": req.module_id, "requested_by": req.requested_by}),
         )
         .await?;
         Ok(GetSecretResponse {
@@ -242,11 +281,14 @@ impl Values {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         validate_name(&req.name)?;
         let mut tx = self.ctx.pool.begin().await?;
+        let module_id = self.scope(&mut *tx, project_id, &req.module_id).await?;
         let is_secret: Option<bool> = sqlx::query_scalar(
-            "DELETE FROM project_values WHERE project_id = $1 AND name = $2 RETURNING is_secret",
+            "DELETE FROM project_values WHERE project_id = $1 AND name = $2 \
+             AND module_id IS NOT DISTINCT FROM $3 RETURNING is_secret",
         )
         .bind(project_id)
         .bind(&req.name)
+        .bind(module_id)
         .fetch_optional(&mut *tx)
         .await?;
         let is_secret = is_secret.ok_or_else(|| not_found("el valor no existe"))?;
@@ -262,7 +304,7 @@ impl Values {
             project_id,
             action,
             format!("{} borrado", req.name),
-            serde_json::json!({"name": req.name, "requested_by": req.requested_by}),
+            serde_json::json!({"name": req.name, "module_id": req.module_id, "requested_by": req.requested_by}),
         )
         .await?;
         tx.commit().await?;

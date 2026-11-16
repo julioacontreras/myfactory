@@ -136,6 +136,16 @@ export const api = {
     request<Value>("PUT", `${p(id)}/values/${enc(name)}`, body),
   deleteValue: (id: string, name: string) =>
     request<void>("DELETE", `${p(id)}/values/${enc(name)}`),
+  /** Variables de entorno de un módulo (sin las compartidas del proyecto). */
+  listModuleValues: (moduleId: string) =>
+    request<Value[]>("GET", `${m(moduleId)}/values`),
+  setModuleValue: (
+    moduleId: string,
+    name: string,
+    body: { value: string; is_secret: boolean },
+  ) => request<Value>("PUT", `${m(moduleId)}/values/${enc(name)}`, body),
+  deleteModuleValue: (moduleId: string, name: string) =>
+    request<void>("DELETE", `${m(moduleId)}/values/${enc(name)}`),
 
   /** Importa un zip en legacy/<name>/ (sin nombre, el del fichero). */
   importZip: (id: string, file: File, name = "") => {

@@ -338,7 +338,9 @@ function ValuesCard({ projectId, onValues }: { projectId: string; onValues: (v: 
         </Button>
       </form>
       <p className="mt-2 text-xs text-muted">
-        Los secretos se cifran en el servidor con la clave pública y su valor no se vuelve a mostrar.
+        Los secretos se cifran en el servidor con la clave pública y su valor no se vuelve a mostrar. Estos valores son
+        del proyecto: los de destino <code>deploy</code> los reciben todos sus módulos al desplegarse. Las variables de
+        un solo módulo van en su página (Variables de entorno) y mandan sobre estas.
       </p>
       <ErrorText error={error} />
     </Card>

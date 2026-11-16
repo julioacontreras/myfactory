@@ -97,6 +97,7 @@ fn valid_env_name(n: &str) -> bool {
 /// valores con destino `deploy`. Devuelve las variables y los avisos.
 pub fn module_env(
     values: &[(String, String)],
+    own: &BTreeMap<String, Vec<(String, String)>>,
     services: &[String],
 ) -> (BTreeMap<String, BTreeMap<String, String>>, Vec<String>) {
     let mut global = BTreeMap::new();
@@ -135,6 +136,19 @@ pub fn module_env(
             Some(m) => warnings.push(format!(
                 "{name}: no hay un módulo desplegado que se llame {m}; no se usa."
             )),
+        }
+    }
+    // Las variables del propio módulo mandan sobre todo lo demás.
+    for (m, vars) in own {
+        for (var, value) in vars {
+            if !valid_env_name(var) || value.contains('\0') {
+                warnings.push(format!("{m}: la variable {var} no es válida; no se usa."));
+                continue;
+            }
+            per_module
+                .entry(m.clone())
+                .or_default()
+                .insert(var.clone(), value.clone());
         }
     }
     let mut out = BTreeMap::new();
@@ -512,11 +526,38 @@ async fn progress(ctx: &Ctx, job: &DeployRow, message: impl Into<String>) {
     .await;
 }
 
+/// Las variables de cada módulo, por su nombre, en claro.
+async fn module_values(
+    ctx: &Ctx,
+    project: &str,
+) -> anyhow::Result<BTreeMap<String, Vec<(String, String)>>> {
+    let modules = ctx
+        .memory
+        .modules
+        .clone()
+        .list_modules(myfactory_proto::memory::v1::ListModulesRequest {
+            project_id: project.to_owned(),
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
+        .into_inner()
+        .modules;
+    let mut out = BTreeMap::new();
+    for m in modules {
+        let (_, env) = values(ctx, project, &m.id).await?;
+        if !env.is_empty() {
+            out.insert(m.name, env);
+        }
+    }
+    Ok(out)
+}
+
 /// Valores del proyecto en claro: los `DEPLOY_*` y las variables de entorno
 /// (destino `deploy`). Los secretos se descifran aquí.
 async fn values(
     ctx: &Ctx,
     project: &str,
+    module_id: &str,
 ) -> anyhow::Result<(BTreeMap<String, String>, Vec<(String, String)>)> {
     let list = ctx
         .memory
@@ -524,6 +565,7 @@ async fn values(
         .clone()
         .list_values(ListValuesRequest {
             project_id: project.to_owned(),
+            module_id: module_id.to_owned(),
         })
         .await
         .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
@@ -532,8 +574,10 @@ async fn values(
     let mut deploy = BTreeMap::new();
     let mut env = Vec::new();
     for v in list {
-        let is_deploy = v.name.starts_with("DEPLOY_");
-        if !is_deploy && v.destination.trim() != ENV_DESTINATION {
+        // Los DEPLOY_* son del proyecto; las variables de un módulo van todas
+        // a su entorno.
+        let is_deploy = module_id.is_empty() && v.name.starts_with("DEPLOY_");
+        if !is_deploy && module_id.is_empty() && v.destination.trim() != ENV_DESTINATION {
             continue;
         }
         if v.name == SSH_KEY && !v.is_secret {
@@ -548,6 +592,7 @@ async fn values(
                 .values
                 .clone()
                 .get_secret(GetSecretRequest {
+                    module_id: module_id.to_owned(),
                     project_id: project.to_owned(),
                     name: v.name.clone(),
                     requested_by: tracker::SERVICE.to_owned(),
@@ -587,7 +632,8 @@ async fn execute(
         .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
         .into_inner();
     let slug = worker::slug(&p.name);
-    let (deploy_values, env_values) = values(ctx, &project).await?;
+    let (deploy_values, env_values) = values(ctx, &project, "").await?;
+    let module_values = module_values(ctx, &project).await?;
     let cfg = config(&deploy_values, &slug).map_err(|e| anyhow::anyhow!(e))?;
     drop(deploy_values);
     let target = &cfg.target;
@@ -642,8 +688,16 @@ async fn execute(
             let release = release_name(&p.head_commit, chrono::Utc::now());
             store::set_deploy_target(&ctx.pool, job.id, &target.host, &p.head_commit, &release)
                 .await?;
-            let (bundle, has_gateway) =
-                pack(ctx, job, &project, &p.head_commit, &env_values, log).await?;
+            let (bundle, has_gateway) = pack(
+                ctx,
+                job,
+                &project,
+                &p.head_commit,
+                &env_values,
+                &module_values,
+                log,
+            )
+            .await?;
             drop(env_values);
             progress(
                 ctx,
@@ -764,6 +818,7 @@ async fn pack(
     project: &str,
     commit: &str,
     env_values: &[(String, String)],
+    module_values: &BTreeMap<String, Vec<(String, String)>>,
     log: &mut Log,
 ) -> anyhow::Result<(Vec<u8>, bool)> {
     let wt = ctx
@@ -786,7 +841,7 @@ async fn pack(
     let packed = match &compose {
         None => None,
         Some(compose) => {
-            let (env, warnings) = module_env(env_values, &services_of(compose));
+            let (env, warnings) = module_env(env_values, module_values, &services_of(compose));
             log.warnings.extend(warnings);
             log.env = env
                 .iter()
@@ -1002,7 +1057,7 @@ mod tests {
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
-        let (env, warnings) = module_env(&values, &services);
+        let (env, warnings) = module_env(&values, &BTreeMap::new(), &services);
         assert_eq!(
             env.keys().collect::<Vec<_>>(),
             ["api", "web"],
@@ -1011,6 +1066,14 @@ mod tests {
         assert_eq!(env["web"]["LOG_LEVEL"], "info");
         assert_eq!(env["api"]["LOG_LEVEL"], "debug", "la del módulo manda");
         assert_eq!(env["api"]["DATABASE_URL"], "postgres://u:p$x@db/app");
+        // Las variables del propio módulo mandan sobre las compartidas.
+        let own = BTreeMap::from([(
+            "web".to_string(),
+            vec![("LOG_LEVEL".to_string(), "warn".to_string())],
+        )]);
+        let (env2, _) = module_env(&values, &own, &services);
+        assert_eq!(env2["web"]["LOG_LEVEL"], "warn");
+        assert_eq!(env2["api"]["LOG_LEVEL"], "debug");
         assert!(!env["api"].contains_key("DEPLOY_HOST"));
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(warnings.iter().any(|w| w.contains("otro")));

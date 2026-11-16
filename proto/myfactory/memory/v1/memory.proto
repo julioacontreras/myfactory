@@ -524,6 +524,8 @@ message ValueMetadata {
   google.protobuf.Timestamp updated_at = 6;
   // Solo para valores no secretos.
   optional string plain_value = 7;
+  // Módulo al que pertenece; vacío = del proyecto (compartido por sus módulos).
+  string module_id = 8;
 }
 
 message SetValueRequest {
@@ -535,10 +537,14 @@ message SetValueRequest {
   string destination = 5;
   string environment = 6;
   string requested_by = 7;
+  // Vacío = valor del proyecto; si no, del módulo (que debe ser del proyecto).
+  string module_id = 8;
 }
 
 message ListValuesRequest {
   string project_id = 1;
+  // Vacío = los del proyecto; si no, solo los de ese módulo.
+  string module_id = 2;
 }
 
 message ListValuesResponse {
@@ -549,6 +555,7 @@ message GetSecretRequest {
   string project_id = 1;
   string name = 2;
   string requested_by = 3;                // servicio que lo pide, para la auditoría
+  string module_id = 4;                   // vacío = del proyecto
 }
 
 message GetSecretResponse {
@@ -560,6 +567,7 @@ message DeleteValueRequest {
   string project_id = 1;
   string name = 2;
   string requested_by = 3;
+  string module_id = 4;                   // vacío = del proyecto
 }
 
 message DeleteValueResponse {}
