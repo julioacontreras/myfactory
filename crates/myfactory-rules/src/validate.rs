@@ -836,6 +836,15 @@ impl<'a> V<'a> {
                     "SCREAMING_SNAKE_CASE",
                 );
                 self.text(f, &format!("{ep}.description"), &e.description);
+                if let Some(st) = e.status
+                    && !(400..500).contains(&st)
+                {
+                    self.err(
+                        f,
+                        &format!("{ep}.status"),
+                        format!("{st} no es un código de error de negocio (400-499)"),
+                    );
+                }
                 for r in &e.rules {
                     if self.set.rule(r).is_none() {
                         self.err(f, &ep, format!("la regla `{r}` no existe"));

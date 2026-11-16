@@ -1863,6 +1863,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "myfactory-codegen-rust",
  "myfactory-ir",
  "myfactory-llm",
  "myfactory-memory",

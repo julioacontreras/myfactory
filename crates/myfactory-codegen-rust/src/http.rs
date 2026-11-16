@@ -73,12 +73,23 @@ pub fn http_rs(ir: &Ir) -> String {
     s.push_str("        .with_state(state)\n}\n\n");
     s.push_str(
         "async fn openapi() -> impl IntoResponse {\n    ([(axum::http::header::CONTENT_TYPE, \"application/json\")], OPENAPI)\n}\n\n\
-         /// Código HTTP de un error de negocio, por su motivo.\n\
+         /// Código HTTP de un error de negocio: el suyo (el del legacy) o, si no\n\
+         /// tiene, por su motivo.\n\
          fn status_of(reason: &str) -> StatusCode {\n\
-         \x20   if reason.ends_with(\"NOT_FOUND\") {\n        StatusCode::NOT_FOUND\n\
-         \x20   } else if reason == \"FORBIDDEN\" || reason.ends_with(\"_FORBIDDEN\") {\n        StatusCode::FORBIDDEN\n\
-         \x20   } else if reason == \"UNAUTHORIZED\" || (reason.starts_with(\"INVALID_\") && reason.ends_with(\"TOKEN\")) {\n        StatusCode::UNAUTHORIZED\n\
-         \x20   } else {\n        StatusCode::UNPROCESSABLE_ENTITY\n    }\n}\n\n\
+         \x20   match reason {\n",
+    );
+    for e in ir.errors.iter().filter(|e| e.status.is_some()) {
+        s.push_str(&format!(
+            "        {:?} => StatusCode::from_u16({}).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY),\n",
+            e.id,
+            e.status.unwrap_or(422)
+        ));
+    }
+    s.push_str(
+        "        r if r.ends_with(\"NOT_FOUND\") => StatusCode::NOT_FOUND,\n\
+         \x20       r if r == \"FORBIDDEN\" || r.ends_with(\"_FORBIDDEN\") => StatusCode::FORBIDDEN,\n\
+         \x20       r if r == \"UNAUTHORIZED\" || (r.starts_with(\"INVALID_\") && r.ends_with(\"TOKEN\")) => StatusCode::UNAUTHORIZED,\n\
+         \x20       _ => StatusCode::UNPROCESSABLE_ENTITY,\n    }\n}\n\n\
          impl IntoResponse for OpError {\n    fn into_response(self) -> Response {\n\
          \x20       let (status, reason, description) = match &self {\n\
          \x20           OpError::Business(b) => (status_of(b.reason()), b.reason().to_owned(), b.description().to_owned()),\n\
@@ -239,6 +250,22 @@ pub fn openapi_json(ir: &Ir) -> String {
                 "4XX": {"description": format!("Error de negocio: {}", if errors.is_empty() { "ninguno".to_owned() } else { errors.join(", ") }), "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
             }
         });
+        // Los errores con su código (el del legacy), cada uno en el suyo.
+        for e in ir.errors.iter().filter(|e| errors.contains(&e.id.as_str())) {
+            if let Some(st) = e.status {
+                let entry = operation["responses"]
+                    .as_object_mut()
+                    .expect("respuestas")
+                    .entry(st.to_string())
+                    .or_insert_with(|| json!({"description": "", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}));
+                let d = entry["description"].as_str().unwrap_or("").to_owned();
+                entry["description"] = json!(if d.is_empty() {
+                    e.id.clone()
+                } else {
+                    format!("{d}, {}", e.id)
+                });
+            }
+        }
         if !parameters.is_empty() {
             operation["parameters"] = Value::Array(parameters);
         }

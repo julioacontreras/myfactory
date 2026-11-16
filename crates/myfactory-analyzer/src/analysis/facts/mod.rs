@@ -79,6 +79,9 @@ pub enum FactData {
         /// Si es un endpoint: método y ruta.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         http: Option<Http>,
+        /// Qué recibe y qué responde un handler HTTP (JS/TS), si se ve.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        io: Option<Io>,
     },
     /// Condición que corta el flujo (cláusula de guarda).
     Branch {
@@ -150,6 +153,101 @@ pub struct NamedValue {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub value: String,
+}
+
+/// La entrada y las respuestas de un handler HTTP, sacadas del AST: los
+/// campos que lee de `req.body`, `req.query` y `req.params` (o de sus tipos
+/// y decoradores), las respuestas con estado y quién lo atiende.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct Io {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body: Vec<Field>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub query: Vec<Field>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<Field>,
+    /// Tipo o esquema del cuerpo entero (`CreateOrderDto`, `createOrderSchema`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body_type: String,
+    /// Tipo o esquema de la query entera.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub query_type: String,
+    /// Respuestas con estado explícito (`res.status(404).json(...)`,
+    /// `throw new NotFoundException(...)`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<Reply>,
+    /// Lo que corre antes del handler (`authenticate`, `requireRole('admin')`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub middlewares: Vec<String>,
+    /// La función que lo atiende, si está en otro sitio (`ordersController.create`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub handler: String,
+}
+
+impl Io {
+    pub fn is_empty(&self) -> bool {
+        *self == Io::default()
+    }
+}
+
+/// Una línea con lo que recibe y responde un handler, para el prompt:
+/// `body {email: string, password} · responde 201, 404 "Not found" · antes: auth`.
+pub fn io_summary(io: &Io) -> String {
+    let fields = |fs: &[Field]| {
+        fs.iter()
+            .map(|f| {
+                let opt = if f.optional { "?" } else { "" };
+                if f.type_hint.is_empty() {
+                    format!("{}{opt}", f.name)
+                } else {
+                    format!("{}{opt}: {}", f.name, f.type_hint)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut parts = Vec::new();
+    for (label, fs, ty) in [
+        ("path", &io.path, ""),
+        ("body", &io.body, io.body_type.as_str()),
+        ("query", &io.query, io.query_type.as_str()),
+    ] {
+        match (fs.is_empty(), ty.is_empty()) {
+            (true, true) => {}
+            (false, true) => parts.push(format!("{label} {{{}}}", fields(fs))),
+            (true, false) => parts.push(format!("{label}: {ty}")),
+            (false, false) => parts.push(format!("{label}: {ty} {{{}}}", fields(fs))),
+        }
+    }
+    if !io.replies.is_empty() {
+        let rs: Vec<String> = io
+            .replies
+            .iter()
+            .map(|r| {
+                if r.detail.is_empty() {
+                    r.status.to_string()
+                } else {
+                    format!("{} {:?}", r.status, r.detail)
+                }
+            })
+            .collect();
+        parts.push(format!("responde {}", rs.join(", ")));
+    }
+    if !io.middlewares.is_empty() {
+        parts.push(format!("antes: {}", io.middlewares.join(", ")));
+    }
+    if !io.handler.is_empty() {
+        parts.push(format!("lo atiende {}", io.handler));
+    }
+    parts.join(" · ")
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    /// El mensaje o lo que se devuelve, recortado.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

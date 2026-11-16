@@ -999,6 +999,7 @@ impl Lower<'_> {
             for e in &o.errors {
                 match errors.iter_mut().find(|x| x.id == e.id) {
                     Some(x) => {
+                        x.status = x.status.or(e.status);
                         for r in &e.rules {
                             if !x.rules.contains(r) {
                                 x.rules.push(r.clone());
@@ -1010,6 +1011,7 @@ impl Lower<'_> {
                         name: pascal(&e.id.to_ascii_lowercase()),
                         description: e.description.clone(),
                         rules: e.rules.clone(),
+                        status: e.status,
                     }),
                 }
             }
