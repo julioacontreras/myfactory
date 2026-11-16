@@ -64,6 +64,7 @@ pub fn files(ir: &Ir, proto: &str) -> Vec<File> {
         g("src/generated/schema.sql", crate::pg::schema_sql(ir)),
         g("src/generated/pg.rs", crate::pg::pg_rs(ir)),
         g("src/generated/proto_conv.rs", proto_conv(ir)),
+        g("src/generated/grpc.rs", grpc(ir)),
         g("src/generated/flows.rs", crate::flow::flows(ir)),
         g("src/generated/tests.rs", tests(ir)),
         s("Cargo.toml", cargo_toml(ir)),
@@ -150,7 +151,7 @@ fn generated_mod() -> String {
         "//! Lo que sale de las reglas sin LLM: tipos, reglas, decisiones, errores,\n\
          //! repositorios y conversiones con el .proto. Las operaciones (`crate::ops`)\n\
          //! lo usan.\n\n\
-         pub mod decisions;\npub mod errors;\npub mod feel;\npub mod flows;\npub mod pg;\npub mod proto_conv;\npub mod rules;\npub mod store;\npub mod types;\n\n\
+         pub mod decisions;\npub mod errors;\npub mod feel;\npub mod flows;\npub mod grpc;\npub mod pg;\npub mod proto_conv;\npub mod rules;\npub mod store;\npub mod types;\n\n\
          #[cfg(test)]\nmod tests;\n",
     );
     s
@@ -473,8 +474,12 @@ fn cell_code(cell: &TCell, var: &str, ty: &IrType) -> String {
 
 fn errors(ir: &Ir) -> String {
     let mut s = header();
-    s.push_str("//! Errores de negocio de las operaciones, con su motivo del .proto\n//! (`ErrorReason`).\n#![allow(clippy::all)]\n\n");
-    s.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum BusinessError {\n");
+    s.push_str(
+        "//! Errores de las operaciones: los de negocio (`BusinessError`, de las\n\
+         //! reglas) y el de una operación (`OpError`), que el servidor gRPC o HTTP\n\
+         //! traduce a su protocolo.\n#![allow(clippy::all)]\n\n\
+         #[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum BusinessError {\n",
+    );
     for e in &ir.errors {
         s.push_str(&doc("    ", &e.description));
         let _ = writeln!(s, "    {},", e.name);
@@ -492,21 +497,74 @@ fn errors(ir: &Ir) -> String {
             quoted(&e.description)
         );
     }
-    s.push_str("        }\n    }\n\n    /// El motivo como valor del enum `ErrorReason` del .proto.\n    pub fn proto(&self) -> crate::pb::ErrorReason {\n        match *self {\n");
-    for e in &ir.errors {
-        let _ = writeln!(
-            s,
-            "            Self::{n} => crate::pb::ErrorReason::{n},",
-            n = e.name
-        );
-    }
     s.push_str(
         "        }\n    }\n}\n\n\
          impl std::fmt::Display for BusinessError {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        write!(f, \"{}: {}\", self.reason(), self.description())\n    }\n}\n\n\
          impl std::error::Error for BusinessError {}\n\n\
-         /// Un error de negocio es `FAILED_PRECONDITION`, con el motivo delante.\n\
-         impl From<BusinessError> for tonic::Status {\n    fn from(e: BusinessError) -> Self {\n        tonic::Status::failed_precondition(e.to_string())\n    }\n}\n",
+         /// Cómo termina mal una operación.\n\
+         #[derive(Debug, Clone, PartialEq)]\npub enum OpError {\n\
+         \x20   /// Una regla de negocio no se cumple.\n    Business(BusinessError),\n\
+         \x20   /// La entrada no es válida (un valor que no se puede leer, una clave que falta).\n    Invalid(String),\n\
+         \x20   /// La operación aún no está escrita.\n    NotImplemented(String),\n\
+         \x20   /// Un fallo que no es de negocio (el almacén no responde...).\n    Internal(String),\n}\n\n\
+         impl std::fmt::Display for OpError {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        match self {\n\
+         \x20           OpError::Business(e) => write!(f, \"{e}\"),\n\
+         \x20           OpError::Invalid(m) | OpError::NotImplemented(m) | OpError::Internal(m) => f.write_str(m),\n        }\n    }\n}\n\n\
+         impl std::error::Error for OpError {}\n\n\
+         impl From<BusinessError> for OpError {\n    fn from(e: BusinessError) -> Self {\n        OpError::Business(e)\n    }\n}\n\n\
+         impl From<super::store::StoreError> for OpError {\n    fn from(e: super::store::StoreError) -> Self {\n        OpError::Internal(format!(\"almacén: {e}\"))\n    }\n}\n",
     );
+    s
+}
+
+/// `src/generated/grpc.rs` (service): de gRPC a las operaciones y de sus
+/// errores a `tonic::Status`.
+fn grpc(ir: &Ir) -> String {
+    let mut s = header();
+    s.push_str(
+        "//! El servicio gRPC sobre las operaciones: convierte los mensajes del\n\
+         //! .proto en los tipos del dominio y los errores en `tonic::Status`.\n\
+         #![allow(unused_imports, clippy::all)]\n\n\
+         use tonic::Status;\n\n\
+         use super::errors::{BusinessError, OpError};\nuse super::flows;\nuse super::store::StoreError;\nuse super::types::*;\n\
+         use crate::pb;\nuse crate::state::AppState;\n\n\
+         /// Un error de negocio es `FAILED_PRECONDITION`, con el motivo delante.\n\
+         impl From<BusinessError> for Status {\n    fn from(e: BusinessError) -> Self {\n        Status::failed_precondition(e.to_string())\n    }\n}\n\n\
+         impl From<OpError> for Status {\n    fn from(e: OpError) -> Self {\n        match e {\n\
+         \x20           OpError::Business(b) => b.into(),\n\
+         \x20           OpError::Invalid(m) => Status::invalid_argument(m),\n\
+         \x20           OpError::NotImplemented(m) => Status::unimplemented(m),\n\
+         \x20           OpError::Internal(m) => Status::internal(m),\n        }\n    }\n}\n\n\
+         /// Un fallo del almacén es un error interno.\n\
+         impl From<StoreError> for Status {\n    fn from(e: StoreError) -> Self {\n        Status::internal(format!(\"almacén: {e}\"))\n    }\n}\n\n\
+         /// Un paso `call` escrito con `tonic::Status` también vale.\n\
+         impl From<Status> for OpError {\n    fn from(s: Status) -> Self {\n        match s.code() {\n\
+         \x20           tonic::Code::InvalidArgument => OpError::Invalid(s.message().to_owned()),\n\
+         \x20           tonic::Code::Unimplemented => OpError::NotImplemented(s.message().to_owned()),\n\
+         \x20           _ => OpError::Internal(s.message().to_owned()),\n        }\n    }\n}\n\n\
+         impl BusinessError {\n    /// El motivo como valor del enum `ErrorReason` del .proto.\n    pub fn proto(&self) -> pb::ErrorReason {\n        match *self {\n",
+    );
+    for e in &ir.errors {
+        let _ = writeln!(
+            s,
+            "            Self::{n} => pb::ErrorReason::{n},",
+            n = e.name
+        );
+    }
+    s.push_str("        }\n    }\n}\n");
+    for op in rpcs(ir) {
+        let Some(flow) = &op.flow else { continue };
+        let _ = write!(
+            s,
+            "\n/// {id} por gRPC.\npub async fn {f}(state: &AppState, request: pb::{id}Request) -> Result<pb::{id}Response, Status> {{\n\
+             \x20   let input = {req}::try_from(request)?;\n\
+             \x20   let out = flows::{f}(state, input).await?;\n\
+             \x20   Ok(pb::{id}Response::from(&out))\n}}\n",
+            id = op.id,
+            f = op.fn_name,
+            req = flow.request.name
+        );
+    }
     s
 }
 
@@ -1017,7 +1075,7 @@ fn server_rs(ir: &Ir) -> String {
     for op in rpcs(ir) {
         // Con flujo, el código generado; sin él, el del programador.
         let call = if op.flow.is_some() {
-            format!("crate::generated::flows::{}", op.fn_name)
+            format!("crate::generated::grpc::{}", op.fn_name)
         } else {
             format!("crate::ops::{}::handle", op.fn_name)
         };

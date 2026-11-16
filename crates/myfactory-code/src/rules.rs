@@ -54,7 +54,7 @@ pub fn stack(kind: &str, module: &str) -> String {
              - `src/generated/flows.rs`: las operaciones con flujo en las reglas, ya \
              escritas (cargar, comprobar reglas, decidir, guardar, responder). De ellas solo \
              faltan sus pasos `call`: funciones en `src/ops/<op>.rs` con la firma \
-             `pub async fn paso(state: &AppState, flow: &mut XFlow) -> Result<(), Status>`, \
+             `pub async fn paso(state: &AppState, flow: &mut XFlow) -> Result<(), OpError>` (`BusinessError::X.into()` para un error de negocio), \
              que leen y cambian las variables del flujo.\n\
              - Las operaciones sin flujo se escriben enteras en `src/ops/<op>.rs` \
              (`pub async fn handle(state: &AppState, request: pb::XRequest) -> \

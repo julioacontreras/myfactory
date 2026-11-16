@@ -877,7 +877,72 @@ impl<'a> V<'a> {
                     "una consulta (`query`) no escribe: es un `command`",
                 );
             }
+            self.http(&p, o);
             self.flow(&p, o);
+        }
+    }
+
+    /// Ruta HTTP: solo en operaciones públicas; sus parámetros son campos de
+    /// la entrada y, sin cuerpo (GET, DELETE), la entrada son valores sueltos.
+    fn http(&mut self, p: &str, o: &Operation) {
+        let f = OPERATIONS;
+        let Some(h) = &o.http else { return };
+        let at = format!("{p}.http");
+        if o.exposure != Exposure::Public {
+            self.err(
+                f,
+                &at,
+                "solo una operación pública (de un módulo api) tiene ruta HTTP",
+            );
+        }
+        if o.kind == OperationKind::Event {
+            self.err(f, &at, "un evento no tiene ruta HTTP");
+        }
+        if !h.path.starts_with('/') || h.path.contains("//") || h.path.contains(char::is_whitespace)
+        {
+            self.err(
+                f,
+                &format!("{at}.path"),
+                format!(
+                    "ruta no válida: `{}` (empieza por / y sin espacios)",
+                    h.path
+                ),
+            );
+        }
+        static PARAM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([^}/]*)\}").unwrap());
+        for c in PARAM.captures_iter(&h.path) {
+            let name = &c[1];
+            match o.input.iter().find(|a| a.id == name) {
+                None => self.err(
+                    f,
+                    &format!("{at}.path"),
+                    format!("`{{{name}}}` no es un campo de `input`"),
+                ),
+                Some(a) if a.many || a.value_type == ValueType::Ref => self.err(
+                    f,
+                    &format!("{at}.path"),
+                    format!(
+                        "`{{{name}}}` va en la ruta: tiene que ser un valor, no una lista ni un ref"
+                    ),
+                ),
+                _ => {}
+            }
+        }
+        if !h.method.has_body() {
+            for a in &o.input {
+                if a.value_type == ValueType::Ref || a.many {
+                    self.err(
+                        f,
+                        &at,
+                        format!(
+                            "{} no lleva cuerpo: `{}` ({}) no cabe en la ruta ni en la query; usa POST, PUT o PATCH",
+                            h.method.as_str(),
+                            a.id,
+                            if a.many { "una lista" } else { "un ref" }
+                        ),
+                    );
+                }
+            }
         }
     }
 

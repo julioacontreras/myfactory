@@ -419,7 +419,7 @@ async fn service_module_is_written_from_its_rules_in_rust() {
     assert!(
         read(mem.clone(), &p.id, "pedidos/src/server.rs")
             .await
-            .contains("crate::generated::flows::confirm_order(")
+            .contains("crate::generated::grpc::confirm_order(")
     );
     let stub = read(mem.clone(), &p.id, "pedidos/src/ops/confirm_order.rs").await;
     assert!(stub.contains("pub async fn reserve_stock("), "{stub}");
