@@ -222,3 +222,13 @@ pub fn new_id() -> String {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("{nanos:016x}{n:016x}")
 }
+
+/// Dos entidades son la misma: por la clave con la que están guardadas o,
+/// si alguna aún no la tiene, por sus valores.
+pub fn same<T: PartialEq + super::store::Keyed>(a: Option<&T>, b: Option<&T>) -> Option<bool> {
+    let (a, b) = (a?, b?);
+    Some(match (a.stored_key(), b.stored_key()) {
+        (Some(x), Some(y)) => x == y,
+        _ => a == b,
+    })
+}

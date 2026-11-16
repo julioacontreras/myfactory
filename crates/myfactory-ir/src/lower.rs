@@ -402,7 +402,7 @@ impl Lower<'_> {
                         };
                         self.check_comparable(file, at, &a, &b)?;
                         if !matches!(cop, CmpOp::Eq | CmpOp::Ne)
-                            && matches!(a.ty, IrType::Boolean | IrType::Enum(_))
+                            && matches!(a.ty, IrType::Boolean | IrType::Enum(_) | IrType::Ref(_))
                         {
                             self.issue(
                                 file,
