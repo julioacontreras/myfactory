@@ -42,6 +42,9 @@ pub struct Caller {
     /// Coste acumulado de la extracción (millonésimas de dólar).
     pub spent_micros: i64,
     pub calls: u32,
+    /// Tokens de entrada y de salida de la extracción.
+    pub input_tokens: u64,
+    pub output_tokens: u64,
     /// Carpeta de `legacy/` que el agente puede leer (la de su parte).
     pub read_prefix: String,
 }
@@ -62,6 +65,8 @@ impl Caller {
             choice,
             spent_micros: 0,
             calls: 0,
+            input_tokens: 0,
+            output_tokens: 0,
             read_prefix: String::new(),
         })
     }
@@ -134,6 +139,9 @@ impl Caller {
         };
         let cost = usage.cost_micros_usd as i64;
         self.spent_micros += cost;
+        self.input_tokens +=
+            usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
+        self.output_tokens += usage.output_tokens;
         if cost > 0
             && let Err(e) = store::add_cost(&self.ctx.pool, self.extraction_id, cost).await
         {

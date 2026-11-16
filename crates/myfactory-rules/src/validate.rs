@@ -787,6 +787,7 @@ impl<'a> V<'a> {
 
     fn operations(&mut self, ops: &'a Operations) {
         let f = OPERATIONS;
+        self.dependencies(ops);
         self.unique(
             f,
             ops.operations
@@ -879,6 +880,42 @@ impl<'a> V<'a> {
             }
             self.http(&p, o);
             self.flow(&p, o);
+        }
+    }
+
+    /// Dependencias: ids únicos, las operaciones que las usan existen y un
+    /// módulo lleva su nombre. Que el módulo exista lo sabe el proyecto, no
+    /// estas reglas.
+    fn dependencies(&mut self, ops: &Operations) {
+        let f = OPERATIONS;
+        self.unique(
+            f,
+            ops.dependencies
+                .iter()
+                .enumerate()
+                .map(|(i, d)| (format!("dependencies[{i}]"), d.id.as_str())),
+        );
+        let ids: BTreeSet<&str> = ops.operations.iter().map(|o| o.id.as_str()).collect();
+        for (i, d) in ops.dependencies.iter().enumerate() {
+            let p = format!("dependencies[{i}]");
+            self.id_format(f, &format!("{p}.id"), &d.id, &SNAKE, "snake_case");
+            self.text(f, &format!("{p}.description"), &d.description);
+            if d.kind == DependencyKind::Module && d.module.as_deref().is_none_or(str::is_empty) {
+                self.err(
+                    f,
+                    &format!("{p}.module"),
+                    "una dependencia de un módulo dice cuál",
+                );
+            }
+            for u in &d.used_by {
+                if !ids.contains(u.as_str()) {
+                    self.warn(
+                        f,
+                        &format!("{p}.used_by"),
+                        format!("la operación `{u}` no existe"),
+                    );
+                }
+            }
         }
     }
 

@@ -52,6 +52,20 @@ export type Operation = {
   trace: Trace[];
 };
 
+/** Algo de fuera que usa el módulo: otro módulo, un servicio que aún no
+ * existe (pendiente) o un sistema externo. */
+export type Dependency = {
+  id: string;
+  kind: "module" | "pending" | "external" | string;
+  target: string;
+  via: string;
+  module?: string;
+  operation?: string;
+  used_by: string[];
+  description: string;
+  trace: Trace[];
+};
+
 export type Screen = {
   id: string;
   name: string;
@@ -137,6 +151,20 @@ export function operations(rules: ModuleRules): Operation[] {
       .map((st) => str(st.name)),
     status: str(o.status),
     trace: traces(o.trace),
+  }));
+}
+
+export function dependencies(rules: ModuleRules): Dependency[] {
+  return list(rules, "operations", "dependencies").map((d) => ({
+    id: str(d.id),
+    kind: str(d.kind),
+    target: str(d.target),
+    via: str(d.via),
+    module: str(d.module) || undefined,
+    operation: str(d.operation) || undefined,
+    used_by: strs(d.used_by),
+    description: str(d.description),
+    trace: traces(d.trace),
   }));
 }
 

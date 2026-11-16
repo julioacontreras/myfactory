@@ -11,7 +11,9 @@
 //! revisión humana y no escribe nada.
 
 pub mod agent;
+pub mod connections;
 pub mod llm;
+pub mod skeleton;
 pub mod store;
 
 use std::path::Path;
@@ -136,6 +138,73 @@ fn kind_of(k: i32) -> anyhow::Result<Kind> {
     })
 }
 
+/// Los otros módulos del proyecto, con las operaciones de sus reglas (si
+/// las tienen). Lo que no se pueda leer se queda fuera: es una ayuda.
+async fn other_modules(ctx: &Arc<Ctx>, project: &str, own: &str) -> Vec<connections::OtherModule> {
+    let Ok(list) = ctx
+        .memory
+        .modules
+        .clone()
+        .list_modules(myfactory_proto::memory::v1::ListModulesRequest {
+            project_id: project.to_owned(),
+        })
+        .await
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for m in list
+        .into_inner()
+        .modules
+        .into_iter()
+        .filter(|m| m.id != own)
+    {
+        let read = ctx
+            .memory
+            .workspace
+            .clone()
+            .read_files(ReadFilesRequest {
+                project_id: project.to_owned(),
+                commit: String::new(),
+                paths: vec![format!("{}/rules/{}", m.path, myfactory_rules::OPERATIONS)],
+            })
+            .await;
+        let operations = read
+            .ok()
+            .and_then(|r| r.into_inner().files.into_iter().next())
+            .and_then(|f| serde_json::from_slice::<Value>(&f.content).ok())
+            .map(|v| {
+                v["operations"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|o| {
+                        let id = o["id"].as_str()?.to_owned();
+                        let route = o["http"]["path"].as_str().map(|p| {
+                            format!(
+                                "{} {p}",
+                                o["http"]["method"]
+                                    .as_str()
+                                    .unwrap_or("")
+                                    .to_ascii_uppercase()
+                            )
+                        });
+                        Some((id, route))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push(connections::OtherModule {
+            kind: kind_of(m.kind)
+                .map(|k| k.as_str().to_owned())
+                .unwrap_or_default(),
+            name: m.name,
+            operations,
+        });
+    }
+    out
+}
+
 /// Ejecuta la extracción. Devuelve el commit, el informe y el texto final.
 async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, String), JobError> {
     let project = job.project_id.to_string();
@@ -215,12 +284,14 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
     let progress = move |s: String| {
         let _ = tx.send(s);
     };
+    let others = other_modules(ctx, &project, &module.id).await;
     let input = agent::Input {
         module: &module.name,
         kind,
         source: &module.source_path,
         facts: &facts,
         plan: Some(&module.plan_markdown),
+        others: &others,
     };
     let result = agent::extract(&mut caller, &input, &progress).await;
     drop(progress);
@@ -348,6 +419,46 @@ impl agent::Ask for Caller {
             StopReason::MaxTokens => Err(CallError::TooLong),
             _ => Ok(r.text()),
         }
+    }
+
+    fn spent(&self) -> agent::Spent {
+        agent::Spent {
+            calls: self.calls,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            cost_micros_usd: self.spent_micros,
+        }
+    }
+
+    async fn search(&mut self, query: &str) -> Result<String, String> {
+        let hits = self
+            .ctx
+            .memory
+            .graph
+            .clone()
+            .find_symbols(myfactory_proto::memory::v1::FindSymbolsRequest {
+                project_id: self.project_id.to_string(),
+                query: query.chars().take(100).collect(),
+                limit: 20,
+            })
+            .await
+            .map_err(|s| s.message().to_owned())?
+            .into_inner()
+            .hits;
+        if hits.is_empty() {
+            return Ok("(nada)\n".into());
+        }
+        Ok(hits
+            .iter()
+            .map(|h| {
+                let mut l = format!("- {} {} — {}:{}", h.kind, h.name, h.path, h.line);
+                if !h.imported_by.is_empty() {
+                    l.push_str(&format!(" (lo importan: {})", h.imported_by.join(", ")));
+                }
+                l.push('\n');
+                l
+            })
+            .collect())
     }
 
     async fn read_code(&mut self, file: &str, from: u32, to: u32) -> Result<String, String> {

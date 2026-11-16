@@ -19,6 +19,8 @@ use std::path::Path;
 use serde::Serialize;
 
 use endpoints::Endpoint;
+
+pub mod grpc;
 use files::{LanguageStat, SourceFile};
 use parse::Lang;
 
@@ -210,6 +212,8 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
     progress("Endpoints");
     let mut all_endpoints = Vec::new();
     let mut per_file_endpoints: Vec<Vec<Endpoint>> = vec![Vec::new(); files.len()];
+    // Clientes gRPC: llamadas a otros servicios (internos).
+    let mut grpc_clients: Vec<(String, grpc::GrpcClient)> = Vec::new();
     for (i, f) in files.iter().enumerate() {
         if let Some(t) = &f.text
             && !f.is_test()
@@ -223,6 +227,9 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
             let found = endpoints::find(&f.path, t, calls);
             all_endpoints.extend(found.iter().cloned());
             per_file_endpoints[i] = found;
+            for c in grpc::find(t) {
+                grpc_clients.push((f.path.clone(), c));
+            }
         }
     }
 
@@ -265,22 +272,60 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
         info.imports = resolved.files.into_iter().collect();
         info.packages = resolved.packages.into_iter().collect();
     }
-    // Los endpoints también son operaciones, en cualquier lenguaje.
+    // Los endpoints también son operaciones, en cualquier lenguaje, con la
+    // función que los atiende si se ve: la que empieza justo debajo (un
+    // decorador o una anotación sobre el método: Nest, Flask, FastAPI, Spring).
+    let mut endpoint_facts = Vec::new();
     for e in &all_endpoints {
-        all_facts.push(facts::Fact {
+        let handler = all_facts
+            .iter()
+            .filter(|f| f.file == e.file && f.line >= e.line && f.line <= e.line + 6)
+            .filter_map(|f| match &f.data {
+                facts::FactData::Operation {
+                    name,
+                    params,
+                    returns,
+                    http: None,
+                    ..
+                } if !name.is_empty() => Some((f.line, f.scope.clone(), name, params, returns)),
+                _ => None,
+            })
+            .min_by_key(|h| h.0);
+        let (scope, name, params, returns) = match handler {
+            Some((_, scope, name, params, returns)) => {
+                (scope, name.clone(), params.clone(), returns.clone())
+            }
+            None => Default::default(),
+        };
+        endpoint_facts.push(facts::Fact {
             id: String::new(),
             file: e.file.clone(),
             line: e.line,
-            scope: String::new(),
+            scope,
             data: facts::FactData::Operation {
-                name: String::new(),
-                params: Vec::new(),
-                returns: String::new(),
+                name,
+                params,
+                returns,
                 exported: true,
                 http: Some(facts::Http {
                     method: e.method.clone(),
                     route: e.route.clone(),
                 }),
+            },
+        });
+    }
+    all_facts.extend(endpoint_facts);
+    // Un cliente gRPC es una llamada de fuera, a un servicio.
+    for (file, c) in grpc_clients {
+        all_facts.push(facts::Fact {
+            id: String::new(),
+            file,
+            line: c.line,
+            scope: String::new(),
+            data: facts::FactData::ExternalCall {
+                target: c.service,
+                method: String::new(),
+                via: "grpc".into(),
             },
         });
     }

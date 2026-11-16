@@ -407,7 +407,10 @@ async fn analyzes_the_imported_code() {
     assert_eq!(extraction.cost_micros_usd, 4_000);
     let report = myfactory_rpc::json::struct_to_json(extraction.report.as_ref().unwrap());
     assert_eq!(report["counts"]["rules"], 1, "{report}");
-    assert_eq!(report["needs_review"], 1, "confianza media: para revisar");
+    assert_eq!(
+        report["needs_review"], 1,
+        "confianza media: para revisar: {report}"
+    );
     assert!(report.get("plan_updated").is_none(), "{report}");
 
     // Las reglas están en main, en la carpeta del módulo, y son válidas.
