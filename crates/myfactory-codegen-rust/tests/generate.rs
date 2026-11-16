@@ -96,7 +96,7 @@ fn deterministic_and_marked() {
 /// Test de integración de los flujos de la tienda: lo que harían las
 /// operaciones de verdad, contra el código generado.
 const SHOP_FLOWS: &str = r#"
-use order_service::generated::{feel, flows, store::Repository, types::*};
+use order_service::generated::{feel, grpc, store::Repository, types::*};
 use order_service::{pb, state::AppState};
 
 fn order(amount: &str, tier: CustomerTier) -> Order {
@@ -122,14 +122,14 @@ fn confirm(id: &str) -> pb::ConfirmOrderRequest {
 async fn confirm_order_applies_discount_and_saves() {
     let state = state().await;
     state.order.save("o1", order("150", CustomerTier::Gold)).await.unwrap();
-    let r = flows::confirm_order(&state, confirm("o1")).await.unwrap();
+    let r = grpc::confirm_order(&state, confirm("o1")).await.unwrap();
     let o = r.order.unwrap();
     // D-001: oro y 150 → 10 %; R-001: 150 - 15.
     assert_eq!(feel::dec(&o.total), feel::dec("135"));
     assert_eq!(o.discount.as_deref().and_then(feel::dec), feel::dec("15"));
     assert_eq!(o.status, pb::order::Status::Confirmed as i32);
     assert_eq!(state.order.get("o1").await.unwrap().unwrap().status, OrderStatus::Confirmed);
-    let g = flows::get_order(&state, pb::GetOrderRequest { order_id: "o1".into() }).await.unwrap();
+    let g = grpc::get_order(&state, pb::GetOrderRequest { order_id: "o1".into() }).await.unwrap();
     assert_eq!(g.order.unwrap().status, pb::order::Status::Confirmed as i32);
 }
 
@@ -149,7 +149,7 @@ async fn confirm_order_in_postgres() {
     state.settings.save("default", Settings { min_order_amount: feel::dec("50").unwrap(), ..Default::default() }).await.unwrap();
     // El cliente es nuevo (sin clave): se guarda antes, con una; la línea va con el pedido.
     state.order.save("o1", order("150", CustomerTier::Gold)).await.unwrap();
-    let r = flows::confirm_order(&state, confirm("o1")).await.unwrap();
+    let r = grpc::confirm_order(&state, confirm("o1")).await.unwrap();
     assert_eq!(feel::dec(&r.order.unwrap().total), feel::dec("135"));
     let saved = state.order.get("o1").await.unwrap().unwrap();
     assert_eq!(saved.status, OrderStatus::Confirmed);
@@ -179,15 +179,15 @@ async fn confirm_order_in_postgres() {
 #[tokio::test]
 async fn confirm_order_errors() {
     let state = state().await;
-    let e = flows::confirm_order(&state, confirm("nope")).await.unwrap_err();
+    let e = grpc::confirm_order(&state, confirm("nope")).await.unwrap_err();
     assert!(e.message().starts_with("ORDER_NOT_FOUND"), "{e:?}");
     state.order.save("o2", order("20", CustomerTier::Basic)).await.unwrap();
-    let e = flows::confirm_order(&state, confirm("o2")).await.unwrap_err();
+    let e = grpc::confirm_order(&state, confirm("o2")).await.unwrap_err();
     assert!(e.message().starts_with("ORDER_BELOW_MINIMUM"), "{e:?}");
     let mut empty = order("0", CustomerTier::Basic);
     empty.lines.clear();
     state.order.save("o3", empty).await.unwrap();
-    let e = flows::confirm_order(&state, confirm("o3")).await.unwrap_err();
+    let e = grpc::confirm_order(&state, confirm("o3")).await.unwrap_err();
     assert!(e.message().starts_with("ORDER_WITHOUT_LINES"), "{e:?}");
     // Nada se guardó confirmado.
     assert_eq!(state.order.get("o2").await.unwrap().unwrap().status, OrderStatus::Draft);
@@ -319,7 +319,7 @@ pub async fn normalize_email(state: &AppState, flow: &mut RegisterCustomerFlow) 
 "#;
 
 const EXTRA_FLOWS: &str = r#"
-use shop_extra::generated::{flows, store::Repository, types::*};
+use shop_extra::generated::{grpc, store::Repository, types::*};
 use shop_extra::{pb, state::AppState};
 
 fn register(email: &str, tier: pb::register_customer_request::Tier) -> pb::RegisterCustomerRequest {
@@ -338,8 +338,8 @@ async fn add_line_appends_and_recalculates() {
         quantity: 1,
         amount: amount.into(),
     };
-    flows::add_line(&state, line("P-1", "30")).await.unwrap();
-    let r = flows::add_line(&state, line("P-2", "12.5")).await.unwrap();
+    grpc::add_line(&state, line("P-1", "30")).await.unwrap();
+    let r = grpc::add_line(&state, line("P-2", "12.5")).await.unwrap();
     let o = r.order.unwrap();
     assert_eq!(o.lines.len(), 2);
     assert_eq!(o.lines[1].product_code, "P-2");
@@ -353,7 +353,7 @@ async fn add_line_appends_and_recalculates() {
 async fn register_and_list() {
     use pb::register_customer_request::Tier;
     let state = AppState::default();
-    let r = flows::register_customer(&state, register("Ana@Example.com", Tier::Gold)).await.unwrap();
+    let r = grpc::register_customer(&state, register("Ana@Example.com", Tier::Gold)).await.unwrap();
     let c = r.customer.clone().unwrap();
     // Lo que produjo el segundo `call`, en la respuesta.
     assert_eq!(r.welcome_code, "W-ana@example.com");
@@ -366,10 +366,10 @@ async fn register_and_list() {
     assert_eq!(saved.tags, vec![CustomerTags::New, CustomerTags::Loyal]);
     assert_eq!(saved.badges, vec![CustomerBadges::Beta]);
     // Otra vez el mismo correo: EMAIL_TAKEN (lo busca con `where`).
-    let e = flows::register_customer(&state, register("ana@example.com", Tier::Vip)).await.unwrap_err();
+    let e = grpc::register_customer(&state, register("ana@example.com", Tier::Vip)).await.unwrap_err();
     assert!(e.message().starts_with("EMAIL_TAKEN"), "{e:?}");
-    flows::register_customer(&state, register("bea@example.com", Tier::Basic)).await.unwrap();
-    let list = flows::list_customers(&state, pb::ListCustomersRequest { tier: pb::list_customers_request::Tier::Gold as i32 }).await.unwrap();
+    grpc::register_customer(&state, register("bea@example.com", Tier::Basic)).await.unwrap();
+    let list = grpc::list_customers(&state, pb::ListCustomersRequest { tier: pb::list_customers_request::Tier::Gold as i32 }).await.unwrap();
     let emails: Vec<String> = list.customers.into_iter().map(|c| c.email).collect();
     assert_eq!(emails, ["ana@example.com"]);
 }

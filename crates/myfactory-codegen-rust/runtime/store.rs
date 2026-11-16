@@ -28,13 +28,6 @@ impl From<sqlx::Error> for StoreError {
     }
 }
 
-/// Un fallo del almacén es un error interno, no de negocio.
-impl From<StoreError> for tonic::Status {
-    fn from(e: StoreError) -> Self {
-        tonic::Status::internal(format!("almacén: {e}"))
-    }
-}
-
 pub type StoreResult<T> = Result<T, StoreError>;
 pub type Db = sqlx::PgPool;
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

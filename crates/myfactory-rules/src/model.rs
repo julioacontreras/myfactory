@@ -308,6 +308,11 @@ pub struct Operation {
     /// Términos que escribe.
     #[serde(default)]
     pub writes: Vec<String>,
+    /// Ruta HTTP de una operación pública (módulo `api`). En un módulo migrado
+    /// es la del endpoint del legacy (así sus clientes no cambian). Sin ella,
+    /// `POST /<operación>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http: Option<HttpRoute>,
     /// Qué hace, paso a paso. Con flujo, el código de la operación se genera
     /// sin LLM (salvo sus pasos `call`). Vacío: la escribe el programador.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -317,6 +322,43 @@ pub struct Operation {
     pub trace: Vec<Trace>,
     pub confidence: Confidence,
     pub status: Status,
+}
+
+/// Método y ruta de una operación pública.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HttpRoute {
+    pub method: HttpMethod,
+    /// Empieza por `/`; los parámetros entre llaves son campos de `input`
+    /// (`/orders/{order_id}/confirm`).
+    pub path: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum HttpMethod {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+impl HttpMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HttpMethod::Get => "GET",
+            HttpMethod::Post => "POST",
+            HttpMethod::Put => "PUT",
+            HttpMethod::Patch => "PATCH",
+            HttpMethod::Delete => "DELETE",
+        }
+    }
+
+    /// Sin cuerpo: la entrada va en la ruta y en la query.
+    pub fn has_body(self) -> bool {
+        !matches!(self, HttpMethod::Get | HttpMethod::Delete)
+    }
 }
 
 /// Paso del flujo de una operación.
