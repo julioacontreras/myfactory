@@ -265,17 +265,40 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
         info.imports = resolved.files.into_iter().collect();
         info.packages = resolved.packages.into_iter().collect();
     }
-    // Los endpoints también son operaciones, en cualquier lenguaje.
+    // Los endpoints también son operaciones, en cualquier lenguaje, con la
+    // función que los atiende si se ve: la que empieza justo debajo (un
+    // decorador o una anotación sobre el método: Nest, Flask, FastAPI, Spring).
+    let mut endpoint_facts = Vec::new();
     for e in &all_endpoints {
-        all_facts.push(facts::Fact {
+        let handler = all_facts
+            .iter()
+            .filter(|f| f.file == e.file && f.line >= e.line && f.line <= e.line + 6)
+            .filter_map(|f| match &f.data {
+                facts::FactData::Operation {
+                    name,
+                    params,
+                    returns,
+                    http: None,
+                    ..
+                } if !name.is_empty() => Some((f.line, f.scope.clone(), name, params, returns)),
+                _ => None,
+            })
+            .min_by_key(|h| h.0);
+        let (scope, name, params, returns) = match handler {
+            Some((_, scope, name, params, returns)) => {
+                (scope, name.clone(), params.clone(), returns.clone())
+            }
+            None => Default::default(),
+        };
+        endpoint_facts.push(facts::Fact {
             id: String::new(),
             file: e.file.clone(),
             line: e.line,
-            scope: String::new(),
+            scope,
             data: facts::FactData::Operation {
-                name: String::new(),
-                params: Vec::new(),
-                returns: String::new(),
+                name,
+                params,
+                returns,
                 exported: true,
                 http: Some(facts::Http {
                     method: e.method.clone(),
@@ -284,6 +307,7 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
             },
         });
     }
+    all_facts.extend(endpoint_facts);
     all_facts.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
     facts::assign_ids(&mut all_facts);
     totals.facts = all_facts.len();

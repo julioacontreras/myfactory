@@ -12,6 +12,7 @@
 
 pub mod agent;
 pub mod llm;
+pub mod skeleton;
 pub mod store;
 
 use std::path::Path;
@@ -348,6 +349,46 @@ impl agent::Ask for Caller {
             StopReason::MaxTokens => Err(CallError::TooLong),
             _ => Ok(r.text()),
         }
+    }
+
+    fn spent(&self) -> agent::Spent {
+        agent::Spent {
+            calls: self.calls,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            cost_micros_usd: self.spent_micros,
+        }
+    }
+
+    async fn search(&mut self, query: &str) -> Result<String, String> {
+        let hits = self
+            .ctx
+            .memory
+            .graph
+            .clone()
+            .find_symbols(myfactory_proto::memory::v1::FindSymbolsRequest {
+                project_id: self.project_id.to_string(),
+                query: query.chars().take(100).collect(),
+                limit: 20,
+            })
+            .await
+            .map_err(|s| s.message().to_owned())?
+            .into_inner()
+            .hits;
+        if hits.is_empty() {
+            return Ok("(nada)\n".into());
+        }
+        Ok(hits
+            .iter()
+            .map(|h| {
+                let mut l = format!("- {} {} — {}:{}", h.kind, h.name, h.path, h.line);
+                if !h.imported_by.is_empty() {
+                    l.push_str(&format!(" (lo importan: {})", h.imported_by.join(", ")));
+                }
+                l.push('\n');
+                l
+            })
+            .collect())
     }
 
     async fn read_code(&mut self, file: &str, from: u32, to: u32) -> Result<String, String> {
