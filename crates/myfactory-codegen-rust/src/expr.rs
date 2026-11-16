@@ -56,6 +56,8 @@ pub fn coerce(code: &str, from: &IrType, to: &IrType) -> String {
         (a, b) if a == b => code.to_owned(),
         (IrType::Integer, IrType::Decimal) => format!("{code}.map(Decimal::from)"),
         (IrType::Enum(_), IrType::String) => format!("{code}.map(|v| v.as_str().to_owned())"),
+        // Un texto a un enum por su valor (null si no es uno de sus valores).
+        (IrType::String, IrType::Enum(to)) => format!("{code}.and_then(|v| {to}::parse(&v))"),
         // De un enum a otro por su valor.
         (IrType::Enum(_), IrType::Enum(to)) => {
             format!("{code}.and_then(|v| {to}::parse(v.as_str()))")
@@ -202,6 +204,14 @@ pub fn compile(e: &TExpr) -> String {
                 }
             }
             let t = unify(a, b);
+            // Dos entidades: la misma o no (por su clave), sin orden.
+            if let IrType::Ref(_) = t {
+                let same = format!("feel::same({}, {})", compile(a), compile(b));
+                return match op {
+                    CmpOp::Ne => format!("feel::not({same})"),
+                    _ => same,
+                };
+            }
             format!(
                 "feel::cmp({}, {}, {})",
                 as_opt(compile_as(a, &t), &t),
