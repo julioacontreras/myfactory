@@ -86,6 +86,8 @@ async fn main() -> anyhow::Result<()> {
         ),
     }
 
+    let providers = myfactory_llm::with_subscription(providers)?;
+
     let sandbox: Arc<dyn Sandbox> = if env("SANDBOX").as_deref() == Some("docker") {
         Arc::new(DockerSandbox {
             docker: DockerClient::new(socket("myfactory-sandbox-proxy")),
