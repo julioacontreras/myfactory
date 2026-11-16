@@ -677,6 +677,16 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "status": {
+          "description": "Código HTTP con el que lo devuelve la API (400-499). En un módulo\nmigrado, el del legacy, para que sus clientes no cambien. Sin él, se\ndeduce del id (`*_NOT_FOUND` → 404, `FORBIDDEN` → 403…; si no, 422).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
