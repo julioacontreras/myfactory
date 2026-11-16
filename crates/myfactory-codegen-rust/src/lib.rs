@@ -1,6 +1,7 @@
 //! Generador de Rust sobre la IR de las reglas (`myfactory-ir`).
 //!
-//! De las reglas aprobadas de un módulo `service` sale, sin LLM:
+//! De las reglas aprobadas de un módulo `service` (gRPC) o `api` (HTTP con
+//! axum y su OpenAPI) sale, sin LLM:
 //! - `src/generated/`: tipos del dominio, reglas y decisiones compiladas
 //!   (FEEL y DMN a Rust), errores de negocio, repositorios (trait y memoria),
 //!   conversiones con el .proto y tests de reglas y decisiones. Se regenera
@@ -15,6 +16,7 @@
 mod emit;
 mod expr;
 mod flow;
+mod http;
 pub mod names;
 mod pg;
 
@@ -70,7 +72,12 @@ pub enum GenError {
 /// Ficheros del módulo `module` (un `service`) a partir de sus reglas.
 pub fn generate(module: &str, set: &RuleSet) -> Result<Vec<File>, GenError> {
     let ir = myfactory_ir::lower(module, set).map_err(GenError::Types)?;
-    let proto = myfactory_rules::proto::generate(module, set)?;
+    // Una api no tiene .proto: sus operaciones son públicas (HTTP).
+    let proto = if emit::is_api(&ir) {
+        String::new()
+    } else {
+        myfactory_rules::proto::generate(module, set)?
+    };
     Ok(emit::files(&ir, &proto))
 }
 
