@@ -300,6 +300,7 @@ impl Env {
         };
         self.values
             .set_value(SetValueRequest {
+                module_id: String::new(),
                 project_id: self.project.clone(),
                 name: name.into(),
                 is_secret: secret,

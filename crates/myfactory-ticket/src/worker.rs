@@ -259,6 +259,7 @@ async fn jira_values(ctx: &Ctx, project_id: Uuid) -> Result<BTreeMap<String, Str
         .values
         .clone()
         .list_values(ListValuesRequest {
+            module_id: String::new(),
             project_id: project.clone(),
         })
         .await
@@ -288,6 +289,7 @@ async fn jira_values(ctx: &Ctx, project_id: Uuid) -> Result<BTreeMap<String, Str
                 .values
                 .clone()
                 .get_secret(GetSecretRequest {
+                    module_id: String::new(),
                     project_id: project.clone(),
                     name: v.name.clone(),
                     requested_by: tracker::SERVICE.to_owned(),

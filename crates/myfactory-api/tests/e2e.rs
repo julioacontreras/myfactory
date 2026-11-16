@@ -270,7 +270,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 40);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 42);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -413,6 +413,7 @@ async fn secrets_are_encrypted_with_the_public_key() {
     .unwrap();
     let got = ValueServiceClient::new(channel)
         .get_secret(GetSecretRequest {
+            module_id: String::new(),
             project_id: pid.into(),
             name: "DB_PASSWORD".into(),
             requested_by: "myfactory-ship".into(),
