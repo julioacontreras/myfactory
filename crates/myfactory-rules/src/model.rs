@@ -480,6 +480,47 @@ pub enum FlowStep {
 pub struct Operations {
     pub version: String,
     pub operations: Vec<Operation>,
+    /// Lo que el módulo usa de fuera: operaciones de otros módulos del
+    /// proyecto, servicios internos que aún no existen y sistemas externos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<Dependency>,
+}
+
+/// Algo de fuera que usa el módulo (sale de las llamadas del legacy).
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Dependency {
+    /// snake_case (`payment_service`).
+    pub id: String,
+    pub kind: DependencyKind,
+    /// A qué llama el legacy: una URL, un servicio gRPC, una cola...
+    pub target: String,
+    /// Cómo: `http`, `grpc`, `queue`, `mail`...
+    pub via: String,
+    /// Módulo del proyecto (con `kind: module`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// Su operación, si se sabe (`ConfirmOrder`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
+    /// Operaciones de este módulo que la usan.
+    #[serde(default)]
+    pub used_by: Vec<String>,
+    pub description: String,
+    #[serde(default)]
+    pub trace: Vec<Trace>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DependencyKind {
+    /// Un módulo del proyecto (se llama por gRPC).
+    Module,
+    /// Un servicio interno que aún no existe: queda pendiente (un stub hasta
+    /// que exista).
+    Pending,
+    /// Un sistema de fuera (pagos, correo, una API pública).
+    External,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]

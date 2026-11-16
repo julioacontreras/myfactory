@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ModuleRules, RulesExtraction } from "../api/client";
 import {
   decisions,
+  dependencies,
   extracting,
   extractionSummary,
   needsApproval,
@@ -111,5 +112,24 @@ describe("rules", () => {
     expect(needsApproval(rules({}))).toBe(false);
     expect(extracting(rules({}, false, extraction("running")))).toBe(true);
     expect(extracting(rules({}, false, extraction("succeeded", {})))).toBe(false);
+  });
+});
+
+describe("dependencias", () => {
+  it("lee las de operations.json", () => {
+    const r = rules({
+      operations: {
+        operations: [],
+        dependencies: [
+          { id: "pedidos", kind: "module", target: "PedidosService", via: "grpc", module: "pedidos", used_by: ["Checkout"], description: "d" },
+          { id: "payment_service", kind: "pending", target: "PaymentService", via: "grpc", description: "p" },
+        ],
+      },
+    });
+    const ds = dependencies(r);
+    expect(ds.map((d) => d.kind)).toEqual(["module", "pending"]);
+    expect(ds[0]!.used_by).toEqual(["Checkout"]);
+    expect(ds[1]!.module).toBeUndefined();
+    expect(dependencies(rules({}))).toEqual([]);
   });
 });

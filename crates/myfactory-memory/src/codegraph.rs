@@ -534,18 +534,32 @@ pub fn find(
         ("Operation", "operation"),
         ("Term", "term"),
     ] {
-        let q = format!(
-            "MATCH (x:{label}) WHERE x.key =~ $re OR x.name =~ $re \
-             RETURN x.key AS key, x.name AS name, x.path AS path ORDER BY path, key LIMIT $limit"
-        );
+        // Las operaciones también por su ruta HTTP (`POST /orders/{id}`).
+        let q = if label == "Operation" {
+            "MATCH (x:Operation) WHERE x.key =~ $re OR x.name =~ $re OR x.route =~ $re \
+             RETURN x.key AS key, x.name AS name, x.path AS path, x.route AS route \
+             ORDER BY path, key LIMIT $limit"
+                .to_owned()
+        } else {
+            format!(
+                "MATCH (x:{label}) WHERE x.key =~ $re OR x.name =~ $re \
+                 RETURN x.key AS key, x.name AS name, x.path AS path ORDER BY path, key LIMIT $limit"
+            )
+        };
         let r = c
             .run_with(&q, p())
             .with_context(|| format!("falló la búsqueda de {kind}"))?;
         for rec in r.records() {
             let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+            let route = text(get("route"));
+            let route = if route.is_empty() {
+                String::new()
+            } else {
+                format!(" ({route})")
+            };
             hits.push(SymbolHit {
                 kind: kind.into(),
-                name: format!("{}: {}", text(get("key")), text(get("name"))),
+                name: format!("{}{route}: {}", text(get("key")), text(get("name"))),
                 path: text(get("path")),
                 line: 0,
                 imported_by: Vec::new(),
