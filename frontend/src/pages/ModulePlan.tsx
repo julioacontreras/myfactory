@@ -15,6 +15,7 @@ import {
 import { CodePlanPanel } from "../components/CodePlanPanel";
 import { ModuleRulesCard } from "../components/ModuleRules";
 import { ModuleStatusBadge } from "../components/ModuleStatus";
+import { ModuleValuesCard } from "../components/ModuleValues";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
@@ -347,6 +348,9 @@ function ModulePlan({ module }: { module: Module }) {
         )}
         <ErrorText error={error} />
       </Card>
+      <div className="mt-6">
+        <ModuleValuesCard projectId={project.id} moduleId={module.id} />
+      </div>
       {codePlan && (
         <div className="mt-6">
           <Card title="Generación de código">

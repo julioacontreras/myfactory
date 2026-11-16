@@ -63,6 +63,11 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(projects::get_llm_usage))
         .routes(routes!(values::list_values))
         .routes(routes!(values::set_value, values::delete_value))
+        .routes(routes!(values::list_module_values))
+        .routes(routes!(
+            values::set_module_value,
+            values::delete_module_value
+        ))
         .routes(routes!(workspace::import_zip))
         .routes(routes!(workspace::list_files))
         .routes(routes!(workspace::read_file))
