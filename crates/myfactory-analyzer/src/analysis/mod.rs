@@ -272,11 +272,38 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
         info.imports = resolved.files.into_iter().collect();
         info.packages = resolved.packages.into_iter().collect();
     }
+    // JS/TS: la ruta completa, con los prefijos de los routers montados.
+    let prefixes = mount_prefixes(scan, &index);
+    let prefixed = |file: &str, line: usize, route: &mut String| {
+        if let Some(p) = prefixes.get(&(file.to_owned(), line)) {
+            *route = endpoints::join_route(p, route);
+        }
+    };
+    for e in all_endpoints
+        .iter_mut()
+        .chain(per_file_endpoints.iter_mut().flatten())
+    {
+        prefixed(&e.file.clone(), e.line, &mut e.route);
+    }
+    for f in all_facts.iter_mut() {
+        if let facts::FactData::Operation { http: Some(h), .. } = &mut f.data {
+            prefixed(&f.file, f.line, &mut h.route);
+        }
+    }
+    // Rutas que ya salieron del AST (JS/TS, con su handler): no se repiten.
+    let from_ast: std::collections::HashSet<(String, usize)> = all_facts
+        .iter()
+        .filter(|f| matches!(f.data, facts::FactData::Operation { http: Some(_), .. }))
+        .map(|f| (f.file.clone(), f.line))
+        .collect();
     // Los endpoints también son operaciones, en cualquier lenguaje, con la
     // función que los atiende si se ve: la que empieza justo debajo (un
     // decorador o una anotación sobre el método: Nest, Flask, FastAPI, Spring).
     let mut endpoint_facts = Vec::new();
     for e in &all_endpoints {
+        if from_ast.contains(&(e.file.clone(), e.line)) {
+            continue;
+        }
         let handler = all_facts
             .iter()
             .filter(|f| f.file == e.file && f.line >= e.line && f.line <= e.line + 6)
@@ -286,15 +313,20 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
                     params,
                     returns,
                     http: None,
+                    io,
                     ..
-                } if !name.is_empty() => Some((f.line, f.scope.clone(), name, params, returns)),
+                } if !name.is_empty() => Some((f.line, f.scope.clone(), name, params, returns, io)),
                 _ => None,
             })
             .min_by_key(|h| h.0);
-        let (scope, name, params, returns) = match handler {
-            Some((_, scope, name, params, returns)) => {
-                (scope, name.clone(), params.clone(), returns.clone())
-            }
+        let (scope, name, params, returns, io) = match handler {
+            Some((_, scope, name, params, returns, io)) => (
+                scope,
+                name.clone(),
+                params.clone(),
+                returns.clone(),
+                io.clone(),
+            ),
             None => Default::default(),
         };
         endpoint_facts.push(facts::Fact {
@@ -311,10 +343,12 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
                     method: e.method.clone(),
                     route: e.route.clone(),
                 }),
+                io,
             },
         });
     }
     all_facts.extend(endpoint_facts);
+    resolve_handlers(&mut all_facts, &infos);
     // Un cliente gRPC es una llamada de fuera, a un servicio.
     for (file, c) in grpc_clients {
         all_facts.push(facts::Fact {
@@ -406,6 +440,207 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
         },
         files: infos,
         facts: all_facts,
+    }
+}
+
+/// JS/TS: el prefijo de cada llamada que declara una ruta, por (fichero,
+/// línea): el de los ficheros que montan su router (`app.use('/api', api)`
+/// → `router.use('/orders', orders)` → `/api/orders`) y el de un router del
+/// mismo fichero montado bajo un prefijo.
+fn mount_prefixes(
+    scan: &Scan,
+    index: &resolve::Index,
+) -> std::collections::HashMap<(String, usize), String> {
+    use std::collections::HashMap;
+    let mut parent: HashMap<String, (String, String)> = HashMap::new();
+    let mut local: HashMap<(String, String), String> = HashMap::new();
+    for (f, c) in scan.files.iter().zip(&scan.code) {
+        let Some(c) = c else { continue };
+        let Some(p) = &c.parsed else { continue };
+        for m in &p.mounts {
+            let spec = if m.is_module {
+                Some(m.target.clone())
+            } else {
+                p.bindings
+                    .iter()
+                    .find(|(n, _)| *n == m.target)
+                    .map(|(_, s)| s.clone())
+            };
+            match spec {
+                Some(spec) => {
+                    let target = index
+                        .resolve(c.lang, &f.path, &[parse::RawImport::Module(spec)])
+                        .files
+                        .into_iter()
+                        .next();
+                    if let Some(t) = target.filter(|t| *t != f.path) {
+                        parent
+                            .entry(t)
+                            .or_insert_with(|| (f.path.clone(), m.prefix.clone()));
+                    }
+                }
+                None => {
+                    local
+                        .entry((f.path.clone(), m.target.clone()))
+                        .or_insert_with(|| m.prefix.clone());
+                }
+            }
+        }
+    }
+    let file_prefix = |file: &str| -> String {
+        let mut parts = Vec::new();
+        let mut cur = file.to_owned();
+        for _ in 0..8 {
+            match parent.get(&cur) {
+                Some((p, pre)) => {
+                    parts.push(pre.clone());
+                    cur = p.clone();
+                }
+                None => break,
+            }
+        }
+        parts
+            .iter()
+            .rev()
+            .fold(String::new(), |acc, p| endpoints::join_route(&acc, p))
+    };
+    let mut out = HashMap::new();
+    for (f, c) in scan.files.iter().zip(&scan.code) {
+        let Some(p) = c.as_ref().and_then(|c| c.parsed.as_ref()) else {
+            continue;
+        };
+        if p.route_calls.is_empty() {
+            continue;
+        }
+        let fp = file_prefix(&f.path);
+        for rc in &p.route_calls {
+            let lp = local
+                .get(&(f.path.clone(), rc.object.clone()))
+                .cloned()
+                .unwrap_or_default();
+            let full = endpoints::join_route(&fp, &lp);
+            if full != "/" {
+                out.insert((f.path.clone(), rc.line), full);
+            }
+        }
+    }
+    out
+}
+
+/// Las rutas cuyo handler está en otro sitio (`router.post('/', ctrl.create)`)
+/// toman su nombre, parámetros y entrada de esa función: en el mismo fichero,
+/// en uno que importa o, si no hay duda, en cualquiera.
+fn resolve_handlers(all: &mut [facts::Fact], infos: &[CodeFileInfo]) {
+    use facts::FactData::Operation;
+    let imports: std::collections::HashMap<&str, &[String]> = infos
+        .iter()
+        .map(|i| (i.path.as_str(), i.imports.as_slice()))
+        .collect();
+    let mut found = Vec::new();
+    for (i, f) in all.iter().enumerate() {
+        let Operation {
+            name,
+            http: Some(_),
+            io: Some(io),
+            ..
+        } = &f.data
+        else {
+            continue;
+        };
+        if !name.is_empty() || io.handler.is_empty() {
+            continue;
+        }
+        let (object, short) = match io.handler.rsplit_once('.') {
+            Some((o, s)) => (o.rsplit('.').next().unwrap_or(o).to_ascii_lowercase(), s),
+            None => (String::new(), io.handler.as_str()),
+        };
+        let imported = imports.get(f.file.as_str()).copied().unwrap_or_default();
+        let candidates: Vec<(usize, usize)> = all
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| matches!(&g.data, Operation { name, http: None, .. } if name == short))
+            .map(|(j, g)| {
+                let mut score = 0;
+                if g.file == f.file {
+                    score += 3;
+                }
+                if imported.contains(&g.file) {
+                    score += 2;
+                }
+                let class = g.scope.rsplit_once('.').map_or("", |(c, _)| c);
+                if !object.is_empty() && !class.is_empty() && class.to_ascii_lowercase() == object {
+                    score += 1;
+                }
+                (j, score)
+            })
+            .collect();
+        let best = candidates.iter().map(|c| c.1).max().unwrap_or(0);
+        let top: Vec<usize> = candidates
+            .iter()
+            .filter(|c| c.1 == best)
+            .map(|c| c.0)
+            .collect();
+        if let [j] = top.as_slice()
+            && (best > 0 || candidates.len() == 1)
+        {
+            found.push((i, *j));
+        }
+    }
+    for (i, j) in found {
+        let Operation {
+            name,
+            params,
+            returns,
+            io,
+            ..
+        } = all[j].data.clone()
+        else {
+            continue;
+        };
+        let scope = all[j].scope.clone();
+        let f = &mut all[i];
+        f.scope = scope;
+        if let Operation {
+            name: n,
+            params: p,
+            returns: r,
+            io: Some(route_io),
+            ..
+        } = &mut f.data
+        {
+            *n = name;
+            *p = params;
+            *r = returns;
+            if let Some(h) = io {
+                merge_io(route_io, h);
+            }
+        }
+    }
+}
+
+/// Lo que ve el handler se suma a lo que ve la ruta.
+fn merge_io(into: &mut facts::Io, from: facts::Io) {
+    for (dst, src) in [
+        (&mut into.body, from.body),
+        (&mut into.query, from.query),
+        (&mut into.path, from.path),
+    ] {
+        for f in src {
+            if !dst.iter().any(|x| x.name == f.name) {
+                dst.push(f);
+            }
+        }
+    }
+    if into.body_type.is_empty() {
+        into.body_type = from.body_type;
+    }
+    if into.query_type.is_empty() {
+        into.query_type = from.query_type;
+    }
+    for r in from.replies {
+        if !into.replies.contains(&r) {
+            into.replies.push(r);
+        }
     }
 }
 

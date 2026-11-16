@@ -281,6 +281,11 @@ pub struct OperationError {
     /// Reglas cuyo incumplimiento lo produce.
     #[serde(default)]
     pub rules: Vec<String>,
+    /// Código HTTP con el que lo devuelve la API (400-499). En un módulo
+    /// migrado, el del legacy, para que sus clientes no cambien. Sin él, se
+    /// deduce del id (`*_NOT_FOUND` → 404, `FORBIDDEN` → 403…; si no, 422).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
 }
 
 /// Contrato de una operación.

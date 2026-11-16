@@ -79,6 +79,7 @@ pub(super) fn walk(cx: &mut Cx, node: Node, scope: &str, depth: usize) {
                             .unwrap_or_default(),
                         exported: !name.starts_with('_'),
                         http: None,
+                        io: None,
                     };
                     cx.push(node, scope, data);
                 }

@@ -30,7 +30,7 @@ fn re(s: &str) -> Regex {
 const Q: &str = r#"['"`]"#;
 
 // Objetos que hacen peticiones (clientes), no las atienden.
-static CLIENT_OBJECTS: &[&str] = &[
+pub(crate) static CLIENT_OBJECTS: &[&str] = &[
     "axios",
     "http",
     "https",
@@ -98,7 +98,7 @@ static AXUM_METHODS: LazyLock<Regex> =
 static ACTIX: LazyLock<Regex> =
     LazyLock::new(|| re(r#"#\[(get|post|put|patch|delete)\s*\(\s*"([^"]*)""#));
 
-fn join_route(prefix: &str, route: &str) -> String {
+pub(crate) fn join_route(prefix: &str, route: &str) -> String {
     let p = prefix.trim_matches('/');
     let r = route.trim_start_matches('/');
     let joined = match (p.is_empty(), r.is_empty()) {
