@@ -295,18 +295,24 @@ pub fn line(f: &Fact) -> String {
             returns,
             exported,
             http,
-        } => match http {
-            Some(h) => s.push_str(&format!("endpoint {} {}", h.method.to_uppercase(), h.route)),
-            None => {
-                s.push_str(&format!("function {name}({})", fields(params)));
-                if !returns.is_empty() {
-                    s.push_str(&format!(": {returns}"));
-                }
-                if !exported {
-                    s.push_str(" [privada]");
+            io,
+        } => {
+            match http {
+                Some(h) => s.push_str(&format!("endpoint {} {}", h.method.to_uppercase(), h.route)),
+                None => {
+                    s.push_str(&format!("function {name}({})", fields(params)));
+                    if !returns.is_empty() {
+                        s.push_str(&format!(": {returns}"));
+                    }
+                    if !exported {
+                        s.push_str(" [privada]");
+                    }
                 }
             }
-        },
+            if let Some(io) = io.as_ref().filter(|io| !io.is_empty()) {
+                s.push_str(&format!(" [{}]", crate::analysis::facts::io_summary(io)));
+            }
+        }
         FactData::Branch {
             condition,
             outcome,
@@ -1550,7 +1556,7 @@ pub async fn extract(
         let endpoints_note = if skeletons.is_empty() {
             ""
         } else {
-            " Cada línea `endpoint` ya es una operación, con el nombre propuesto tras la flecha: escríbela con ese id (o con uno de negocio mejor, y entonces pon en \"endpoint\" su método y ruta tal cual: \"POST /orders/{order_id}/confirm\"). Sus parámetros de ruta ya son campos de input: añade los del cuerpo. Las llamadas de fuera dicen qué usa cada operación (otro sistema o servicio)."
+            " Cada línea `endpoint` ya es una operación, con el nombre propuesto tras la flecha: escríbela con ese id (o con uno de negocio mejor, y entonces pon en \"endpoint\" su método y ruta tal cual: \"POST /orders/{order_id}/confirm\"). Lo que va entre corchetes sale del código, sin adivinar: la entrada de la ruta, el cuerpo y la query, las respuestas con su código y lo que corre antes (autenticación, roles). Esa entrada y esos errores (con su código) se añaden solos con sus tipos: escribe input solo para lo que no se ve ahí, y errors con un id de negocio para las respuestas 4xx si el mensaje no lo dice. Las llamadas de fuera dicen qué usa cada operación (otro sistema o servicio)."
         };
         let others_note = if input.others.is_empty() {
             String::new()
@@ -1932,6 +1938,7 @@ mod tests {
                         method: "post".into(),
                         route: "/orders/{id}/confirm".into(),
                     }),
+                    io: None,
                 },
             ),
             fact(

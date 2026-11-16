@@ -521,6 +521,8 @@ pub struct ErrorDef {
     pub description: String,
     /// Reglas que lo producen.
     pub rules: Vec<String>,
+    /// Código HTTP explícito (el del legacy).
+    pub status: Option<u16>,
 }
 
 /// Caso de prueba de una regla o una decisión, con valores concretos.

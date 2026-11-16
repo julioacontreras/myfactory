@@ -9,8 +9,8 @@
 use tree_sitter::Node;
 
 use super::{
-    Cx, FactData, Field, NamedValue, access_kind, http_error_status, is_orm_method, is_pascal,
-    is_screaming, join_scope, snippet, sql_access, unparen,
+    Cx, FactData, Field, Http, Io, NamedValue, Reply, access_kind, http_error_status,
+    is_orm_method, is_pascal, is_screaming, join_scope, snippet, sql_access, unparen,
 };
 
 /// Objetos globales con métodos que se llaman como los de un ORM.
@@ -215,6 +215,7 @@ fn operation(cx: &mut Cx, at: Node, func: Node, scope: &str, name: &str, exporte
         returns: type_of(cx, func, "return_type"),
         exported,
         http: None,
+        io: Some(request_io(cx, func)).filter(|io| !io.is_empty()),
     };
     cx.push(at, scope, data);
 }
@@ -443,6 +444,16 @@ fn variable(cx: &mut Cx, node: Node, scope: &str) -> Option<String> {
             }
             None
         }
+        // const createOrderSchema = z.object({...}): sus validaciones van con
+        // el nombre del esquema, que es lo que cita `schema.parse(req.body)`.
+        "call_expression"
+            if matches!(
+                root_identifier(cx, value),
+                "z" | "Joi" | "joi" | "yup" | "Yup"
+            ) =>
+        {
+            Some(join_scope(scope, &name))
+        }
         _ if is_screaming(&name) => {
             if let Some(v) = literal(cx, value) {
                 cx.push(
@@ -661,6 +672,11 @@ fn call(cx: &mut Cx, node: Node, scope: &str) {
             let prop = cx.text(prop).to_owned();
             let root = root_identifier(cx, obj).to_owned();
 
+            // Rutas: `router.post('/x', auth, async (req, res) => ...)`.
+            if ROUTE_METHODS.contains(&prop.as_str()) && route(cx, node, obj, &prop, scope) {
+                return;
+            }
+
             // Esquemas de validación.
             let library = match root.as_str() {
                 "z" => Some("zod"),
@@ -750,6 +766,560 @@ fn call(cx: &mut Cx, node: Node, scope: &str) {
         }
         _ => {}
     }
+}
+
+// ---------------------------------------------------------------------------
+// Handlers HTTP: qué recibe y qué responde cada ruta.
+
+const ROUTE_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "del", "all"];
+
+/// Nombres habituales del primer parámetro de un handler sin tipo.
+const REQUEST_NAMES: &[&str] = &["req", "request", "ctx", "context"];
+
+/// `req.body`, `req.query`, `req.params` (o `ctx.request.body`): qué parte
+/// de la petición es.
+fn req_part(cx: &Cx, n: Node, req: &str) -> Option<&'static str> {
+    if req.is_empty() || n.kind() != "member_expression" {
+        return None;
+    }
+    let obj = n.child_by_field_name("object")?;
+    let prop = cx.text(n.child_by_field_name("property")?);
+    let from_req = match obj.kind() {
+        "identifier" => cx.text(obj) == req,
+        "member_expression" => {
+            obj.child_by_field_name("property")
+                .is_some_and(|p| cx.text(p) == "request")
+                && obj
+                    .child_by_field_name("object")
+                    .is_some_and(|o| cx.text(o) == req)
+        }
+        _ => false,
+    };
+    if !from_req {
+        return None;
+    }
+    match prop {
+        "body" => Some("body"),
+        "query" => Some("query"),
+        "params" => Some("params"),
+        _ => None,
+    }
+}
+
+fn io_list<'a>(io: &'a mut Io, part: &str) -> &'a mut Vec<Field> {
+    match part {
+        "body" => &mut io.body,
+        "query" => &mut io.query,
+        _ => &mut io.path,
+    }
+}
+
+fn push_field(list: &mut Vec<Field>, f: Field) {
+    if f.name.is_empty() || f.name.starts_with("...") {
+        return;
+    }
+    match list.iter_mut().find(|x| x.name == f.name) {
+        // Un tipo visto después completa al campo sin tipo.
+        Some(x) if x.type_hint.is_empty() && !f.type_hint.is_empty() => *x = f,
+        Some(_) => {}
+        None => list.push(f),
+    }
+}
+
+fn set_type(io: &mut Io, part: &str, name: String) {
+    let slot = match part {
+        "body" => &mut io.body_type,
+        "query" => &mut io.query_type,
+        _ => return,
+    };
+    if slot.is_empty() {
+        *slot = name;
+    }
+}
+
+/// Campos de un patrón `{ a, b = 1, c: d }`.
+fn pattern_fields(cx: &Cx, p: Node) -> Vec<Field> {
+    named(p)
+        .filter_map(|c| match c.kind() {
+            "shorthand_property_identifier_pattern" => Some(Field {
+                name: cx.text(c).to_owned(),
+                ..Default::default()
+            }),
+            "pair_pattern" => c.child_by_field_name("key").map(|k| Field {
+                name: literal(cx, k).unwrap_or_else(|| cx.text(k).to_owned()),
+                ..Default::default()
+            }),
+            "object_assignment_pattern" => c.child_by_field_name("left").map(|l| Field {
+                name: cx.text(l).to_owned(),
+                optional: true,
+                ..Default::default()
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Campos de un tipo objeto (`{ id: string; page?: number }`).
+fn object_type_fields(cx: &Cx, t: Node) -> Vec<Field> {
+    named(t)
+        .filter(|c| c.kind() == "property_signature")
+        .filter_map(|c| {
+            let name = c.child_by_field_name("name")?;
+            Some(Field {
+                name: literal(cx, name).unwrap_or_else(|| cx.text(name).to_owned()),
+                type_hint: type_of(cx, c, "type"),
+                optional: children(c).any(|x| cx.text(x) == "?"),
+            })
+        })
+        .collect()
+}
+
+/// Un argumento de tipo: sus campos si es `{...}`; si no, su nombre.
+fn type_arg(cx: &Cx, t: Node, part: &str, io: &mut Io) {
+    match t.kind() {
+        "object_type" => {
+            for f in object_type_fields(cx, t) {
+                push_field(io_list(io, part), f);
+            }
+        }
+        "type_identifier" | "nested_type_identifier" | "generic_type" => {
+            set_type(io, part, cx.text(t).to_owned());
+        }
+        _ => {}
+    }
+}
+
+/// Genéricos de la petición: `Request<Params, ResBody, ReqBody, Query>`
+/// (Express) o `{ Body; Params; Querystring }` (Fastify, en la petición o en
+/// la ruta).
+fn request_generics(cx: &Cx, args: Node, io: &mut Io) {
+    let list: Vec<Node> = named(args).collect();
+    if let [single] = list.as_slice()
+        && single.kind() == "object_type"
+    {
+        for c in named(*single).filter(|c| c.kind() == "property_signature") {
+            let (Some(name), Some(ty)) =
+                (c.child_by_field_name("name"), c.child_by_field_name("type"))
+            else {
+                continue;
+            };
+            let part = match cx.text(name) {
+                "Body" => "body",
+                "Querystring" | "Query" => "query",
+                "Params" => "params",
+                _ => continue,
+            };
+            if let Some(t) = named(ty).next() {
+                type_arg(cx, t, part, io);
+            }
+        }
+        return;
+    }
+    for (i, part) in [(0, "params"), (2, "body"), (3, "query")] {
+        if let Some(t) = list.get(i) {
+            type_arg(cx, *t, part, io);
+        }
+    }
+}
+
+/// Estado de una excepción por su nombre (`NotFoundException` → 404).
+fn exception_status(name: &str) -> Option<u16> {
+    let n = name.trim_end_matches("Exception").trim_end_matches("Error");
+    Some(match n {
+        "BadRequest" => 400,
+        "Unauthorized" | "Unauthenticated" => 401,
+        "Forbidden" => 403,
+        "NotFound" => 404,
+        "Conflict" => 409,
+        "Gone" => 410,
+        "UnprocessableEntity" | "Validation" => 422,
+        "TooManyRequests" => 429,
+        "InternalServer" => 500,
+        "ServiceUnavailable" => 503,
+        _ => return None,
+    })
+}
+
+/// `404` o `HttpStatus.NOT_FOUND`.
+fn status_of(cx: &Cx, n: Node) -> Option<u16> {
+    let t = cx.text(n);
+    if let Ok(s) = t.parse::<u16>() {
+        return (100..600).contains(&s).then_some(s);
+    }
+    Some(match t.rsplit('.').next().unwrap_or("") {
+        "BAD_REQUEST" => 400,
+        "UNAUTHORIZED" => 401,
+        "FORBIDDEN" => 403,
+        "NOT_FOUND" => 404,
+        "CONFLICT" => 409,
+        "UNPROCESSABLE_ENTITY" => 422,
+        "CREATED" => 201,
+        "NO_CONTENT" => 204,
+        _ => return None,
+    })
+}
+
+/// El mensaje de lo que se responde: `{ error: 'x' }` → `x`.
+fn message(cx: &Cx, n: Node) -> String {
+    if n.kind() == "object" {
+        let m = named(n).filter(|p| p.kind() == "pair").find_map(|p| {
+            let k = p.child_by_field_name("key")?;
+            let key = literal(cx, k).unwrap_or_else(|| cx.text(k).to_owned());
+            matches!(
+                key.as_str(),
+                "error" | "message" | "msg" | "detail" | "code"
+            )
+            .then(|| p.child_by_field_name("value").and_then(|v| literal(cx, v)))
+            .flatten()
+        });
+        if let Some(m) = m {
+            return m;
+        }
+    }
+    literal(cx, n).unwrap_or_else(|| cx.snippet(n))
+}
+
+fn push_reply(io: &mut Io, status: u16, detail: String) {
+    if !io
+        .replies
+        .iter()
+        .any(|r| r.status == status && r.detail == detail)
+    {
+        io.replies.push(Reply { status, detail });
+    }
+}
+
+/// `res.status(404).json({...})`, `reply.code(201).send(x)`,
+/// `res.sendStatus(204)`, `ctx.throw(404, 'x')`.
+fn reply(cx: &Cx, call: Node, io: &mut Io) {
+    let Some(f) = call
+        .child_by_field_name("function")
+        .filter(|f| f.kind() == "member_expression")
+    else {
+        return;
+    };
+    let Some(prop) = f.child_by_field_name("property").map(|p| cx.text(p)) else {
+        return;
+    };
+    match prop {
+        "status" | "code" => {
+            let Some(s) = first_arg(call).and_then(|a| status_of(cx, a)) else {
+                return;
+            };
+            let detail = call
+                .parent()
+                .filter(|p| p.kind() == "member_expression")
+                .and_then(|m| m.parent())
+                .filter(|c| c.kind() == "call_expression")
+                .and_then(first_arg)
+                .map(|a| message(cx, a))
+                .unwrap_or_default();
+            push_reply(io, s, detail);
+        }
+        "sendStatus" => {
+            if let Some(s) = first_arg(call).and_then(|a| status_of(cx, a)) {
+                push_reply(io, s, String::new());
+            }
+        }
+        "throw" => {
+            if let Some(s) = first_arg(call).and_then(|a| status_of(cx, a)) {
+                let detail = nth_arg(call, 1).map(|a| message(cx, a)).unwrap_or_default();
+                push_reply(io, s, detail);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `throw new NotFoundException('x')`, `throw new HttpError(404, 'x')`,
+/// `throw createError(404, 'x')`.
+fn thrown(cx: &Cx, n: Node, io: &mut Io) {
+    let Some(e) = named(n).next() else { return };
+    let (name, args): (&str, Vec<Node>) = match e.kind() {
+        "new_expression" => (
+            e.child_by_field_name("constructor")
+                .map_or("", |c| last_name(cx, c)),
+            e.child_by_field_name("arguments")
+                .map(|a| named(a).collect())
+                .unwrap_or_default(),
+        ),
+        "call_expression" => (
+            e.child_by_field_name("function")
+                .map_or("", |c| last_name(cx, c)),
+            e.child_by_field_name("arguments")
+                .map(|a| named(a).collect())
+                .unwrap_or_default(),
+        ),
+        _ => return,
+    };
+    let status = exception_status(name).or_else(|| {
+        args.iter()
+            .find_map(|a| status_of(cx, *a).filter(|s| *s >= 400))
+    });
+    let Some(status) = status else { return };
+    let detail = args
+        .iter()
+        .find(|a| status_of(cx, **a).is_none())
+        .map(|a| message(cx, *a))
+        .unwrap_or_default();
+    push_reply(io, status, detail);
+}
+
+fn unwrap_await(n: Node) -> Node {
+    if n.kind() == "await_expression" {
+        named(n).next().unwrap_or(n)
+    } else {
+        n
+    }
+}
+
+/// `schema.parse(req.body)` → (`body`, `schema`).
+fn parsed_part(cx: &Cx, call: Node, req: &str) -> Option<(&'static str, String)> {
+    if call.kind() != "call_expression" {
+        return None;
+    }
+    let f = call.child_by_field_name("function")?;
+    if f.kind() != "member_expression" {
+        return None;
+    }
+    let prop = cx.text(f.child_by_field_name("property")?);
+    if !matches!(
+        prop,
+        "parse"
+            | "safeParse"
+            | "parseAsync"
+            | "safeParseAsync"
+            | "validate"
+            | "validateAsync"
+            | "validateSync"
+            | "cast"
+    ) {
+        return None;
+    }
+    let part = req_part(cx, first_arg(call)?, req)?;
+    let schema = last_name(cx, f.child_by_field_name("object")?).to_owned();
+    (!schema.is_empty()).then_some((part, schema))
+}
+
+fn scan_body(cx: &Cx, n: Node, req: &str, io: &mut Io, depth: usize) {
+    if Cx::deep(depth) {
+        return;
+    }
+    match n.kind() {
+        "member_expression" => {
+            if let Some(obj) = n.child_by_field_name("object")
+                && let Some(part) = req_part(cx, obj, req)
+                && let Some(p) = n.child_by_field_name("property")
+            {
+                push_field(
+                    io_list(io, part),
+                    Field {
+                        name: cx.text(p).to_owned(),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        "variable_declarator" => {
+            if let (Some(name), Some(value)) = (
+                n.child_by_field_name("name"),
+                n.child_by_field_name("value"),
+            ) && name.kind() == "object_pattern"
+            {
+                let value = unwrap_await(value);
+                let part =
+                    req_part(cx, value, req).or_else(|| parsed_part(cx, value, req).map(|p| p.0));
+                if let Some(part) = part {
+                    for f in pattern_fields(cx, name) {
+                        push_field(io_list(io, part), f);
+                    }
+                }
+            }
+        }
+        "call_expression" => {
+            if let Some((part, schema)) = parsed_part(cx, n, req) {
+                set_type(io, part, schema);
+            }
+            reply(cx, n, io);
+        }
+        "throw_statement" => thrown(cx, n, io),
+        _ => {}
+    }
+    for c in named(n) {
+        scan_body(cx, c, req, io, depth + 1);
+    }
+}
+
+/// Qué recibe y responde una función, si es un handler HTTP: su primer
+/// parámetro es la petición (`req`, `request`, `ctx` o con tipo `Request<…>`)
+/// o sus parámetros llevan decoradores de Nest (`@Body()`, `@Param('id')`).
+fn request_io(cx: &Cx, func: Node) -> Io {
+    let mut io = Io::default();
+    let mut req = String::new();
+    let mut handler = false;
+    if let Some(ps) = func.child_by_field_name("parameters") {
+        for (i, p) in named(ps).filter(|p| p.kind() != "comment").enumerate() {
+            let pattern = p.child_by_field_name("pattern").unwrap_or(p);
+            // Nest: @Body() dto: CreateDto, @Param('id') id: string...
+            if let Some(d) = children(p).find(|c| c.kind() == "decorator") {
+                let part = match decorator_name(cx, d) {
+                    "Body" => "body",
+                    "Query" => "query",
+                    "Param" => "params",
+                    _ => continue,
+                };
+                handler = true;
+                let key = named(d)
+                    .next()
+                    .filter(|e| e.kind() == "call_expression")
+                    .and_then(first_arg)
+                    .and_then(|a| literal(cx, a));
+                let ty = type_of(cx, p, "type");
+                match key {
+                    Some(k) => push_field(
+                        io_list(&mut io, part),
+                        Field {
+                            name: k,
+                            type_hint: ty,
+                            optional: p.kind() == "optional_parameter",
+                        },
+                    ),
+                    None => set_type(&mut io, part, ty.trim_end_matches("[]").to_owned()),
+                }
+                continue;
+            }
+            if i == 0 && pattern.kind() == "identifier" {
+                let name = cx.text(pattern).to_owned();
+                let generic = p
+                    .child_by_field_name("type")
+                    .and_then(|t| named(t).next())
+                    .filter(|t| t.kind() == "generic_type");
+                let typed = generic.is_some_and(|g| {
+                    g.child_by_field_name("name")
+                        .is_some_and(|n| cx.text(n).ends_with("Request"))
+                }) || type_of(cx, p, "type").ends_with("Request")
+                    || type_of(cx, p, "type") == "Context";
+                if typed || REQUEST_NAMES.contains(&name.as_str()) {
+                    handler = true;
+                    req = name;
+                    if let Some(args) =
+                        generic.and_then(|g| g.child_by_field_name("type_arguments"))
+                    {
+                        request_generics(cx, args, &mut io);
+                    }
+                }
+            }
+        }
+    } else if let Some(p) = func.child_by_field_name("parameter")
+        && REQUEST_NAMES.contains(&cx.text(p))
+    {
+        handler = true;
+        req = cx.text(p).to_owned();
+    }
+    if !handler {
+        return Io::default();
+    }
+    if let Some(body) = func.child_by_field_name("body") {
+        scan_body(cx, body, &req, &mut io, 0);
+    }
+    io
+}
+
+fn is_function(n: Node) -> bool {
+    matches!(
+        n.kind(),
+        "arrow_function" | "function_expression" | "function"
+    )
+}
+
+/// `router.post('/x', auth, handler)` o `router.route('/x').post(handler)`:
+/// un endpoint con su handler (en línea, envuelto en `asyncHandler(...)` o
+/// por su nombre) y lo que corre antes. `false` si no es una ruta.
+fn route(cx: &mut Cx, node: Node, obj: Node, method: &str, scope: &str) -> bool {
+    if crate::analysis::endpoints::CLIENT_OBJECTS.contains(&last_name(cx, obj)) {
+        return false;
+    }
+    let args: Vec<Node> = node
+        .child_by_field_name("arguments")
+        .map(|a| named(a).filter(|n| n.kind() != "comment").collect())
+        .unwrap_or_default();
+    let (path, handlers) = match args.first().and_then(|a| literal(cx, *a)) {
+        Some(r) if r.starts_with('/') => (r, &args[1..]),
+        _ => {
+            // obj.route('/x').get(...)
+            let chained = (obj.kind() == "call_expression")
+                .then(|| obj.child_by_field_name("function"))
+                .flatten()
+                .filter(|g| {
+                    g.kind() == "member_expression"
+                        && g.child_by_field_name("property")
+                            .is_some_and(|p| cx.text(p) == "route")
+                });
+            match chained
+                .and_then(|_| first_arg(obj))
+                .and_then(|a| literal(cx, a))
+                .filter(|r| r.starts_with('/'))
+            {
+                Some(r) => (r, &args[..]),
+                None => return false,
+            }
+        }
+    };
+    let Some(last) = handlers.last().copied() else {
+        return false;
+    };
+    // asyncHandler(async (req, res) => ...) o catchAsync(ctrl.create)
+    let target = if last.kind() == "call_expression"
+        && let Some(inner) = node_args(last).last().copied()
+        && (is_function(inner) || matches!(inner.kind(), "identifier" | "member_expression"))
+    {
+        inner
+    } else {
+        last
+    };
+    let mut io = Io::default();
+    let mut ps = Vec::new();
+    if is_function(target) {
+        io = request_io(cx, target);
+        ps = params(cx, target);
+    } else if matches!(target.kind(), "identifier" | "member_expression") {
+        io.handler = cx.text(target).to_owned();
+    }
+    io.middlewares = handlers[..handlers.len() - 1]
+        .iter()
+        .filter(|m| m.kind() != "object")
+        .map(|m| cx.snippet(*m))
+        .collect();
+    if let Some(ta) = node.child_by_field_name("type_arguments") {
+        request_generics(cx, ta, &mut io);
+    }
+    let method = match method {
+        "del" => "DELETE".to_owned(),
+        "all" => "ANY".to_owned(),
+        m => m.to_ascii_uppercase(),
+    };
+    cx.push(
+        node,
+        scope,
+        FactData::Operation {
+            name: String::new(),
+            params: ps,
+            returns: String::new(),
+            exported: true,
+            http: Some(Http {
+                method,
+                route: path,
+            }),
+            io: Some(io),
+        },
+    );
+    true
+}
+
+fn node_args(call: Node) -> Vec<Node> {
+    call.child_by_field_name("arguments")
+        .map(|a| named(a).filter(|n| n.kind() != "comment").collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -987,5 +1557,166 @@ module.exports.create = async function create(req, res) {
             "Object.keys(x); JSON.parse(y); Promise.all([]);",
         );
         assert!(of(&f, "data_access").is_empty());
+    }
+
+    fn routes(lang: Lang, src: &str) -> Vec<(String, String, String, super::super::Io)> {
+        facts(lang, src)
+            .into_iter()
+            .filter_map(|f| match f.data {
+                FactData::Operation {
+                    name,
+                    http: Some(h),
+                    io,
+                    ..
+                } => Some((
+                    format!("{} {}", h.method, h.route),
+                    name,
+                    f.scope,
+                    io.unwrap_or_default(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn names(fs: &[super::super::Field]) -> Vec<String> {
+        fs.iter()
+            .map(|f| {
+                let o = if f.optional { "?" } else { "" };
+                if f.type_hint.is_empty() {
+                    format!("{}{o}", f.name)
+                } else {
+                    format!("{}{o}: {}", f.name, f.type_hint)
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn express_handlers() {
+        let src = r#"
+const router = require('express').Router();
+router.post('/:orderId/confirm', authenticate, requireRole('admin'), async (req, res) => {
+  const { reason, notify = false } = req.body;
+  if (!req.body.amount) return res.status(400).json({ error: 'Amount required' });
+  const order = await Order.findByPk(req.params.orderId);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  res.status(201).json(order);
+});
+router.get('/', asyncHandler(async (req, res) => {
+  const page = req.query.page;
+  res.json([]);
+}));
+router.delete('/:id', auth, ordersController.remove);
+router.route('/:id/items').put((req, res) => { throw new ConflictError('locked'); });
+"#;
+        let r = routes(Lang::JavaScript, src);
+        assert_eq!(r.len(), 4, "{r:#?}");
+        let (key, _, _, io) = &r[0];
+        assert_eq!(key, "POST /:orderId/confirm");
+        assert_eq!(names(&io.body), ["reason", "notify?", "amount"]);
+        assert_eq!(names(&io.path), ["orderId"]);
+        assert_eq!(io.middlewares, ["authenticate", "requireRole('admin')"]);
+        let replies: Vec<_> = io
+            .replies
+            .iter()
+            .map(|r| (r.status, r.detail.as_str()))
+            .collect();
+        assert_eq!(
+            replies,
+            [
+                (400, "Amount required"),
+                (404, "Order not found"),
+                (201, "order")
+            ]
+        );
+        assert_eq!(names(&r[1].3.query), ["page"], "asyncHandler(...)");
+        assert_eq!(r[2].3.handler, "ordersController.remove");
+        assert_eq!(r[2].3.middlewares, ["auth"]);
+        assert_eq!(r[3].0, "PUT /:id/items");
+        assert_eq!(r[3].3.replies[0].status, 409);
+    }
+
+    #[test]
+    fn typed_handlers() {
+        // Express con genéricos y zod; Fastify con genéricos en la ruta.
+        let src = r#"
+export const create = async (req: Request<{ id: string }, unknown, CreateOrderBody>, res: Response) => {
+  const data = createOrderSchema.parse(req.body);
+};
+fastify.post<{ Body: { email: string; password: string; remember?: boolean }; Querystring: ListQuery }>(
+  '/login',
+  async (request, reply) => {
+    if (!user) { return reply.code(401).send({ message: 'Invalid credentials' }); }
+  },
+);
+app.post('/orders', async (req: Request, res: Response) => {
+  const { items } = await orderSchema.parseAsync(req.body);
+});
+"#;
+        let f = facts(Lang::TypeScript, src);
+        let create = f
+            .iter()
+            .find_map(|f| match &f.data {
+                FactData::Operation { name, io, .. } if name == "create" => io.clone(),
+                _ => None,
+            })
+            .expect("create es un handler");
+        assert_eq!(names(&create.path), ["id: string"]);
+        assert_eq!(
+            create.body_type, "CreateOrderBody",
+            "el genérico manda sobre el esquema"
+        );
+        let r = routes(Lang::TypeScript, src);
+        let login = &r[0].3;
+        assert_eq!(
+            names(&login.body),
+            ["email: string", "password: string", "remember?: boolean"]
+        );
+        assert_eq!(login.query_type, "ListQuery");
+        assert_eq!(login.replies[0].status, 401);
+        assert_eq!(login.replies[0].detail, "Invalid credentials");
+        assert_eq!(r[1].3.body_type, "orderSchema");
+        assert_eq!(names(&r[1].3.body), ["items"]);
+    }
+
+    #[test]
+    fn nest_handlers() {
+        let src = r#"
+@Controller('orders')
+export class OrdersController {
+  @Post(':id/confirm')
+  @HttpCode(200)
+  async confirm(@Param('id') id: string, @Body() dto: ConfirmOrderDto, @Query('notify') notify?: boolean) {
+    const order = await this.orders.find(id);
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.total < 20) throw new HttpException('Below minimum', HttpStatus.UNPROCESSABLE_ENTITY);
+    return order;
+  }
+  helper(x: number) { return x; }
+}
+"#;
+        let f = facts(Lang::TypeScript, src);
+        let io = |n: &str| {
+            f.iter().find_map(|f| match &f.data {
+                FactData::Operation { name, io, .. } if name == n => Some(io.clone()),
+                _ => None,
+            })
+        };
+        let confirm = io("confirm").flatten().expect("handler de Nest");
+        assert_eq!(names(&confirm.path), ["id: string"]);
+        assert_eq!(confirm.body_type, "ConfirmOrderDto");
+        assert_eq!(names(&confirm.query), ["notify?: boolean"]);
+        let replies: Vec<_> = confirm
+            .replies
+            .iter()
+            .map(|r| (r.status, r.detail.as_str()))
+            .collect();
+        assert_eq!(replies, [(404, "Order not found"), (422, "Below minimum")]);
+        assert_eq!(
+            io("helper"),
+            Some(None),
+            "una función cualquiera no es un handler"
+        );
     }
 }

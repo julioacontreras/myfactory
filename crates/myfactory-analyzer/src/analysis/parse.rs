@@ -140,12 +140,27 @@ pub struct RouteCall {
     pub line: usize,
 }
 
+/// Un router montado bajo un prefijo (JS/TS): `app.use('/api/orders', orders)`,
+/// `router.use('/x', require('./x'))` o `app.register(plugin, { prefix: '/x' })`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mount {
+    pub prefix: String,
+    /// El identificador montado (`orders`) o, con `require('./x')`, el módulo.
+    pub target: String,
+    /// `target` es un especificador de módulo, no un identificador.
+    pub is_module: bool,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Parsed {
     pub symbols: Vec<Symbol>,
     pub imports: Vec<RawImport>,
     /// Solo JS/TS.
     pub route_calls: Vec<RouteCall>,
+    /// JS/TS: routers montados bajo un prefijo.
+    pub mounts: Vec<Mount>,
+    /// JS/TS: nombre importado → módulo (`orders` → `./routes/orders`).
+    pub bindings: Vec<(String, String)>,
     /// Hubo errores de sintaxis (el árbol se usa igual).
     pub has_errors: bool,
     /// Hechos (`facts/v1`), sin fichero ni id. Vacío si el lenguaje no da hechos.
@@ -201,6 +216,7 @@ pub fn parse(lang: Lang, source: &str) -> Option<Parsed> {
     collect_imports(lang, root, bytes, &mut out.imports, 0);
     if matches!(lang, Lang::JavaScript | Lang::TypeScript | Lang::Tsx) {
         collect_route_calls(root, bytes, &mut out.route_calls, 0);
+        collect_mounts(root, bytes, &mut out.mounts, &mut out.bindings, 0);
     }
     if super::facts::supports(lang) {
         out.facts = super::facts::extract(lang, root, bytes);
@@ -312,6 +328,144 @@ fn collect_route_calls(node: Node, src: &[u8], out: &mut Vec<RouteCall>, depth: 
     let mut c = node.walk();
     for child in node.children(&mut c) {
         collect_route_calls(child, src, out, depth + 1);
+    }
+}
+
+/// `require('./x')` → `./x`.
+fn required(n: Node, src: &[u8]) -> Option<String> {
+    if n.kind() != "call_expression" {
+        return None;
+    }
+    let f = n.child_by_field_name("function")?;
+    if !matches!(text(f, src), "require" | "import") {
+        return None;
+    }
+    first_string_arg(n.child_by_field_name("arguments")?, src)
+}
+
+fn collect_mounts(
+    node: Node,
+    src: &[u8],
+    mounts: &mut Vec<Mount>,
+    bindings: &mut Vec<(String, String)>,
+    depth: usize,
+) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    match node.kind() {
+        // import orders from './routes/orders'; import { a as b } from '...'
+        "import_statement" => {
+            if let Some(spec) = node
+                .child_by_field_name("source")
+                .and_then(|s| string_value(s, src))
+            {
+                let mut stack = vec![node];
+                while let Some(n) = stack.pop() {
+                    let mut c = n.walk();
+                    for ch in n.named_children(&mut c) {
+                        match ch.kind() {
+                            "import_clause" | "named_imports" => stack.push(ch),
+                            "identifier" => bindings.push((text(ch, src).to_owned(), spec.clone())),
+                            "import_specifier" => {
+                                let name = ch
+                                    .child_by_field_name("alias")
+                                    .or_else(|| ch.child_by_field_name("name"));
+                                if let Some(n) = name {
+                                    bindings.push((text(n, src).to_owned(), spec.clone()));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        // const orders = require('./routes/orders')
+        "variable_declarator" => {
+            if let (Some(name), Some(spec)) = (
+                node.child_by_field_name("name"),
+                node.child_by_field_name("value")
+                    .and_then(|v| required(v, src)),
+            ) {
+                match name.kind() {
+                    "identifier" => bindings.push((text(name, src).to_owned(), spec)),
+                    "object_pattern" => {
+                        let mut c = name.walk();
+                        for p in name.named_children(&mut c) {
+                            let n = match p.kind() {
+                                "shorthand_property_identifier_pattern" => Some(p),
+                                "pair_pattern" => p.child_by_field_name("value"),
+                                _ => None,
+                            };
+                            if let Some(n) = n {
+                                bindings.push((text(n, src).to_owned(), spec.clone()));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "call_expression" => {
+            if let Some(f) = node.child_by_field_name("function")
+                && f.kind() == "member_expression"
+                && let Some(prop) = f.child_by_field_name("property")
+                && let Some(args) = node.child_by_field_name("arguments")
+            {
+                let mut c = args.walk();
+                let list: Vec<Node> = args
+                    .named_children(&mut c)
+                    .filter(|n| n.kind() != "comment")
+                    .collect();
+                let target = |n: Node| -> Option<(String, bool)> {
+                    match n.kind() {
+                        "identifier" | "member_expression" => {
+                            Some((last_identifier(n, src), false))
+                        }
+                        _ => required(n, src).map(|s| (s, true)),
+                    }
+                };
+                match text(prop, src) {
+                    // app.use('/api', auth, router): el último es el router.
+                    "use" if list.len() >= 2 => {
+                        if let Some(prefix) =
+                            string_value(list[0], src).filter(|p| p.starts_with('/'))
+                            && let Some((t, is_module)) = list.last().and_then(|n| target(*n))
+                            && !t.is_empty()
+                        {
+                            mounts.push(Mount {
+                                prefix,
+                                target: t,
+                                is_module,
+                            });
+                        }
+                    }
+                    // fastify.register(plugin, { prefix: '/x' })
+                    "register" if list.len() >= 2 => {
+                        if let Some(prefix) = (list[1].kind() == "object")
+                            .then(|| object_string(list[1], "prefix", src))
+                            .flatten()
+                            && let Some((t, is_module)) = target(list[0])
+                            && !t.is_empty()
+                        {
+                            mounts.push(Mount {
+                                prefix,
+                                target: t,
+                                is_module,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    let mut c = node.walk();
+    for child in node.named_children(&mut c) {
+        collect_mounts(child, src, mounts, bindings, depth + 1);
     }
 }
 

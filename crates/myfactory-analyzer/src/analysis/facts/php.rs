@@ -256,6 +256,7 @@ fn operation(cx: &mut Cx, node: Node, scope: &str, name: &str, exported: bool) {
             .unwrap_or_default(),
         exported,
         http: None,
+        io: None,
     };
     cx.push(node, scope, data);
 }

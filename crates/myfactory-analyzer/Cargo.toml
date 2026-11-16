@@ -50,5 +50,6 @@ tree-sitter-ruby = "0.23"
 sqlx.workspace = true
 myfactory-memory = { path = "../myfactory-memory" }
 myfactory-tracking = { path = "../myfactory-tracking" }
+myfactory-codegen-rust = { path = "../myfactory-codegen-rust" }
 zip.workspace = true
 tokio-stream.workspace = true

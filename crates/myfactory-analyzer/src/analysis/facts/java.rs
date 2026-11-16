@@ -91,6 +91,7 @@ pub(super) fn walk(cx: &mut Cx, node: Node, scope: &str, depth: usize) {
                         .unwrap_or_default(),
                     exported: public,
                     http: None,
+                    io: None,
                 };
                 cx.push(node, scope, data);
                 inner = Some(join_scope(scope, &name));
