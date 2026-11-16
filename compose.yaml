@@ -99,10 +99,10 @@ services:
       ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
       # claude (API por tokens) o claude-code (suscripción de Claude Code).
       LLM_PROVIDER: ${LLM_PROVIDER:-claude}
-      CLAUDE_CODE_OAUTH_TOKEN_FILE: /run/secrets/claude_code_oauth_token
+      # Token de `claude setup-token` (opcional: sin él, la API por tokens).
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
     secrets:
       - anthropic_api_key
-      - claude_code_oauth_token
     volumes:
       - sockets:/run/myfactory
       # Lee el código en worktrees de lectura y escribe <módulo>/rules/ en
@@ -161,12 +161,12 @@ services:
       ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
       # claude (API por tokens) o claude-code (suscripción de Claude Code).
       LLM_PROVIDER: ${LLM_PROVIDER:-claude}
-      CLAUDE_CODE_OAUTH_TOKEN_FILE: /run/secrets/claude_code_oauth_token
+      # Token de `claude setup-token` (opcional: sin él, la API por tokens).
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       SANDBOX: docker
       SANDBOX_VOLUME: myfactory_workspaces
     secrets:
       - anthropic_api_key
-      - claude_code_oauth_token
     volumes:
       - sockets:/run/myfactory
       - type: volume
@@ -204,11 +204,11 @@ services:
       ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
       # claude (API por tokens) o claude-code (suscripción de Claude Code).
       LLM_PROVIDER: ${LLM_PROVIDER:-claude}
-      CLAUDE_CODE_OAUTH_TOKEN_FILE: /run/secrets/claude_code_oauth_token
+      # Token de `claude setup-token` (opcional: sin él, la API por tokens).
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       AGE_PRIVATE_KEY_FILE: /run/secrets/age_private_key
     secrets:
       - anthropic_api_key
-      - claude_code_oauth_token
       - age_private_key
     volumes:
       - sockets:/run/myfactory
@@ -298,10 +298,6 @@ secrets:
   # como variable de entorno, así no aparece en docker inspect.
   anthropic_api_key:
     environment: CLAUDE_KEY
-  # Token de la suscripción de Claude Code (`claude setup-token`): la
-  # variable CLAUDE_CODE_OAUTH_TOKEN del .env. Se usa con LLM_PROVIDER=claude-code.
-  claude_code_oauth_token:
-    environment: CLAUDE_CODE_OAUTH_TOKEN
 
 volumes:
   pgdata:
