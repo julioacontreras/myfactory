@@ -6,7 +6,8 @@ use myfactory_proto::analyzer::v1::{
     Analysis, AnalysisReport, GetAnalysisReportRequest, GetAnalysisRequest,
     GetRulesExtractionRequest, ListAnalysesRequest, ListAnalysesResponse,
     ListRulesExtractionsRequest, ListRulesExtractionsResponse, RulesExtraction,
-    StartAnalysisRequest, StartRulesExtractionRequest, analyzer_service_server::AnalyzerService,
+    StartAnalysisRequest, StartRulesExtractionRequest, StopRulesExtractionRequest,
+    analyzer_service_server::AnalyzerService,
 };
 use myfactory_proto::memory::v1::{GetModuleRequest, GetProjectRequest};
 use myfactory_proto::tracking::v1::StepStatus;
@@ -231,6 +232,37 @@ impl AnalyzerService for Analyzer {
             .await
             .map_err(db)?
             .ok_or_else(|| Status::not_found("la extracción no existe"))?;
+        Ok(Response::new(row.to_proto()))
+    }
+
+    async fn stop_rules_extraction(
+        &self,
+        request: Request<StopRulesExtractionRequest>,
+    ) -> Result<Response<RulesExtraction>, Status> {
+        let req = request.into_inner();
+        let module_id = uuid(&req.module_id, "module_id")?;
+        let by = if req.requested_by.is_empty() {
+            "usuario".to_owned()
+        } else {
+            req.requested_by.chars().take(100).collect()
+        };
+        let row = rules_store::stop(&self.ctx.pool, module_id, &by)
+            .await
+            .map_err(db)?
+            .ok_or_else(|| {
+                Status::failed_precondition("el módulo no tiene una extracción en cola o en marcha")
+            })?;
+        tracker::record_best_effort(
+            &self.ctx.tracker,
+            tracker::step(
+                &row.project_id.to_string(),
+                &row.id.to_string(),
+                "rules.stop",
+                StepStatus::Progress,
+                format!("Extracción de reglas parada por {by}"),
+            ),
+        )
+        .await;
         Ok(Response::new(row.to_proto()))
     }
 

@@ -89,7 +89,21 @@ async fn process(ctx: &Arc<Ctx>, job: ExtractionRow) {
         ),
     )
     .await;
-    match execute(ctx, &job).await {
+    // Si una persona la para, se corta aquí: se suelta `execute` (y con él
+    // las llamadas al LLM en curso) y no se escriben reglas.
+    let result = tokio::select! {
+        r = execute(ctx, &job) => r,
+        () = stopped(ctx, job.id) => {
+            tracing::info!(extraction = %id, "extracción de reglas parada");
+            tracker::record_best_effort(
+                &ctx.tracker,
+                tracker::step(&project, &id, "rules.finish", StepStatus::Failed, "Extracción de reglas parada por una persona"),
+            )
+            .await;
+            return;
+        }
+    };
+    match result {
         Ok((commit, report, summary)) => {
             if let Err(e) = store::succeed(&ctx.pool, job.id, &commit, &report).await {
                 tracing::error!(error = %e, "no se pudo guardar el final de la extracción");
@@ -128,6 +142,20 @@ async fn process(ctx: &Arc<Ctx>, job: ExtractionRow) {
         }
     }
 }
+
+/// Termina cuando la extracción deja de estar en marcha (la han parado).
+async fn stopped(ctx: &Arc<Ctx>, id: Uuid) {
+    loop {
+        tokio::time::sleep(STOP_POLL).await;
+        match store::status(&ctx.pool, id).await {
+            Ok(Some(s)) if s == "running" => {}
+            Ok(_) => return,
+            Err(e) => tracing::warn!(error = %e, "no se pudo leer el estado de la extracción"),
+        }
+    }
+}
+
+const STOP_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn kind_of(k: i32) -> anyhow::Result<Kind> {
     Ok(match ModuleKind::try_from(k) {

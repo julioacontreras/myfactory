@@ -46,7 +46,11 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const init: RequestInit = { method, headers: {} };
   if (body instanceof FormData) {
     init.body = body;
@@ -60,7 +64,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     try {
       const data = await res.json();
       if (typeof data?.detail === "string") detail = data.detail;
-      else if (Array.isArray(data?.detail)) detail = data.detail.map((d: { msg: string }) => d.msg).join("; ");
+      else if (Array.isArray(data?.detail))
+        detail = data.detail.map((d: { msg: string }) => d.msg).join("; ");
     } catch {
       // respuesta sin JSON
     }
@@ -74,45 +79,63 @@ const p = (id: string) => `/api/projects/${enc(id)}`;
 const m = (id: string) => `/api/modules/${enc(id)}`;
 const qs = (params: Record<string, string | number | boolean | undefined>) => {
   const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
+  for (const [k, v] of Object.entries(params))
+    if (v !== undefined && v !== "") q.set(k, String(v));
   const s = q.toString();
   return s ? `?${s}` : "";
 };
 
 export const api = {
-  listProjects: () => request<ProjectPage>("GET", "/api/projects?page_size=200"),
-  createProject: (name: string) => request<Project>("POST", "/api/projects", { name }),
+  listProjects: () =>
+    request<ProjectPage>("GET", "/api/projects?page_size=200"),
+  createProject: (name: string) =>
+    request<Project>("POST", "/api/projects", { name }),
   getProject: (id: string) => request<Project>("GET", p(id)),
   deleteProject: (id: string) => request<void>("DELETE", p(id)),
 
   listModules: (id: string) => request<ModuleList>("GET", `${p(id)}/modules`),
   /** Crea módulos en un solo commit. Con `analysisId`, confirma los que propuso ese análisis. */
   createModules: (id: string, modules: ModuleIn[], analysisId?: string) =>
-    request<ModuleList>("POST", `${p(id)}/modules`, { modules, analysis_id: analysisId }),
-  updateModule: (moduleId: string, patch: { kind?: ModuleKind; plan_markdown?: string }) =>
-    request<Module>("PATCH", `${m(moduleId)}`, patch),
+    request<ModuleList>("POST", `${p(id)}/modules`, {
+      modules,
+      analysis_id: analysisId,
+    }),
+  updateModule: (
+    moduleId: string,
+    patch: { kind?: ModuleKind; plan_markdown?: string },
+  ) => request<Module>("PATCH", `${m(moduleId)}`, patch),
   deleteModule: (moduleId: string) => request<void>("DELETE", m(moduleId)),
-  renameModule: (moduleId: string, name: string) => request<Module>("POST", `${m(moduleId)}/rename`, { name }),
+  renameModule: (moduleId: string, name: string) =>
+    request<Module>("POST", `${m(moduleId)}/rename`, { name }),
   /** Reglas del módulo (rules/ en main), su aprobación y la última extracción. */
-  getModuleRules: (moduleId: string) => request<ModuleRules>("GET", `${m(moduleId)}/rules`),
+  getModuleRules: (moduleId: string) =>
+    request<ModuleRules>("GET", `${m(moduleId)}/rules`),
   /** Extrae otra vez las reglas desde los hechos del análisis (quita la aprobación). */
-  extractModuleRules: (moduleId: string) => request<RulesExtraction>("POST", `${m(moduleId)}/rules/extract`),
+  extractModuleRules: (moduleId: string) =>
+    request<RulesExtraction>("POST", `${m(moduleId)}/rules/extract`),
+  stopModuleRules: (moduleId: string) =>
+    request<RulesExtraction>("POST", `${m(moduleId)}/rules/stop`),
   /** Guarda reglas editadas (solo los ficheros que cambian); quita la aprobación. */
   saveModuleRules: (moduleId: string, files: Record<string, unknown>) =>
     request<ModuleRulesSaved>("PUT", `${m(moduleId)}/rules`, { files }),
   /** Zip con la carpeta del módulo tal como está en main (para descargarlo). */
   moduleZipUrl: (moduleId: string) => `${m(moduleId)}/export.zip`,
   /** Aprueba las reglas tal como están en main; después se puede generar. */
-  approveModuleRules: (moduleId: string) => request<Module>("POST", `${m(moduleId)}/rules/approve`),
+  approveModuleRules: (moduleId: string) =>
+    request<Module>("POST", `${m(moduleId)}/rules/approve`),
 
-  getLlmSettings: (id: string) => request<LlmSettings>("GET", `${p(id)}/settings/llm`),
-  getLlmUsage: (id: string) => request<LlmUsage>("GET", `${p(id)}/settings/llm/usage`),
+  getLlmSettings: (id: string) =>
+    request<LlmSettings>("GET", `${p(id)}/settings/llm`),
+  getLlmUsage: (id: string) =>
+    request<LlmUsage>("GET", `${p(id)}/settings/llm/usage`),
   updateLlmSettings: (id: string, overrides: Record<string, unknown>) =>
     request<LlmSettings>("PUT", `${p(id)}/settings/llm`, { overrides }),
 
   listValues: (id: string) => request<Value[]>("GET", `${p(id)}/values`),
-  setValue: (id: string, name: string, body: ValueIn) => request<Value>("PUT", `${p(id)}/values/${enc(name)}`, body),
-  deleteValue: (id: string, name: string) => request<void>("DELETE", `${p(id)}/values/${enc(name)}`),
+  setValue: (id: string, name: string, body: ValueIn) =>
+    request<Value>("PUT", `${p(id)}/values/${enc(name)}`, body),
+  deleteValue: (id: string, name: string) =>
+    request<void>("DELETE", `${p(id)}/values/${enc(name)}`),
 
   /** Importa un zip en legacy/<name>/ (sin nombre, el del fichero). */
   importZip: (id: string, file: File, name = "") => {
@@ -120,43 +143,74 @@ export const api = {
     form.append("file", file);
     return request<Import>("POST", `${p(id)}/import${qs({ name })}`, form);
   },
-  listFiles: (id: string, prefix = "", commit = "") => request<FileList>("GET", `${p(id)}/files${qs({ prefix, commit })}`),
+  listFiles: (id: string, prefix = "", commit = "") =>
+    request<FileList>("GET", `${p(id)}/files${qs({ prefix, commit })}`),
   readFile: (id: string, path: string, commit = "") =>
-    request<FileContent>("GET", `${p(id)}/files/content${qs({ path, commit })}`),
+    request<FileContent>(
+      "GET",
+      `${p(id)}/files/content${qs({ path, commit })}`,
+    ),
   rollback: (id: string, target_commit: string, reason: string) =>
     request<Rollback>("POST", `${p(id)}/rollback`, { target_commit, reason }),
 
   /** Analiza una carpeta: legacy/<importación> o la de un módulo. */
-  startAnalysis: (id: string, path = "") => request<Analysis>("POST", `${p(id)}/analyses`, { path }),
+  startAnalysis: (id: string, path = "") =>
+    request<Analysis>("POST", `${p(id)}/analyses`, { path }),
   listAnalyses: (id: string, limit = 10) =>
-    request<{ analyses: Analysis[] }>("GET", `${p(id)}/analyses${qs({ limit })}`),
-  getAnalysis: (analysisId: string) => request<Analysis>("GET", `/api/analyses/${enc(analysisId)}`),
-  analysisPdfUrl: (analysisId: string) => `/api/analyses/${enc(analysisId)}/report.pdf`,
-  getGraph: (id: string, opts: { prefix?: string; symbols?: boolean; maxNodes?: number } = {}) =>
+    request<{ analyses: Analysis[] }>(
+      "GET",
+      `${p(id)}/analyses${qs({ limit })}`,
+    ),
+  getAnalysis: (analysisId: string) =>
+    request<Analysis>("GET", `/api/analyses/${enc(analysisId)}`),
+  analysisPdfUrl: (analysisId: string) =>
+    `/api/analyses/${enc(analysisId)}/report.pdf`,
+  getGraph: (
+    id: string,
+    opts: { prefix?: string; symbols?: boolean; maxNodes?: number } = {},
+  ) =>
     request<Graph>(
       "GET",
       `${p(id)}/graph${qs({ prefix: opts.prefix, symbols: opts.symbols || undefined, max_nodes: opts.maxNodes })}`,
     ),
 
-  createCodePlan: (moduleId: string) => request<CodePlan>("POST", `${m(moduleId)}/plans`),
-  listCodePlans: (moduleId: string) => request<{ plans: CodePlan[] }>("GET", `${m(moduleId)}/plans`),
-  getCodePlan: (planId: string) => request<CodePlan>("GET", `/api/plans/${enc(planId)}`),
+  createCodePlan: (moduleId: string) =>
+    request<CodePlan>("POST", `${m(moduleId)}/plans`),
+  listCodePlans: (moduleId: string) =>
+    request<{ plans: CodePlan[] }>("GET", `${m(moduleId)}/plans`),
+  getCodePlan: (planId: string) =>
+    request<CodePlan>("GET", `/api/plans/${enc(planId)}`),
   approveCodePlan: (planId: string, approved_seqs: number[]) =>
-    request<CodePlan>("POST", `/api/plans/${enc(planId)}/approve`, { approved_seqs }),
-  retryTask: (taskId: string) => request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/retry`),
-  cancelTask: (taskId: string) => request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cancel`),
+    request<CodePlan>("POST", `/api/plans/${enc(planId)}/approve`, {
+      approved_seqs,
+    }),
+  retryTask: (taskId: string) =>
+    request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/retry`),
+  cancelTask: (taskId: string) =>
+    request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cancel`),
 
   startShip: (id: string) => request<ShipRun>("POST", `${p(id)}/ship`),
-  listShips: (id: string) => request<{ runs: ShipRun[] }>("GET", `${p(id)}/ship`),
-  getShip: (shipId: string) => request<ShipRun>("GET", `/api/ship/${enc(shipId)}`),
+  listShips: (id: string) =>
+    request<{ runs: ShipRun[] }>("GET", `${p(id)}/ship`),
+  getShip: (shipId: string) =>
+    request<ShipRun>("GET", `/api/ship/${enc(shipId)}`),
   startDeploy: (id: string) => request<Deploy>("POST", `${p(id)}/deploys`),
-  listDeploys: (id: string) => request<{ deploys: Deploy[] }>("GET", `${p(id)}/deploys`),
-  getDeploy: (deployId: string) => request<Deploy>("GET", `/api/deploys/${enc(deployId)}`),
-  rollbackDeploy: (deployId: string) => request<Deploy>("POST", `/api/deploys/${enc(deployId)}/rollback`),
+  listDeploys: (id: string) =>
+    request<{ deploys: Deploy[] }>("GET", `${p(id)}/deploys`),
+  getDeploy: (deployId: string) =>
+    request<Deploy>("GET", `/api/deploys/${enc(deployId)}`),
+  rollbackDeploy: (deployId: string) =>
+    request<Deploy>("POST", `/api/deploys/${enc(deployId)}/rollback`),
 
-  listTickets: (id: string, planId = "") => request<TicketList>("GET", `${p(id)}/tickets${qs({ plan_id: planId })}`),
-  checkJira: (id: string) => request<JiraCheck>("POST", `${p(id)}/tickets/check`),
+  listTickets: (id: string, planId = "") =>
+    request<TicketList>("GET", `${p(id)}/tickets${qs({ plan_id: planId })}`),
+  checkJira: (id: string) =>
+    request<JiraCheck>("POST", `${p(id)}/tickets/check`),
 
-  listSteps: (id: string, before_id = 0) => request<StepPage>("GET", `${p(id)}/steps${qs({ before_id: before_id || undefined })}`),
+  listSteps: (id: string, before_id = 0) =>
+    request<StepPage>(
+      "GET",
+      `${p(id)}/steps${qs({ before_id: before_id || undefined })}`,
+    ),
   eventsUrl: (id: string) => `${p(id)}/events`,
 };
