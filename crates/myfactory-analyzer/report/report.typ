@@ -241,10 +241,12 @@
       str(p.files) + " ficheros, " + str(p.lines) + " líneas, " + str(p.endpoints) + " endpoints",
       text(fill: muted)[Seguridad],
       if sv.available {
-        ("CRITICAL", "HIGH", "MEDIUM", "LOW")
-          .map(s => sev-label(s) + ": " + str(counts.at(s, default: 0)))
-          .join(" · ")
-          + " · secretos: " + str(sv.at("secrets", default: 0))
+        (
+          ("CRITICAL", "HIGH", "MEDIUM", "LOW")
+            .map(s => sev-label(s) + ": " + str(counts.at(s, default: 0)))
+            .join(" · ")
+            + " · secretos: " + str(sv.at("secrets", default: 0))
+        )
       } else { "sin análisis de vulnerabilidades" },
       text(fill: muted)[Calidad],
       str(p.at("duplication_percent", default: 0)) + " % de código duplicado · "
