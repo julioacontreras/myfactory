@@ -643,6 +643,25 @@ async fn modules_are_named_by_a_person() {
         assert_eq!(r.status(), code, "{body}");
     }
 
+    // Mientras se escriben sus reglas, el plan no se puede cambiar: se espera
+    // a que la extracción termine (aquí, sin LLM, falla).
+    for _ in 0..600 {
+        let rules: Value = env
+            .http
+            .get(env.url(&format!("/api/modules/{web_id}/rules")))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let st = rules["extraction"]["status"].as_str().unwrap_or("");
+        if !matches!(st, "queued" | "running") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
     // Cambiar el tipo y el plan; el nombre no se puede cambiar.
     let patched: Value = env
         .http
@@ -654,7 +673,7 @@ async fn modules_are_named_by_a_person() {
         .json()
         .await
         .unwrap();
-    assert_eq!(patched["kind"], "api");
+    assert_eq!(patched["kind"], "api", "{patched}");
     assert_eq!(patched["plan_markdown"], "# Otro");
     assert_eq!(patched["name"], "web");
 

@@ -62,6 +62,86 @@
       ],
       "type": "string"
     },
+    "Dependency": {
+      "additionalProperties": false,
+      "description": "Algo de fuera que usa el módulo (sale de las llamadas del legacy).",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "description": "snake_case (`payment_service`).",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/DependencyKind"
+        },
+        "module": {
+          "description": "Módulo del proyecto (con `kind: module`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operation": {
+          "description": "Su operación, si se sabe (`ConfirmOrder`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "A qué llama el legacy: una URL, un servicio gRPC, una cola...",
+          "type": "string"
+        },
+        "trace": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Trace"
+          },
+          "type": "array"
+        },
+        "used_by": {
+          "default": [],
+          "description": "Operaciones de este módulo que la usan.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "via": {
+          "description": "Cómo: `http`, `grpc`, `queue`, `mail`...",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "target",
+        "via",
+        "description"
+      ],
+      "type": "object"
+    },
+    "DependencyKind": {
+      "oneOf": [
+        {
+          "const": "module",
+          "description": "Un módulo del proyecto (se llama por gRPC).",
+          "type": "string"
+        },
+        {
+          "const": "pending",
+          "description": "Un servicio interno que aún no existe: queda pendiente (un stub hasta\nque exista).",
+          "type": "string"
+        },
+        {
+          "const": "external",
+          "description": "Un sistema de fuera (pagos, correo, una API pública).",
+          "type": "string"
+        }
+      ]
+    },
     "Exposure": {
       "oneOf": [
         {
@@ -708,6 +788,13 @@
   "additionalProperties": false,
   "description": "`operations.json`.",
   "properties": {
+    "dependencies": {
+      "description": "Lo que el módulo usa de fuera: operaciones de otros módulos del\nproyecto, servicios internos que aún no existen y sistemas externos.",
+      "items": {
+        "$ref": "#/$defs/Dependency"
+      },
+      "type": "array"
+    },
     "operations": {
       "items": {
         "$ref": "#/$defs/Operation"

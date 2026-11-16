@@ -19,6 +19,8 @@ use std::path::Path;
 use serde::Serialize;
 
 use endpoints::Endpoint;
+
+pub mod grpc;
 use files::{LanguageStat, SourceFile};
 use parse::Lang;
 
@@ -210,6 +212,8 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
     progress("Endpoints");
     let mut all_endpoints = Vec::new();
     let mut per_file_endpoints: Vec<Vec<Endpoint>> = vec![Vec::new(); files.len()];
+    // Clientes gRPC: llamadas a otros servicios (internos).
+    let mut grpc_clients: Vec<(String, grpc::GrpcClient)> = Vec::new();
     for (i, f) in files.iter().enumerate() {
         if let Some(t) = &f.text
             && !f.is_test()
@@ -223,6 +227,9 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
             let found = endpoints::find(&f.path, t, calls);
             all_endpoints.extend(found.iter().cloned());
             per_file_endpoints[i] = found;
+            for c in grpc::find(t) {
+                grpc_clients.push((f.path.clone(), c));
+            }
         }
     }
 
@@ -308,6 +315,20 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
         });
     }
     all_facts.extend(endpoint_facts);
+    // Un cliente gRPC es una llamada de fuera, a un servicio.
+    for (file, c) in grpc_clients {
+        all_facts.push(facts::Fact {
+            id: String::new(),
+            file,
+            line: c.line,
+            scope: String::new(),
+            data: facts::FactData::ExternalCall {
+                target: c.service,
+                method: String::new(),
+                via: "grpc".into(),
+            },
+        });
+    }
     all_facts.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
     facts::assign_ids(&mut all_facts);
     totals.facts = all_facts.len();
