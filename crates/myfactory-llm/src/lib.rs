@@ -6,6 +6,7 @@
 //! El proveedor y el modelo se eligen por configuración ([`settings`]).
 
 pub mod claude;
+pub mod claude_code;
 pub mod pricing;
 pub mod scripted;
 pub mod settings;
@@ -22,6 +23,22 @@ pub trait LlmProvider: Send + Sync + 'static {
     /// Nombre en la configuración (`claude`).
     fn name(&self) -> &str;
     async fn complete(&self, request: &Request) -> Result<Response, LlmError>;
+}
+
+/// Añade la suscripción de Claude Code si está configurada
+/// ([`claude_code::from_env`]): como `claude-code` y, con
+/// `LLM_PROVIDER=claude-code`, también en lugar de `claude`, así los perfiles
+/// de siempre van por la suscripción.
+pub fn with_subscription(mut providers: Providers) -> anyhow::Result<Providers> {
+    if let Some(cc) = claude_code::from_env()? {
+        let cc: Arc<dyn LlmProvider> = Arc::new(cc);
+        providers = providers.with("claude-code", cc.clone());
+        if claude_code::is_default() {
+            tracing::info!("la IA va por la suscripción de Claude Code");
+            providers = providers.with("claude", cc);
+        }
+    }
+    Ok(providers)
 }
 
 /// Proveedores disponibles por nombre.

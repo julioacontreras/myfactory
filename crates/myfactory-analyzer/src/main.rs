@@ -52,7 +52,7 @@ fn providers() -> anyhow::Result<myfactory_llm::Providers> {
         }
         None => tracing::warn!("sin clave de API de Claude: no se podrán extraer reglas"),
     }
-    Ok(providers)
+    myfactory_llm::with_subscription(providers)
 }
 
 #[tokio::main]

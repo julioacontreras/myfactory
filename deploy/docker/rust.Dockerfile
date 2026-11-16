@@ -21,6 +21,18 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
        target/release/myfactory-code target/release/myfactory-sandbox-proxy \
        target/release/myfactory-ship target/release/myfactory-ticket /out/
 
+# --- Claude Code --------------------------------------------------------------
+# El binario oficial, para la IA con la suscripción (LLM_PROVIDER=claude-code):
+# lo ejecutan analyzer, code y ship con `claude -p`.
+FROM debian:bookworm-slim AS claude-cli
+ARG CLAUDE_CODE_VERSION=2.1.278
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL https://claude.ai/install.sh | bash -s ${CLAUDE_CODE_VERSION} \
+ && cp -L /root/.local/bin/claude /usr/local/bin/claude \
+ && /usr/local/bin/claude --version
+
 # --- base de ejecución -------------------------------------------------------
 # Mismo usuario (UID 10001) en todos los contenedores, para no tener problemas
 # de propietario en los volúmenes compartidos. Las carpetas de los volúmenes
@@ -86,6 +98,7 @@ RUN set -eu; \
 FROM runtime AS myfactory-analyzer
 COPY --from=analyzer-tools /usr/local/bin/trivy /usr/local/bin/typst /usr/local/bin/
 COPY --from=build /out/myfactory-analyzer /usr/local/bin/app
+COPY --from=claude-cli /usr/local/bin/claude /usr/local/bin/claude
 RUN mkdir -p /var/cache/trivy && chown 10001:10001 /var/cache/trivy
 USER 10001:10001
 ENV TRIVY_CACHE_DIR=/var/cache/trivy
@@ -94,6 +107,7 @@ ENTRYPOINT ["/usr/local/bin/app"]
 # myfactory-code: no ejecuta nada del proyecto (eso va al sandbox).
 FROM runtime AS myfactory-code
 COPY --from=build /out/myfactory-code /usr/local/bin/app
+COPY --from=claude-cli /usr/local/bin/claude /usr/local/bin/claude
 USER 10001:10001
 ENV SANDBOX_ROOT=/workspaces/sandbox
 ENTRYPOINT ["/usr/local/bin/app"]
@@ -105,6 +119,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/myfactory-ship /usr/local/bin/app
+COPY --from=claude-cli /usr/local/bin/claude /usr/local/bin/claude
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/app"]
 
