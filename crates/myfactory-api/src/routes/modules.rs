@@ -34,10 +34,63 @@ pub async fn list_modules(
         .list_modules(mem::ListModulesRequest { project_id })
         .await?
         .into_inner();
+    // El estado de cada uno, por su última extracción de reglas (a la vez).
+    let modules = futures_util::future::join_all(r.modules.into_iter().map(|m| {
+        let s = s.clone();
+        async move {
+            let last = s
+                .analyzer
+                .clone()
+                .list_rules_extractions(an::ListRulesExtractionsRequest {
+                    module_id: m.id.clone(),
+                    page_size: 1,
+                })
+                .await
+                .ok()
+                .and_then(|r| r.into_inner().extractions.into_iter().next());
+            let mut out: Module = m.into();
+            // Si el analizador no responde, sin estado (mejor que uno falso).
+            let Some(e) = last.as_ref() else {
+                out.status = Some("new");
+                return out;
+            };
+            out.status = Some(crate::models::module_status(Some(e)));
+            out.status_detail = match e.status() {
+                an::RulesExtractionStatus::Queued => Some("En cola".into()),
+                an::RulesExtractionStatus::Running => current_step(&s, &e.id).await,
+                an::RulesExtractionStatus::Failed | an::RulesExtractionStatus::Blocked => {
+                    e.error.lines().next().map(str::to_owned)
+                }
+                _ => None,
+            };
+            out
+        }
+    }))
+    .await;
     Ok(Json(ModuleList {
-        modules: r.modules.into_iter().map(Into::into).collect(),
+        modules,
         commit: None,
     }))
+}
+
+/// El último paso de una extracción en marcha (`Reglas: operaciones`).
+async fn current_step(s: &AppState, job_id: &str) -> Option<String> {
+    let steps = s
+        .tracking
+        .clone()
+        .list_steps(myfactory_proto::tracking::v1::ListStepsRequest {
+            job_id: job_id.to_owned(),
+            page_size: 30,
+            ..Default::default()
+        })
+        .await
+        .ok()?
+        .into_inner()
+        .steps;
+    steps
+        .iter()
+        .find(|st| st.action == "rules.progress" || st.action == "rules.start")
+        .map(|st| st.message.clone())
 }
 
 /// Crea uno o varios módulos en un solo commit.
@@ -533,6 +586,27 @@ pub async fn extract_module_rules(
         .await?
         .into_inner();
     Ok((StatusCode::ACCEPTED, Json(e.into())))
+}
+
+/// Para la escritura de las reglas del módulo (en cola o en marcha): se
+/// corta su trabajo, no se escriben reglas y el módulo queda `stopped`.
+#[utoipa::path(post, path = "/api/modules/{module_id}/rules/stop", tag = TAG,
+    responses((status = 200, body = RulesExtraction), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn stop_module_rules(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+) -> ApiResult<Json<RulesExtraction>> {
+    let e = s
+        .analyzer
+        .clone()
+        .stop_rules_extraction(an::StopRulesExtractionRequest {
+            module_id,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(e.into()))
 }
 
 /// Aprueba las reglas del módulo tal como están en main. Si no pasan el
