@@ -62,6 +62,7 @@ impl ExtractionRow {
                 "succeeded" => RulesExtractionStatus::Succeeded,
                 "failed" => RulesExtractionStatus::Failed,
                 "blocked" => RulesExtractionStatus::Blocked,
+                "stopped" => RulesExtractionStatus::Stopped,
                 _ => RulesExtractionStatus::Unspecified,
             } as i32,
             error: self.error.clone(),
@@ -142,7 +143,7 @@ pub async fn succeed(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE rules_extractions SET status = 'succeeded', commit = $2, report = $3, \
-         finished_at = now() WHERE id = $1",
+         finished_at = now() WHERE id = $1 AND status = 'running'",
     )
     .bind(id)
     .bind(commit)
@@ -162,7 +163,7 @@ pub async fn finish_with_error(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE rules_extractions SET status = $2, error = $3, report = $4, finished_at = now() \
-         WHERE id = $1",
+         WHERE id = $1 AND status = 'running'",
     )
     .bind(id)
     .bind(status)
@@ -171,6 +172,28 @@ pub async fn finish_with_error(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Para la extracción en cola o en marcha de un módulo. `None` si no hay.
+pub async fn stop(pool: &PgPool, module_id: Uuid, by: &str) -> sqlx::Result<Option<ExtractionRow>> {
+    // COLUMNS es una constante: no hay datos de fuera en el texto.
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE rules_extractions SET status = 'stopped', error = $2, finished_at = now() \
+         WHERE module_id = $1 AND status IN ('queued', 'running') RETURNING {COLUMNS}"
+    )))
+    .bind(module_id)
+    .bind(format!("Parada por {by}"))
+    .fetch_optional(pool)
+    .await?;
+    row.as_ref().map(ExtractionRow::from_row).transpose()
+}
+
+/// Su estado ahora (para que el trabajador vea si la han parado).
+pub async fn status(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT status FROM rules_extractions WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
 }
 
 pub async fn requeue_running(pool: &PgPool) -> sqlx::Result<u64> {

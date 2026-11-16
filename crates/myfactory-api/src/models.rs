@@ -98,6 +98,28 @@ pub struct Module {
     pub rules_commit: Option<String>,
     pub rules_approved_by: Option<String>,
     pub rules_approved_at: Option<DateTime<Utc>>,
+    /// En qué punto está: `new` (sus reglas aún no se han escrito),
+    /// `processing` (se están escribiendo), `done` (escritas), `stopped` (las
+    /// paró una persona) o `failed`. Solo en el listado.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    pub status: Option<&'static str>,
+    /// El paso en curso mientras se procesa (`Reglas: operaciones`), o el
+    /// motivo si falló.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_detail: Option<String>,
+}
+
+/// El estado de un módulo por su última extracción de reglas.
+pub fn module_status(e: Option<&myfactory_proto::analyzer::v1::RulesExtraction>) -> &'static str {
+    use myfactory_proto::analyzer::v1::RulesExtractionStatus as S;
+    match e.map(|e| e.status()) {
+        None | Some(S::Unspecified) => "new",
+        Some(S::Queued | S::Running) => "processing",
+        Some(S::Succeeded) => "done",
+        Some(S::Stopped) => "stopped",
+        Some(S::Failed | S::Blocked) => "failed",
+    }
 }
 
 impl From<mem::Module> for Module {
@@ -123,6 +145,8 @@ impl From<mem::Module> for Module {
             rules_commit: (!m.rules_commit.is_empty()).then_some(m.rules_commit),
             rules_approved_by: (!m.rules_approved_by.is_empty()).then_some(m.rules_approved_by),
             rules_approved_at: ts(m.rules_approved_at),
+            status: None,
+            status_detail: None,
         }
     }
 }
@@ -156,6 +180,7 @@ impl From<myfactory_proto::analyzer::v1::RulesExtraction> for RulesExtraction {
             S::Succeeded => "succeeded",
             S::Failed => "failed",
             S::Blocked => "blocked",
+            S::Stopped => "stopped",
             S::Unspecified => "unknown",
         };
         Self {

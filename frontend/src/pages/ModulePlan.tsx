@@ -5,13 +5,24 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Link, Navigate, useOutletContext, useParams } from "react-router";
 
-import { api, type CodePlan, type Module, type ModuleKind, type ModuleRules } from "../api/client";
+import {
+  api,
+  type CodePlan,
+  type Module,
+  type ModuleKind,
+  type ModuleRules,
+} from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
 import { ModuleRulesCard } from "../components/ModuleRules";
+import { ModuleStatusBadge } from "../components/ModuleStatus";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
-import { planIsBlank, planTemplate, withoutComments } from "../lib/planTemplates";
+import {
+  planIsBlank,
+  planTemplate,
+  withoutComments,
+} from "../lib/planTemplates";
 import { extracting, needsApproval } from "../lib/rules";
 
 /** Ruta antigua `plan`: lleva al plan del módulo elegido, o a la lista si no hay. */
@@ -31,7 +42,12 @@ export function ModulesRedirect() {
 
 export function ModulePage() {
   const { moduleId = "" } = useParams();
-  const { modules, modulesLoaded, module: selected, selectModule } = useOutletContext<ProjectContext>();
+  const {
+    modules,
+    modulesLoaded,
+    module: selected,
+    selectModule,
+  } = useOutletContext<ProjectContext>();
   const module = modules.find((m) => m.id === moduleId) ?? null;
 
   // Entrar en un módulo lo elige también para Code, Ship y Tracking.
@@ -45,7 +61,9 @@ export function ModulePage() {
         <h2 className="mb-4 text-xl font-semibold">Módulo</h2>
         <Card>
           <p className="text-sm text-muted">
-            {modulesLoaded ? "Este módulo no existe o se ha borrado." : "Cargando…"}{" "}
+            {modulesLoaded
+              ? "Este módulo no existe o se ha borrado."
+              : "Cargando…"}{" "}
             <Link to=".." relative="path" className="text-link hover:underline">
               Ver los módulos
             </Link>
@@ -68,7 +86,10 @@ function ModulePlan({ module }: { module: Module }) {
   // Último plan de generación y sus tareas, al día con los pasos en vivo.
   const [codePlan, setCodePlan] = useState<CodePlan | null>(null);
   const { steps } = useSteps(project.id);
-  const lastCodeStep = useMemo(() => steps.find((st) => st.service === "myfactory-code")?.id ?? 0, [steps]);
+  const lastCodeStep = useMemo(
+    () => steps.find((st) => st.service === "myfactory-code")?.id ?? 0,
+    [steps],
+  );
   const loadCodePlan = useCallback(async () => {
     const { plans } = await api.listCodePlans(module.id);
     setCodePlan(plans[0] ? await api.getCodePlan(plans[0].id) : null);
@@ -87,14 +108,31 @@ function ModulePlan({ module }: { module: Module }) {
       steps.find(
         (st) =>
           st.service === "myfactory-analyzer" ||
-          (st.service === "myfactory-memory" && st.action.startsWith("module.rules")),
+          (st.service === "myfactory-memory" &&
+            st.action.startsWith("module.rules")),
       )?.id ?? 0,
     [steps],
   );
-  const loadRules = useCallback(async () => setRules(await api.getModuleRules(module.id)), [module.id]);
+  const loadRules = useCallback(
+    async () => setRules(await api.getModuleRules(module.id)),
+    [module.id],
+  );
   useEffect(() => {
     loadRules().catch((e: Error) => setRulesError(e.message));
   }, [loadRules, lastRulesStep]);
+  // El estado del módulo (y su paso en curso) sigue a los pasos en vivo.
+  useEffect(() => {
+    if (lastRulesStep) void reloadModules().catch(() => {});
+  }, [lastRulesStep, reloadModules]);
+  const stopRules = () => {
+    if (
+      !confirm(
+        `¿Parar la escritura de las reglas de ${module.name}? Se corta el trabajo en curso y no se escribe nada.`,
+      )
+    )
+      return;
+    void rulesAction(() => api.stopModuleRules(module.id));
+  };
   const rulesAction = async (action: () => Promise<unknown>) => {
     setRulesBusy(true);
     setRulesError(null);
@@ -109,7 +147,12 @@ function ModulePlan({ module }: { module: Module }) {
   };
   const extractRules = () => {
     if (needsApproval(rules) || rules?.approved) {
-      if (!confirm(`Se sustituirán las reglas de ${module.name} y habrá que aprobarlas otra vez. ¿Seguir?`)) return;
+      if (
+        !confirm(
+          `Se sustituirán las reglas de ${module.name} y habrá que aprobarlas otra vez. ¿Seguir?`,
+        )
+      )
+        return;
     }
     void rulesAction(() => api.extractModuleRules(module.id));
   };
@@ -117,7 +160,8 @@ function ModulePlan({ module }: { module: Module }) {
   // es migrado) o de su plan.
   const migrated = !!module.source_path;
   const hasRules = Object.keys(rules?.files ?? {}).length > 0;
-  const blockedByRules = !rules?.approved || needsApproval(rules) || extracting(rules);
+  const blockedByRules =
+    !rules?.approved || needsApproval(rules) || extracting(rules);
   const blockedReason = extracting(rules)
     ? "Sus reglas se están escribiendo"
     : !hasRules
@@ -127,8 +171,16 @@ function ModulePlan({ module }: { module: Module }) {
       : "Aprueba las reglas del módulo antes de generar";
 
   const generate = async () => {
-    if (codePlan && ["planning", "proposed", "running"].includes(codePlan.status)) {
-      if (!confirm(`Ya hay un plan en curso para ${module.name}. ¿Planificar de nuevo con el plan actual?`)) return;
+    if (
+      codePlan &&
+      ["planning", "proposed", "running"].includes(codePlan.status)
+    ) {
+      if (
+        !confirm(
+          `Ya hay un plan en curso para ${module.name}. ¿Planificar de nuevo con el plan actual?`,
+        )
+      )
+        return;
     }
     setError(null);
     try {
@@ -141,7 +193,8 @@ function ModulePlan({ module }: { module: Module }) {
 
   const save = async () => {
     // Un plan nuevo vuelve a escribir las reglas y quita su aprobación.
-    const rewrites = draft !== module.plan_markdown && (migrated || !planIsBlank(draft));
+    const rewrites =
+      draft !== module.plan_markdown && (migrated || !planIsBlank(draft));
     if (
       rewrites &&
       !confirm(
@@ -171,9 +224,18 @@ function ModulePlan({ module }: { module: Module }) {
       </p>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="font-mono text-xl font-semibold">{module.name}/</h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="font-mono text-xl font-semibold">{module.name}/</h2>
+            <ModuleStatusBadge
+              status={module.status}
+              detail={module.status_detail}
+              onStop={stopRules}
+              busy={rulesBusy}
+            />
+          </div>
           <p className="mt-1 text-sm text-muted">
-            Plan del módulo. Se genera por separado de los demás módulos y sus tareas solo escriben en {module.path}/.
+            Plan del módulo. Se genera por separado de los demás módulos y sus
+            tareas solo escriben en {module.path}/.
           </p>
         </div>
         <a
@@ -194,7 +256,9 @@ function ModulePlan({ module }: { module: Module }) {
             error={rulesError}
             busy={rulesBusy}
             onExtract={extractRules}
-            onApprove={() => void rulesAction(() => api.approveModuleRules(module.id))}
+            onApprove={() =>
+              void rulesAction(() => api.approveModuleRules(module.id))
+            }
             onSave={async (file, value) => {
               // Los errores del validador vuelven al editor (no se guarda nada).
               setRulesBusy(true);
@@ -227,7 +291,10 @@ function ModulePlan({ module }: { module: Module }) {
                   variant="secondary"
                   onClick={() => {
                     // Sin plan, se empieza por la plantilla de su tipo.
-                    setDraft(module.plan_markdown || planTemplate(module.kind as ModuleKind, module.name));
+                    setDraft(
+                      module.plan_markdown ||
+                        planTemplate(module.kind as ModuleKind, module.name),
+                    );
                     setEditing(true);
                   }}
                 >
@@ -261,12 +328,15 @@ function ModulePlan({ module }: { module: Module }) {
               {migrated
                 ? "Instrucciones para extraer sus reglas del legacy: mandan sobre él (qué añadir, cambiar o dejar fuera)."
                 : "De este plan salen las reglas del módulo."}{" "}
-              Los comentarios <code>&lt;!-- --&gt;</code> no forman parte del plan.
+              Los comentarios <code>&lt;!-- --&gt;</code> no forman parte del
+              plan.
             </p>
           </>
         ) : !planIsBlank(module.plan_markdown) ? (
           <article className="prose-plan">
-            <Markdown remarkPlugins={[remarkGfm]}>{withoutComments(module.plan_markdown)}</Markdown>
+            <Markdown remarkPlugins={[remarkGfm]}>
+              {withoutComments(module.plan_markdown)}
+            </Markdown>
           </article>
         ) : (
           <p className="text-sm text-muted">
@@ -280,7 +350,12 @@ function ModulePlan({ module }: { module: Module }) {
       {codePlan && (
         <div className="mt-6">
           <Card title="Generación de código">
-            <CodePlanPanel key={`${codePlan.id}-${codePlan.status}`} plan={codePlan} projectId={project.id} onChanged={loadCodePlan} />
+            <CodePlanPanel
+              key={`${codePlan.id}-${codePlan.status}`}
+              plan={codePlan}
+              projectId={project.id}
+              onChanged={loadCodePlan}
+            />
           </Card>
         </div>
       )}

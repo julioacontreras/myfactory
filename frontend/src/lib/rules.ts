@@ -9,7 +9,13 @@ export type Term = {
   id: string;
   name: string;
   status: string;
-  attributes: { id: string; type: string; ref?: string; values?: string[]; many?: boolean }[];
+  attributes: {
+    id: string;
+    type: string;
+    ref?: string;
+    values?: string[];
+    many?: boolean;
+  }[];
   trace: Trace[];
 };
 
@@ -71,20 +77,37 @@ export type Screen = {
   name: string;
   description?: string;
   fields: { id: string; label: string; term?: string; rules: string[] }[];
-  actions: { id: string; label: string; operation?: string; navigates_to?: string }[];
+  actions: {
+    id: string;
+    label: string;
+    operation?: string;
+    navigates_to?: string;
+  }[];
   status: string;
   trace: Trace[];
 };
 
-export type Uncovered = { id: string; file: string; line: number; kind: string; summary: string };
+export type Uncovered = {
+  id: string;
+  file: string;
+  line: number;
+  kind: string;
+  summary: string;
+};
 
 type Obj = Record<string, unknown>;
-const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
+const obj = (v: unknown): Obj =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {};
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
-const strs = (v: unknown): string[] => arr(v).filter((x): x is string => typeof x === "string");
+const strs = (v: unknown): string[] =>
+  arr(v).filter((x): x is string => typeof x === "string");
 const traces = (v: unknown): Trace[] =>
-  arr(v).map((t) => ({ file: str(obj(t).file), line: Number(obj(t).line) || 0, fact: str(obj(t).fact) || undefined }));
+  arr(v).map((t) => ({
+    file: str(obj(t).file),
+    line: Number(obj(t).line) || 0,
+    fact: str(obj(t).fact) || undefined,
+  }));
 
 /** Lista `key` de un fichero de reglas (`terms` de vocabulary...). */
 function list(rules: ModuleRules, file: string, key: string): Obj[] {
@@ -98,7 +121,13 @@ export function terms(rules: ModuleRules): Term[] {
     status: str(t.status),
     attributes: arr(t.attributes).map((a) => {
       const o = obj(a);
-      return { id: str(o.id), type: str(o.type), ref: str(o.ref) || undefined, values: strs(o.values), many: o.many === true };
+      return {
+        id: str(o.id),
+        type: str(o.type),
+        ref: str(o.ref) || undefined,
+        values: strs(o.values),
+        many: o.many === true,
+      };
     }),
     trace: traces(t.trace),
   }));
@@ -124,7 +153,10 @@ export function decisions(rules: ModuleRules): Decision[] {
     id: str(d.id),
     name: str(d.name),
     hit_policy: str(d.hit_policy),
-    inputs: arr(d.inputs).map((i) => ({ id: str(obj(i).id), expression: str(obj(i).expression) })),
+    inputs: arr(d.inputs).map((i) => ({
+      id: str(obj(i).id),
+      expression: str(obj(i).expression),
+    })),
     outputs: arr(d.outputs).map((o) => ({ id: str(obj(o).id) })),
     rows: arr(d.rows).map((r) => ({
       inputs: strs(obj(r).inputs),
@@ -143,7 +175,10 @@ export function operations(rules: ModuleRules): Operation[] {
     description: str(o.description),
     rules: strs(o.rules),
     decisions: strs(o.decisions),
-    errors: arr(o.errors).map((e) => ({ id: str(obj(e).id), description: str(obj(e).description) })),
+    errors: arr(o.errors).map((e) => ({
+      id: str(obj(e).id),
+      description: str(obj(e).description),
+    })),
     flow: arr(o.flow).map((st) => str(obj(st).step)),
     calls: arr(o.flow)
       .map(obj)
@@ -175,7 +210,12 @@ export function screens(rules: ModuleRules): Screen[] {
     description: str(s.description) || undefined,
     fields: arr(s.fields).map((f) => {
       const o = obj(f);
-      return { id: str(o.id), label: str(o.label), term: str(o.term) || undefined, rules: strs(o.rules) };
+      return {
+        id: str(o.id),
+        label: str(o.label),
+        term: str(o.term) || undefined,
+        rules: strs(o.rules),
+      };
     }),
     actions: arr(s.actions).map((a) => {
       const o = obj(a);
@@ -192,15 +232,25 @@ export function screens(rules: ModuleRules): Screen[] {
 }
 
 /** Hechos de lógica del legacy que no acabaron en ninguna regla. */
-export function uncovered(extraction: RulesExtraction | null | undefined): Uncovered[] {
+export function uncovered(
+  extraction: RulesExtraction | null | undefined,
+): Uncovered[] {
   return arr(obj(obj(extraction?.report).coverage).uncovered).map((u) => {
     const o = obj(u);
-    return { id: str(o.id), file: str(o.file), line: Number(o.line) || 0, kind: str(o.kind), summary: str(o.summary) };
+    return {
+      id: str(o.id),
+      file: str(o.file),
+      line: Number(o.line) || 0,
+      kind: str(o.kind),
+      summary: str(o.summary),
+    };
   });
 }
 
 /** Resumen de una extracción en una línea. */
-export function extractionSummary(e: RulesExtraction | null | undefined): string {
+export function extractionSummary(
+  e: RulesExtraction | null | undefined,
+): string {
   if (!e) return "Sin extraer todavía.";
   switch (e.status) {
     case "queued":
@@ -211,6 +261,8 @@ export function extractionSummary(e: RulesExtraction | null | undefined): string
       return `Falló: ${e.error}`;
     case "blocked":
       return `Bloqueada para revisión: ${e.error}`;
+    case "stopped":
+      return `${e.error || "Parada"}. Puedes lanzarla de nuevo.`;
     case "succeeded": {
       const r = obj(e.report);
       const c = obj(r.counts);

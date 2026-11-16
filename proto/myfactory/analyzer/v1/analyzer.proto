@@ -29,6 +29,10 @@ service AnalyzerService {
   rpc GetRulesExtraction(GetRulesExtractionRequest) returns (RulesExtraction);
   // Extracciones de un módulo, de la más reciente a la más antigua.
   rpc ListRulesExtractions(ListRulesExtractionsRequest) returns (ListRulesExtractionsResponse);
+  // Para la extracción en cola o en marcha de un módulo: queda STOPPED, se
+  // corta su trabajo (también las llamadas al LLM) y no escribe reglas.
+  // FAILED_PRECONDITION si no hay ninguna en cola o en marcha.
+  rpc StopRulesExtraction(StopRulesExtractionRequest) returns (RulesExtraction);
 }
 
 enum AnalysisStatus {
@@ -99,6 +103,8 @@ enum RulesExtractionStatus {
   RULES_EXTRACTION_STATUS_FAILED = 4;
   // Agotó un límite (coste o presupuesto) y espera revisión humana.
   RULES_EXTRACTION_STATUS_BLOCKED = 5;
+  // La paró una persona.
+  RULES_EXTRACTION_STATUS_STOPPED = 6;
 }
 
 message RulesExtraction {
@@ -126,6 +132,11 @@ message StartRulesExtractionRequest {
 
 message GetRulesExtractionRequest {
   string extraction_id = 1;
+}
+
+message StopRulesExtractionRequest {
+  string module_id = 1;
+  string requested_by = 2;
 }
 
 message ListRulesExtractionsRequest {
