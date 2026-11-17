@@ -261,12 +261,16 @@ pub struct DeployRow {
     pub rollback_of: Option<Uuid>,
     /// Variables de entorno por módulo: solo los nombres.
     pub env: BTreeMap<String, Vec<String>>,
+    pub module_id: Option<Uuid>,
+    /// Nombre del módulo al pedir el despliegue (su carpeta en el servidor).
+    pub module: String,
 }
 
 const DEPLOY_COLUMNS: &str = "id, project_id, status, requested_by, error, commit, host, release, \
-    log, warnings, created_at, started_at, finished_at, rollback_of, env";
+    log, warnings, created_at, started_at, finished_at, rollback_of, env, module_id, module";
 const DEPLOY_COLUMNS_NO_LOG: &str = "id, project_id, status, requested_by, error, commit, host, \
-    release, '' AS log, warnings, created_at, started_at, finished_at, rollback_of, env";
+    release, '' AS log, warnings, created_at, started_at, finished_at, rollback_of, env, \
+    module_id, module";
 
 impl DeployRow {
     fn from_row(r: &PgRow) -> sqlx::Result<Self> {
@@ -287,6 +291,8 @@ impl DeployRow {
             finished_at: r.try_get("finished_at")?,
             rollback_of: r.try_get("rollback_of")?,
             env: serde_json::from_value(r.try_get("env")?).unwrap_or_default(),
+            module_id: r.try_get("module_id")?,
+            module: r.try_get("module")?,
         })
     }
 
@@ -320,37 +326,43 @@ impl DeployRow {
                     names: names.clone(),
                 })
                 .collect(),
+            module_id: self.module_id.map(|m| m.to_string()).unwrap_or_default(),
+            module: self.module.clone(),
         }
     }
 }
 
-/// Encola un despliegue. Si el proyecto ya tiene uno pendiente o en marcha,
+/// Encola el despliegue de un módulo. Si ya tiene uno pendiente o en marcha,
 /// devuelve ese (y `false`).
 pub async fn enqueue_deploy(
     pool: &PgPool,
     project_id: Uuid,
+    module_id: Uuid,
+    module: &str,
     requested_by: &str,
     rollback_of: Option<Uuid>,
 ) -> sqlx::Result<(DeployRow, bool)> {
     let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO deploys (id, project_id, status, requested_by, rollback_of) \
-         VALUES ($1, $2, 'queued', $3, $4) \
-         ON CONFLICT (project_id) WHERE status IN ('queued', 'running') DO NOTHING \
+        "INSERT INTO deploys (id, project_id, module_id, module, status, requested_by, rollback_of) \
+         VALUES ($1, $2, $5, $6, 'queued', $3, $4) \
+         ON CONFLICT (module_id) WHERE status IN ('queued', 'running') DO NOTHING \
          RETURNING {DEPLOY_COLUMNS}"
     )))
     .bind(Uuid::now_v7())
     .bind(project_id)
     .bind(requested_by)
     .bind(rollback_of)
+    .bind(module_id)
+    .bind(module)
     .fetch_optional(pool)
     .await?;
     if let Some(r) = inserted {
         return Ok((DeployRow::from_row(&r)?, true));
     }
     let r = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {DEPLOY_COLUMNS} FROM deploys WHERE project_id = $1 AND status IN ('queued', 'running')"
+        "SELECT {DEPLOY_COLUMNS} FROM deploys WHERE module_id = $1 AND status IN ('queued', 'running')"
     )))
-    .bind(project_id)
+    .bind(module_id)
     .fetch_one(pool)
     .await?;
     Ok((DeployRow::from_row(&r)?, false))
@@ -359,7 +371,9 @@ pub async fn enqueue_deploy(
 pub async fn claim_deploy(pool: &PgPool) -> sqlx::Result<Option<DeployRow>> {
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE deploys SET status = 'running', started_at = now() \
-         WHERE id = (SELECT id FROM deploys WHERE status = 'queued' \
+         WHERE id = (SELECT id FROM deploys d WHERE status = 'queued' \
+                       AND NOT EXISTS (SELECT 1 FROM deploys r \
+                                       WHERE r.project_id = d.project_id AND r.status = 'running') \
                      ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) \
          RETURNING {DEPLOY_COLUMNS}"
     )))
@@ -435,17 +449,21 @@ pub async fn get_deploy(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<DeployRo
     .transpose()
 }
 
+/// Despliegues de un proyecto, de uno de sus módulos si se da.
 pub async fn list_deploys(
     pool: &PgPool,
     project_id: Uuid,
+    module_id: Option<Uuid>,
     limit: i64,
 ) -> sqlx::Result<Vec<DeployRow>> {
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {DEPLOY_COLUMNS_NO_LOG} FROM deploys WHERE project_id = $1 \
+         AND ($3::uuid IS NULL OR module_id = $3) \
          ORDER BY created_at DESC LIMIT $2"
     )))
     .bind(project_id)
     .bind(limit)
+    .bind(module_id)
     .fetch_all(pool)
     .await?
     .iter()

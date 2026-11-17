@@ -339,6 +339,91 @@
         }
       }
     },
+    "/api/modules/{module_id}/deploys": {
+      "get": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Despliegues del módulo, del más reciente al más antiguo, sin el registro.",
+        "operationId": "list_module_deploys",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Despliega el módulo (el commit actual de main) en el servidor del\nproyecto (valores DEPLOY_* en Settings), por separado de los demás. Si ya\nhay un despliegue suyo en cola o en marcha, devuelve ese.",
+        "operationId": "start_deploy",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deploy"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/modules/{module_id}/export.zip": {
       "get": {
         "tags": [
@@ -1257,7 +1342,7 @@
         "tags": [
           "ship"
         ],
-        "summary": "Despliegues del proyecto, del más reciente al más antiguo, sin el registro.",
+        "summary": "Despliegues del proyecto (de todos sus módulos), del más reciente al más\nantiguo, sin el registro.",
         "operationId": "list_deploys",
         "parameters": [
           {
@@ -1275,52 +1360,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DeployList"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "ship"
-        ],
-        "summary": "Despliega el commit actual de main en el servidor del proyecto (valores\nDEPLOY_* en Settings). Si ya hay un despliegue en cola o en marcha,\ndevuelve ese.",
-        "operationId": "start_deploy",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Deploy"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -2704,7 +2743,8 @@
           "release",
           "log",
           "warnings",
-          "env"
+          "env",
+          "module"
         ],
         "properties": {
           "commit": {
@@ -2745,6 +2785,16 @@
           "log": {
             "type": "string",
             "description": "Salida de las órdenes remotas (vacío en los listados)."
+          },
+          "module": {
+            "type": "string"
+          },
+          "module_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Módulo desplegado (cada uno se despliega por separado)."
           },
           "project_id": {
             "type": "string"

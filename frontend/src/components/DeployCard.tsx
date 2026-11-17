@@ -1,10 +1,18 @@
 // Despliegue en el servidor del proyecto (una EC2 con Docker Compose) por SSH.
-// Muestra qué valores faltan, el botón Publish, el progreso y el último
-// despliegue con su registro.
+// Cada módulo se despliega por separado: su compose (con su base de datos),
+// sus releases y su vuelta atrás. Muestra qué valores del servidor faltan y,
+// por módulo, el botón Publish, el progreso y el último despliegue con su
+// registro.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 
-import { api, type Deploy, type Step, type Value } from "../api/client";
+import {
+  api,
+  type Deploy,
+  type Module,
+  type Step,
+  type Value,
+} from "../api/client";
 import { formatDate, shortCommit } from "../lib/format";
 import { Button, Card, ErrorText } from "./ui";
 
@@ -17,18 +25,48 @@ const STATUS: Record<string, { label: string; style: string }> = {
 };
 
 /** Valores que usa el despliegue: nombre, si es obligatorio, si debe ser secreto y qué es. */
-export const DEPLOY_VALUES: { name: string; required: boolean; secret: boolean; help: string }[] = [
-  { name: "DEPLOY_HOST", required: true, secret: false, help: "IP o nombre público de la EC2" },
-  { name: "DEPLOY_SSH_KEY", required: true, secret: true, help: "clave privada de SSH (secreto)" },
+export const DEPLOY_VALUES: {
+  name: string;
+  required: boolean;
+  secret: boolean;
+  help: string;
+}[] = [
+  {
+    name: "DEPLOY_HOST",
+    required: true,
+    secret: false,
+    help: "IP o nombre público de la EC2",
+  },
+  {
+    name: "DEPLOY_SSH_KEY",
+    required: true,
+    secret: true,
+    help: "clave privada de SSH (secreto)",
+  },
   {
     name: "DEPLOY_HOST_KEY",
     required: true,
     secret: false,
     help: "salida de ssh-keyscan <servidor>: verifica que te conectas a tu EC2",
   },
-  { name: "DEPLOY_USER", required: false, secret: false, help: "usuario (por defecto ubuntu)" },
-  { name: "DEPLOY_PORT", required: false, secret: false, help: "puerto de SSH (por defecto 22)" },
-  { name: "DEPLOY_PATH", required: false, secret: false, help: "carpeta en el servidor (por defecto myfactory/<proyecto>)" },
+  {
+    name: "DEPLOY_USER",
+    required: false,
+    secret: false,
+    help: "usuario (por defecto ubuntu)",
+  },
+  {
+    name: "DEPLOY_PORT",
+    required: false,
+    secret: false,
+    help: "puerto de SSH (por defecto 22)",
+  },
+  {
+    name: "DEPLOY_PATH",
+    required: false,
+    secret: false,
+    help: "carpeta en el servidor (por defecto myfactory/<proyecto>)",
+  },
 ];
 
 /** Release activa en el servidor: la del último despliegue que terminó bien
@@ -38,7 +76,10 @@ export function currentRelease(deploys: Deploy[]): string {
 }
 
 /** Problema de un valor de despliegue ("" si está bien). */
-export function deployValueProblem(def: (typeof DEPLOY_VALUES)[number], v: Value | undefined): string {
+export function deployValueProblem(
+  def: (typeof DEPLOY_VALUES)[number],
+  v: Value | undefined,
+): string {
   if (!v) return def.required ? "falta" : "";
   if (def.secret && !v.is_secret) return "debe ser secreto";
   return "";
@@ -46,69 +87,32 @@ export function deployValueProblem(def: (typeof DEPLOY_VALUES)[number], v: Value
 
 export function DeployCard({
   projectId,
+  modules,
   steps,
   canDeploy,
 }: {
   projectId: string;
+  modules: Module[];
   steps: Step[];
   /** Hay ficheros de despliegue generados. */
   canDeploy: boolean;
 }) {
   const [values, setValues] = useState<Value[]>([]);
-  const [deploys, setDeploys] = useState<Deploy[]>([]);
-  const [latest, setLatest] = useState<Deploy | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    const [vals, { deploys }] = await Promise.all([api.listValues(projectId), api.listDeploys(projectId)]);
-    setValues(vals);
-    setDeploys(deploys);
-    setLatest(deploys[0] ? await api.getDeploy(deploys[0].id) : null);
+  useEffect(() => {
+    api
+      .listValues(projectId)
+      .then(setValues)
+      .catch((e: Error) => setError(e.message));
   }, [projectId]);
 
-  useEffect(() => {
-    load().catch((e: Error) => setError(e.message));
-  }, [load]);
-
-  const progress = useMemo(
-    () => (latest ? steps.filter((s) => s.job_id === latest.id).sort((a, b) => a.id - b.id) : []),
-    [steps, latest],
-  );
-  const finished = progress.some((s) => s.action === "deploy.finish");
-  useEffect(() => {
-    if (finished && latest && ACTIVE.has(latest.status)) load().catch((e: Error) => setError(e.message));
-  }, [finished, latest, load]);
-
   const byName = new Map(values.map((v) => [v.name, v]));
-  const problems = DEPLOY_VALUES.map((d) => ({ ...d, problem: deployValueProblem(d, byName.get(d.name)) }));
+  const problems = DEPLOY_VALUES.map((d) => ({
+    ...d,
+    problem: deployValueProblem(d, byName.get(d.name)),
+  }));
   const ready = problems.every((p) => !p.problem);
-  const running = latest !== null && ACTIVE.has(latest.status) && !finished;
-  const host = byName.get("DEPLOY_HOST")?.value;
-  const active = currentRelease(deploys);
-  const envCount = values.filter((v) => v.destination === "deploy").length;
-
-  const rollback = async (d: Deploy) => {
-    if (!confirm(`¿Volver a la release ${d.release} (commit ${shortCommit(d.commit)})? Se reconstruye y arranca con sus variables de entonces.`))
-      return;
-    setError(null);
-    try {
-      setLatest(await api.rollbackDeploy(d.id));
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const publish = async () => {
-    if (!confirm(`¿Desplegar el commit actual de main en ${host ?? "el servidor"}?`)) return;
-    setError(null);
-    try {
-      setLatest(await api.startDeploy(projectId));
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const status = latest ? STATUS[latest.status] : null;
+  const host = byName.get("DEPLOY_HOST")?.value ?? undefined;
   const disabledReason = !canDeploy
     ? "Genera primero los ficheros de despliegue"
     : !ready
@@ -116,21 +120,14 @@ export function DeployCard({
       : undefined;
 
   return (
-    <Card
-      title="Desplegar en el servidor"
-      actions={
-        <div className="flex items-center gap-3">
-          {status && <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${status.style}`}>{status.label}</span>}
-          <Button onClick={publish} disabled={running || !!disabledReason} title={disabledReason}>
-            {running ? "Desplegando…" : "Publish"}
-          </Button>
-        </div>
-      }
-    >
+    <Card title="Desplegar en el servidor">
       <p className="text-sm text-muted">
-        Sube el commit actual de main a una EC2 con Docker y el plugin compose, y lo arranca con{" "}
-        <span className="font-mono">docker compose up -d --build</span>. Cada despliegue es una release nueva; si
-        falla, la anterior sigue activa. La aplicación queda en el puerto 8080 del servidor.
+        Cada módulo se despliega por separado en una EC2 con Docker y el plugin
+        compose: sube el commit actual de main de ese módulo y lo arranca con{" "}
+        <span className="font-mono">docker compose up -d --build</span>, con su
+        propia base de datos si la tiene. Cada despliegue es una release nueva
+        del módulo; si falla, la anterior sigue activa. La pasarela publica los
+        frontends y las APIs en el puerto 8080 del servidor.
       </p>
 
       <ul className="mt-4 space-y-1 text-sm">
@@ -141,15 +138,17 @@ export function DeployCard({
             />
             <span className="font-mono">{p.name}</span>
             <span className="text-xs text-muted">{p.help}</span>
-            {p.problem && <span className="text-xs text-danger">{p.problem}</span>}
+            {p.problem && (
+              <span className="text-xs text-danger">{p.problem}</span>
+            )}
           </li>
         ))}
       </ul>
       <p className="mt-3 text-xs text-muted">
-        Variables de entorno de los módulos: valores del proyecto con destino{" "}
-        <span className="font-mono">deploy</span>. <span className="font-mono">NOMBRE</span> va a todos los módulos y{" "}
-        <span className="font-mono">módulo.NOMBRE</span> solo a ese. Pueden ser secretos.{" "}
-        {envCount > 0 ? `Hay ${envCount}.` : "Todavía no hay ninguna."}
+        Variables de entorno: cada módulo recibe las compartidas del proyecto
+        (destino <span className="font-mono">deploy</span>) y las suyas, en su
+        página (Variables de entorno), que mandan. La clave de su base de datos
+        es su variable <span className="font-mono">POSTGRES_PASSWORD</span>.
       </p>
       {!ready && (
         <p className="mt-3 text-sm">
@@ -157,14 +156,135 @@ export function DeployCard({
           <Link to="../settings" className="text-link hover:underline">
             Settings → Valores del proyecto
           </Link>
-          . El usuario de SSH debe poder usar Docker (grupo docker), y el security group debe abrir el puerto 22 a
-          MyFactory y el 8080 a quien vaya a usar la aplicación.
+          . El usuario de SSH debe poder usar Docker (grupo docker), y el
+          security group debe abrir el puerto 22 a MyFactory y el 8080 a quien
+          vaya a usar la aplicación.
         </p>
       )}
       <ErrorText error={error} />
 
+      {modules.length === 0 ? (
+        <p className="mt-4 text-sm text-muted">Todavía no hay módulos.</p>
+      ) : (
+        <ul className="mt-4 divide-y divide-line/60 border-t border-line/60">
+          {modules.map((m) => (
+            <ModuleDeploy
+              key={m.id}
+              module={m}
+              steps={steps}
+              host={host}
+              disabledReason={disabledReason}
+            />
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+/** Despliegue de un módulo: Publish, progreso, último despliegue e historial. */
+function ModuleDeploy({
+  module,
+  steps,
+  host,
+  disabledReason,
+}: {
+  module: Module;
+  steps: Step[];
+  host?: string;
+  disabledReason?: string;
+}) {
+  const [deploys, setDeploys] = useState<Deploy[]>([]);
+  const [latest, setLatest] = useState<Deploy | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const { deploys } = await api.listModuleDeploys(module.id);
+    setDeploys(deploys);
+    setLatest(deploys[0] ? await api.getDeploy(deploys[0].id) : null);
+  }, [module.id]);
+  useEffect(() => {
+    load().catch((e: Error) => setError(e.message));
+  }, [load]);
+
+  const progress = useMemo(
+    () =>
+      latest
+        ? steps
+            .filter((s) => s.job_id === latest.id)
+            .sort((a, b) => a.id - b.id)
+        : [],
+    [steps, latest],
+  );
+  const finished = progress.some((s) => s.action === "deploy.finish");
+  useEffect(() => {
+    if (finished && latest && ACTIVE.has(latest.status))
+      load().catch((e: Error) => setError(e.message));
+  }, [finished, latest, load]);
+
+  const running = latest !== null && ACTIVE.has(latest.status) && !finished;
+  const active = currentRelease(deploys);
+  const status = latest ? STATUS[latest.status] : null;
+
+  const publish = async () => {
+    if (
+      !confirm(
+        `¿Desplegar ${module.name} (commit actual de main) en ${host ?? "el servidor"}?`,
+      )
+    )
+      return;
+    setError(null);
+    try {
+      setLatest(await api.startDeploy(module.id));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const rollback = async (d: Deploy) => {
+    if (
+      !confirm(
+        `¿Volver ${module.name} a la release ${d.release} (commit ${shortCommit(d.commit)})? Se reconstruye y arranca con sus variables de entonces.`,
+      )
+    )
+      return;
+    setError(null);
+    try {
+      setLatest(await api.rollbackDeploy(d.id));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  return (
+    <li className="py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm">
+          <span className="font-mono font-semibold">{module.name}/</span>
+          {status && (
+            <span
+              className={`ml-2 rounded px-1.5 py-0.5 text-xs font-medium ${status.style}`}
+            >
+              {status.label}
+            </span>
+          )}
+          {active && (
+            <span className="ml-2 text-xs text-muted">
+              release activa <span className="font-mono">{active}</span>
+            </span>
+          )}
+        </p>
+        <Button
+          onClick={publish}
+          disabled={running || !!disabledReason}
+          title={disabledReason}
+        >
+          {running ? "Desplegando…" : "Publish"}
+        </Button>
+      </div>
+      <ErrorText error={error} />
+
       {running && (
-        <ol className="mt-4 space-y-1 text-sm">
+        <ol className="mt-3 space-y-1 text-sm">
           {progress.length === 0 && <li className="text-muted">En cola…</li>}
           {progress.map((s, i) => {
             const current = i === progress.length - 1;
@@ -181,10 +301,12 @@ export function DeployCard({
       )}
 
       {latest && !running && (
-        <div className="mt-4 rounded-lg border border-line p-4 text-sm">
+        <div className="mt-3 rounded-lg border border-line p-4 text-sm">
           <p>
-            {latest.status === "succeeded" ? "Último despliegue" : "Último intento"}:{" "}
-            {formatDate(latest.finished_at ?? latest.created_at)}
+            {latest.status === "succeeded"
+              ? "Último despliegue"
+              : "Último intento"}
+            : {formatDate(latest.finished_at ?? latest.created_at)}
             {latest.host && (
               <>
                 {" · "}
@@ -210,16 +332,18 @@ export function DeployCard({
               </a>
             </p>
           )}
-          {latest.rollback_of && <p className="mt-1 text-xs text-muted">Vuelta a una release anterior.</p>}
+          {latest.rollback_of && (
+            <p className="mt-1 text-xs text-muted">
+              Vuelta a una release anterior.
+            </p>
+          )}
           {latest.env.length > 0 && (
-            <ul className="mt-2 space-y-0.5 text-xs text-muted">
-              {latest.env.map((e) => (
-                <li key={e.module}>
-                  Variables de <span className="font-mono">{e.module}</span>:{" "}
-                  <span className="font-mono">{e.names.join(", ")}</span>
-                </li>
-              ))}
-            </ul>
+            <p className="mt-2 text-xs text-muted">
+              Variables:{" "}
+              <span className="font-mono">
+                {latest.env.flatMap((e) => e.names).join(", ")}
+              </span>
+            </p>
           )}
           {latest.status === "failed" && (
             <p className="mt-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-danger">
@@ -229,7 +353,10 @@ export function DeployCard({
           {latest.warnings.length > 0 && (
             <ul className="mt-2 space-y-1">
               {latest.warnings.map((w) => (
-                <li key={w} className="rounded border border-warn/30 bg-warn/10 px-2 py-1 text-xs text-warn">
+                <li
+                  key={w}
+                  className="rounded border border-warn/30 bg-warn/10 px-2 py-1 text-xs text-warn"
+                >
                   {w}
                 </li>
               ))}
@@ -237,7 +364,9 @@ export function DeployCard({
           )}
           {latest.log && (
             <details className="mt-2">
-              <summary className="cursor-pointer text-xs text-link">Ver el registro</summary>
+              <summary className="cursor-pointer text-xs text-link">
+                Ver el registro
+              </summary>
               <pre className="mt-2 max-h-96 overflow-auto rounded-lg border border-line bg-bg p-3 font-mono text-xs leading-relaxed text-fg/90">
                 {latest.log}
               </pre>
@@ -247,25 +376,48 @@ export function DeployCard({
       )}
 
       {deploys.length > 1 && (
-        <details className="mt-4">
-          <summary className="cursor-pointer text-sm text-link">Historial de despliegues</summary>
+        <details className="mt-3">
+          <summary className="cursor-pointer text-sm text-link">
+            Historial de {module.name}
+          </summary>
           <ul className="mt-2 divide-y divide-line/60 text-sm">
             {deploys.slice(0, 10).map((d) => {
               const st = STATUS[d.status];
               const isActive = d.status === "succeeded" && d.release === active;
               return (
-                <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <li
+                  key={d.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2"
+                >
                   <span className="flex flex-wrap items-center gap-2">
-                    {st && <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${st.style}`}>{st.label}</span>}
-                    <span className="text-xs text-muted">{formatDate(d.finished_at ?? d.created_at)}</span>
-                    {d.release && <span className="font-mono text-xs">{d.release}</span>}
-                    {d.rollback_of && <span className="text-xs text-muted">(vuelta atrás)</span>}
+                    {st && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-xs font-medium ${st.style}`}
+                      >
+                        {st.label}
+                      </span>
+                    )}
+                    <span className="text-xs text-muted">
+                      {formatDate(d.finished_at ?? d.created_at)}
+                    </span>
+                    {d.release && (
+                      <span className="font-mono text-xs">{d.release}</span>
+                    )}
+                    {d.rollback_of && (
+                      <span className="text-xs text-muted">(vuelta atrás)</span>
+                    )}
                     {isActive && (
-                      <span className="rounded bg-ok/15 px-1.5 py-0.5 text-xs font-medium text-ok">activa</span>
+                      <span className="rounded bg-ok/15 px-1.5 py-0.5 text-xs font-medium text-ok">
+                        activa
+                      </span>
                     )}
                   </span>
                   {d.status === "succeeded" && !isActive && (
-                    <Button variant="secondary" onClick={() => rollback(d)} disabled={running}>
+                    <Button
+                      variant="secondary"
+                      onClick={() => rollback(d)}
+                      disabled={running}
+                    >
                       Volver a esta
                     </Button>
                   )}
@@ -273,9 +425,12 @@ export function DeployCard({
               );
             })}
           </ul>
-          <p className="mt-2 text-xs text-muted">Solo se puede volver a las 5 últimas releases: las demás se borran del servidor.</p>
+          <p className="mt-2 text-xs text-muted">
+            Solo se puede volver a las 5 últimas releases del módulo: las demás
+            se borran del servidor.
+          </p>
         </details>
       )}
-    </Card>
+    </li>
   );
 }
