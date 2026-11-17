@@ -803,7 +803,7 @@ pub struct ApproveIn {
 
 // --- Despliegue ---------------------------------------------------------------
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, Clone)]
 pub struct ShipModule {
     pub module_id: String,
     pub name: String,
@@ -824,6 +824,8 @@ pub struct ShipModule {
     pub used_llm: bool,
     /// Sin plantilla para su ecosistema: no se genera.
     pub skipped: bool,
+    /// Servicios de apoyo en su compose (postgres, mysql, redis, mongodb).
+    pub backing: Vec<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -844,6 +846,16 @@ pub struct ShipRun {
     pub created_at: Option<DateTime<Utc>>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
+    /// Módulo cuyos ficheros se generaron (`None`: todos).
+    pub module_id: Option<String>,
+}
+
+/// El Docker de un módulo: la última generación que lo tocó (o la que está
+/// en marcha) y lo que se generó para él.
+#[derive(Serialize, ToSchema)]
+pub struct ModuleShip {
+    pub run: Option<ShipRun>,
+    pub module: Option<ShipModule>,
 }
 
 impl From<myfactory_proto::ship::v1::ShipRun> for ShipRun {
@@ -878,8 +890,10 @@ impl From<myfactory_proto::ship::v1::ShipRun> for ShipRun {
                     warnings: m.warnings,
                     used_llm: m.used_llm,
                     skipped: m.skipped,
+                    backing: m.backing,
                 })
                 .collect(),
+            module_id: (!r.module_id.is_empty()).then_some(r.module_id),
             id: r.id,
             project_id: r.project_id,
             error: r.error,

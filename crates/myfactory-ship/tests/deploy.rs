@@ -263,6 +263,7 @@ async fn start(server: Arc<dyn Remote>, with_identity: bool) -> Option<Env> {
     .await;
     let run = ship
         .start_ship(StartShipRequest {
+            module_id: String::new(),
             project_id: p.id.clone(),
             requested_by: "test".into(),
         })

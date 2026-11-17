@@ -27,6 +27,7 @@ export type GraphEdge = S["GraphEdge"];
 export type CodePlan = S["CodePlan"];
 export type CodeTask = S["CodeTask"];
 export type ShipRun = S["ShipRun"];
+export type ModuleShip = S["ModuleShip"];
 export type ShipModule = S["ShipModule"];
 export type Deploy = S["Deploy"];
 export type Ticket = S["Ticket"];
@@ -200,6 +201,11 @@ export const api = {
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cancel`),
 
   startShip: (id: string) => request<ShipRun>("POST", `${p(id)}/ship`),
+  /** Genera el Docker de un módulo (y pone al día los ficheros del proyecto). */
+  startModuleShip: (moduleId: string) =>
+    request<ShipRun>("POST", `${m(moduleId)}/ship`),
+  getModuleShip: (moduleId: string) =>
+    request<ModuleShip>("GET", `${m(moduleId)}/ship`),
   listShips: (id: string) =>
     request<{ runs: ShipRun[] }>("GET", `${p(id)}/ship`),
   getShip: (shipId: string) =>

@@ -298,6 +298,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/modules/{module_id}/ship": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * El Docker del módulo: la generación en marcha, o la última que escribió
+         *     sus ficheros, con lo que se generó para él.
+         */
+        get: operations["get_module_ship"];
+        put?: never;
+        /**
+         * Genera el Docker del módulo (su Dockerfile y su compose, con sus servicios
+         *     de apoyo) y pone al día los ficheros del proyecto (el compose que lo junta
+         *     todo y la pasarela). Si ya hay una generación en marcha, devuelve esa.
+         */
+        post: operations["start_module_ship"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/modules/{module_id}/values": {
         parameters: {
             query?: never;
@@ -1168,6 +1193,14 @@ export interface components {
             /** @description Avisos del validador (no impiden guardar). */
             warnings: string[];
         };
+        /**
+         * @description El Docker de un módulo: la última generación que lo tocó (o la que está
+         *     en marcha) y lo que se generó para él.
+         */
+        ModuleShip: {
+            module?: components["schemas"]["ShipModule"] | null;
+            run?: components["schemas"]["ShipRun"] | null;
+        };
         ModulesIn: {
             /** @description Análisis cuyas propuestas se confirman. */
             analysis_id?: string | null;
@@ -1243,6 +1276,8 @@ export interface components {
             service: string;
         };
         ShipModule: {
+            /** @description Servicios de apoyo en su compose (postgres, mysql, redis, mongodb). */
+            backing: string[];
             /** @description node, python, go, rust o '' si no se reconoce. */
             ecosystem: string;
             /** @description Ficheros escritos. */
@@ -1277,6 +1312,8 @@ export interface components {
             /** Format: date-time */
             finished_at?: string | null;
             id: string;
+            /** @description Módulo cuyos ficheros se generaron (`None`: todos). */
+            module_id?: string | null;
             /** @description Vacío en los listados. */
             modules: components["schemas"]["ShipModule"][];
             project_id: string;
@@ -1991,6 +2028,64 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_module_ship: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleShip"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    start_module_ship: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShipRun"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

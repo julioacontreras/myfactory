@@ -146,6 +146,11 @@ async fn main() -> anyhow::Result<()> {
         providers,
         sandbox,
         wake: tokio::sync::Notify::new(),
+        ship: Some(
+            myfactory_proto::ship::v1::ship_service_client::ShipServiceClient::new(
+                myfactory_rpc::uds::channel(socket("myfactory-ship"))?,
+            ),
+        ),
     });
     myfactory_code::serve(
         ctx,
