@@ -104,6 +104,23 @@ async fn process(ctx: &Arc<Ctx>, job: RunRow) {
 }
 
 /// Nombre del proyecto válido para Docker Compose y para las imágenes.
+/// Las bases de datos que usa el legacy del módulo (de su análisis), sin
+/// las cachés.
+fn legacy_databases(m: &Module) -> Vec<String> {
+    m.analysis
+        .as_ref()
+        .map(myfactory_rpc::json::struct_to_json)
+        .and_then(|a| {
+            a["databases"].as_array().map(|xs| {
+                xs.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .filter(|d| d != "redis")
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
 pub fn slug(name: &str) -> String {
     let s = name
         .to_lowercase()
@@ -298,6 +315,17 @@ async fn generate(
         }
         let mut spec = detect::detect(&dir, kind);
         let mut warnings = std::mem::take(&mut spec.warnings);
+        // Sin código todavía, pero su legacy usa base de datos: tendrá la suya
+        // (PostgreSQL, la de la fábrica), con el nombre del módulo.
+        let legacy_dbs = legacy_databases(m);
+        if !detect::has_code(&dir) && kind != "frontend" && !legacy_dbs.is_empty() {
+            spec.backing = vec![detect::Backing::Postgres];
+            warnings.push(format!(
+                "Su legacy usa {}: tendrá su propia base PostgreSQL, {}.",
+                legacy_dbs.join(", "),
+                templates::db_name(&m.path)
+            ));
+        }
         // Al generar un solo módulo, los demás solo se miran (sus puertos y
         // dependencias van en los ficheros del proyecto): sin LLM.
         let target = job.module_id.is_none_or(|t| t.to_string() == m.id);

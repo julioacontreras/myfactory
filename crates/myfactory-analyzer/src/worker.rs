@@ -353,6 +353,8 @@ fn summarize(report: &Report, security: &Security) -> serde_json::Value {
         },
         "duplication_percent": report.duplication.percent,
         "accessibility_issues": report.accessibility.total,
+        // Bases de datos que usa el legacy: el módulo tendrá la suya.
+        "databases": databases_of(report),
         "security": {
             "available": security.available,
             "by_severity": security.by_severity,
@@ -361,6 +363,18 @@ fn summarize(report: &Report, security: &Security) -> serde_json::Value {
             "misconfigurations": security.misconfiguration_count,
         },
     })
+}
+
+/// Las bases de datos de todas las partes de un informe, sin repetir.
+fn databases_of(report: &Report) -> Vec<String> {
+    let mut dbs: Vec<String> = report
+        .modules
+        .iter()
+        .flat_map(|m| m.databases.iter().cloned())
+        .collect();
+    dbs.sort();
+    dbs.dedup();
+    dbs
 }
 
 /// Guarda el resumen en el módulo cuya carpeta es `root` (si existe).
@@ -503,6 +517,7 @@ async fn propose_modules(
                 "kind": kind,
                 "detected_kind": m.kind,
                 "frameworks": m.frameworks,
+                "databases": m.databases,
                 "languages": m.languages,
                 "files": m.files,
                 "lines": m.lines,
@@ -535,6 +550,7 @@ async fn propose_modules(
             "kind": kind,
             "detected_kind": "unknown",
             "frameworks": [],
+            "databases": databases_of(report),
             "languages": report.languages.iter().filter(|l| l.programming).take(5).map(|l| l.name.clone()).collect::<Vec<_>>(),
             "files": report.totals.files,
             "lines": report.totals.lines,

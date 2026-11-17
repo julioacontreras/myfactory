@@ -364,6 +364,13 @@ export function Modules() {
                     <Button onClick={() => navigate(m.id)}>Plan</Button>
                     <Button
                       variant="secondary"
+                      onClick={() => navigate(`${m.id}/details`)}
+                      title="Análisis de su legacy, variables de entorno y Docker"
+                    >
+                      Detalles
+                    </Button>
+                    <Button
+                      variant="secondary"
                       onClick={() => selectModule(m.id)}
                       disabled={module?.id === m.id}
                     >
