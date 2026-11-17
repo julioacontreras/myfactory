@@ -45,6 +45,9 @@ pub struct Config {
     pub worktree_ttl_seconds: i32,
     pub trivy: security::TrivyConfig,
     pub typst: pdf::TypstConfig,
+    /// Reglas de cuántos módulos se escriben a la vez (cada una en su
+    /// trabajador; un módulo grande no hace esperar a los demás).
+    pub rules_workers: usize,
 }
 
 impl Default for Config {
@@ -54,15 +57,24 @@ impl Default for Config {
             worktree_ttl_seconds: 1800,
             trivy: Default::default(),
             typst: Default::default(),
+            rules_workers: 3,
         }
     }
 }
 
 impl Config {
     /// `POLL_INTERVAL_MS`, `WORKTREE_TTL_SECONDS`, `TRIVY_BIN`,
-    /// `TRIVY_CACHE_DIR`, `TRIVY_TIMEOUT_SECONDS` y `TYPST_BIN`.
+    /// `TRIVY_CACHE_DIR`, `TRIVY_TIMEOUT_SECONDS`, `TYPST_BIN` y
+    /// `RULES_WORKERS` (por defecto 3).
     pub fn from_env() -> anyhow::Result<Self> {
         let mut c = Self::default();
+        if let Ok(v) = std::env::var("RULES_WORKERS") {
+            c.rules_workers = v
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=16).contains(n))
+                .ok_or_else(|| anyhow::anyhow!("RULES_WORKERS debe ser un número entre 1 y 16"))?;
+        }
         if let Ok(v) = std::env::var("POLL_INTERVAL_MS") {
             c.poll_interval = Duration::from_millis(v.parse()?);
         }
@@ -138,7 +150,10 @@ pub async fn serve(
     }
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let worker = tokio::spawn(worker::run(ctx.clone(), stop_rx.clone()));
-    let rules_worker = tokio::spawn(extraction::run(ctx.clone(), stop_rx));
+    // Varios trabajadores de reglas: la cola los reparte (SKIP LOCKED).
+    let rules_workers: Vec<_> = (0..ctx.config.rules_workers.max(1))
+        .map(|_| tokio::spawn(extraction::run(ctx.clone(), stop_rx.clone())))
+        .collect();
 
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
     health_reporter
@@ -156,7 +171,9 @@ pub async fn serve(
     // Un análisis en marcha se corta: al arrancar vuelve a la cola.
     let _ = stop_tx.send(true);
     worker.abort();
-    rules_worker.abort();
+    for w in rules_workers {
+        w.abort();
+    }
     let _ = std::fs::remove_file(socket);
     tracing::info!("myfactory-analyzer parado");
     Ok(())
