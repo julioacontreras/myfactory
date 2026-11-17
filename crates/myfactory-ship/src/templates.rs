@@ -8,7 +8,7 @@
 //! validados ([`crate::fill::valid_command`], nombres de módulo) y se escriben
 //! con comillas de JSON donde el formato lo admite.
 
-use crate::detect::{Ecosystem, Serve, Spec};
+use crate::detect::{Backing, Ecosystem, Serve, Spec};
 
 /// Primera línea de todo fichero generado.
 pub const MARK: &str = "# Generado por myfactory-ship. Si lo editas, borra esta línea para que no se vuelva a generar.";
@@ -346,12 +346,9 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
                 "    environment:\n      PORT: {}\n",
                 q(&m.spec.port.to_string())
             ));
-            // Sus datos, en su propio Postgres.
-            if m.spec.postgres {
-                c.push_str(&format!(
-                    "      DATABASE_URL: {}\n",
-                    q(&database_url(&m.name))
-                ));
+            // Sus servicios de apoyo, solo suyos: cómo los encuentra.
+            for (var, url) in backing_env(&m.name, &m.spec.backing) {
+                c.push_str(&format!("      {var}: {}\n", q(&url)));
             }
             // Dónde está cada servicio gRPC cuyo contrato usa:
             // <SERVICIO>_GRPC_ADDR, en la red común del proyecto.
@@ -370,24 +367,27 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
             q(&m.spec.port.to_string()),
             q(&m.name)
         ));
-        if m.spec.postgres {
-            let db = db_service(&m.name);
-            c.push_str(&format!(
-                "    depends_on:\n      {db}:\n        condition: service_healthy\n\
-                 \x20 {db}:\n    image: {image}\n    restart: unless-stopped\n    environment:\n      \
-                 POSTGRES_PASSWORD: {password}\n      POSTGRES_DB: \"app\"\n    volumes:\n      - {volume}\n    \
-                 healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U postgres -d app\"]\n      interval: 5s\n      retries: 20\n",
-                image = q(POSTGRES_IMAGE),
-                password = q(POSTGRES_PASSWORD),
-                volume = q(&format!("{db}:/var/lib/postgresql/data")),
-            ));
+        if !m.spec.backing.is_empty() {
+            c.push_str("    depends_on:\n");
+            for b in &m.spec.backing {
+                c.push_str(&format!(
+                    "      {}:\n        condition: service_healthy\n",
+                    backing_service(&m.name, *b)
+                ));
+            }
+            for b in &m.spec.backing {
+                c.push_str(&backing_block(&m.name, *b));
+            }
         }
         c.push_str(&format!(
             "\nnetworks:\n  project:\n    name: {}\n    external: true\n",
             q(&net)
         ));
-        if m.spec.postgres {
-            c.push_str(&format!("\nvolumes:\n  {}: {{}}\n", db_service(&m.name)));
+        if !m.spec.backing.is_empty() {
+            c.push_str("\nvolumes:\n");
+            for b in &m.spec.backing {
+                c.push_str(&format!("  {}: {{}}\n", backing_service(&m.name, *b)));
+            }
         }
         files.push(File {
             path: module_compose(&m.name),
@@ -561,9 +561,26 @@ pub fn network(project_slug: &str) -> String {
     format!("{project_slug}-net")
 }
 
+pub const MYSQL_IMAGE: &str = "mysql:8.4";
+pub const MYSQL_PASSWORD: &str = "${MYSQL_ROOT_PASSWORD:-cambia-esta-clave}";
+pub const REDIS_IMAGE: &str = "redis:7-alpine";
+pub const MONGO_IMAGE: &str = "mongo:7";
+
 /// Su base de datos (servicio y volumen): única aunque todo se junte en local.
 pub fn db_service(module: &str) -> String {
-    format!("{module}-db")
+    backing_service(module, Backing::Postgres)
+}
+
+/// Un servicio de apoyo del módulo (y su volumen): `<módulo>-db`,
+/// `<módulo>-mysql`, `<módulo>-redis`, `<módulo>-mongo`.
+pub fn backing_service(module: &str, b: Backing) -> String {
+    let suffix = match b {
+        Backing::Postgres => "db",
+        Backing::Mysql => "mysql",
+        Backing::Redis => "redis",
+        Backing::Mongo => "mongo",
+    };
+    format!("{module}-{suffix}")
 }
 
 /// La URL de su base de datos, dentro de su compose.
@@ -571,6 +588,75 @@ pub fn database_url(module: &str) -> String {
     format!(
         "postgres://postgres:{POSTGRES_PASSWORD}@{}:5432/app",
         db_service(module)
+    )
+}
+
+/// Las variables con las que el módulo encuentra sus servicios de apoyo.
+pub fn backing_env(module: &str, backing: &[Backing]) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for b in backing {
+        let host = backing_service(module, *b);
+        match b {
+            Backing::Postgres => out.push(("DATABASE_URL", database_url(module))),
+            Backing::Mysql => {
+                let url = format!("mysql://root:{MYSQL_PASSWORD}@{host}:3306/app");
+                // Con Postgres, DATABASE_URL ya es la suya.
+                let var = if backing.contains(&Backing::Postgres) {
+                    "MYSQL_URL"
+                } else {
+                    "DATABASE_URL"
+                };
+                out.push((var, url));
+            }
+            Backing::Redis => out.push(("REDIS_URL", format!("redis://{host}:6379"))),
+            Backing::Mongo => out.push(("MONGODB_URI", format!("mongodb://{host}:27017/app"))),
+        }
+    }
+    out
+}
+
+/// El servicio de apoyo en el compose del módulo: imagen, clave, volumen y
+/// comprobación de salud. Solo en la red del módulo (no en la común).
+fn backing_block(module: &str, b: Backing) -> String {
+    let name = backing_service(module, b);
+    let (image, env, data, check) = match b {
+        Backing::Postgres => (
+            POSTGRES_IMAGE,
+            format!(
+                "      POSTGRES_PASSWORD: {}\n      POSTGRES_DB: \"app\"\n",
+                q(POSTGRES_PASSWORD)
+            ),
+            "/var/lib/postgresql/data",
+            "pg_isready -U postgres -d app",
+        ),
+        Backing::Mysql => (
+            MYSQL_IMAGE,
+            format!(
+                "      MYSQL_ROOT_PASSWORD: {}\n      MYSQL_DATABASE: \"app\"\n",
+                q(MYSQL_PASSWORD)
+            ),
+            "/var/lib/mysql",
+            "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent",
+        ),
+        Backing::Redis => (REDIS_IMAGE, String::new(), "/data", "redis-cli ping"),
+        Backing::Mongo => (
+            MONGO_IMAGE,
+            String::new(),
+            "/data/db",
+            "mongosh --quiet --eval 'db.adminCommand(\"ping\")'",
+        ),
+    };
+    let env = if env.is_empty() {
+        String::new()
+    } else {
+        format!("    environment:\n{env}")
+    };
+    format!(
+        "  {name}:\n    image: {}\n    restart: unless-stopped\n{env}    volumes:\n      - {}\n    \
+         healthcheck:\n      test: [\"CMD-SHELL\", {}]\n      interval: 5s\n      retries: 20\n",
+        q(image),
+        q(&format!("{name}:{data}")),
+        q(check),
     )
 }
 
@@ -903,7 +989,8 @@ mod tests {
         let (svc, api) = (info("pedidos", "service"), info("tienda-api", "api"));
         assert!(svc.spec.proto_deps.is_empty());
         assert_eq!(svc.spec.framework, "tonic");
-        assert!(svc.spec.postgres && !api.spec.postgres);
+        assert_eq!(svc.spec.backing, [crate::detect::Backing::Postgres]);
+        assert!(api.spec.backing.is_empty());
         assert_eq!(api.spec.proto_deps, ["pedidos"]);
 
         let docker = &module_files(&api)[0].content;
@@ -968,6 +1055,71 @@ mod tests {
         assert_eq!(svc_row["contexts"], "");
         let steps = wf["jobs"]["build"]["steps"].as_sequence().unwrap();
         assert_eq!(steps[4]["with"]["build-contexts"], "${{ matrix.contexts }}");
+    }
+
+    /// Un api de Node con Postgres y Redis: los dos van en su compose, solo
+    /// suyos, con su volumen, su salud y las variables para encontrarlos.
+    #[test]
+    fn backing_services_go_with_their_module() {
+        let (_a, api) = module(
+            "pagos",
+            "api",
+            &[
+                (
+                    "package.json",
+                    r#"{"scripts":{"start":"node server.js"},"dependencies":{"express":"4","pg":"8","redis":"4"}}"#,
+                ),
+                ("server.js", "app.listen(4000)"),
+            ],
+        );
+        assert_eq!(
+            api.spec.backing,
+            [
+                crate::detect::Backing::Postgres,
+                crate::detect::Backing::Redis
+            ]
+        );
+        let files = project_files("tienda", &[api]);
+        let c = yaml(&files, "pagos/compose.yaml");
+        let env = &c["services"]["pagos"]["environment"];
+        assert_eq!(env["DATABASE_URL"], database_url("pagos").as_str());
+        assert_eq!(env["REDIS_URL"], "redis://pagos-redis:6379");
+        let deps: Vec<_> = c["services"]["pagos"]["depends_on"]
+            .as_mapping()
+            .unwrap()
+            .keys()
+            .map(|k| k.as_str().unwrap())
+            .collect();
+        assert_eq!(deps, ["pagos-db", "pagos-redis"]);
+        assert_eq!(c["services"]["pagos-redis"]["image"], REDIS_IMAGE);
+        assert_eq!(
+            c["services"]["pagos-redis"]["volumes"][0],
+            "pagos-redis:/data"
+        );
+        assert!(
+            c["services"]["pagos-redis"]["healthcheck"]["test"][1]
+                .as_str()
+                .unwrap()
+                .contains("redis-cli ping")
+        );
+        assert!(c["volumes"]["pagos-db"].is_mapping() && c["volumes"]["pagos-redis"].is_mapping());
+        // MySQL junto a Postgres: no le quita DATABASE_URL.
+        let both = backing_env(
+            "x",
+            &[
+                crate::detect::Backing::Postgres,
+                crate::detect::Backing::Mysql,
+            ],
+        );
+        assert_eq!(both[1].0, "MYSQL_URL");
+        let mysql = backing_env("x", &[crate::detect::Backing::Mysql]);
+        assert_eq!(
+            mysql[0],
+            (
+                "DATABASE_URL",
+                format!("mysql://root:{MYSQL_PASSWORD}@x-mysql:3306/app")
+            )
+        );
     }
 
     #[test]

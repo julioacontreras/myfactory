@@ -85,6 +85,13 @@ pub struct Ctx {
     pub sandbox: Arc<dyn sandbox::Sandbox>,
     /// Despierta a los trabajadores cuando hay trabajo nuevo.
     pub wake: tokio::sync::Notify,
+    /// myfactory-ship: al terminar un plan, genera el Docker de su módulo.
+    /// `None` en las pruebas que no lo usan.
+    pub ship: Option<
+        myfactory_proto::ship::v1::ship_service_client::ShipServiceClient<
+            tonic::transport::Channel,
+        >,
+    >,
 }
 
 /// Arranca el servidor gRPC y los trabajadores hasta que `shutdown` termine.
