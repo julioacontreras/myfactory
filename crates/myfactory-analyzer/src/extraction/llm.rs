@@ -50,6 +50,8 @@ pub struct Caller {
     /// Si se pide salida estructurada cuando el paso tiene esquema. Se
     /// apaga para el resto de la extracción si el proveedor rechaza uno.
     pub structured: bool,
+    /// Preguntas con esquema que fallaron por él.
+    pub schema_failures: u32,
 }
 
 impl Caller {
@@ -72,6 +74,7 @@ impl Caller {
             output_tokens: 0,
             read_prefix: String::new(),
             structured: true,
+            schema_failures: 0,
         })
     }
 

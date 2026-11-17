@@ -97,9 +97,10 @@ services:
     environment:
       DATABASE_URL: postgres://myfactory_analyzer:${ANALYZER_DB_PASSWORD}@postgres:5432/myfactory
       ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
-      # claude (API por tokens) o claude-code (suscripción de Claude Code).
-      LLM_PROVIDER: ${LLM_PROVIDER:-claude}
-      # Token de `claude setup-token` (opcional: sin él, la API por tokens).
+      # claude-code (suscripción de Claude Code, por defecto) o claude (API por
+      # tokens: no se usa, gasta demasiado).
+      LLM_PROVIDER: ${LLM_PROVIDER:-claude-code}
+      # Token de `claude setup-token`: en el contenedor no hay sesión de claude.
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
     secrets:
       - anthropic_api_key
@@ -159,9 +160,10 @@ services:
     environment:
       DATABASE_URL: postgres://myfactory_code:${CODE_DB_PASSWORD}@postgres:5432/myfactory
       ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
-      # claude (API por tokens) o claude-code (suscripción de Claude Code).
-      LLM_PROVIDER: ${LLM_PROVIDER:-claude}
-      # Token de `claude setup-token` (opcional: sin él, la API por tokens).
+      # claude-code (suscripción de Claude Code, por defecto) o claude (API por
+      # tokens: no se usa, gasta demasiado).
+      LLM_PROVIDER: ${LLM_PROVIDER:-claude-code}
+      # Token de `claude setup-token`: en el contenedor no hay sesión de claude.
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       SANDBOX: docker
       SANDBOX_VOLUME: myfactory_workspaces
@@ -202,9 +204,10 @@ services:
     environment:
       DATABASE_URL: postgres://myfactory_ship:${SHIP_DB_PASSWORD}@postgres:5432/myfactory
       ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
-      # claude (API por tokens) o claude-code (suscripción de Claude Code).
-      LLM_PROVIDER: ${LLM_PROVIDER:-claude}
-      # Token de `claude setup-token` (opcional: sin él, la API por tokens).
+      # claude-code (suscripción de Claude Code, por defecto) o claude (API por
+      # tokens: no se usa, gasta demasiado).
+      LLM_PROVIDER: ${LLM_PROVIDER:-claude-code}
+      # Token de `claude setup-token`: en el contenedor no hay sesión de claude.
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       AGE_PRIVATE_KEY_FILE: /run/secrets/age_private_key
     secrets:
