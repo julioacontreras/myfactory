@@ -1911,6 +1911,7 @@ dependencies = [
  "futures-util",
  "myfactory-analyzer",
  "myfactory-code",
+ "myfactory-ir",
  "myfactory-llm",
  "myfactory-memory",
  "myfactory-proto",

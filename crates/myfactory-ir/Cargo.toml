@@ -9,6 +9,6 @@ license.workspace = true
 
 [dependencies]
 myfactory-rules.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
