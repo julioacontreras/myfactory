@@ -432,6 +432,15 @@ async fn write_rules(
     anyhow::bail!("las reglas dan conflicto con main dos veces seguidas")
 }
 
+/// Errores que pueden venir del esquema de respuesta (no de la cuota, la
+/// red o las credenciales): merece la pena repetir sin él.
+fn is_schema_error(e: &LlmError) -> bool {
+    matches!(
+        e,
+        LlmError::InvalidRequest(_) | LlmError::Decode(_) | LlmError::Server { status: 0, .. }
+    )
+}
+
 #[tonic::async_trait]
 impl agent::Ask for Caller {
     async fn ask(
@@ -446,16 +455,24 @@ impl agent::Ask for Caller {
         req.effort = Some(Effort::High);
         req.json_schema = schema.filter(|_| self.structured).cloned();
         let r = match self.call(req.clone()).await {
-            // Un esquema que el proveedor no compila (demasiado complejo, una
-            // palabra clave que no admite): se pregunta sin él y no se vuelve
-            // a mandar. La respuesta se lee igual, como texto.
-            Err(CallError::Llm(LlmError::InvalidRequest(message))) if req.json_schema.is_some() => {
+            // La pregunta falla por el esquema: se repite sin él y la
+            // respuesta se lee igual, como texto.
+            // - La API lo rechaza (InvalidRequest: demasiado complejo, una
+            //   palabra clave que no admite): no se vuelve a mandar.
+            // - Claude Code (suscripción) no devuelve `structured_output`
+            //   (Decode) o termina con error (Server): se repite sin él y, a
+            //   la segunda vez, tampoco se vuelve a mandar.
+            Err(CallError::Llm(e)) if req.json_schema.is_some() && is_schema_error(&e) => {
+                self.schema_failures += 1;
+                if matches!(e, LlmError::InvalidRequest(_)) || self.schema_failures >= 2 {
+                    self.structured = false;
+                }
                 tracing::warn!(
                     extraction = %self.extraction_id,
-                    error = %message,
-                    "el proveedor rechaza el esquema de respuesta: se sigue sin salida estructurada"
+                    error = %e,
+                    structured = self.structured,
+                    "la pregunta con esquema de respuesta falló: se repite sin él"
                 );
-                self.structured = false;
                 req.json_schema = None;
                 self.call(req).await?
             }
