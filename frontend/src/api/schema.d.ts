@@ -171,6 +171,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/modules/{module_id}/ir": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** La IR del módulo, con el recorrido legacy → hechos → reglas → IR → código. */
+        get: operations["get_module_ir"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/modules/{module_id}/plans": {
         parameters: {
             query?: never;
@@ -1140,6 +1157,18 @@ export interface components {
             /** @description Carpeta de origen de la propuesta que se confirma (con `analysis_id`). */
             source_path?: string | null;
         };
+        /** @description El modelo genérico del módulo y de dónde sale. */
+        ModuleIr: {
+            /**
+             * @description La IR (tipos, enums, reglas, decisiones, operaciones, errores), o
+             *     `null` si todavía no hay reglas o no pasan la comprobación de tipos.
+             */
+            ir?: Record<string, never> | null;
+            /** @description Las cinco etapas, con lo que hay en cada una. */
+            pipeline: Record<string, never>;
+            /** @description Por qué no hay IR (reglas que no pasan el validador o los tipos). */
+            problems: string[];
+        };
         ModuleList: {
             /** @description Commit que crea las carpetas (solo al crear). */
             commit?: string | null;
@@ -1737,6 +1766,35 @@ export interface operations {
                 };
                 content: {
                     "application/zip": number[];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_module_ir: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleIr"];
                 };
             };
             404: {
