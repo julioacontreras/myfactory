@@ -34,6 +34,8 @@ export function ModuleValuesCard({
   const [values, setValues] = useState<Value[]>([]);
   const [shared, setShared] = useState<Value[]>([]);
   const [form, setForm] = useState({ name: "", value: "", is_secret: false });
+  /** Variable que se está editando (su nombre no cambia). */
+  const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -62,6 +64,7 @@ export function ModuleValuesCard({
         is_secret: form.is_secret,
       });
       setForm({ name: "", value: "", is_secret: false });
+      setEditing(null);
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -77,6 +80,19 @@ export function ModuleValuesCard({
     }
   };
   const overridden = new Set(values.map((v) => v.name));
+  const edit = (v: Value) => {
+    setEditing(v.name);
+    // El valor de un secreto no vuelve: se escribe uno nuevo.
+    setForm({
+      name: v.name,
+      value: v.is_secret ? "" : (v.value ?? ""),
+      is_secret: v.is_secret,
+    });
+  };
+  const cancel = () => {
+    setEditing(null);
+    setForm({ name: "", value: "", is_secret: false });
+  };
 
   return (
     <Card title="Variables de entorno">
@@ -97,6 +113,7 @@ export function ModuleValuesCard({
           <thead className="text-xs text-muted">
             <tr>
               <th className="py-2">Nombre</th>
+              <th>Tipo</th>
               <th>Valor</th>
               <th>Cambiado</th>
               <th />
@@ -106,6 +123,13 @@ export function ModuleValuesCard({
             {values.map((v) => (
               <tr key={v.name}>
                 <td className="py-2 font-mono">{v.name}</td>
+                <td>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-xs ${v.is_secret ? "bg-warn/15 text-warn" : "bg-elevated text-muted"}`}
+                  >
+                    {v.is_secret ? "secreto" : "variable"}
+                  </span>
+                </td>
                 <td className="max-w-xs truncate">
                   {v.is_secret ? (
                     <span className="text-muted/60">•••••• (secreto)</span>
@@ -116,7 +140,10 @@ export function ModuleValuesCard({
                 <td className="text-xs text-muted">
                   {formatDate(v.updated_at)}
                 </td>
-                <td className="text-right">
+                <td className="space-x-2 text-right">
+                  <Button variant="secondary" onClick={() => edit(v)}>
+                    Editar
+                  </Button>
                   <Button variant="secondary" onClick={() => remove(v.name)}>
                     Borrar
                   </Button>
@@ -135,6 +162,12 @@ export function ModuleValuesCard({
             className={`${inputClass} font-mono ${nameError ? "border-danger" : ""}`}
             placeholder="NOMBRE"
             value={form.name}
+            disabled={editing !== null}
+            title={
+              editing
+                ? "El nombre no cambia: para otro nombre, crea una variable nueva"
+                : undefined
+            }
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
           {nameError && <p className="mt-1 text-xs text-danger">{nameError}</p>}
@@ -142,7 +175,11 @@ export function ModuleValuesCard({
         <textarea
           className={`${inputClass} min-h-9 font-mono`}
           rows={form.value.includes("\n") ? 4 : 1}
-          placeholder="Valor"
+          placeholder={
+            editing && form.is_secret
+              ? "Valor nuevo (el actual no se muestra)"
+              : "Valor"
+          }
           autoComplete="off"
           spellCheck={false}
           style={
@@ -161,12 +198,19 @@ export function ModuleValuesCard({
           />
           Secreto
         </label>
-        <Button
-          type="submit"
-          disabled={!form.name || !form.value || nameError !== ""}
-        >
-          Guardar
-        </Button>
+        <span className="flex gap-2">
+          <Button
+            type="submit"
+            disabled={!form.name || !form.value || nameError !== ""}
+          >
+            {editing ? "Guardar cambios" : "Añadir"}
+          </Button>
+          {editing && (
+            <Button type="button" variant="secondary" onClick={cancel}>
+              Cancelar
+            </Button>
+          )}
+        </span>
       </form>
       {shared.length > 0 && (
         <p className="mt-3 text-xs text-muted">
