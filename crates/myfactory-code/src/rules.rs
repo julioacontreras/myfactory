@@ -60,6 +60,9 @@ pub fn stack(kind: &str, module: &str) -> String {
              (`pub async fn handle(state: &AppState, request: pb::XRequest) -> \
              Result<pb::XResponse, Status>`), con sus tests de integración en `tests/`. \
              Llaman a las reglas y decisiones generadas: no las reimplementan.\n\
+             - Su base de datos es solo suya (su propio Postgres, `DATABASE_URL`): no lee ni \
+             escribe las tablas de otro módulo. Lo que necesite de otro, se lo pide por su contrato \
+             (gRPC), y lo que otro necesite de este, lo expone como operación.\n\
              - `cargo build` y `cargo test` deben pasar."
         ),
         "api" => "API pública en Rust (edición 2024) con `axum` sobre `tokio`. Casi todo sale de \
@@ -76,6 +79,8 @@ pub fn stack(kind: &str, module: &str) -> String {
              - Lo que falta: los pasos `call` de las operaciones con flujo y las operaciones sin \
              flujo, en `src/ops/<op>.rs` (`pub async fn handle(state: &AppState, input: \
              XRequest) -> Result<XResponse, OpError>`), con sus tests.\n\
+             - Su base de datos es solo suya (su propio Postgres, `DATABASE_URL`): no lee ni \
+             escribe las tablas de otro módulo; los datos de otro se piden por su contrato.\n\
              - Si llama a un módulo `service`, lo hace por gRPC con `tonic`, compilando su .proto \
              (`../<servicio>/proto/`) en `build.rs` con `tonic-prost-build` y `protoc-bin-vendored`. \
              Su dirección está en la variable `<SERVICIO>_GRPC_ADDR` (en mayúsculas y con `_`: \

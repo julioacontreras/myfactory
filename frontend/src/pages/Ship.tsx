@@ -20,13 +20,26 @@ const STATUS: Record<string, { label: string; style: string }> = {
   failed: { label: "Falló", style: "bg-danger/15 text-danger" },
 };
 
-function FileList({ files, kept = false }: { files: string[]; kept?: boolean }) {
+function FileList({
+  files,
+  kept = false,
+}: {
+  files: string[];
+  kept?: boolean;
+}) {
   return (
     <ul className="space-y-0.5">
       {files.map((f) => (
-        <li key={f} className={`font-mono text-xs ${kept ? "text-warn" : "text-fg/90"}`}>
+        <li
+          key={f}
+          className={`font-mono text-xs ${kept ? "text-warn" : "text-fg/90"}`}
+        >
           {f}
-          {kept && <span className="ml-2 font-sans text-muted">editado a mano: no se toca</span>}
+          {kept && (
+            <span className="ml-2 font-sans text-muted">
+              editado a mano: no se toca
+            </span>
+          )}
         </li>
       ))}
     </ul>
@@ -38,9 +51,13 @@ function ModuleRow({ m }: { m: ShipModule }) {
     <li className="py-4">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono font-medium">{m.name}/</span>
-        <span className="rounded bg-elevated px-1.5 py-0.5 text-xs">{MODULE_KIND_LABEL[m.kind] ?? m.kind}</span>
+        <span className="rounded bg-elevated px-1.5 py-0.5 text-xs">
+          {MODULE_KIND_LABEL[m.kind] ?? m.kind}
+        </span>
         {m.skipped ? (
-          <span className="rounded bg-warn/15 px-1.5 py-0.5 text-xs font-medium text-warn">Sin plantilla</span>
+          <span className="rounded bg-warn/15 px-1.5 py-0.5 text-xs font-medium text-warn">
+            Sin plantilla
+          </span>
         ) : (
           <>
             <span className="text-xs text-muted">
@@ -73,7 +90,10 @@ function ModuleRow({ m }: { m: ShipModule }) {
       {m.warnings.length > 0 && (
         <ul className="mt-2 space-y-1">
           {m.warnings.map((w) => (
-            <li key={w} className="rounded border border-warn/30 bg-warn/10 px-2 py-1 text-xs text-warn">
+            <li
+              key={w}
+              className="rounded border border-warn/30 bg-warn/10 px-2 py-1 text-xs text-warn"
+            >
               {w}
             </li>
           ))}
@@ -100,13 +120,20 @@ export function Ship() {
 
   // Pasos de la ejecución en curso; al terminar se recarga.
   const progress = useMemo(
-    () => (latest ? steps.filter((s) => s.job_id === latest.id).sort((a, b) => a.id - b.id) : []),
+    () =>
+      latest
+        ? steps
+            .filter((s) => s.job_id === latest.id)
+            .sort((a, b) => a.id - b.id)
+        : [],
     [steps, latest],
   );
   const finished = progress.some((s) => s.action === "ship.finish");
   useEffect(() => {
     if (finished && latest && ACTIVE.has(latest.status)) {
-      load().then(reload).catch((e: Error) => setError(e.message));
+      load()
+        .then(reload)
+        .catch((e: Error) => setError(e.message));
     }
   }, [finished, latest, load, reload]);
 
@@ -134,19 +161,32 @@ export function Ship() {
           actions={
             <div className="flex items-center gap-3">
               {status && (
-                <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${status.style}`}>{status.label}</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-xs font-medium ${status.style}`}
+                >
+                  {status.label}
+                </span>
               )}
-              <Button onClick={generate} disabled={running || modules.length === 0}>
-                {running ? "Generando…" : latest ? "Generar de nuevo" : "Generar"}
+              <Button
+                onClick={generate}
+                disabled={running || modules.length === 0}
+              >
+                {running
+                  ? "Generando…"
+                  : latest
+                    ? "Generar de nuevo"
+                    : "Generar"}
               </Button>
             </div>
           }
         >
           <p className="text-sm text-muted">
-            Cada módulo recibe un Dockerfile según su tipo y su ecosistema: un frontend se compila y lo sirve NGINX;
-            una API y un servicio interno arrancan su servidor. Un Docker Compose junta todos los módulos detrás de una
-            pasarela que publica los frontends y las APIs; los servicios internos quedan en la red interna. Si editas un
-            fichero generado y borras su primera línea, no se vuelve a tocar.
+            Cada módulo recibe un Dockerfile según su tipo y su ecosistema: un
+            frontend se compila y lo sirve NGINX; una API y un servicio interno
+            arrancan su servidor. Un Docker Compose junta todos los módulos
+            detrás de una pasarela que publica los frontends y las APIs; los
+            servicios internos quedan en la red interna. Si editas un fichero
+            generado y borras su primera línea, no se vuelve a tocar.
           </p>
           {modules.length === 0 && (
             <p className="mt-3 text-sm">
@@ -165,7 +205,9 @@ export function Ship() {
           )}
           {running && (
             <ol className="mt-4 space-y-1 text-sm">
-              {progress.length === 0 && <li className="text-muted">En cola…</li>}
+              {progress.length === 0 && (
+                <li className="text-muted">En cola…</li>
+              )}
               {progress.map((s, i) => {
                 const current = i === progress.length - 1;
                 return (
@@ -188,7 +230,9 @@ export function Ship() {
               actions={
                 <span className="text-xs text-muted">
                   {formatDate(latest.finished_at)} · commit{" "}
-                  <span className="font-mono">{shortCommit(latest.commit)}</span>
+                  <span className="font-mono">
+                    {shortCommit(latest.commit)}
+                  </span>
                   {latest.cost_usd > 0 && ` · $${latest.cost_usd.toFixed(4)}`} ·{" "}
                   <Link to="../code" className="text-link hover:underline">
                     ver en Code
@@ -204,13 +248,25 @@ export function Ship() {
             </Card>
             <Card title="Proyecto">
               {latest.files.length === 0 ? (
-                <p className="text-sm text-muted">Ningún módulo tiene plantilla: no hay Compose ni workflow.</p>
+                <p className="text-sm text-muted">
+                  Ningún módulo tiene plantilla: no hay Compose ni workflow.
+                </p>
               ) : (
                 <>
                   <FileList files={latest.files} />
                   <p className="mt-3 text-xs text-muted">
-                    Para probarlo en local, desde la raíz del repositorio:{" "}
-                    <span className="font-mono">docker compose -f deploy/compose.yaml up --build</span>, y abre{" "}
+                    Cada módulo tiene su{" "}
+                    <span className="font-mono">compose.yaml</span>, con su base
+                    de datos. Para probarlo todo en local, desde la raíz del
+                    repositorio: una vez{" "}
+                    <span className="font-mono">
+                      docker network create &lt;proyecto&gt;-net
+                    </span>
+                    , y luego{" "}
+                    <span className="font-mono">
+                      docker compose -f deploy/compose.yaml up --build
+                    </span>
+                    ; abre{" "}
                     <span className="font-mono">http://localhost:8080</span>.
                   </p>
                 </>
@@ -221,6 +277,7 @@ export function Ship() {
 
         <DeployCard
           projectId={project.id}
+          modules={modules}
           steps={steps}
           canDeploy={latest?.status === "succeeded" && latest.files.length > 0}
         />

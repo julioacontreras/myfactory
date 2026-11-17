@@ -270,7 +270,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 42);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 43);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -1284,7 +1284,10 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         files,
         [
             "deploy/compose.yaml",
-            "deploy/nginx/nginx.conf",
+            "pedidos/compose.yaml",
+            "tienda/compose.yaml",
+            "deploy/gateway/compose.yaml",
+            "deploy/gateway/nginx.conf",
             ".github/workflows/images.yml"
         ]
     );

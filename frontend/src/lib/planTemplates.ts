@@ -71,7 +71,7 @@ const API = `# Plan de {name}
 -
 
 ## Persistencia
-<!-- Qué datos guarda y durante cuánto tiempo. -->
+<!-- Qué datos guarda y durante cuánto tiempo. Tiene su propia base de datos: los datos de otro módulo se piden por su API o su contrato, no se leen de sus tablas. -->
 
 
 ## No funcionales
@@ -92,7 +92,7 @@ const SERVICE = `# Plan de {name}
 
 
 ## Datos que gestiona
-<!-- Entidades con sus campos (tipo, obligatorios, valores posibles) y sus relaciones. -->
+<!-- Entidades con sus campos (tipo, obligatorios, valores posibles) y sus relaciones. Son solo suyos: van en su propia base de datos, y los de otro módulo se piden por su contrato. -->
 -
 
 ## Operaciones
