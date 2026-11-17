@@ -22,6 +22,7 @@ use myfactory_rules::{Options, RuleSet, Status, VERSION};
 use serde_json::{Value, json};
 
 use super::llm::CallError;
+use super::schema;
 use crate::analysis::facts::{Fact, FactData, FactSet};
 
 /// Caracteres de hechos por llamada (unos 15.000 tokens).
@@ -115,7 +116,15 @@ impl Meter {
 
 #[tonic::async_trait]
 pub trait Ask: Send {
-    async fn ask(&mut self, system: &str, prompt: String) -> Result<String, CallError>;
+    /// Pregunta al modelo. Con `schema`, la respuesta es un JSON que lo
+    /// cumple (salida estructurada); si el proveedor no lo admite, se puede
+    /// ignorar: la respuesta se lee igual.
+    async fn ask(
+        &mut self,
+        system: &str,
+        prompt: String,
+        schema: Option<&Value>,
+    ) -> Result<String, CallError>;
 
     /// Lo gastado hasta ahora (para medir cada paso).
     fn spent(&self) -> Spent {
@@ -398,10 +407,14 @@ pub fn parse_json(text: &str) -> Result<Value, String> {
 
 /// Pregunta y lee el JSON. Si el modelo pide código (`{"read": [...]}`),
 /// se lo da y repite la pregunta, como mucho [`MAX_READ_ROUNDS`] veces.
-async fn ask_json(ask: &mut dyn Ask, prompt: String) -> Result<Value, CallError> {
+async fn ask_json(
+    ask: &mut dyn Ask,
+    prompt: String,
+    schema: Option<&Value>,
+) -> Result<Value, CallError> {
     let mut current = prompt.clone();
     for round in 0..=MAX_READ_ROUNDS {
-        let v = ask_json_once(ask, current).await?;
+        let v = ask_json_once(ask, current, schema).await?;
         // Solo `read` y/o `search`: pide código o búsquedas antes de responder.
         let only_requests = v
             .as_object()
@@ -451,15 +464,19 @@ async fn ask_json(ask: &mut dyn Ask, prompt: String) -> Result<Value, CallError>
 }
 
 /// Pregunta y lee el JSON. Si no se puede leer, lo pide otra vez una vez.
-async fn ask_json_once(ask: &mut dyn Ask, prompt: String) -> Result<Value, CallError> {
-    let text = ask.ask(SYSTEM, prompt.clone()).await?;
+async fn ask_json_once(
+    ask: &mut dyn Ask,
+    prompt: String,
+    schema: Option<&Value>,
+) -> Result<Value, CallError> {
+    let text = ask.ask(SYSTEM, prompt.clone(), schema).await?;
     match parse_json(&text) {
         Ok(v) => Ok(v),
         Err(e) => {
             let again = format!(
                 "{prompt}\n\nTu respuesta anterior no se pudo leer ({e}). Responde solo con el objeto JSON."
             );
-            let text = ask.ask(SYSTEM, again).await?;
+            let text = ask.ask(SYSTEM, again, schema).await?;
             parse_json(&text)
                 .map_err(|e| CallError::Other(anyhow::anyhow!("el modelo no devolvió JSON: {e}")))
         }
@@ -472,6 +489,7 @@ async fn ask_chunks(
     ask: &mut dyn Ask,
     lines: &[String],
     prompt: &(dyn Fn(&str, usize, usize) -> String + Sync),
+    schema: Option<&Value>,
 ) -> Result<Vec<Value>, CallError> {
     let mut pending: Vec<(String, u8)> = chunks(lines, MAX_CHUNK_CHARS)
         .into_iter()
@@ -482,7 +500,7 @@ async fn ask_chunks(
     let mut out = Vec::new();
     while let Some((chunk, splits)) = pending.pop() {
         let n = out.len() + 1;
-        match ask_json(ask, prompt(&chunk, n, total.max(n))).await {
+        match ask_json(ask, prompt(&chunk, n, total.max(n)), schema).await {
             Ok(v) => out.push(v),
             Err(CallError::TooLong) if splits < 3 => {
                 let ls: Vec<String> = chunk.lines().map(str::to_owned).collect();
@@ -1297,7 +1315,8 @@ async fn repair(
         vocabulary_summary(&terms),
         operations_summary(&ops),
     );
-    let answer = ask_json(ask, prompt).await?;
+    // Sin esquema: un arreglo puede ser un elemento de cualquier fichero.
+    let answer = ask_json(ask, prompt, None).await?;
     let mut changed = 0;
     let mut removals: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for fix in array(&answer, "fixes") {
@@ -1501,6 +1520,7 @@ pub async fn extract(
     let vocab_lines =
         pick(&|d| !matches!(d, FactData::Branch { .. } | FactData::ExternalCall { .. }));
     let mut terms: Vec<Value> = Vec::new();
+    let vocab_schema = schema::response(schema::Pass::Vocabulary);
     if !vocab_lines.is_empty() {
         let mut parts = Vec::new();
         for (n, chunk) in chunks(&vocab_lines, MAX_CHUNK_CHARS).iter().enumerate() {
@@ -1516,7 +1536,7 @@ pub async fn extract(
                 "{header}\nPaso 1 de 3 (trozo {}): el vocabulario. {intro_vocab} escribe los términos del dominio: las entidades, sus atributos y sus relaciones (atributos `ref`). Une en un solo término lo que el legacy reparte en varias clases (modelo, petición, respuesta). No incluyas términos técnicos.\n{known_terms}\nFormato: {{\"terms\": [{{\"id\": \"order\", \"name\": \"Pedido\", \"description\": \"...\", \"attributes\": [{{\"id\": \"total\", \"name\": \"Importe total\", \"type\": \"decimal\", \"required\": true}}], \"trace\": [{{\"file\": \"...\", \"line\": 9, \"fact\": \"type:7\"}}], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\n{label}:\n{chunk}",
                 n + 1
             );
-            parts.push(ask_json(ask, prompt).await?);
+            parts.push(ask_json(ask, prompt, Some(&vocab_schema)).await?);
             terms = merge_terms(&parts);
         }
     }
@@ -1580,7 +1600,13 @@ pub async fn extract(
             )
         };
         if !op_lines.is_empty() {
-            let parts = ask_chunks(ask, &op_lines, &prompt).await?;
+            let parts = ask_chunks(
+                ask,
+                &op_lines,
+                &prompt,
+                Some(&schema::response(schema::Pass::Operations)),
+            )
+            .await?;
             ops = merge_operations(&parts);
         }
         // Rutas exactas, parámetros de ruta y los endpoints que faltaran.
@@ -1610,7 +1636,13 @@ pub async fn extract(
                 "{header}\nPaso 3 de 3 (trozo {n} de {total}): reglas y decisiones. Vocabulario:\n{vocab}\n\nOperaciones:\n{ops_text}\n\n{intro_rules} escribe:\n- rules: las reglas de negocio. kind: \"definition\" (qué es algo), \"derivation\" (cómo se calcula un atributo: target y value), \"obligation\" (debe cumplirse condition), \"prohibition\" (no puede darse condition) o \"permission\" (se permite solo si condition). statement: el enunciado en español. terms: las rutas del vocabulario que usa. applies_to: las operaciones donde se aplica.\n- decisions: cuando varios casos dan valores distintos (un switch, una tabla de precios o de descuentos), una tabla de decisión: inputs (id, expression FEEL, type), outputs (id, type; values si es enum), rows con una celda por entrada (tests unarios FEEL: -, < 100, [1..10], \"gold\", \"vip\", not(\"x\")) y una por salida, y hit_policy \"unique\" si las filas no se solapan (si no, \"first\").\n- error_links: qué regla produce cada error de una operación.\nLos ids R- y D- son solo de esta respuesta: se renumeran después. Un hecho técnico no es una regla: ignóralo.\n\nFormato: {{\"rules\": [{{\"id\": \"R-001\", \"kind\": \"prohibition\", \"statement\": \"...\", \"condition\": \"order.total < settings.min_order_amount\", \"terms\": [\"order.total\", \"settings.min_order_amount\"], \"applies_to\": [\"ConfirmOrder\"], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}], \"decisions\": [{{\"id\": \"D-001\", \"name\": \"...\", \"hit_policy\": \"unique\", \"inputs\": [{{\"id\": \"tier\", \"expression\": \"order.customer.tier\", \"type\": \"string\"}}], \"outputs\": [{{\"id\": \"discount_rate\", \"type\": \"decimal\"}}], \"rows\": [{{\"inputs\": [\"\\\"gold\\\"\"], \"outputs\": [\"0.1\"]}}], \"applies_to\": [], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}], \"error_links\": [{{\"operation\": \"ConfirmOrder\", \"error\": \"ORDER_BELOW_MINIMUM\", \"rule\": \"R-001\"}}]}}\n\n{label}:\n{chunk}"
             )
         };
-        let parts = ask_chunks(ask, &rule_lines, &prompt).await?;
+        let parts = ask_chunks(
+            ask,
+            &rule_lines,
+            &prompt,
+            Some(&schema::response(schema::Pass::Rules)),
+        )
+        .await?;
         merge_rules(&parts)
     };
     link_operations(&mut ops, &rules, &decisions, &links);
@@ -1643,7 +1675,9 @@ pub async fn extract(
                 "{header}\nPaso de flujos (trozo {n} de {total}). Vocabulario:\n{vocab}\n\nReglas:\n{rules_text}\n\nDecisiones:\n{decisions_text}\n\n{FLOW_STEPS}\n\nDependencias (otros módulos, servicios pendientes y sistemas externos):\n{deps_text}\nSi un paso llama a una, usa `call` con su id como name (\"pedidos\", \"payment_service\") y di en description qué operación usa y qué deja.\n\n{FLOW_FORMAT}\n\nOperaciones (una por línea):\n{chunk}"
             )
         };
-        let parts = ask_chunks(ask, &lines, &prompt).await?;
+        // Sin esquema: los pasos de un flujo usan mapas, que la salida
+        // estructurada no admite.
+        let parts = ask_chunks(ask, &lines, &prompt, None).await?;
         merge_flows(&mut ops, &parts);
     }
 
@@ -1674,7 +1708,13 @@ pub async fn extract(
                     "{header}\nPaso 4 de 4 (trozo {n} de {total}): las pantallas. Vocabulario:\n{vocab}\n\nReglas:\n{rule_list}\n\n{intro_screens} escribe las pantallas de la aplicación: lo que ve y hace la persona, no los componentes técnicos. fields: los datos que muestra o pide, con term (ruta del vocabulario) y rules (ids de las reglas que valida). actions: lo que puede hacer, con navigates_to (id de otra pantalla) y, solo si sabes el módulo que la sirve, operation como `<módulo>/<Operación>`; si no, sin operation.\n\nFormato: {{\"screens\": [{{\"id\": \"checkout\", \"name\": \"Confirmar pedido\", \"description\": \"...\", \"fields\": [{{\"id\": \"total\", \"label\": \"Total\", \"term\": \"order.total\", \"rules\": [\"R-001\"]}}], \"actions\": [{{\"id\": \"confirm\", \"label\": \"Confirmar\", \"navigates_to\": \"done\"}}], \"trace\": [...], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\n{label}:\n{chunk}"
                 )
             };
-            let parts = ask_chunks(ask, &screen_lines, &prompt).await?;
+            let parts = ask_chunks(
+                ask,
+                &screen_lines,
+                &prompt,
+                Some(&schema::response(schema::Pass::Screens)),
+            )
+            .await?;
             screens = merge_by_id(&parts, "screens");
         }
     }
@@ -1860,12 +1900,20 @@ mod tests {
     pub struct Fake {
         pub answers: VecDeque<String>,
         pub prompts: Vec<String>,
+        /// Si cada pregunta llevó esquema de respuesta.
+        pub schemas: Vec<bool>,
     }
 
     #[tonic::async_trait]
     impl Ask for Fake {
-        async fn ask(&mut self, _system: &str, prompt: String) -> Result<String, CallError> {
+        async fn ask(
+            &mut self,
+            _system: &str,
+            prompt: String,
+            schema: Option<&Value>,
+        ) -> Result<String, CallError> {
             self.prompts.push(prompt);
+            self.schemas.push(schema.is_some());
             self.answers
                 .pop_front()
                 .ok_or_else(|| CallError::Other(anyhow::anyhow!("sin más respuestas")))
@@ -2041,6 +2089,7 @@ mod tests {
         let mut fake = Fake {
             answers,
             prompts: vec![],
+            schemas: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2088,6 +2137,7 @@ mod tests {
         let mut fake = Fake {
             answers: VecDeque::new(),
             prompts: vec![],
+            schemas: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2114,6 +2164,7 @@ mod tests {
         let mut fake = Fake {
             answers,
             prompts: vec![],
+            schemas: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2250,6 +2301,7 @@ mod tests {
         let mut fake = Fake {
             answers,
             prompts: vec![],
+            schemas: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2283,6 +2335,7 @@ mod tests {
         let mut fake = Fake {
             answers,
             prompts: vec![],
+            schemas: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2367,6 +2420,7 @@ mod tests {
         let mut fake = Fake {
             answers,
             prompts: vec![],
+            schemas: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2391,6 +2445,9 @@ mod tests {
             fake.prompts[3].contains("$user != null"),
             "la corrección lleva el elemento"
         );
+        // Salida estructurada en vocabulario, operaciones y reglas; los
+        // flujos (mapas) y la corrección (cualquier fichero) van sin esquema.
+        assert_eq!(fake.schemas, [true, true, true, false, false]);
 
         let set = &out.set;
         let op = &set.operations.as_ref().unwrap().operations[0];
@@ -2452,6 +2509,7 @@ mod tests {
         let mut fake = Fake {
             answers,
             prompts: vec![],
+            schemas: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2495,6 +2553,7 @@ mod tests {
         let mut fake = Fake {
             answers: vec![answers[0].clone(), rules_answer, screens_answer].into(),
             prompts: vec![],
+            schemas: vec![],
         };
         let input = Input {
             module: "web",

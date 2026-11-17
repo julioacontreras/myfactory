@@ -13,6 +13,7 @@
 pub mod agent;
 pub mod connections;
 pub mod llm;
+pub mod schema;
 pub mod skeleton;
 pub mod store;
 
@@ -21,7 +22,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use myfactory_llm::settings::LlmSettings;
-use myfactory_llm::{Effort, Message, Request, StopReason};
+use myfactory_llm::{Effort, LlmError, Message, Request, StopReason};
 use myfactory_proto::memory::v1::{
     AcquireWorktreeRequest, GetLlmSettingsRequest, GetModuleRequest, IntegrateRequest, ModuleKind,
     ReadFilesRequest, ReleaseWorktreeRequest, WorktreeMode, integrate_response,
@@ -433,12 +434,33 @@ async fn write_rules(
 
 #[tonic::async_trait]
 impl agent::Ask for Caller {
-    async fn ask(&mut self, system: &str, prompt: String) -> Result<String, CallError> {
+    async fn ask(
+        &mut self,
+        system: &str,
+        prompt: String,
+        schema: Option<&Value>,
+    ) -> Result<String, CallError> {
         let mut req = Request::new(&self.choice.model, system);
         req.messages.push(Message::user_text(prompt));
         req.max_tokens = 32_000;
         req.effort = Some(Effort::High);
-        let r = self.call(req).await?;
+        req.json_schema = schema.filter(|_| self.structured).cloned();
+        let r = match self.call(req.clone()).await {
+            // Un esquema que el proveedor no compila (demasiado complejo, una
+            // palabra clave que no admite): se pregunta sin él y no se vuelve
+            // a mandar. La respuesta se lee igual, como texto.
+            Err(CallError::Llm(LlmError::InvalidRequest(message))) if req.json_schema.is_some() => {
+                tracing::warn!(
+                    extraction = %self.extraction_id,
+                    error = %message,
+                    "el proveedor rechaza el esquema de respuesta: se sigue sin salida estructurada"
+                );
+                self.structured = false;
+                req.json_schema = None;
+                self.call(req).await?
+            }
+            r => r?,
+        };
         match r.stop_reason {
             StopReason::Refusal { category } => Err(CallError::Limit(format!(
                 "el modelo rechazó extraer las reglas ({})",

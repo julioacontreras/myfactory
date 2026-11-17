@@ -47,6 +47,9 @@ pub struct Caller {
     pub output_tokens: u64,
     /// Carpeta de `legacy/` que el agente puede leer (la de su parte).
     pub read_prefix: String,
+    /// Si se pide salida estructurada cuando el paso tiene esquema. Se
+    /// apaga para el resto de la extracción si el proveedor rechaza uno.
+    pub structured: bool,
 }
 
 impl Caller {
@@ -68,6 +71,7 @@ impl Caller {
             input_tokens: 0,
             output_tokens: 0,
             read_prefix: String::new(),
+            structured: true,
         })
     }
 
