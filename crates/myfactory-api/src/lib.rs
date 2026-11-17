@@ -21,7 +21,7 @@ use utoipa_axum::routes;
 pub use config::Config;
 pub use state::AppState;
 
-use routes::{analysis, code, modules, projects, ship, tickets, tracking, values, workspace};
+use routes::{analysis, code, ir, modules, projects, ship, tickets, tracking, values, workspace};
 
 #[derive(OpenApi)]
 #[openapi(info(title = "MyFactory API", version = "0.1.0"))]
@@ -54,6 +54,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(modules::extract_module_rules))
         .routes(routes!(modules::stop_module_rules))
+        .routes(routes!(ir::get_module_ir))
         .routes(routes!(modules::approve_module_rules))
         .routes(routes!(modules::export_module_zip))
         .routes(routes!(

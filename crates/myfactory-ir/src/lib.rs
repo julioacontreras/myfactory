@@ -14,6 +14,7 @@
 pub mod cases;
 pub mod lower;
 pub mod model;
+pub mod view;
 
 pub use lower::{enum_name, fn_name, lower, snake, type_issues};
 pub use model::*;

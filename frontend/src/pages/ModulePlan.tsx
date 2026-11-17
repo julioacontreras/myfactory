@@ -16,6 +16,7 @@ import { CodePlanPanel } from "../components/CodePlanPanel";
 import { ModuleRulesCard } from "../components/ModuleRules";
 import { ModuleStatusBadge } from "../components/ModuleStatus";
 import { ModuleDockerCard } from "../components/ModuleDocker";
+import { ModuleIrCard } from "../components/ModuleIr";
 import { ModuleValuesCard } from "../components/ModuleValues";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass } from "../components/ui";
@@ -274,6 +275,12 @@ function ModulePlan({ module }: { module: Module }) {
           />
         </div>
       )}
+      <div className="mb-6">
+        <ModuleIrCard
+          moduleId={module.id}
+          refreshKey={lastRulesStep + lastCodeStep}
+        />
+      </div>
       <Card
         title="Plan"
         actions={

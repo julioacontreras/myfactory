@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 myfactory-rules.workspace = true
+myfactory-ir.workspace = true
 myfactory-proto.workspace = true
 myfactory-rpc.workspace = true
 axum.workspace = true

@@ -271,7 +271,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 44);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 45);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -695,7 +695,19 @@ async fn modules_are_named_by_a_person() {
         .iter()
         .map(|e| e["path"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(paths, ["pagos/.gitkeep", "web/.gitkeep"]);
+    for p in ["pagos/.gitkeep", "web/.gitkeep"] {
+        assert!(paths.iter().any(|x| x == p), "{paths:?}");
+    }
+    // Y nada más que sus carpetas (con su Docker, si ya se generó) y los
+    // ficheros de despliegue del proyecto.
+    assert!(
+        paths
+            .iter()
+            .all(|x| ["pagos/", "web/", "deploy/", ".github/"]
+                .iter()
+                .any(|d| x.starts_with(d))),
+        "{paths:?}"
+    );
 
     // Los pasos se pueden filtrar por módulo.
     let steps: Value = env
