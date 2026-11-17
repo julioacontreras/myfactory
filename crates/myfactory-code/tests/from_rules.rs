@@ -208,6 +208,7 @@ async fn service_module_is_written_from_its_rules_in_rust() {
         providers: myfactory_llm::Providers::new().with("claude", llm.clone()),
         sandbox: Arc::new(PassingSandbox::default()),
         wake: tokio::sync::Notify::new(),
+        ship: None,
     });
     let socket = dir.path().join("myfactory-code.sock");
     let s = socket.clone();

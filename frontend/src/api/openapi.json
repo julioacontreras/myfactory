@@ -850,6 +850,82 @@
         }
       }
     },
+    "/api/modules/{module_id}/ship": {
+      "get": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "El Docker del módulo: la generación en marcha, o la última que escribió\nsus ficheros, con lo que se generó para él.",
+        "operationId": "get_module_ship",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleShip"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Genera el Docker del módulo (su Dockerfile y su compose, con sus servicios\nde apoyo) y pone al día los ficheros del proyecto (el compose que lo junta\ntodo y la pasarela). Si ya hay una generación en marcha, devuelve esa.",
+        "operationId": "start_module_ship",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShipRun"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/modules/{module_id}/values": {
       "get": {
         "tags": [
@@ -3514,6 +3590,32 @@
           }
         }
       },
+      "ModuleShip": {
+        "type": "object",
+        "description": "El Docker de un módulo: la última generación que lo tocó (o la que está\nen marcha) y lo que se generó para él.",
+        "properties": {
+          "module": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ShipModule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ShipRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "ModulesIn": {
         "type": "object",
         "required": [
@@ -3792,9 +3894,17 @@
           "kept",
           "warnings",
           "used_llm",
-          "skipped"
+          "skipped",
+          "backing"
         ],
         "properties": {
+          "backing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Servicios de apoyo en su compose (postgres, mysql, redis, mongodb)."
+          },
           "ecosystem": {
             "type": "string",
             "description": "node, python, go, rust o '' si no se reconoce."
@@ -3898,6 +4008,13 @@
           },
           "id": {
             "type": "string"
+          },
+          "module_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Módulo cuyos ficheros se generaron (`None`: todos)."
           },
           "modules": {
             "type": "array",

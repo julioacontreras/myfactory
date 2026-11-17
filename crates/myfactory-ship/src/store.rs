@@ -26,6 +26,9 @@ pub struct ModuleResult {
     pub warnings: Vec<String>,
     pub used_llm: bool,
     pub skipped: bool,
+    /// Servicios de apoyo en su compose.
+    #[serde(default)]
+    pub backing: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -49,12 +52,14 @@ pub struct RunRow {
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
+    /// Solo este módulo (`None`: todos).
+    pub module_id: Option<Uuid>,
 }
 
 const COLUMNS: &str = "id, project_id, status, requested_by, error, commit, result, cost_micros, \
-    created_at, started_at, finished_at";
+    created_at, started_at, finished_at, module_id";
 const COLUMNS_NO_RESULT: &str = "id, project_id, status, requested_by, error, commit, \
-    NULL::jsonb AS result, cost_micros, created_at, started_at, finished_at";
+    NULL::jsonb AS result, cost_micros, created_at, started_at, finished_at, module_id";
 
 fn timestamp(t: DateTime<Utc>) -> prost_types::Timestamp {
     prost_types::Timestamp {
@@ -77,6 +82,7 @@ impl RunRow {
             created_at: r.try_get("created_at")?,
             started_at: r.try_get("started_at")?,
             finished_at: r.try_get("finished_at")?,
+            module_id: r.try_get("module_id")?,
         })
     }
 
@@ -115,6 +121,7 @@ impl RunRow {
                     warnings: m.warnings,
                     used_llm: m.used_llm,
                     skipped: m.skipped,
+                    backing: m.backing,
                 })
                 .collect(),
             files: result.files,
@@ -122,6 +129,7 @@ impl RunRow {
             created_at: Some(timestamp(self.created_at)),
             started_at: self.started_at.map(timestamp),
             finished_at: self.finished_at.map(timestamp),
+            module_id: self.module_id.map(|m| m.to_string()).unwrap_or_default(),
         }
     }
 }
@@ -131,16 +139,19 @@ impl RunRow {
 pub async fn enqueue(
     pool: &PgPool,
     project_id: Uuid,
+    module_id: Option<Uuid>,
     requested_by: &str,
 ) -> sqlx::Result<(RunRow, bool)> {
     let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO runs (id, project_id, status, requested_by) VALUES ($1, $2, 'queued', $3) \
+        "INSERT INTO runs (id, project_id, module_id, status, requested_by) \
+         VALUES ($1, $2, $4, 'queued', $3) \
          ON CONFLICT (project_id) WHERE status IN ('queued', 'running') DO NOTHING \
          RETURNING {COLUMNS}"
     )))
     .bind(Uuid::now_v7())
     .bind(project_id)
     .bind(requested_by)
+    .bind(module_id)
     .fetch_optional(pool)
     .await?;
     if let Some(r) = inserted {

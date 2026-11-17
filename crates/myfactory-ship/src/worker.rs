@@ -298,8 +298,11 @@ async fn generate(
         }
         let mut spec = detect::detect(&dir, kind);
         let mut warnings = std::mem::take(&mut spec.warnings);
+        // Al generar un solo módulo, los demás solo se miran (sus puertos y
+        // dependencias van en los ficheros del proyecto): sin LLM.
+        let target = job.module_id.is_none_or(|t| t.to_string() == m.id);
 
-        if !spec.gaps.is_empty() {
+        if target && !spec.gaps.is_empty() {
             match &choice {
                 None => warnings.push(
                     "Faltan datos para la plantilla y no hay modelo configurado para el \
@@ -346,6 +349,7 @@ async fn generate(
             .to_owned();
         result.framework = spec.framework.clone();
         result.port = spec.port;
+        result.backing = spec.backing.iter().map(|b| b.as_str().to_owned()).collect();
         result.warnings = warnings;
         let info = ModuleInfo {
             name: m.path.clone(),
@@ -370,8 +374,17 @@ async fn generate(
         }
     }
 
-    // Escritura.
+    // Escritura: los ficheros de cada módulo (o solo los del pedido).
+    let only: Option<String> = job.module_id.and_then(|t| {
+        modules
+            .iter()
+            .find(|m| m.id == t.to_string())
+            .map(|m| m.path.clone())
+    });
     for info in &infos {
+        if only.as_ref().is_some_and(|o| *o != info.name) {
+            continue;
+        }
         let files = templates::module_files(info);
         let r = results
             .iter_mut()
@@ -417,9 +430,29 @@ async fn generate(
         ..Default::default()
     };
     for f in templates::project_files(&slug(project_name), &infos) {
-        match write(root, &f)? {
-            Written::Yes => out.files.push(f.path),
-            Written::Kept => out.kept.push(f.path),
+        // El compose de un módulo es suyo: va con sus ficheros. Al generar
+        // uno solo, los de los demás no se tocan.
+        let owner = infos
+            .iter()
+            .find(|i| f.path == templates::module_compose(&i.name))
+            .map(|i| i.name.clone());
+        match owner {
+            Some(o) if only.as_ref().is_some_and(|t| *t != o) => continue,
+            Some(o) => {
+                let r = out
+                    .modules
+                    .iter_mut()
+                    .find(|r| r.name == o)
+                    .expect("cada info tiene su resultado");
+                match write(root, &f)? {
+                    Written::Yes => r.files.push(f.path),
+                    Written::Kept => r.kept.push(f.path),
+                }
+            }
+            None => match write(root, &f)? {
+                Written::Yes => out.files.push(f.path),
+                Written::Kept => out.kept.push(f.path),
+            },
         }
     }
     Ok(out)

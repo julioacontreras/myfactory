@@ -193,6 +193,25 @@ pub async fn create_modules(
     for m in r.modules.iter().filter(|m| has_rules_source(m)) {
         queue_rules(&s, m).await;
     }
+    // Y su Docker: Dockerfile y compose con el stack de su tipo (se rehacen al
+    // generar su código), y el compose del proyecto al día. Si ship no
+    // responde, se pide después desde la página del módulo o desde Ship.
+    if let Some(first) = r.modules.first() {
+        let one = r.modules.len() == 1;
+        if let Err(e) = s
+            .ship
+            .clone()
+            .start_ship(myfactory_proto::ship::v1::StartShipRequest {
+                project_id: first.project_id.clone(),
+                requested_by: USER.into(),
+                // Uno: solo el suyo; varios: todos los del proyecto.
+                module_id: if one { first.id.clone() } else { String::new() },
+            })
+            .await
+        {
+            tracing::warn!(error = %e.message(), "no se pudo pedir el Docker de los módulos nuevos");
+        }
+    }
     Ok((
         StatusCode::CREATED,
         Json(ModuleList {

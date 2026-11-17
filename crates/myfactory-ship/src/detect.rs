@@ -141,9 +141,9 @@ pub struct Spec {
     /// (`../<módulo>/proto`). Su carpeta `proto/` entra en la build como un
     /// contexto más (`proto-<módulo>`).
     pub proto_deps: Vec<String>,
-    /// Guarda sus datos en Postgres (un servicio generado con sus tablas en
-    /// `src/generated/schema.sql`): necesita `DATABASE_URL`.
-    pub postgres: bool,
+    /// Servicios de apoyo que necesita (bases de datos, caché): cada uno va
+    /// en su compose, solo para él.
+    pub backing: Vec<Backing>,
     /// Python: se instala con requirements.txt (si no, con pyproject.toml).
     pub python_requirements: bool,
     pub gaps: Vec<Gap>,
@@ -165,7 +165,7 @@ impl Spec {
             rust_bin: String::new(),
             rust_locked: false,
             proto_deps: Vec::new(),
-            postgres: false,
+            backing: Vec::new(),
             python_requirements: false,
             gaps: Vec::new(),
             warnings: Vec::new(),
@@ -284,8 +284,130 @@ pub fn ecosystem(dir: &Path) -> Option<Ecosystem> {
     }
 }
 
+/// Un servicio de apoyo de un módulo: va en su compose, con su imagen, su
+/// volumen y la variable con la que el módulo lo encuentra.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Backing {
+    Postgres,
+    Mysql,
+    Redis,
+    Mongo,
+}
+
+impl Backing {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Backing::Postgres => "postgres",
+            Backing::Mysql => "mysql",
+            Backing::Redis => "redis",
+            Backing::Mongo => "mongodb",
+        }
+    }
+}
+
+/// Los servicios de apoyo que declaran sus dependencias (package.json,
+/// requirements.txt, pyproject.toml, go.mod, Cargo.toml, schema.prisma) o
+/// que necesita un servicio generado con tablas (`src/generated/schema.sql`).
+pub fn backing(dir: &Path) -> Vec<Backing> {
+    let mut deps: Vec<String> = Vec::new();
+    if let Some(pkg) =
+        read(dir, "package.json").and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    {
+        for key in ["dependencies", "optionalDependencies"] {
+            if let Some(o) = pkg[key].as_object() {
+                deps.extend(o.keys().map(|k| k.to_ascii_lowercase()));
+            }
+        }
+    }
+    let mut text = String::new();
+    for f in [
+        "requirements.txt",
+        "pyproject.toml",
+        "go.mod",
+        "Cargo.toml",
+        "prisma/schema.prisma",
+    ] {
+        if let Some(t) = read(dir, f) {
+            text.push_str(&t.to_ascii_lowercase());
+            text.push('\n');
+        }
+    }
+    let word = |w: &str| {
+        Regex::new(&format!(
+            r"(^|[^a-z0-9_.-]){}($|[^a-z0-9_-])",
+            regex::escape(w)
+        ))
+        .expect("regex válida")
+        .is_match(&text)
+    };
+    let any = |names: &[&str]| names.iter().any(|n| deps.iter().any(|d| d == n) || word(n));
+    let prisma = |provider: &str| text.contains(&format!("provider = \"{provider}\""));
+    let mut out = Vec::new();
+    if dir.join("src/generated/schema.sql").is_file()
+        || any(&[
+            "pg",
+            "postgres",
+            "pg-promise",
+            "psycopg",
+            "psycopg2",
+            "psycopg2-binary",
+            "asyncpg",
+            "github.com/lib/pq",
+            "github.com/jackc/pgx/v5",
+            "github.com/jackc/pgx/v4",
+            "tokio-postgres",
+        ])
+        || prisma("postgresql")
+        || (word("sqlx") && text.contains("\"postgres\""))
+    {
+        out.push(Backing::Postgres);
+    }
+    if any(&[
+        "mysql",
+        "mysql2",
+        "pymysql",
+        "mysqlclient",
+        "aiomysql",
+        "github.com/go-sql-driver/mysql",
+    ]) || prisma("mysql")
+        || (word("sqlx") && text.contains("\"mysql\""))
+    {
+        out.push(Backing::Mysql);
+    }
+    if any(&[
+        "redis",
+        "ioredis",
+        "bull",
+        "bullmq",
+        "github.com/redis/go-redis/v9",
+        "github.com/go-redis/redis/v8",
+    ]) {
+        out.push(Backing::Redis);
+    }
+    if any(&[
+        "mongoose",
+        "mongodb",
+        "pymongo",
+        "motor",
+        "go.mongodb.org/mongo-driver",
+    ]) || prisma("mongodb")
+    {
+        out.push(Backing::Mongo);
+    }
+    out
+}
+
 /// Lo que la plantilla necesita para el módulo de `kind` en `dir`.
 pub fn detect(dir: &Path, kind: &str) -> Spec {
+    let mut s = detect_runtime(dir, kind);
+    // Un frontend estático no habla con bases de datos: las usa su API.
+    if s.serve == Serve::Server {
+        s.backing = backing(dir);
+    }
+    s
+}
+
+fn detect_runtime(dir: &Path, kind: &str) -> Spec {
     let frontend = kind == "frontend";
     match ecosystem(dir) {
         Some(Ecosystem::Node) => node(dir, frontend),
@@ -300,6 +422,9 @@ pub fn detect(dir: &Path, kind: &str) -> Spec {
             s.output_dir = ".".into();
             s
         }
+        // Un módulo recién creado, todavía sin código: el stack de la fábrica
+        // según su tipo. Al generar su código se vuelve a detectar de verdad.
+        None if !has_code(dir) => factory_stack(dir, kind),
         None => {
             let mut s = Spec::empty(8080);
             s.warnings.push(
@@ -310,6 +435,63 @@ pub fn detect(dir: &Path, kind: &str) -> Spec {
             s
         }
     }
+}
+
+/// Tiene código (algo más que su `.gitkeep`, su README, sus reglas o su contrato).
+fn has_code(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        !matches!(
+            name.as_str(),
+            ".gitkeep"
+                | "README.md"
+                | "rules"
+                | "proto"
+                | ".dockerignore"
+                | "Dockerfile"
+                | "compose.yaml"
+        )
+    })
+}
+
+/// El stack con el que la fábrica genera cada tipo de módulo: `service` en
+/// Rust con tonic (gRPC, 50051), `api` en Rust con axum (8080) y `frontend`
+/// en React con Vite (estático). El binario de Rust se llama como el módulo.
+pub fn factory_stack(dir: &Path, kind: &str) -> Spec {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut s = match kind {
+        "frontend" => {
+            let mut s = Spec::empty(8080);
+            s.ecosystem = Some(Ecosystem::Node);
+            s.serve = Serve::Static;
+            s.framework = "vite".into();
+            s.package_manager = Some(PackageManager::Npm { lockfile: false });
+            s.build_command = "npm run build".into();
+            s.output_dir = "dist".into();
+            s
+        }
+        _ => {
+            let service = kind == "service";
+            let mut s = Spec::empty(if service { 50051 } else { 8080 });
+            s.ecosystem = Some(Ecosystem::Rust);
+            s.framework = if service { "tonic" } else { "axum" }.into();
+            s.rust_bin = name;
+            s
+        }
+    };
+    s.warnings.push(
+        "Todavía no tiene código: Docker con el stack de la fábrica para su tipo. Se vuelve a \
+         generar al terminar su código."
+            .into(),
+    );
+    s.refresh_gaps();
+    s
 }
 
 /// Frameworks de Node que se reconocen, en orden de prioridad.
@@ -563,7 +745,6 @@ fn rust(dir: &Path) -> Spec {
         _ => {}
     }
     s.proto_deps = proto_deps(dir);
-    s.postgres = dir.join("src/generated/schema.sql").is_file();
     let deps = read(dir, "Cargo.toml").unwrap_or_default();
     s.framework = ["tonic", "axum", "actix-web", "rocket", "warp"]
         .iter()
@@ -754,5 +935,75 @@ mod tests {
         let s = detect(d.path(), "api");
         assert_eq!(s.ecosystem, None);
         assert!(s.warnings[0].contains("No se reconoce"));
+    }
+
+    #[test]
+    fn backing_services_from_manifests() {
+        use Backing::*;
+        let node = dir(&[(
+            "package.json",
+            r#"{"dependencies":{"express":"4","pg":"8","ioredis":"5"},"devDependencies":{"mongodb-memory-server":"9"}}"#,
+        )]);
+        assert_eq!(backing(node.path()), [Postgres, Redis]);
+        let prisma = dir(&[
+            ("package.json", r#"{"dependencies":{"@prisma/client":"5"}}"#),
+            (
+                "prisma/schema.prisma",
+                "datasource db {\n  provider = \"mysql\"\n}",
+            ),
+        ]);
+        assert_eq!(backing(prisma.path()), [Mysql]);
+        let py = dir(&[(
+            "requirements.txt",
+            "fastapi==0.110\npsycopg2-binary>=2.9\npymongo\n",
+        )]);
+        assert_eq!(backing(py.path()), [Postgres, Mongo]);
+        let go = dir(&[(
+            "go.mod",
+            "module x\nrequire (\n\tgithub.com/jackc/pgx/v5 v5.5.0\n\tgithub.com/redis/go-redis/v9 v9.0.0\n)\n",
+        )]);
+        assert_eq!(backing(go.path()), [Postgres, Redis]);
+        let rust = dir(&[(
+            "Cargo.toml",
+            "[dependencies]\nsqlx = { version = \"0.8\", features = [\"postgres\"] }\n",
+        )]);
+        assert_eq!(backing(rust.path()), [Postgres]);
+        let generated = dir(&[("src/generated/schema.sql", "CREATE TABLE x ();")]);
+        assert_eq!(backing(generated.path()), [Postgres]);
+        assert!(
+            backing(dir(&[("package.json", r#"{"dependencies":{"react":"19"}}"#)]).path())
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn new_modules_get_the_factory_stack() {
+        let base = tempfile::tempdir().unwrap();
+        let mk = |name: &str, files: &[&str]| {
+            let d = base.path().join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            for f in files {
+                std::fs::write(d.join(f), "").unwrap();
+            }
+            d
+        };
+        let svc = detect(&mk("pedidos", &[".gitkeep"]), "service");
+        assert_eq!(svc.ecosystem, Some(Ecosystem::Rust));
+        assert_eq!(
+            (svc.rust_bin.as_str(), svc.port, svc.framework.as_str()),
+            ("pedidos", 50051, "tonic")
+        );
+        assert!(svc.gaps.is_empty());
+        let api = detect(&mk("tienda-api", &["README.md"]), "api");
+        assert_eq!((api.rust_bin.as_str(), api.port), ("tienda-api", 8080));
+        let web = detect(&mk("web", &[]), "frontend");
+        assert_eq!(
+            (web.serve, web.output_dir.as_str()),
+            (Serve::Static, "dist")
+        );
+        assert!(web.warnings[0].contains("stack de la fábrica"));
+        // Con código que no se reconoce, no se inventa nada.
+        let raro = detect(&mk("raro", &["main.c"]), "api");
+        assert!(raro.ecosystem.is_none());
     }
 }

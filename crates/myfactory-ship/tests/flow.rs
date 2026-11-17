@@ -226,6 +226,7 @@ async fn generates_deploy_files_for_each_module() {
     // --- Primera ejecución ---------------------------------------------------
     let run = ship
         .start_ship(StartShipRequest {
+            module_id: String::new(),
             project_id: p.id.clone(),
             requested_by: "test".into(),
         })
@@ -251,7 +252,12 @@ async fn generates_deploy_files_for_each_module() {
     );
     assert_eq!(
         web.files,
-        ["web/Dockerfile", "web/.dockerignore", "web/nginx.spa.conf"]
+        [
+            "web/Dockerfile",
+            "web/.dockerignore",
+            "web/nginx.spa.conf",
+            "web/compose.yaml"
+        ]
     );
     assert!(!web.used_llm);
     let pagos = by_name("pagos");
@@ -265,7 +271,8 @@ async fn generates_deploy_files_for_each_module() {
         done.files,
         [
             "deploy/compose.yaml",
-            "deploy/nginx/nginx.conf",
+            "deploy/gateway/compose.yaml",
+            "deploy/gateway/nginx.conf",
             ".github/workflows/images.yml"
         ]
     );
@@ -345,6 +352,7 @@ async fn generates_deploy_files_for_each_module() {
     ));
     let run2 = ship
         .start_ship(StartShipRequest {
+            module_id: String::new(),
             project_id: p.id.clone(),
             requested_by: "test".into(),
         })
@@ -356,7 +364,14 @@ async fn generates_deploy_files_for_each_module() {
     assert_eq!(done2.status(), ShipStatus::Succeeded, "{}", done2.error);
     let web2 = done2.modules.iter().find(|m| m.name == "web").unwrap();
     assert_eq!(web2.kept, ["web/Dockerfile"]);
-    assert_eq!(web2.files, ["web/.dockerignore", "web/nginx.spa.conf"]);
+    assert_eq!(
+        web2.files,
+        [
+            "web/.dockerignore",
+            "web/nginx.spa.conf",
+            "web/compose.yaml"
+        ]
+    );
     assert_eq!(
         read(&mut ws, &p.id, "web/Dockerfile").await,
         "FROM mi-imagen\n"
@@ -409,6 +424,7 @@ async fn generates_deploy_files_for_each_module() {
     let requests_before = llm.requests.lock().unwrap().len();
     let run3 = ship
         .start_ship(StartShipRequest {
+            module_id: String::new(),
             project_id: p.id.clone(),
             requested_by: "test".into(),
         })
@@ -428,6 +444,52 @@ async fn generates_deploy_files_for_each_module() {
         pagos3.warnings
     );
     assert_eq!(llm.requests.lock().unwrap().len(), requests_before);
+
+    // --- Solo un módulo: su Docker, y los ficheros del proyecto al día --------
+    let run4 = ship
+        .start_ship(StartShipRequest {
+            module_id: pagos.module_id.clone(),
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(run4.module_id, pagos.module_id);
+    let done4 = wait_done(&mut ship, &run4.id).await;
+    assert_eq!(done4.status(), ShipStatus::Succeeded, "{}", done4.error);
+    let files_of = |n: &str| {
+        done4
+            .modules
+            .iter()
+            .find(|m| m.name == n)
+            .unwrap()
+            .files
+            .clone()
+    };
+    assert_eq!(
+        files_of("pagos"),
+        [
+            "pagos/Dockerfile",
+            "pagos/.dockerignore",
+            "pagos/compose.yaml"
+        ]
+    );
+    assert!(files_of("web").is_empty(), "los demás no se tocan");
+    assert!(done4.files.contains(&"deploy/compose.yaml".to_string()));
+    // Los demás se miran (para el compose del proyecto), sin LLM.
+    assert_eq!(done4.modules.len(), 3);
+    assert_eq!(llm.requests.lock().unwrap().len(), requests_before);
+    // Un módulo de otro proyecto, no.
+    let other = ship
+        .start_ship(StartShipRequest {
+            module_id: uuid::Uuid::new_v4().to_string(),
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(other.code(), tonic::Code::NotFound);
 
     let _ = stop.send(());
     server.await.unwrap().unwrap();
@@ -487,6 +549,7 @@ async fn fails_without_modules() {
         .into_inner();
     let run = ship
         .start_ship(StartShipRequest {
+            module_id: String::new(),
             project_id: p.id,
             requested_by: String::new(),
         })

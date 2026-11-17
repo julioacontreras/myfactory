@@ -15,6 +15,7 @@ import {
 import { CodePlanPanel } from "../components/CodePlanPanel";
 import { ModuleRulesCard } from "../components/ModuleRules";
 import { ModuleStatusBadge } from "../components/ModuleStatus";
+import { ModuleDockerCard } from "../components/ModuleDocker";
 import { ModuleValuesCard } from "../components/ModuleValues";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass } from "../components/ui";
@@ -350,6 +351,9 @@ function ModulePlan({ module }: { module: Module }) {
       </Card>
       <div className="mt-6">
         <ModuleValuesCard projectId={project.id} moduleId={module.id} />
+      </div>
+      <div className="mt-6">
+        <ModuleDockerCard moduleId={module.id} steps={steps} />
       </div>
       {codePlan && (
         <div className="mt-6">

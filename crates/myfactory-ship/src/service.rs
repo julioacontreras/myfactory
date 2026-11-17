@@ -65,9 +65,40 @@ impl ShipService for Shipper {
         let project_id = uuid(&req.project_id, "project_id")?;
         self.check_project(&req.project_id).await?;
         let requested_by = who(&req.requested_by);
-        let (row, created) = store::enqueue(&self.ctx.pool, project_id, &requested_by)
-            .await
-            .map_err(db)?;
+        // Solo un módulo: debe ser del proyecto.
+        let module = if req.module_id.is_empty() {
+            None
+        } else {
+            let m = self
+                .ctx
+                .memory
+                .modules
+                .clone()
+                .get_module(myfactory_proto::memory::v1::GetModuleRequest {
+                    module_id: req.module_id.clone(),
+                })
+                .await
+                .map_err(|s| match s.code() {
+                    tonic::Code::NotFound | tonic::Code::InvalidArgument => s,
+                    _ => Status::unavailable("myfactory-memory no responde"),
+                })?
+                .into_inner();
+            if m.project_id != req.project_id {
+                return Err(Status::invalid_argument("el módulo es de otro proyecto"));
+            }
+            Some(m)
+        };
+        let (row, created) = store::enqueue(
+            &self.ctx.pool,
+            project_id,
+            module
+                .as_ref()
+                .map(|m| uuid(&m.id, "module_id"))
+                .transpose()?,
+            &requested_by,
+        )
+        .await
+        .map_err(db)?;
         if created {
             tracker::record_best_effort(
                 &self.ctx.tracker,
@@ -76,7 +107,14 @@ impl ShipService for Shipper {
                     &row.id.to_string(),
                     "ship.queued",
                     StepStatus::Started,
-                    format!("Ficheros de despliegue en cola (pedido por {requested_by})"),
+                    match &module {
+                        Some(m) => {
+                            format!("Docker de {} en cola (pedido por {requested_by})", m.name)
+                        }
+                        None => {
+                            format!("Ficheros de despliegue en cola (pedido por {requested_by})")
+                        }
+                    },
                 ),
             )
             .await;

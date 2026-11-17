@@ -283,6 +283,7 @@ async fn plan_approve_program_verify_integrate() {
         providers: myfactory_llm::Providers::new().with("claude", llm.clone()),
         sandbox: sandbox.clone(),
         wake: tokio::sync::Notify::new(),
+        ship: None,
     });
     let socket = dir.path().join("myfactory-code.sock");
     let (stop, rx) = tokio::sync::oneshot::channel::<()>();

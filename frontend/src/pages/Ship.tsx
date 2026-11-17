@@ -6,10 +6,12 @@ import { Link, useOutletContext } from "react-router";
 
 import { api, type ShipModule, type ShipRun } from "../api/client";
 import { DeployCard } from "../components/DeployCard";
+import { BackingBadges } from "../components/ModuleDocker";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, PageHeader } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
 import { formatDate, shortCommit } from "../lib/format";
+import { composeServices, projectSlug } from "../lib/docker";
 import { MODULE_KIND_LABEL } from "../lib/report";
 
 const ACTIVE = new Set(["queued", "running"]);
@@ -80,6 +82,7 @@ function ModuleRow({ m }: { m: ShipModule }) {
             Completado con IA
           </span>
         )}
+        <BackingBadges backing={m.backing} />
       </div>
       {(m.files.length > 0 || m.kept.length > 0) && (
         <div className="mt-2">
@@ -246,21 +249,58 @@ export function Ship() {
                 ))}
               </ul>
             </Card>
-            <Card title="Proyecto">
+            <Card title="Docker Compose del proyecto">
               {latest.files.length === 0 ? (
                 <p className="text-sm text-muted">
                   Ningún módulo tiene plantilla: no hay Compose ni workflow.
                 </p>
               ) : (
                 <>
-                  <FileList files={latest.files} />
-                  <p className="mt-3 text-xs text-muted">
-                    Cada módulo tiene su{" "}
-                    <span className="font-mono">compose.yaml</span>, con su base
-                    de datos. Para probarlo todo en local, desde la raíz del
-                    repositorio: una vez{" "}
+                  <p className="text-sm text-muted">
+                    <span className="font-mono">deploy/compose.yaml</span> junta
+                    el <span className="font-mono">compose.yaml</span> de cada
+                    módulo (con sus servicios de apoyo, solo suyos) y la
+                    pasarela, en la red común{" "}
                     <span className="font-mono">
-                      docker network create &lt;proyecto&gt;-net
+                      {projectSlug(project.name)}-net
+                    </span>
+                    .
+                  </p>
+                  <table className="mt-3 w-full text-left text-sm">
+                    <thead className="text-xs text-muted">
+                      <tr>
+                        <th className="py-1">Servicio</th>
+                        <th>Imagen</th>
+                        <th>De</th>
+                        <th>Detalle</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line/60">
+                      {composeServices(
+                        projectSlug(project.name),
+                        latest.modules,
+                      ).map((c) => (
+                        <tr key={c.service}>
+                          <td
+                            className={`py-1 font-mono ${c.role === "apoyo" ? "pl-4 text-muted" : ""}`}
+                          >
+                            {c.service}
+                          </td>
+                          <td className="font-mono text-xs">{c.image}</td>
+                          <td className="text-xs">{c.module || "proyecto"}</td>
+                          <td className="text-xs text-muted">{c.detail}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="mt-3">
+                    <FileList files={latest.files} />
+                  </div>
+                  <p className="mt-3 text-xs text-muted">
+                    Para probarlo todo en local, desde la raíz del repositorio:
+                    una vez{" "}
+                    <span className="font-mono">
+                      docker network create {projectSlug(project.name)}-net
                     </span>
                     , y luego{" "}
                     <span className="font-mono">
