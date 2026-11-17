@@ -15,9 +15,7 @@ import {
 import { CodePlanPanel } from "../components/CodePlanPanel";
 import { ModuleRulesCard } from "../components/ModuleRules";
 import { ModuleStatusBadge } from "../components/ModuleStatus";
-import { ModuleDockerCard } from "../components/ModuleDocker";
 import { ModuleIrCard } from "../components/ModuleIr";
-import { ModuleValuesCard } from "../components/ModuleValues";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
@@ -241,14 +239,23 @@ function ModulePlan({ module }: { module: Module }) {
             tareas solo escriben en {module.path}/.
           </p>
         </div>
-        <a
-          href={api.moduleZipUrl(module.id)}
-          download
-          className="inline-flex min-h-9 items-center justify-center rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-fg transition-colors hover:border-muted hover:bg-elevated"
-          title={`Descarga ${module.path}/ tal como está en main: el código generado, sus reglas y su contrato`}
-        >
-          Descargar código (.zip)
-        </a>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            to="details"
+            className="inline-flex min-h-9 items-center justify-center rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-fg transition-colors hover:border-muted hover:bg-elevated"
+            title="Análisis de su legacy, variables de entorno y Docker"
+          >
+            Detalles
+          </Link>
+          <a
+            href={api.moduleZipUrl(module.id)}
+            download
+            className="inline-flex min-h-9 items-center justify-center rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-fg transition-colors hover:border-muted hover:bg-elevated"
+            title={`Descarga ${module.path}/ tal como está en main: el código generado, sus reglas y su contrato`}
+          >
+            Descargar código (.zip)
+          </a>
+        </div>
       </div>
       {(migrated || hasRules || !!rules?.extraction) && (
         <div className="mb-6">
@@ -356,12 +363,6 @@ function ModulePlan({ module }: { module: Module }) {
         )}
         <ErrorText error={error} />
       </Card>
-      <div className="mt-6">
-        <ModuleValuesCard projectId={project.id} moduleId={module.id} />
-      </div>
-      <div className="mt-6">
-        <ModuleDockerCard moduleId={module.id} steps={steps} />
-      </div>
       {codePlan && (
         <div className="mt-6">
           <Card title="Generación de código">

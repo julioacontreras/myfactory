@@ -38,6 +38,9 @@ pub struct Module {
     pub manifests: Vec<String>,
     pub languages: Vec<String>,
     pub frameworks: Vec<String>,
+    /// Bases de datos que usa (por sus dependencias): postgres, mysql,
+    /// mongodb, redis, sqlite, sqlserver, oracle.
+    pub databases: Vec<String>,
     pub files: usize,
     pub lines: usize,
     pub dependencies: usize,
@@ -152,6 +155,74 @@ const BACKEND_FRAMEWORKS: &[(&str, &str)] = &[
     ("actix-web", "actix-web"),
     ("rocket", "Rocket"),
     ("warp", "warp"),
+];
+
+/// Dependencias que dicen qué base de datos usa una parte.
+const DATABASE_DEPS: &[(&str, &str)] = &[
+    // npm
+    ("pg", "postgres"),
+    ("postgres", "postgres"),
+    ("pg-promise", "postgres"),
+    ("mysql", "mysql"),
+    ("mysql2", "mysql"),
+    ("mongoose", "mongodb"),
+    ("mongodb", "mongodb"),
+    ("redis", "redis"),
+    ("ioredis", "redis"),
+    ("sqlite3", "sqlite"),
+    ("better-sqlite3", "sqlite"),
+    ("mssql", "sqlserver"),
+    ("tedious", "sqlserver"),
+    ("oracledb", "oracle"),
+    // PyPI
+    ("psycopg", "postgres"),
+    ("psycopg2", "postgres"),
+    ("psycopg2-binary", "postgres"),
+    ("asyncpg", "postgres"),
+    ("pymysql", "mysql"),
+    ("mysqlclient", "mysql"),
+    ("aiomysql", "mysql"),
+    ("pymongo", "mongodb"),
+    ("motor", "mongodb"),
+    // Maven
+    ("org.postgresql:postgresql", "postgres"),
+    ("mysql:mysql-connector-java", "mysql"),
+    ("com.mysql:mysql-connector-j", "mysql"),
+    ("org.mongodb:mongodb-driver-sync", "mongodb"),
+    (
+        "org.springframework.boot:spring-boot-starter-data-mongodb",
+        "mongodb",
+    ),
+    (
+        "org.springframework.boot:spring-boot-starter-data-redis",
+        "redis",
+    ),
+    ("com.microsoft.sqlserver:mssql-jdbc", "sqlserver"),
+    // Go
+    ("github.com/lib/pq", "postgres"),
+    ("github.com/jackc/pgx/v5", "postgres"),
+    ("github.com/jackc/pgx/v4", "postgres"),
+    ("github.com/go-sql-driver/mysql", "mysql"),
+    ("go.mongodb.org/mongo-driver", "mongodb"),
+    ("github.com/redis/go-redis/v9", "redis"),
+    ("github.com/go-redis/redis/v8", "redis"),
+    ("github.com/mattn/go-sqlite3", "sqlite"),
+    // crates.io
+    ("tokio-postgres", "postgres"),
+    ("postgres", "postgres"),
+    ("mongodb", "mongodb"),
+    ("redis", "redis"),
+    ("rusqlite", "sqlite"),
+    // NuGet
+    ("npgsql", "postgres"),
+    ("npgsql.entityframeworkcore.postgresql", "postgres"),
+    ("mysql.data", "mysql"),
+    ("mongodb.driver", "mongodb"),
+    ("stackexchange.redis", "redis"),
+    ("microsoft.entityframeworkcore.sqlserver", "sqlserver"),
+    // Packagist
+    ("predis/predis", "redis"),
+    ("mongodb/mongodb", "mongodb"),
 ];
 
 const GATEWAY_DEPS: &[(&str, &str)] = &[
@@ -636,6 +707,30 @@ pub fn analyze(files: &[SourceFile], endpoints: &[Endpoint]) -> ModulesReport {
             .cloned()
             .collect();
         frameworks.dedup();
+        // Bases de datos: por sus dependencias y, con Prisma, por su provider.
+        let mut databases = lookup(DATABASE_DEPS, &names);
+        if names.contains("@prisma/client") || names.contains("prisma") {
+            for f in files.iter().filter(|f| {
+                f.path.ends_with(".prisma")
+                    && (dir.is_empty() || f.path.starts_with(&format!("{dir}/")))
+            }) {
+                if let Some(t) = &f.text {
+                    for (provider, db) in [
+                        ("postgresql", "postgres"),
+                        ("mysql", "mysql"),
+                        ("mongodb", "mongodb"),
+                        ("sqlite", "sqlite"),
+                        ("sqlserver", "sqlserver"),
+                    ] {
+                        if t.contains(&format!("provider = \"{provider}\"")) {
+                            databases.push(db.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        databases.sort();
+        databases.dedup();
         let (nfiles, nlines, langs) = file_stats.get(dir).cloned().unwrap_or_default();
         let mut langs: Vec<(&str, usize)> = langs.into_iter().collect();
         langs.sort_by_key(|l| std::cmp::Reverse(l.1));
@@ -684,6 +779,7 @@ pub fn analyze(files: &[SourceFile], endpoints: &[Endpoint]) -> ModulesReport {
             manifests: manifests.clone(),
             languages: langs.into_iter().map(|(l, _)| l.to_owned()).collect(),
             frameworks,
+            databases,
             files: nfiles,
             lines: nlines,
             dependencies: deps.len(),
@@ -885,5 +981,42 @@ mod tests {
             ]
         );
         assert_eq!(r.modules[0].endpoints, 3);
+    }
+
+    #[test]
+    fn databases_by_dependencies() {
+        let files = vec![
+            file(
+                "api/package.json",
+                r#"{"name":"api","dependencies":{"express":"4","pg":"8","ioredis":"5"}}"#,
+            ),
+            file("api/src/app.js", "x\n"),
+            file(
+                "orm/package.json",
+                r#"{"name":"orm","dependencies":{"express":"4","@prisma/client":"5"}}"#,
+            ),
+            file(
+                "orm/prisma/schema.prisma",
+                "datasource db {\n  provider = \"mysql\"\n}\n",
+            ),
+            file("py/requirements.txt", "fastapi\npymongo==4\n"),
+            file(
+                "web/package.json",
+                r#"{"name":"web","dependencies":{"react":"19"}}"#,
+            ),
+        ];
+        let r = analyze(&files, &[]);
+        let dbs = |n: &str| {
+            r.modules
+                .iter()
+                .find(|m| m.path == n)
+                .unwrap()
+                .databases
+                .clone()
+        };
+        assert_eq!(dbs("api"), ["postgres", "redis"]);
+        assert_eq!(dbs("orm"), ["mysql"]);
+        assert_eq!(dbs("py"), ["mongodb"]);
+        assert!(dbs("web").is_empty());
     }
 }

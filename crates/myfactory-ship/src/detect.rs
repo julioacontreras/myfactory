@@ -438,7 +438,7 @@ fn detect_runtime(dir: &Path, kind: &str) -> Spec {
 }
 
 /// Tiene código (algo más que su `.gitkeep`, su README, sus reglas o su contrato).
-fn has_code(dir: &Path) -> bool {
+pub fn has_code(dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };

@@ -583,11 +583,18 @@ pub fn backing_service(module: &str, b: Backing) -> String {
     format!("{module}-{suffix}")
 }
 
+/// El nombre de su base de datos: el del módulo (`pagos-api` → `pagos_api`,
+/// sin guiones, que en SQL obligarían a citarlo).
+pub fn db_name(module: &str) -> String {
+    module.replace('-', "_")
+}
+
 /// La URL de su base de datos, dentro de su compose.
 pub fn database_url(module: &str) -> String {
     format!(
-        "postgres://postgres:{POSTGRES_PASSWORD}@{}:5432/app",
-        db_service(module)
+        "postgres://postgres:{POSTGRES_PASSWORD}@{}:5432/{}",
+        db_service(module),
+        db_name(module)
     )
 }
 
@@ -599,7 +606,10 @@ pub fn backing_env(module: &str, backing: &[Backing]) -> Vec<(&'static str, Stri
         match b {
             Backing::Postgres => out.push(("DATABASE_URL", database_url(module))),
             Backing::Mysql => {
-                let url = format!("mysql://root:{MYSQL_PASSWORD}@{host}:3306/app");
+                let url = format!(
+                    "mysql://root:{MYSQL_PASSWORD}@{host}:3306/{}",
+                    db_name(module)
+                );
                 // Con Postgres, DATABASE_URL ya es la suya.
                 let var = if backing.contains(&Backing::Postgres) {
                     "MYSQL_URL"
@@ -609,7 +619,10 @@ pub fn backing_env(module: &str, backing: &[Backing]) -> Vec<(&'static str, Stri
                 out.push((var, url));
             }
             Backing::Redis => out.push(("REDIS_URL", format!("redis://{host}:6379"))),
-            Backing::Mongo => out.push(("MONGODB_URI", format!("mongodb://{host}:27017/app"))),
+            Backing::Mongo => out.push((
+                "MONGODB_URI",
+                format!("mongodb://{host}:27017/{}", db_name(module)),
+            )),
         }
     }
     out
@@ -619,21 +632,25 @@ pub fn backing_env(module: &str, backing: &[Backing]) -> Vec<(&'static str, Stri
 /// comprobación de salud. Solo en la red del módulo (no en la común).
 fn backing_block(module: &str, b: Backing) -> String {
     let name = backing_service(module, b);
+    let db = db_name(module);
+    let pg_check = format!("pg_isready -U postgres -d {db}");
     let (image, env, data, check) = match b {
         Backing::Postgres => (
             POSTGRES_IMAGE,
             format!(
-                "      POSTGRES_PASSWORD: {}\n      POSTGRES_DB: \"app\"\n",
-                q(POSTGRES_PASSWORD)
+                "      POSTGRES_PASSWORD: {}\n      POSTGRES_DB: {}\n",
+                q(POSTGRES_PASSWORD),
+                q(&db)
             ),
             "/var/lib/postgresql/data",
-            "pg_isready -U postgres -d app",
+            pg_check.as_str(),
         ),
         Backing::Mysql => (
             MYSQL_IMAGE,
             format!(
-                "      MYSQL_ROOT_PASSWORD: {}\n      MYSQL_DATABASE: \"app\"\n",
-                q(MYSQL_PASSWORD)
+                "      MYSQL_ROOT_PASSWORD: {}\n      MYSQL_DATABASE: {}\n",
+                q(MYSQL_PASSWORD),
+                q(&db)
             ),
             "/var/lib/mysql",
             "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent",
@@ -1024,7 +1041,12 @@ mod tests {
         // El servicio guarda en su propio Postgres; el api, no tiene.
         let svc_env = &svc_c["services"]["pedidos"]["environment"];
         assert_eq!(svc_env["DATABASE_URL"], database_url("pedidos").as_str());
-        assert!(database_url("pedidos").contains("@pedidos-db:5432/app"));
+        assert!(database_url("pedidos").contains("@pedidos-db:5432/pedidos"));
+        assert_eq!(db_name("tienda-api"), "tienda_api");
+        assert_eq!(
+            svc_c["services"]["pedidos-db"]["environment"]["POSTGRES_DB"],
+            "pedidos"
+        );
         assert_eq!(
             svc_c["services"]["pedidos"]["depends_on"]["pedidos-db"]["condition"],
             "service_healthy"
@@ -1117,7 +1139,7 @@ mod tests {
             mysql[0],
             (
                 "DATABASE_URL",
-                format!("mysql://root:{MYSQL_PASSWORD}@x-mysql:3306/app")
+                format!("mysql://root:{MYSQL_PASSWORD}@x-mysql:3306/x")
             )
         );
     }

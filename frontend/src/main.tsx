@@ -10,6 +10,7 @@ import { Layout } from "./components/Layout";
 import { Analyze } from "./pages/Analyze";
 import { Code, CodeGraphTab, CodeWorkspace } from "./pages/Code";
 import { ModulePage, ModulesRedirect, PlanRedirect } from "./pages/ModulePlan";
+import { ModuleDetails } from "./pages/ModuleDetails";
 import { Modules } from "./pages/Modules";
 import { Projects } from "./pages/Projects";
 import { Settings } from "./pages/Settings";
@@ -32,6 +33,7 @@ const router = createBrowserRouter([
           { path: "graph", element: <CodeGraphTab /> },
           { path: "modules", element: <Modules /> },
           { path: "modules/:moduleId", element: <ModulePage /> },
+          { path: "modules/:moduleId/details", element: <ModuleDetails /> },
         ],
       },
       // Rutas antiguas: Modules ahora es una pestaña de Code y el plan vive dentro de cada módulo.
