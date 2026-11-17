@@ -314,6 +314,48 @@ async fn write_readme(ctx: Arc<Ctx>, plan_id: Uuid) {
     }
 }
 
+/// Pide a myfactory-ship el Docker del módulo de un plan que terminó bien.
+/// Si no responde, se registra y se sigue: se puede pedir desde su página.
+async fn request_docker(ctx: &Ctx, plan_id: Uuid) {
+    let Some(ship) = ctx.ship.clone() else { return };
+    let plan = match store::get_plan(&ctx.pool, plan_id).await {
+        Ok(Some(p)) if p.status == "done" => p,
+        _ => return,
+    };
+    let (project, job) = (plan.project_id.to_string(), plan.id.to_string());
+    let Some(module_id) = plan.module_id else {
+        return;
+    };
+    let result = ship
+        .clone()
+        .start_ship(myfactory_proto::ship::v1::StartShipRequest {
+            project_id: project.clone(),
+            requested_by: "myfactory-code".into(),
+            module_id: module_id.to_string(),
+        })
+        .await;
+    let (status, message) = match result {
+        Ok(r) if r.get_ref().module_id == module_id.to_string() => (
+            StepStatus::Succeeded,
+            "Docker del módulo pedido a Ship (Dockerfile y compose, con sus bases de datos)"
+                .to_owned(),
+        ),
+        Ok(_) => (
+            StepStatus::Failed,
+            "Ship ya estaba generando otra cosa: pide el Docker del módulo desde su página"
+                .to_owned(),
+        ),
+        Err(e) => (
+            StepStatus::Failed,
+            format!(
+                "No se pudo pedir el Docker del módulo a Ship: {}",
+                e.message()
+            ),
+        ),
+    };
+    record(ctx, &project, &job, "plan.docker", status, message, "").await;
+}
+
 // --- Despacho de tareas ----------------------------------------------------------
 
 fn overlaps(a: &[String], b: &[String]) -> bool {
@@ -339,10 +381,15 @@ pub async fn dispatch_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver
     loop {
         while running.try_join_next().is_some() {}
         match store::finish_plans(&ctx.pool).await {
-            // Cada plan que termina deja el README.md de su módulo al día.
+            // Cada plan que termina deja el README.md de su módulo al día y
+            // pide su Docker (Dockerfile y compose, con sus bases de datos).
             Ok(done) => {
                 for id in done {
-                    tokio::spawn(write_readme(ctx.clone(), id));
+                    let ctx = ctx.clone();
+                    tokio::spawn(async move {
+                        write_readme(ctx.clone(), id).await;
+                        request_docker(&ctx, id).await;
+                    });
                 }
             }
             Err(e) => tracing::warn!(error = %e, "no se pudieron cerrar los planes terminados"),

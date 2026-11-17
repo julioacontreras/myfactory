@@ -51,6 +51,8 @@ message ShipModule {
   repeated string warnings = 10;
   bool used_llm = 11;                     // el LLM completó algún dato de la plantilla
   bool skipped = 12;                      // sin plantilla para su ecosistema: no se genera
+  // Servicios de apoyo que van en su compose (postgres, mysql, redis, mongodb).
+  repeated string backing = 13;
 }
 
 message ShipRun {
@@ -66,11 +68,16 @@ message ShipRun {
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp started_at = 11;
   google.protobuf.Timestamp finished_at = 12;
+  // Módulo cuyos ficheros se generaron ('' = todos). Los del proyecto se
+  // ponen al día siempre.
+  string module_id = 13;
 }
 
 message StartShipRequest {
   string project_id = 1;
   string requested_by = 2;
+  // Solo este módulo (su Dockerfile y su compose); vacío = todos.
+  string module_id = 3;
 }
 
 message GetShipRequest {

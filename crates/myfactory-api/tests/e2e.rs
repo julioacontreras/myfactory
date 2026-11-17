@@ -166,6 +166,7 @@ async fn start() -> Option<Env> {
         providers: myfactory_llm::Providers::new(),
         sandbox: Arc::new(myfactory_code::sandbox::NoSandbox),
         wake: tokio::sync::Notify::new(),
+        ship: None,
     });
     let code_socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-code");
     let s = code_socket.clone();
@@ -270,7 +271,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 43);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 44);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -712,7 +713,8 @@ async fn modules_are_named_by_a_person() {
         .iter()
         .map(|s| s["action"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(actions, ["module.update", "module.create"]);
+    // Crear el módulo también genera su Docker (ship.module).
+    assert_eq!(actions, ["module.update", "ship.module", "module.create"]);
     assert_eq!(steps["steps"][0]["module_id"], web_id);
 
     // Borrar quita el módulo y su carpeta.
@@ -1284,8 +1286,6 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         files,
         [
             "deploy/compose.yaml",
-            "pedidos/compose.yaml",
-            "tienda/compose.yaml",
             "deploy/gateway/compose.yaml",
             "deploy/gateway/nginx.conf",
             ".github/workflows/images.yml"
@@ -1300,7 +1300,8 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         .json()
         .await
         .unwrap();
-    assert_eq!(list["runs"].as_array().unwrap().len(), 1);
+    // La del Docker al crear los módulos y la pedida aquí.
+    assert_eq!(list["runs"].as_array().unwrap().len(), 2);
 }
 
 /// Un proyecto sin valores JIRA_* no usa Jira; con valores a medias, se dice

@@ -178,18 +178,30 @@ pub fn env_yaml(service: &str, vars: &BTreeMap<String, String>) -> String {
     y
 }
 
-/// `.env` del módulo con la clave de su base de datos (Compose la usa al
-/// interpretar su fichero). `Err` si el valor no se puede escribir ahí.
-pub fn dotenv(env: &BTreeMap<String, String>) -> Option<Result<String, String>> {
-    let v = env.get("POSTGRES_PASSWORD")?;
-    if v.is_empty() || v.contains(['\'', '\n', '\r', '\0']) {
-        return Some(Err(
-            "POSTGRES_PASSWORD no puede estar vacía ni llevar comillas simples ni saltos de línea; \
-             su base usa la clave por defecto."
-                .into(),
-        ));
+/// Claves de sus bases de datos: Compose las lee al interpretar su fichero.
+pub const DB_PASSWORDS: &[&str] = &["POSTGRES_PASSWORD", "MYSQL_ROOT_PASSWORD"];
+
+/// `.env` del módulo con las claves de sus bases de datos (Compose las usa al
+/// interpretar su fichero). `None` si no tiene ninguna; los avisos, de las
+/// que no se pueden escribir ahí.
+pub fn dotenv(env: &BTreeMap<String, String>) -> Option<(String, Vec<String>)> {
+    let mut text = String::new();
+    let mut warnings = Vec::new();
+    for name in DB_PASSWORDS {
+        let Some(v) = env.get(*name) else { continue };
+        if v.is_empty() || v.contains(['\'', '\n', '\r', '\0']) {
+            warnings.push(format!(
+                "{name} no puede estar vacía ni llevar comillas simples ni saltos de línea; \
+                 su base usa la clave por defecto."
+            ));
+            continue;
+        }
+        text.push_str(&format!("{name}='{v}'\n"));
     }
-    Some(Ok(format!("POSTGRES_PASSWORD='{v}'\n")))
+    if text.is_empty() && warnings.is_empty() {
+        return None;
+    }
+    Some((text, warnings))
 }
 
 /// Servidor y carpeta, ya validados.
@@ -920,14 +932,15 @@ async fn pack(
                     mode: 0o600,
                 });
             }
-            match dotenv(&env) {
-                Some(Ok(text)) => extra.push(Extra {
-                    path: dotenv_file(module),
-                    content: text.into_bytes(),
-                    mode: 0o600,
-                }),
-                Some(Err(w)) => log.warnings.push(w),
-                None => {}
+            if let Some((text, warnings)) = dotenv(&env) {
+                log.warnings.extend(warnings);
+                if !text.is_empty() {
+                    extra.push(Extra {
+                        path: dotenv_file(module),
+                        content: text.into_bytes(),
+                        mode: 0o600,
+                    });
+                }
             }
             let mut only = vec![module.to_owned()];
             only.extend(
@@ -1211,14 +1224,22 @@ mod tests {
         assert_eq!(v["services"]["api"]["environment"]["LOG_LEVEL"], "warn");
         assert!(y.starts_with("# Variables"));
 
-        // La clave de su base, también para Compose.
-        let mut db = BTreeMap::from([("POSTGRES_PASSWORD".to_string(), "s3cr$t".to_string())]);
+        // Las claves de sus bases, también para Compose.
+        let mut db = BTreeMap::from([
+            ("POSTGRES_PASSWORD".to_string(), "s3cr$t".to_string()),
+            ("MYSQL_ROOT_PASSWORD".to_string(), "otra".to_string()),
+        ]);
         assert_eq!(
             dotenv(&db),
-            Some(Ok("POSTGRES_PASSWORD='s3cr$t'\n".to_string()))
+            Some((
+                "POSTGRES_PASSWORD='s3cr$t'\nMYSQL_ROOT_PASSWORD='otra'\n".to_string(),
+                vec![]
+            ))
         );
         db.insert("POSTGRES_PASSWORD".into(), "a'b".into());
-        assert!(matches!(dotenv(&db), Some(Err(_))));
+        let (text, warnings) = dotenv(&db).unwrap();
+        assert_eq!(text, "MYSQL_ROOT_PASSWORD='otra'\n");
+        assert_eq!(warnings.len(), 1);
         assert_eq!(dotenv(&BTreeMap::new()), None);
     }
 
