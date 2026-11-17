@@ -468,6 +468,45 @@
         }
       }
     },
+    "/api/modules/{module_id}/ir": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "La IR del módulo, con el recorrido legacy → hechos → reglas → IR → código.",
+        "operationId": "get_module_ir",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleIr"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/modules/{module_id}/plans": {
       "get": {
         "tags": [
@@ -3432,6 +3471,34 @@
               "null"
             ],
             "description": "Carpeta de origen de la propuesta que se confirma (con `analysis_id`)."
+          }
+        }
+      },
+      "ModuleIr": {
+        "type": "object",
+        "description": "El modelo genérico del módulo y de dónde sale.",
+        "required": [
+          "pipeline",
+          "problems"
+        ],
+        "properties": {
+          "ir": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "La IR (tipos, enums, reglas, decisiones, operaciones, errores), o\n`null` si todavía no hay reglas o no pasan la comprobación de tipos."
+          },
+          "pipeline": {
+            "type": "object",
+            "description": "Las cinco etapas, con lo que hay en cada una."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Por qué no hay IR (reglas que no pasan el validador o los tipos)."
           }
         }
       },

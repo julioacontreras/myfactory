@@ -28,6 +28,7 @@ export type CodePlan = S["CodePlan"];
 export type CodeTask = S["CodeTask"];
 export type ShipRun = S["ShipRun"];
 export type ModuleShip = S["ModuleShip"];
+export type ModuleIr = S["ModuleIr"];
 export type ShipModule = S["ShipModule"];
 export type Deploy = S["Deploy"];
 export type Ticket = S["Ticket"];
@@ -206,6 +207,9 @@ export const api = {
     request<ShipRun>("POST", `${m(moduleId)}/ship`),
   getModuleShip: (moduleId: string) =>
     request<ModuleShip>("GET", `${m(moduleId)}/ship`),
+  /** El modelo genérico (IR) del módulo y el recorrido legacy → reglas → IR → código. */
+  getModuleIr: (moduleId: string) =>
+    request<ModuleIr>("GET", `${m(moduleId)}/ir`),
   listShips: (id: string) =>
     request<{ runs: ShipRun[] }>("GET", `${p(id)}/ship`),
   getShip: (shipId: string) =>

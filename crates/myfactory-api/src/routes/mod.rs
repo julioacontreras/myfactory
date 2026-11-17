@@ -2,6 +2,7 @@
 
 pub mod analysis;
 pub mod code;
+pub mod ir;
 pub mod modules;
 pub mod projects;
 pub mod ship;

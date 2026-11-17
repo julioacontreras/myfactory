@@ -372,3 +372,57 @@ fn flow_type_errors() {
     let e = flow_issue(|f| f[0]["key"] = "1".into());
     assert!(e.contains("una clave es texto"), "{e}");
 }
+
+/// La vista para personas: tipos con nombre, reglas como expresiones,
+/// flujos en pseudocódigo y el origen de cada cosa en el legacy.
+#[test]
+fn readable_view() {
+    let (set, _) = RuleSet::parse(&files());
+    let ir = lower("order-service", &set).unwrap();
+    let v = view::view(&ir, &set);
+    let order = v["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["term"] == "order")
+        .unwrap();
+    assert_eq!(order["name"], "Order");
+    let lines = order["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "lines")
+        .unwrap();
+    assert_eq!(lines["type"], "[OrderLine]");
+    assert!(order["origin"].as_str().unwrap().starts_with("legacy/"));
+
+    let r002 = v["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "R-002")
+        .unwrap();
+    assert_eq!(r002["expr"], "order.total < settings.min_order_amount");
+    assert_eq!(r002["type"], "booleano");
+
+    let confirm = v["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "ConfirmOrder")
+        .unwrap();
+    let steps: Vec<&str> = confirm["flow"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        steps[0],
+        "order ← cargar order por clave input.order_id (si no: OrderNotFound)"
+    );
+    assert!(steps.iter().any(|s| s.starts_with("comprobar r_002(")));
+    assert_eq!(*steps.last().unwrap(), "responder {order: order}");
+    assert_eq!(confirm["generated"], true);
+    assert!(v["tests"].as_u64().unwrap() > 0);
+}
