@@ -159,6 +159,8 @@ struct Env {
     ship: ShipServiceClient<Channel>,
     values: ValueServiceClient<Channel>,
     project: String,
+    /// El módulo web, que es el que se despliega.
+    module: String,
     public_key: age::x25519::Recipient,
     tracker: Arc<MemoryTracker>,
     _dir: tempfile::TempDir,
@@ -236,7 +238,7 @@ async fn start(server: Arc<dyn Remote>, with_identity: bool) -> Option<Env> {
         ]))
         .await
         .unwrap();
-    ModuleServiceClient::new(mem_channel.clone())
+    let module = ModuleServiceClient::new(mem_channel.clone())
         .create_modules(CreateModulesRequest {
             project_id: p.id.clone(),
             modules: vec![NewModule {
@@ -248,7 +250,11 @@ async fn start(server: Arc<dyn Remote>, with_identity: bool) -> Option<Env> {
             requested_by: "test".into(),
         })
         .await
-        .unwrap();
+        .unwrap()
+        .into_inner()
+        .modules
+        .remove(0)
+        .id;
     seed_modules(
         mem_channel.clone(),
         &p.id,
@@ -281,6 +287,7 @@ async fn start(server: Arc<dyn Remote>, with_identity: bool) -> Option<Env> {
         ship,
         values: ValueServiceClient::new(mem_channel),
         project: p.id,
+        module,
         public_key,
         tracker,
         _dir: dir,
@@ -313,6 +320,28 @@ impl Env {
             .unwrap();
     }
 
+    /// Variable de entorno del propio módulo.
+    async fn set_module(&mut self, name: &str, value: &str, secret: bool) {
+        let value = if secret {
+            age::encrypt(&self.public_key, value.as_bytes()).unwrap()
+        } else {
+            value.as_bytes().to_vec()
+        };
+        self.values
+            .set_value(SetValueRequest {
+                module_id: self.module.clone(),
+                project_id: self.project.clone(),
+                name: name.into(),
+                is_secret: secret,
+                value,
+                destination: "deploy".into(),
+                environment: String::new(),
+                requested_by: "test".into(),
+            })
+            .await
+            .unwrap();
+    }
+
     async fn configure(&mut self) {
         self.set("DEPLOY_HOST", "ec2-1-2-3-4.compute.amazonaws.com", false)
             .await;
@@ -336,6 +365,7 @@ impl Env {
                 project_id: self.project.clone(),
                 requested_by: "test".into(),
                 rollback_to: rollback_to.into(),
+                module_id: self.module.clone(),
             })
             .await
             .unwrap()
@@ -367,10 +397,11 @@ async fn deploys_over_ssh() {
     );
 
     env.configure().await;
-    // Variables de entorno: una global en claro y una secreta solo para web.
+    // Variables de entorno: una compartida en claro y una secreta del módulo,
+    // más la clave de su base de datos.
     env.set_to("LOG_LEVEL", "info", false, "deploy").await;
-    env.set_to("web.API_KEY", "sk-$ecreto", true, "deploy")
-        .await;
+    env.set_module("API_KEY", "sk-$ecreto", true).await;
+    env.set_module("POSTGRES_PASSWORD", "clave-db", true).await;
     // Otro destino: no es una variable de entorno.
     env.set_to("GITHUB_TOKEN", "x", true, "github").await;
     let d = env.deploy().await;
@@ -386,7 +417,11 @@ async fn deploys_over_ssh() {
         env_names,
         [(
             "web".to_owned(),
-            vec!["API_KEY".to_owned(), "LOG_LEVEL".to_owned()]
+            vec![
+                "API_KEY".to_owned(),
+                "LOG_LEVEL".to_owned(),
+                "POSTGRES_PASSWORD".to_owned()
+            ]
         )]
     );
     assert_eq!(d.commit.len(), 40);
@@ -394,13 +429,38 @@ async fn deploys_over_ssh() {
 
     let calls = server.calls.lock().unwrap().clone();
     let scripts: Vec<&str> = calls.iter().map(|c| c.script.as_str()).collect();
+    assert_eq!(d.module, "web");
+    assert_eq!(d.module_id, env.module);
     assert!(scripts[0].contains("docker compose version"));
-    assert!(scripts[1].contains(&format!("'myfactory/tienda/releases/{}.tmp'", d.release)));
-    assert!(scripts[2].contains("[ -f deploy/compose.env.yaml ]"));
-    assert!(scripts[2].contains("docker compose -p 'tienda' $f up -d --build"));
-    assert!(scripts[2].ends_with("'myfactory/tienda/current'"));
+    assert!(scripts[1].contains(&format!(
+        "'myfactory/tienda/web/releases/{}.tmp'",
+        d.release
+    )));
+    assert!(
+        scripts[2].contains("docker network create 'tienda-net'"),
+        "{}",
+        scripts[2]
+    );
+    assert!(scripts[2].contains(&format!(
+        "cd 'myfactory/tienda/web/releases/{}/web'",
+        d.release
+    )));
+    assert!(scripts[2].contains("[ -f compose.env.yaml ]"));
+    assert!(scripts[2].contains("docker compose -p 'tienda-web' $f up -d --build"));
+    assert!(scripts[2].ends_with("'myfactory/tienda/web/current'"));
     assert!(scripts.iter().any(|s| s.contains("ps --all --format json")));
-    assert!(scripts.iter().any(|s| s.contains("127.0.0.1:8080")));
+    // La pasarela, aparte y en su carpeta.
+    assert!(
+        scripts
+            .iter()
+            .any(|s| s.contains("'myfactory/tienda/gateway'") && s.contains("nginx -s reload"))
+    );
+    assert!(
+        scripts
+            .last()
+            .unwrap()
+            .contains("'myfactory/tienda/web/releases'")
+    );
     assert!(scripts.last().unwrap().contains("tail -n +6"));
     // Credenciales descifradas y usuario por defecto; la clave nunca va en una orden.
     assert!(calls.iter().all(|c| c.key == SSH_KEY
@@ -408,14 +468,20 @@ async fn deploys_over_ssh() {
         && c.host == "ec2-1-2-3-4.compute.amazonaws.com"));
     assert!(calls.iter().all(|c| !c.script.contains("PRIVATE KEY")));
 
-    // El paquete lleva el módulo y deploy/, sin legacy/.
+    // El paquete lleva el módulo y la pasarela, sin legacy/ ni otros módulos.
     let bundle = calls[1].stdin.clone().unwrap();
     let mut names: Vec<String> = Vec::new();
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&bundle[..]));
     for e in archive.entries().unwrap() {
         let mut e = e.unwrap();
         let name = e.path().unwrap().to_string_lossy().into_owned();
-        if name == "deploy/compose.env.yaml" {
+        if name == "web/.env" {
+            assert_eq!(e.header().mode().unwrap() & 0o777, 0o600);
+            let mut s = String::new();
+            e.read_to_string(&mut s).unwrap();
+            assert_eq!(s, "POSTGRES_PASSWORD='clave-db'\n");
+        }
+        if name == "web/compose.env.yaml" {
             assert_eq!(e.header().mode().unwrap() & 0o777, 0o600);
             let mut s = String::new();
             e.read_to_string(&mut s).unwrap();
@@ -431,13 +497,22 @@ async fn deploys_over_ssh() {
         names.push(name);
     }
     names.sort();
+    for n in [
+        "web/compose.yaml",
+        "web/Dockerfile",
+        "web/compose.env.yaml",
+        "web/.env",
+        "deploy/gateway/compose.yaml",
+        "deploy/gateway/nginx.conf",
+    ] {
+        assert!(names.contains(&n.to_owned()), "falta {n} en {names:?}");
+    }
     assert!(
-        names.contains(&"deploy/compose.yaml".to_owned()),
+        names
+            .iter()
+            .all(|n| n.starts_with("web/") || n.starts_with("deploy/gateway/")),
         "{names:?}"
     );
-    assert!(names.contains(&"web/Dockerfile".to_owned()));
-    assert!(names.contains(&"deploy/compose.env.yaml".to_owned()));
-    assert!(names.iter().all(|n| !n.starts_with("legacy/")), "{names:?}");
 
     // Registro y avisos; nada secreto.
     let full = env
@@ -473,6 +548,7 @@ async fn deploys_over_ssh() {
         .list_deploys(ListDeploysRequest {
             project_id: env.project.clone(),
             page_size: 0,
+            module_id: env.module.clone(),
         })
         .await
         .unwrap()
@@ -499,7 +575,10 @@ async fn deploys_over_ssh() {
     let scripts: Vec<&str> = calls.iter().map(|c| c.script.as_str()).collect();
     assert!(scripts[0].starts_with("test -f"), "{scripts:?}");
     assert!(scripts[0].contains(&d.release));
-    assert!(scripts[1].contains(&format!("cd 'myfactory/tienda/releases/{}'", d.release)));
+    assert!(scripts[1].contains(&format!(
+        "cd 'myfactory/tienda/web/releases/{}/web'",
+        d.release
+    )));
     assert!(scripts[1].contains("up -d --build"));
     assert!(calls.iter().all(|c| c.stdin.is_none()), "no sube nada");
     assert!(
@@ -516,6 +595,7 @@ async fn deploys_over_ssh() {
             project_id: env.project.clone(),
             requested_by: String::new(),
             rollback_to: failed.id.clone(),
+            module_id: String::new(),
         })
         .await
         .unwrap_err();
@@ -526,10 +606,23 @@ async fn deploys_over_ssh() {
             project_id: uuid::Uuid::new_v4().to_string(),
             requested_by: String::new(),
             rollback_to: d.id.clone(),
+            module_id: String::new(),
         })
         .await
         .unwrap_err();
     assert_eq!(e.code(), tonic::Code::NotFound, "el proyecto no existe");
+    // Cada módulo se despliega por separado: sin módulo, no.
+    let e = env
+        .ship
+        .start_deploy(StartDeployRequest {
+            project_id: env.project.clone(),
+            requested_by: String::new(),
+            rollback_to: String::new(),
+            module_id: String::new(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), tonic::Code::InvalidArgument);
 }
 
 /// La release a la que se vuelve ya no está en el servidor.
@@ -594,6 +687,7 @@ async fn needs_the_private_key() {
             project_id: env.project.clone(),
             requested_by: String::new(),
             rollback_to: String::new(),
+            module_id: env.module.clone(),
         })
         .await
         .unwrap_err();

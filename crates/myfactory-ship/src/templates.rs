@@ -315,45 +315,46 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
         .filter(|m| !route_of(&m.name).is_empty())
         .collect();
 
-    // --- Compose ---
-    let mut c = format!(
-        "{MARK}\n# Todos los módulos del proyecto. Desde la raíz del repositorio:\n\
-         #   docker compose -f deploy/compose.yaml up --build\n\
-         # Solo se publica la pasarela (puerto 8080); los módulos quedan en la red interna.\n\
-         name: {}\n\nservices:\n",
-        q(project_slug)
-    );
+    let net = network(project_slug);
+    let mut files = Vec::new();
+
+    // --- Compose de cada módulo: independiente, con su base de datos ---
     for m in &deployable {
-        c.push_str(&format!(
-            "  {name}:\n    build:\n      context: {ctx}\n    image: {image}\n    restart: unless-stopped\n",
+        let mut c = format!(
+            "{MARK}\n# Módulo {name}, independiente: se despliega solo, con su base de datos si la tiene.\n\
+             # La red común del proyecto se crea una vez: docker network create {net}\n\
+             # Desde la raíz del repositorio: docker compose -f {name}/compose.yaml up --build\n\
+             name: {project}\n\nservices:\n  {name}:\n    build:\n      context: \".\"\n",
             name = m.name,
-            ctx = q(&format!("../{}", m.name)),
-            image = q(&format!("{project_slug}/{}:latest", m.name)),
-        ));
+            project = q(&format!("{project_slug}-{}", m.name)),
+        );
         if !m.spec.proto_deps.is_empty() {
-            // El tag de imagen va detrás de build: se inserta antes de él.
-            let at = c.rfind("    image: ").expect("recién escrito");
-            let mut extra = String::from("      additional_contexts:\n");
+            c.push_str("      additional_contexts:\n");
             for dep in &m.spec.proto_deps {
-                extra.push_str(&format!(
+                c.push_str(&format!(
                     "        proto-{dep}: {}\n",
                     q(&format!("../{dep}/proto"))
                 ));
             }
-            c.insert_str(at, &extra);
         }
+        c.push_str(&format!(
+            "    image: {}\n    restart: unless-stopped\n",
+            q(&format!("{project_slug}/{}:latest", m.name)),
+        ));
         if m.spec.serve == Serve::Server {
             c.push_str(&format!(
                 "    environment:\n      PORT: {}\n",
                 q(&m.spec.port.to_string())
             ));
-            // Sus datos, en el Postgres del proyecto (cada servicio en su
-            // esquema).
+            // Sus datos, en su propio Postgres.
             if m.spec.postgres {
-                c.push_str(&format!("      DATABASE_URL: {}\n", q(DATABASE_URL)));
+                c.push_str(&format!(
+                    "      DATABASE_URL: {}\n",
+                    q(&database_url(&m.name))
+                ));
             }
             // Dónde está cada servicio gRPC cuyo contrato usa:
-            // <SERVICIO>_GRPC_ADDR, dentro de la red interna.
+            // <SERVICIO>_GRPC_ADDR, en la red común del proyecto.
             for dep in &m.spec.proto_deps {
                 if let Some(d) = deployable.iter().find(|d| d.name == *dep) {
                     c.push_str(&format!(
@@ -365,73 +366,110 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
             }
         }
         c.push_str(&format!(
-            "    expose:\n      - {}\n",
-            q(&m.spec.port.to_string())
+            "    expose:\n      - {}\n    networks:\n      default: {{}}\n      project:\n        aliases:\n          - {}\n",
+            q(&m.spec.port.to_string()),
+            q(&m.name)
         ));
         if m.spec.postgres {
-            c.push_str("    depends_on:\n      postgres:\n        condition: service_healthy\n");
+            let db = db_service(&m.name);
+            c.push_str(&format!(
+                "    depends_on:\n      {db}:\n        condition: service_healthy\n\
+                 \x20 {db}:\n    image: {image}\n    restart: unless-stopped\n    environment:\n      \
+                 POSTGRES_PASSWORD: {password}\n      POSTGRES_DB: \"app\"\n    volumes:\n      - {volume}\n    \
+                 healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U postgres -d app\"]\n      interval: 5s\n      retries: 20\n",
+                image = q(POSTGRES_IMAGE),
+                password = q(POSTGRES_PASSWORD),
+                volume = q(&format!("{db}:/var/lib/postgresql/data")),
+            ));
         }
-    }
-    // Un Postgres para los servicios que guardan datos.
-    let postgres = deployable.iter().any(|m| m.spec.postgres);
-    if postgres {
         c.push_str(&format!(
-            "  postgres:\n    image: {}\n    restart: unless-stopped\n    environment:\n      \
-             POSTGRES_PASSWORD: {}\n      POSTGRES_DB: \"app\"\n    volumes:\n      - \"pgdata:/var/lib/postgresql/data\"\n    \
-             healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U postgres -d app\"]\n      interval: 5s\n      retries: 20\n",
-            q(POSTGRES_IMAGE),
-            q(POSTGRES_PASSWORD)
+            "\nnetworks:\n  project:\n    name: {}\n    external: true\n",
+            q(&net)
         ));
-    }
-    if !routed.is_empty() {
-        c.push_str(&format!(
-            "  gateway:\n    image: {}\n    restart: unless-stopped\n    ports:\n      - \"8080:8080\"\n    \
-             volumes:\n      - \"./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro\"\n    depends_on:\n",
-            q(NGINX_IMAGE)
-        ));
-        for m in &routed {
-            c.push_str(&format!("      - {}\n", m.name));
+        if m.spec.postgres {
+            c.push_str(&format!("\nvolumes:\n  {}: {{}}\n", db_service(&m.name)));
         }
+        files.push(File {
+            path: module_compose(&m.name),
+            content: c,
+        });
     }
 
-    if postgres {
-        c.push_str("\nvolumes:\n  pgdata:\n");
-    }
-    let mut files = vec![File {
-        path: "deploy/compose.yaml".into(),
-        content: c,
-    }];
-
-    // --- Pasarela ---
+    // --- Pasarela: aparte, en la red común; publica los frontends y las APIs ---
     if !routed.is_empty() {
+        files.push(File {
+            path: GATEWAY_COMPOSE.into(),
+            content: format!(
+                "{MARK}\n# Pasarela del proyecto: publica los frontends y las APIs (puerto 8080).\n\
+                 # Va aparte de los módulos: cada uno se despliega solo y la pasarela los\n\
+                 # encuentra por su nombre en la red común (si uno no está, esa ruta da 502).\n\
+                 name: {}\n\nservices:\n  gateway:\n    image: {}\n    restart: unless-stopped\n    ports:\n      - \"8080:8080\"\n    \
+                 volumes:\n      - \"./nginx.conf:/etc/nginx/conf.d/default.conf:ro\"\n    networks:\n      - project\n\n\
+                 networks:\n  project:\n    name: {}\n    external: true\n",
+                q(&format!("{project_slug}-gateway")),
+                q(NGINX_IMAGE),
+                q(&net),
+            ),
+        });
         let mut n = format!(
             "{MARK}\n# Pasarela: publica los frontends y las APIs. Los servicios internos no se publican.\n\
-             server {{\n    listen 8080;\n    client_max_body_size 20m;\n"
+             # Resuelve cada módulo al recibir la petición (DNS de Docker): arranca aunque\n\
+             # alguno no esté desplegado todavía.\n\
+             server {{\n    listen 8080;\n    client_max_body_size 20m;\n    resolver 127.0.0.11 valid=10s ipv6=off;\n"
         );
-        // Las rutas más largas primero no hacen falta en NGINX (gana el prefijo
-        // más largo), pero así se lee mejor.
         let mut ordered: Vec<_> = routed.iter().collect();
         ordered.sort_by_key(|m| std::cmp::Reverse(route_of(&m.name).len()));
         for m in ordered {
             let route = route_of(&m.name);
-            // La barra final de proxy_pass quita el prefijo de la ruta.
-            let target = if route == "/" {
-                format!("http://{}:{}", m.name, m.spec.port)
+            let var = format!("$up_{}", m.name.replace('-', "_"));
+            // Con una variable, proxy_pass no quita el prefijo: lo quita rewrite.
+            let strip = if route == "/" {
+                String::new()
             } else {
-                format!("http://{}:{}/", m.name, m.spec.port)
+                format!(
+                    "        rewrite ^{}(.*)$ /$1 break;\n",
+                    route.trim_end_matches('/').to_owned() + "/"
+                )
             };
             n.push_str(&format!(
-                "\n    location {route} {{\n        proxy_pass {target};\n        \
+                "\n    location {route} {{\n        set {var} http://{}:{};\n{strip}        proxy_pass {var};\n        \
                  proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        \
-                 proxy_set_header X-Forwarded-Proto $scheme;\n    }}\n"
+                 proxy_set_header X-Forwarded-Proto $scheme;\n    }}\n",
+                m.name, m.spec.port
             ));
         }
         n.push_str("}\n");
         files.push(File {
-            path: "deploy/nginx/nginx.conf".into(),
+            path: GATEWAY_NGINX.into(),
             content: n,
         });
     }
+
+    // --- Todo junto, en local ---
+    let mut all = format!(
+        "{MARK}\n# Todo el proyecto en local: cada módulo con su base de datos y la pasarela.\n\
+         # La red común se crea una vez: docker network create {net}\n\
+         # Desde la raíz del repositorio: docker compose -f deploy/compose.yaml up --build\n\
+         # En el servidor, cada módulo se despliega por separado (Ship).\n\
+         name: {}\n\ninclude:\n",
+        q(project_slug)
+    );
+    for m in &deployable {
+        all.push_str(&format!(
+            "  - {}\n",
+            q(&format!("../{}", module_compose(&m.name)))
+        ));
+    }
+    if !routed.is_empty() {
+        all.push_str("  - \"gateway/compose.yaml\"\n");
+    }
+    files.insert(
+        0,
+        File {
+            path: "deploy/compose.yaml".into(),
+            content: all,
+        },
+    );
 
     // --- GitHub Actions ---
     // Cada módulo con sus contextos de build extra (los .proto de otros
@@ -506,13 +544,35 @@ jobs:
 
 /// Variable con la dirección gRPC de un módulo: `pedidos-core` →
 /// `PEDIDOS_CORE_GRPC_ADDR`.
-/// Postgres de los servicios generados (uno por proyecto; cada servicio en
-/// su esquema).
+/// Postgres de los servicios generados: uno por módulo, con su volumen.
 pub const POSTGRES_IMAGE: &str = "postgres:17-alpine";
-/// La clave sale de `POSTGRES_PASSWORD` del entorno al desplegar.
+/// La clave sale de `POSTGRES_PASSWORD` (variable del módulo) al desplegar.
 pub const POSTGRES_PASSWORD: &str = "${POSTGRES_PASSWORD:-cambia-esta-clave}";
-pub const DATABASE_URL: &str =
-    "postgres://postgres:${POSTGRES_PASSWORD:-cambia-esta-clave}@postgres:5432/app";
+
+/// Compose de un módulo.
+pub fn module_compose(module: &str) -> String {
+    format!("{module}/compose.yaml")
+}
+pub const GATEWAY_COMPOSE: &str = "deploy/gateway/compose.yaml";
+pub const GATEWAY_NGINX: &str = "deploy/gateway/nginx.conf";
+
+/// Red común del proyecto: la usan los módulos para verse y la pasarela.
+pub fn network(project_slug: &str) -> String {
+    format!("{project_slug}-net")
+}
+
+/// Su base de datos (servicio y volumen): única aunque todo se junte en local.
+pub fn db_service(module: &str) -> String {
+    format!("{module}-db")
+}
+
+/// La URL de su base de datos, dentro de su compose.
+pub fn database_url(module: &str) -> String {
+    format!(
+        "postgres://postgres:{POSTGRES_PASSWORD}@{}:5432/app",
+        db_service(module)
+    )
+}
 
 pub fn grpc_addr_var(module: &str) -> String {
     format!(
@@ -694,6 +754,14 @@ mod tests {
         );
     }
 
+    fn yaml(files: &[File], path: &str) -> serde_yaml_ng::Value {
+        let f = files
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap_or_else(|| panic!("falta {path}"));
+        serde_yaml_ng::from_str(&f.content).unwrap()
+    }
+
     #[test]
     fn project_files_parse_and_route() {
         let (_a, web) = web();
@@ -710,35 +778,71 @@ mod tests {
             names,
             [
                 "deploy/compose.yaml",
-                "deploy/nginx/nginx.conf",
+                "web/compose.yaml",
+                "pagos/compose.yaml",
+                "worker/compose.yaml",
+                "deploy/gateway/compose.yaml",
+                "deploy/gateway/nginx.conf",
                 ".github/workflows/images.yml"
             ]
         );
 
-        let compose: serde_yaml_ng::Value = serde_yaml_ng::from_str(&files[0].content).unwrap();
-        let services = compose["services"].as_mapping().unwrap();
-        let names: Vec<_> = services.keys().map(|k| k.as_str().unwrap()).collect();
-        assert_eq!(names, ["web", "pagos", "worker", "gateway"]);
-        assert_eq!(compose["services"]["pagos"]["build"]["context"], "../pagos");
-        assert_eq!(compose["services"]["pagos"]["environment"]["PORT"], "4000");
-        assert_eq!(compose["services"]["gateway"]["ports"][0], "8080:8080");
-        let deps: Vec<_> = compose["services"]["gateway"]["depends_on"]
+        // En local, todo junto: cada módulo y la pasarela.
+        let all = yaml(&files, "deploy/compose.yaml");
+        let include: Vec<_> = all["include"]
             .as_sequence()
             .unwrap()
             .iter()
-            .map(|d| d.as_str().unwrap())
+            .map(|i| i.as_str().unwrap())
             .collect();
-        assert_eq!(deps, ["web", "pagos"], "el servicio interno no se publica");
+        assert_eq!(
+            include,
+            [
+                "../web/compose.yaml",
+                "../pagos/compose.yaml",
+                "../worker/compose.yaml",
+                "gateway/compose.yaml"
+            ]
+        );
 
-        let nginx = &files[1].content;
+        // Cada módulo, independiente: su proyecto de Compose, en la red común.
+        let pagos = yaml(&files, "pagos/compose.yaml");
+        assert_eq!(pagos["name"], "tienda-pagos");
+        assert_eq!(pagos["services"]["pagos"]["build"]["context"], ".");
+        assert_eq!(pagos["services"]["pagos"]["environment"]["PORT"], "4000");
+        assert_eq!(
+            pagos["services"]["pagos"]["networks"]["project"]["aliases"][0],
+            "pagos"
+        );
+        assert_eq!(pagos["networks"]["project"]["name"], "tienda-net");
+        assert_eq!(pagos["networks"]["project"]["external"], true);
+
+        // La pasarela, aparte, en la misma red.
+        let gw = yaml(&files, GATEWAY_COMPOSE);
+        assert_eq!(gw["name"], "tienda-gateway");
+        assert_eq!(gw["services"]["gateway"]["ports"][0], "8080:8080");
+        assert_eq!(gw["networks"]["project"]["name"], "tienda-net");
+        let nginx = &files
+            .iter()
+            .find(|f| f.path == GATEWAY_NGINX)
+            .unwrap()
+            .content;
+        assert!(nginx.contains("resolver 127.0.0.11"), "{nginx}");
         assert!(
-            nginx.contains("location /api/pagos/ {\n        proxy_pass http://pagos:4000/;"),
+            nginx.contains(
+                "location /api/pagos/ {\n        set $up_pagos http://pagos:4000;\n        rewrite ^/api/pagos/(.*)$ /$1 break;\n        proxy_pass $up_pagos;"
+            ),
             "{nginx}"
         );
-        assert!(nginx.contains("location / {\n        proxy_pass http://web:8080;"));
-        assert!(!nginx.contains("worker"));
+        assert!(nginx.contains(
+            "location / {\n        set $up_web http://web:8080;\n        proxy_pass $up_web;"
+        ));
+        assert!(
+            !nginx.contains("worker"),
+            "el servicio interno no se publica"
+        );
 
-        let wf: serde_yaml_ng::Value = serde_yaml_ng::from_str(&files[2].content).unwrap();
+        let wf = yaml(&files, ".github/workflows/images.yml");
         let matrix: Vec<_> = wf["jobs"]["build"]["strategy"]["matrix"]["include"]
             .as_sequence()
             .unwrap()
@@ -752,11 +856,12 @@ mod tests {
             "echo \"name=${GITHUB_REPOSITORY,,}\" >> \"$GITHUB_OUTPUT\""
         );
         assert_eq!(steps[4]["with"]["context"], "${{ matrix.module }}");
-        assert!(is_generated(&files[2].content));
+        assert!(files.iter().all(|f| is_generated(&f.content)));
     }
 
     /// Un `api` en Rust que compila el .proto de un `service` hermano: el
-    /// contrato entra en la build como contexto, en Compose y en Actions.
+    /// contrato entra en la build como contexto, en Compose y en Actions. El
+    /// servicio guarda en su propio Postgres.
     #[test]
     fn rust_module_gets_the_protos_it_uses() {
         let root = tempfile::tempdir().unwrap();
@@ -810,44 +915,47 @@ mod tests {
         );
 
         let files = project_files("tienda", &[svc, api]);
-        let compose: serde_yaml_ng::Value = serde_yaml_ng::from_str(&files[0].content).unwrap();
-        let build = &compose["services"]["tienda-api"]["build"];
-        assert_eq!(build["context"], "../tienda-api");
+        let api_c = yaml(&files, "tienda-api/compose.yaml");
+        let build = &api_c["services"]["tienda-api"]["build"];
+        assert_eq!(build["context"], ".");
         assert_eq!(
             build["additional_contexts"]["proto-pedidos"],
             "../pedidos/proto"
         );
-        assert!(compose["services"]["pedidos"]["build"]["additional_contexts"].is_null());
-        // El api sabe dónde está el servicio en la red interna.
-        let port = compose["services"]["pedidos"]["expose"][0]
+        let svc_c = yaml(&files, "pedidos/compose.yaml");
+        assert!(svc_c["services"]["pedidos"]["build"]["additional_contexts"].is_null());
+        // El api sabe dónde está el servicio en la red común.
+        let port = svc_c["services"]["pedidos"]["expose"][0]
             .as_str()
             .unwrap()
             .to_owned();
         assert_eq!(
-            compose["services"]["tienda-api"]["environment"]["PEDIDOS_GRPC_ADDR"],
+            api_c["services"]["tienda-api"]["environment"]["PEDIDOS_GRPC_ADDR"],
             format!("http://pedidos:{port}").as_str()
         );
         assert_eq!(grpc_addr_var("pedidos-core"), "PEDIDOS_CORE_GRPC_ADDR");
-        // El servicio guarda en el Postgres del proyecto; el api, no.
-        let svc_env = &compose["services"]["pedidos"]["environment"];
-        assert_eq!(svc_env["DATABASE_URL"], DATABASE_URL);
+        // El servicio guarda en su propio Postgres; el api, no tiene.
+        let svc_env = &svc_c["services"]["pedidos"]["environment"];
+        assert_eq!(svc_env["DATABASE_URL"], database_url("pedidos").as_str());
+        assert!(database_url("pedidos").contains("@pedidos-db:5432/app"));
         assert_eq!(
-            compose["services"]["pedidos"]["depends_on"]["postgres"]["condition"],
+            svc_c["services"]["pedidos"]["depends_on"]["pedidos-db"]["condition"],
             "service_healthy"
         );
-        assert!(compose["services"]["tienda-api"]["environment"]["DATABASE_URL"].is_null());
-        assert_eq!(compose["services"]["postgres"]["image"], POSTGRES_IMAGE);
-        assert!(compose["volumes"]["pgdata"].is_null() && compose["volumes"].is_mapping());
+        assert_eq!(svc_c["services"]["pedidos-db"]["image"], POSTGRES_IMAGE);
+        assert!(
+            svc_c["services"]["pedidos-db"]["networks"].is_null(),
+            "su base no está en la red común"
+        );
+        assert!(svc_c["volumes"]["pedidos-db"].is_mapping());
+        assert!(api_c["services"]["tienda-api"]["environment"]["DATABASE_URL"].is_null());
+        assert!(api_c["services"]["tienda-api-db"].is_null());
         assert_eq!(
-            compose["services"]["tienda-api"]["image"],
+            api_c["services"]["tienda-api"]["image"],
             "tienda/tienda-api:latest"
         );
 
-        let wf_file = files
-            .iter()
-            .find(|f| f.path.ends_with("images.yml"))
-            .unwrap();
-        let wf: serde_yaml_ng::Value = serde_yaml_ng::from_str(&wf_file.content).unwrap();
+        let wf = yaml(&files, ".github/workflows/images.yml");
         let include = wf["jobs"]["build"]["strategy"]["matrix"]["include"]
             .as_sequence()
             .unwrap();
@@ -873,7 +981,11 @@ mod tests {
         let names: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(
             names,
-            ["deploy/compose.yaml", ".github/workflows/images.yml"]
+            [
+                "deploy/compose.yaml",
+                "worker/compose.yaml",
+                ".github/workflows/images.yml"
+            ]
         );
         assert!(!files[0].content.contains("gateway"));
     }

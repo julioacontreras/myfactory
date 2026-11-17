@@ -71,16 +71,29 @@ pub async fn get_ship(
     Ok(Json(r.into()))
 }
 
-/// Despliega el commit actual de main en el servidor del proyecto (valores
-/// DEPLOY_* en Settings). Si ya hay un despliegue en cola o en marcha,
-/// devuelve ese.
-#[utoipa::path(post, path = "/api/projects/{project_id}/deploys", tag = TAG,
+/// El proyecto de un módulo.
+async fn project_of(s: &AppState, module_id: &str) -> ApiResult<String> {
+    Ok(s.modules
+        .clone()
+        .get_module(myfactory_proto::memory::v1::GetModuleRequest {
+            module_id: module_id.to_owned(),
+        })
+        .await?
+        .into_inner()
+        .project_id)
+}
+
+/// Despliega el módulo (el commit actual de main) en el servidor del
+/// proyecto (valores DEPLOY_* en Settings), por separado de los demás. Si ya
+/// hay un despliegue suyo en cola o en marcha, devuelve ese.
+#[utoipa::path(post, path = "/api/modules/{module_id}/deploys", tag = TAG,
     responses((status = 202, body = Deploy), (status = 404, body = ErrorBody),
               (status = 409, body = ErrorBody)))]
 pub async fn start_deploy(
     State(s): State<AppState>,
-    Path(project_id): Path<String>,
+    Path(module_id): Path<String>,
 ) -> ApiResult<(StatusCode, Json<Deploy>)> {
+    let project_id = project_of(&s, &module_id).await?;
     let d = s
         .ship
         .clone()
@@ -88,13 +101,38 @@ pub async fn start_deploy(
             project_id,
             requested_by: USER.into(),
             rollback_to: String::new(),
+            module_id,
         })
         .await?
         .into_inner();
     Ok((StatusCode::ACCEPTED, Json(d.into())))
 }
 
-/// Despliegues del proyecto, del más reciente al más antiguo, sin el registro.
+/// Despliegues del módulo, del más reciente al más antiguo, sin el registro.
+#[utoipa::path(get, path = "/api/modules/{module_id}/deploys", tag = TAG,
+    responses((status = 200, body = DeployList), (status = 404, body = ErrorBody)))]
+pub async fn list_module_deploys(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+) -> ApiResult<Json<DeployList>> {
+    let project_id = project_of(&s, &module_id).await?;
+    let r = s
+        .ship
+        .clone()
+        .list_deploys(ship::ListDeploysRequest {
+            project_id,
+            page_size: 20,
+            module_id,
+        })
+        .await?
+        .into_inner();
+    Ok(Json(DeployList {
+        deploys: r.deploys.into_iter().map(Into::into).collect(),
+    }))
+}
+
+/// Despliegues del proyecto (de todos sus módulos), del más reciente al más
+/// antiguo, sin el registro.
 #[utoipa::path(get, path = "/api/projects/{project_id}/deploys", tag = TAG,
     responses((status = 200, body = DeployList)))]
 pub async fn list_deploys(
@@ -107,6 +145,7 @@ pub async fn list_deploys(
         .list_deploys(ship::ListDeploysRequest {
             project_id,
             page_size: 20,
+            module_id: String::new(),
         })
         .await?
         .into_inner();
@@ -155,6 +194,7 @@ pub async fn rollback_deploy(
             project_id: previous.project_id,
             requested_by: USER.into(),
             rollback_to: deploy_id,
+            module_id: previous.module_id,
         })
         .await?
         .into_inner();
