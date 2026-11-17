@@ -128,6 +128,8 @@ impl ShipService for Shipper {
             ));
         }
         let requested_by = who(&req.requested_by);
+        // El módulo: el pedido o, al volver atrás, el del despliegue anterior.
+        let mut module_id = req.module_id.clone();
         let rollback_of = if req.rollback_to.is_empty() {
             None
         } else {
@@ -146,12 +148,51 @@ impl ShipService for Shipper {
                     "solo se puede volver a un despliegue que terminó bien",
                 ));
             }
+            let Some(prev_module) = previous.module_id else {
+                return Err(Status::failed_precondition(
+                    "ese despliegue es anterior a los despliegues por módulo: despliega el módulo de nuevo",
+                ));
+            };
+            if !module_id.is_empty() && module_id != prev_module.to_string() {
+                return Err(Status::invalid_argument(
+                    "el despliegue al que volver es de otro módulo",
+                ));
+            }
+            module_id = prev_module.to_string();
             Some(to)
         };
-        let (row, created) =
-            store::enqueue_deploy(&self.ctx.pool, project_id, &requested_by, rollback_of)
-                .await
-                .map_err(db)?;
+        if module_id.is_empty() {
+            return Err(Status::invalid_argument(
+                "module_id es obligatorio: cada módulo se despliega por separado",
+            ));
+        }
+        let module = self
+            .ctx
+            .memory
+            .modules
+            .clone()
+            .get_module(myfactory_proto::memory::v1::GetModuleRequest {
+                module_id: module_id.clone(),
+            })
+            .await
+            .map_err(|s| match s.code() {
+                tonic::Code::NotFound | tonic::Code::InvalidArgument => s,
+                _ => Status::unavailable("myfactory-memory no responde"),
+            })?
+            .into_inner();
+        if module.project_id != req.project_id {
+            return Err(Status::invalid_argument("el módulo es de otro proyecto"));
+        }
+        let (row, created) = store::enqueue_deploy(
+            &self.ctx.pool,
+            project_id,
+            uuid(&module.id, "module_id")?,
+            &module.name,
+            &requested_by,
+            rollback_of,
+        )
+        .await
+        .map_err(db)?;
         if created {
             tracker::record_best_effort(
                 &self.ctx.tracker,
@@ -161,9 +202,12 @@ impl ShipService for Shipper {
                     "deploy.queued",
                     StepStatus::Started,
                     if rollback_of.is_some() {
-                        format!("Vuelta a una release anterior en cola (pedida por {requested_by})")
+                        format!(
+                            "Vuelta de {} a una release anterior en cola (pedida por {requested_by})",
+                            module.name
+                        )
                     } else {
-                        format!("Despliegue en cola (pedido por {requested_by})")
+                        format!("Despliegue de {} en cola (pedido por {requested_by})", module.name)
                     },
                 ),
             )
@@ -195,7 +239,12 @@ impl ShipService for Shipper {
             n if n <= 0 => 20,
             n => n.min(100),
         };
-        let rows = store::list_deploys(&self.ctx.pool, project_id, limit.into())
+        let module_id = if req.module_id.is_empty() {
+            None
+        } else {
+            Some(uuid(&req.module_id, "module_id")?)
+        };
+        let rows = store::list_deploys(&self.ctx.pool, project_id, module_id, limit.into())
             .await
             .map_err(db)?;
         Ok(Response::new(ListDeploysResponse {

@@ -129,6 +129,28 @@ export interface paths {
         patch: operations["update_module"];
         trace?: never;
     };
+    "/api/modules/{module_id}/deploys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Despliegues del módulo, del más reciente al más antiguo, sin el registro. */
+        get: operations["list_module_deploys"];
+        put?: never;
+        /**
+         * Despliega el módulo (el commit actual de main) en el servidor del
+         *     proyecto (valores DEPLOY_* en Settings), por separado de los demás. Si ya
+         *     hay un despliegue suyo en cola o en marcha, devuelve ese.
+         */
+        post: operations["start_deploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/modules/{module_id}/export.zip": {
         parameters: {
             query?: never;
@@ -409,15 +431,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Despliegues del proyecto, del más reciente al más antiguo, sin el registro. */
+        /**
+         * Despliegues del proyecto (de todos sus módulos), del más reciente al más
+         *     antiguo, sin el registro.
+         */
         get: operations["list_deploys"];
         put?: never;
-        /**
-         * Despliega el commit actual de main en el servidor del proyecto (valores
-         *     DEPLOY_* en Settings). Si ya hay un despliegue en cola o en marcha,
-         *     devuelve ese.
-         */
-        post: operations["start_deploy"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -908,6 +928,9 @@ export interface components {
             id: string;
             /** @description Salida de las órdenes remotas (vacío en los listados). */
             log: string;
+            module: string;
+            /** @description Módulo desplegado (cada uno se despliega por separado). */
+            module_id?: string | null;
             project_id: string;
             /** @description Carpeta de la release en el servidor. */
             release: string;
@@ -1594,6 +1617,72 @@ export interface operations {
             };
         };
     };
+    list_module_deploys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    start_deploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deploy"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     export_module_zip: {
         parameters: {
             query?: never;
@@ -2264,43 +2353,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeployList"];
-                };
-            };
-        };
-    };
-    start_deploy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Deploy"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

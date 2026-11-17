@@ -204,7 +204,11 @@ export const api = {
     request<{ runs: ShipRun[] }>("GET", `${p(id)}/ship`),
   getShip: (shipId: string) =>
     request<ShipRun>("GET", `/api/ship/${enc(shipId)}`),
-  startDeploy: (id: string) => request<Deploy>("POST", `${p(id)}/deploys`),
+  /** Despliega un módulo (cada uno por separado). */
+  startDeploy: (moduleId: string) =>
+    request<Deploy>("POST", `${m(moduleId)}/deploys`),
+  listModuleDeploys: (moduleId: string) =>
+    request<{ deploys: Deploy[] }>("GET", `${m(moduleId)}/deploys`),
   listDeploys: (id: string) =>
     request<{ deploys: Deploy[] }>("GET", `${p(id)}/deploys`),
   getDeploy: (deployId: string) =>

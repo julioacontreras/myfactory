@@ -919,6 +919,9 @@ pub struct Deploy {
     pub rollback_of: Option<String>,
     /// Variables de entorno de cada módulo: solo los nombres.
     pub env: Vec<ModuleEnv>,
+    /// Módulo desplegado (cada uno se despliega por separado).
+    pub module_id: Option<String>,
+    pub module: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -952,6 +955,8 @@ impl From<myfactory_proto::ship::v1::Deploy> for Deploy {
             log: d.log,
             warnings: d.warnings,
             rollback_of: (!d.rollback_of.is_empty()).then_some(d.rollback_of),
+            module_id: (!d.module_id.is_empty()).then_some(d.module_id),
+            module: d.module,
             env: d
                 .env
                 .into_iter()

@@ -105,6 +105,9 @@ message Deploy {
   string rollback_of = 14;                // despliegue cuya release se repite ('' = despliegue normal)
   // Variables de entorno por módulo (solo los nombres, nunca los valores).
   repeated ModuleEnv env = 15;
+  // Módulo desplegado: cada uno se despliega por separado.
+  string module_id = 16;
+  string module = 17;
 }
 
 message ModuleEnv {
@@ -115,8 +118,10 @@ message ModuleEnv {
 message StartDeployRequest {
   string project_id = 1;
   string requested_by = 2;
-  // Vuelve a la release de este despliegue (correcto y del mismo proyecto).
+  // Vuelve a la release de este despliegue (correcto y del mismo módulo).
   string rollback_to = 3;
+  // Módulo que se despliega (obligatorio salvo al volver atrás).
+  string module_id = 4;
 }
 
 message GetDeployRequest {
@@ -126,6 +131,7 @@ message GetDeployRequest {
 message ListDeploysRequest {
   string project_id = 1;
   int32 page_size = 2;                    // 0 = 20
+  string module_id = 3;                   // vacío = de todos los módulos
 }
 
 message ListDeploysResponse {
