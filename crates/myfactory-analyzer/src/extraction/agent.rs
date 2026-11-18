@@ -150,6 +150,17 @@ pub trait Ask: Send {
     async fn search(&mut self, _query: &str) -> Result<String, String> {
         Err("buscar no está disponible".into())
     }
+
+    /// Otro que pregunta a la vez que este, con el mismo gasto y presupuesto
+    /// (para los trozos en paralelo). `None` si no se puede.
+    fn fork(&self) -> Option<Box<dyn Ask>> {
+        None
+    }
+
+    /// Preguntas que se pueden hacer a la vez (1 = de una en una).
+    fn parallel(&self) -> usize {
+        1
+    }
 }
 
 /// Búsquedas por ronda.
@@ -490,24 +501,66 @@ async fn ask_json_once(
     }
 }
 
-/// Pregunta por cada trozo. Si la respuesta de un trozo es demasiado larga,
-/// lo parte en dos.
+/// Pregunta por cada trozo. Los trozos no dependen unos de otros: con
+/// [`Ask::parallel`] > 1 se reparten en carriles (el trozo `i` va al carril
+/// `i % carriles`) que preguntan a la vez, cada uno con su [`Ask::fork`]. Las
+/// respuestas vuelven en el orden de los trozos. Si una falla, se cortan las
+/// demás.
 async fn ask_chunks(
     ask: &mut dyn Ask,
     lines: &[String],
     prompt: &(dyn Fn(&str, usize, usize) -> String + Sync),
     schema: Option<&Value>,
 ) -> Result<Vec<Value>, CallError> {
-    let mut pending: Vec<(String, u8)> = chunks(lines, MAX_CHUNK_CHARS)
+    let chunks = chunks(lines, MAX_CHUNK_CHARS);
+    let total = chunks.len();
+    let lanes = ask.parallel().clamp(1, total.max(1));
+    let mut forks: Vec<Box<dyn Ask>> = (1..lanes).filter_map(|_| ask.fork()).collect();
+    if forks.is_empty() {
+        let mut out = Vec::new();
+        for (i, chunk) in chunks.into_iter().enumerate() {
+            out.extend(ask_chunk(ask, chunk, i + 1, total, prompt, schema).await?);
+        }
+        return Ok(out);
+    }
+    let lanes = forks.len() + 1;
+    let mut groups: Vec<Vec<(usize, String)>> = vec![Vec::new(); lanes];
+    for (i, chunk) in chunks.into_iter().enumerate() {
+        groups[i % lanes].push((i, chunk));
+    }
+    let mut askers: Vec<&mut dyn Ask> = Vec::with_capacity(lanes);
+    askers.push(ask);
+    askers.extend(forks.iter_mut().map(|f| f.as_mut() as &mut dyn Ask));
+    let runs = askers.into_iter().zip(groups).map(|(a, group)| async move {
+        let mut out = Vec::new();
+        for (i, chunk) in group {
+            out.push((i, ask_chunk(a, chunk, i + 1, total, prompt, schema).await?));
+        }
+        Ok::<_, CallError>(out)
+    });
+    let mut all: Vec<(usize, Vec<Value>)> = futures_util::future::try_join_all(runs)
+        .await?
         .into_iter()
-        .map(|c| (c, 0))
+        .flatten()
         .collect();
-    pending.reverse();
-    let total = pending.len();
+    all.sort_by_key(|(i, _)| *i);
+    Ok(all.into_iter().flat_map(|(_, v)| v).collect())
+}
+
+/// Pregunta por un trozo. Si la respuesta es demasiado larga, lo parte en
+/// dos (hasta tres veces) y pregunta por cada mitad.
+async fn ask_chunk(
+    ask: &mut dyn Ask,
+    chunk: String,
+    n: usize,
+    total: usize,
+    prompt: &(dyn Fn(&str, usize, usize) -> String + Sync),
+    schema: Option<&Value>,
+) -> Result<Vec<Value>, CallError> {
+    let mut pending: Vec<(String, u8)> = vec![(chunk, 0)];
     let mut out = Vec::new();
     while let Some((chunk, splits)) = pending.pop() {
-        let n = out.len() + 1;
-        match ask_json(ask, prompt(&chunk, n, total.max(n)), schema).await {
+        match ask_json(ask, prompt(&chunk, n, total), schema).await {
             Ok(v) => out.push(v),
             Err(CallError::TooLong) if splits < 3 => {
                 let ls: Vec<String> = chunk.lines().map(str::to_owned).collect();
@@ -1578,6 +1631,23 @@ pub fn coverage(facts: &[Fact], set: &RuleSet) -> Value {
 /// Progreso: un texto por etapa.
 pub type Progress<'a> = &'a (dyn Fn(String) + Sync);
 
+/// Trozos (llamadas) del vocabulario de este módulo: su tamaño, comparable
+/// con el de extracciones anteriores (`passes[].calls` del vocabulario).
+pub fn vocabulary_chunks(input: &Input<'_>) -> usize {
+    if input.facts.facts.is_empty() {
+        return 1;
+    }
+    let lines: Vec<String> = input
+        .facts
+        .facts
+        .iter()
+        .filter(|f| !is_noise(&f.file))
+        .filter(|f| !matches!(f.data, FactData::Branch { .. } | FactData::ExternalCall { .. }))
+        .map(line)
+        .collect();
+    chunks(&lines, MAX_CHUNK_CHARS).len().max(1)
+}
+
 pub async fn extract(
     ask: &mut dyn Ask,
     input: &Input<'_>,
@@ -2098,6 +2168,121 @@ mod tests {
             }
             Ok(numbered("<?php\nclass Order {}\n// fin\n", from, to))
         }
+    }
+
+    /// Responde con el número de trozo tras una espera, contando cuántas
+    /// preguntas van a la vez. Se puede clonar (fork) si `parallel` > 1.
+    #[derive(Clone)]
+    struct Concurrent {
+        parallel: usize,
+        state: std::sync::Arc<std::sync::Mutex<(usize, usize, Vec<usize>)>>,
+        /// Trozo cuya respuesta es demasiado larga la primera vez.
+        too_long: Option<usize>,
+    }
+
+    impl Concurrent {
+        fn new(parallel: usize) -> Self {
+            Self {
+                parallel,
+                state: Default::default(),
+                too_long: None,
+            }
+        }
+        /// (máximo a la vez, trozos preguntados en orden de llegada).
+        fn seen(&self) -> (usize, Vec<usize>) {
+            let s = self.state.lock().unwrap();
+            (s.1, s.2.clone())
+        }
+    }
+
+    #[tonic::async_trait]
+    impl Ask for Concurrent {
+        async fn ask(
+            &mut self,
+            _system: &str,
+            prompt: String,
+            _schema: Option<&Value>,
+        ) -> Result<String, CallError> {
+            let n: usize = prompt
+                .split("trozo ")
+                .nth(1)
+                .and_then(|r| r.split(' ').next())
+                .and_then(|n| n.parse().ok())
+                .unwrap();
+            let halves = prompt.lines().filter(|l| l.starts_with("h")).count();
+            {
+                let mut s = self.state.lock().unwrap();
+                s.0 += 1;
+                s.1 = s.1.max(s.0);
+                s.2.push(n);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            self.state.lock().unwrap().0 -= 1;
+            if self.too_long == Some(n) && halves > 1 {
+                return Err(CallError::TooLong);
+            }
+            Ok(format!("{{\"n\": {n}, \"lines\": {halves}}}"))
+        }
+
+        fn fork(&self) -> Option<Box<dyn Ask>> {
+            (self.parallel > 1).then(|| Box::new(self.clone()) as Box<dyn Ask>)
+        }
+
+        fn parallel(&self) -> usize {
+            self.parallel
+        }
+    }
+
+    /// Siete trozos de dos líneas cada uno (cada línea casi llena un trozo).
+    fn seven_chunks() -> Vec<String> {
+        (0..14)
+            .map(|i| format!("h{i} {}", "x".repeat(MAX_CHUNK_CHARS / 2 - 10)))
+            .collect()
+    }
+
+    fn prompt_of(chunk: &str, n: usize, total: usize) -> String {
+        format!("trozo {n} de {total}\n{chunk}")
+    }
+
+    #[tokio::test]
+    async fn chunks_are_asked_at_the_same_time_and_come_back_in_order() {
+        let lines = seven_chunks();
+        assert_eq!(chunks(&lines, MAX_CHUNK_CHARS).len(), 7);
+        let mut ask = Concurrent::new(3);
+        let out = ask_chunks(&mut ask, &lines, &prompt_of, None).await.unwrap();
+        let ns: Vec<u64> = out.iter().map(|v| v["n"].as_u64().unwrap()).collect();
+        assert_eq!(ns, [1, 2, 3, 4, 5, 6, 7]);
+        let (max, asked) = ask.seen();
+        assert_eq!(max, 3, "tres a la vez");
+        assert_eq!(asked.len(), 7);
+    }
+
+    #[tokio::test]
+    async fn one_at_a_time_without_parallelism() {
+        let lines = seven_chunks();
+        let mut ask = Concurrent::new(1);
+        let out = ask_chunks(&mut ask, &lines, &prompt_of, None).await.unwrap();
+        assert_eq!(out.len(), 7);
+        let (max, asked) = ask.seen();
+        assert_eq!(max, 1);
+        assert_eq!(asked, [1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[tokio::test]
+    async fn a_chunk_too_long_is_split_in_its_lane_and_keeps_its_place() {
+        let lines = seven_chunks();
+        let mut ask = Concurrent::new(3);
+        ask.too_long = Some(2);
+        let out = ask_chunks(&mut ask, &lines, &prompt_of, None).await.unwrap();
+        // El trozo 2 vuelve en dos mitades de una línea, en su sitio.
+        let got: Vec<(u64, u64)> = out
+            .iter()
+            .map(|v| (v["n"].as_u64().unwrap(), v["lines"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            [(1, 2), (2, 1), (2, 1), (3, 2), (4, 2), (5, 2), (6, 2), (7, 2)]
+        );
     }
 
     fn fact(id: &str, file: &str, line: usize, data: FactData) -> Fact {

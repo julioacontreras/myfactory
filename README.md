@@ -61,6 +61,8 @@ docker compose up -d --build
 
 La aplicación queda en <http://127.0.0.1:8080>. No hay autenticación: el puerto solo escucha en `127.0.0.1`.
 
+Extracción de reglas (variables de `myfactory-analyzer`): `RULES_WORKERS` (módulos a la vez, 3 por defecto) y `RULES_PARALLEL_CHUNKS` (trozos de una misma fase que se preguntan a la vez al modelo, 2 por defecto; 1 = de uno en uno). Con la suscripción de Claude Code, cada llamada a la vez es una sesión de `claude`: el máximo a la vez es el producto de las dos.
+
 ## Desarrollo
 
 ```sh

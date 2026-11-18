@@ -48,6 +48,10 @@ pub struct Config {
     /// Reglas de cuántos módulos se escriben a la vez (cada una en su
     /// trabajador; un módulo grande no hace esperar a los demás).
     pub rules_workers: usize,
+    /// Trozos de una misma fase de la extracción que se preguntan a la vez
+    /// al modelo (operaciones, reglas, flujos y pantallas). El vocabulario va
+    /// siempre en orden: cada trozo recibe los términos de los anteriores.
+    pub rules_parallel_chunks: usize,
 }
 
 impl Default for Config {
@@ -58,6 +62,7 @@ impl Default for Config {
             trivy: Default::default(),
             typst: Default::default(),
             rules_workers: 3,
+            rules_parallel_chunks: 2,
         }
     }
 }
@@ -65,7 +70,8 @@ impl Default for Config {
 impl Config {
     /// `POLL_INTERVAL_MS`, `WORKTREE_TTL_SECONDS`, `TRIVY_BIN`,
     /// `TRIVY_CACHE_DIR`, `TRIVY_TIMEOUT_SECONDS`, `TYPST_BIN` y
-    /// `RULES_WORKERS` (por defecto 3).
+    /// `RULES_WORKERS` (por defecto 3) y `RULES_PARALLEL_CHUNKS` (por defecto 2;
+    /// 1 = de uno en uno).
     pub fn from_env() -> anyhow::Result<Self> {
         let mut c = Self::default();
         if let Ok(v) = std::env::var("RULES_WORKERS") {
@@ -74,6 +80,15 @@ impl Config {
                 .ok()
                 .filter(|n| (1..=16).contains(n))
                 .ok_or_else(|| anyhow::anyhow!("RULES_WORKERS debe ser un número entre 1 y 16"))?;
+        }
+        if let Ok(v) = std::env::var("RULES_PARALLEL_CHUNKS") {
+            c.rules_parallel_chunks = v
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=8).contains(n))
+                .ok_or_else(|| {
+                    anyhow::anyhow!("RULES_PARALLEL_CHUNKS debe ser un número entre 1 y 8")
+                })?;
         }
         if let Ok(v) = std::env::var("POLL_INTERVAL_MS") {
             c.poll_interval = Duration::from_millis(v.parse()?);

@@ -297,6 +297,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
     let settings = LlmSettings::from_json(&effective).context("ajustes de IA no válidos")?;
     let mut caller = Caller::new(ctx.clone(), job.project_id, job.id, settings)?;
     caller.read_prefix = module.source_path.clone();
+    caller.parallel = ctx.config.rules_parallel_chunks;
 
     // El progreso se registra según llega, sin parar al agente. Cada paso
     // dice en qué fase va y cuánto queda (según las extracciones de antes
@@ -318,14 +319,32 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
             progress::History::default()
         }
     };
+    let others = other_modules(ctx, &project, &module.id).await;
+    let input = agent::Input {
+        module: &module.name,
+        kind,
+        source: &module.source_path,
+        facts: &facts,
+        plan: Some(&module.plan_markdown),
+        others: &others,
+    };
+    // Su tamaño, para escalar la estimación (un módulo grande tarda más).
+    let size = progress::Size {
+        vocabulary_chunks: agent::vocabulary_chunks(&input),
+    };
     let started = std::time::Instant::now();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let recorder = {
         let (ctx, project, id) = (ctx.clone(), project.clone(), job.id.to_string());
         tokio::spawn(async move {
             while let Some(stage) = rx.recv().await {
-                let details =
-                    progress::details(kind, &stage, started.elapsed().as_secs_f64(), &history);
+                let details = progress::details(
+                    kind,
+                    &stage,
+                    started.elapsed().as_secs_f64(),
+                    &history,
+                    size,
+                );
                 let mut step =
                     tracker::step(&project, &id, "rules.progress", StepStatus::Progress, stage);
                 step.details = myfactory_rpc::json::json_to_struct(&details);
@@ -336,15 +355,6 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
     let progress = move |s: String| {
         let _ = tx.send(s);
     };
-    let others = other_modules(ctx, &project, &module.id).await;
-    let input = agent::Input {
-        module: &module.name,
-        kind,
-        source: &module.source_path,
-        facts: &facts,
-        plan: Some(&module.plan_markdown),
-        others: &others,
-    };
     let result = agent::extract(&mut caller, &input, &progress).await;
     drop(progress);
     let _ = recorder.await;
@@ -353,8 +363,9 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
     let commit = write_rules(ctx, job, &module.name, &module.source_path, &outcome.set).await?;
 
     if let Value::Object(map) = &mut outcome.report {
-        map.insert("calls".into(), caller.calls.into());
-        map.insert("cost_micros_usd".into(), caller.spent_micros.into());
+        let spent = agent::Ask::spent(&caller);
+        map.insert("calls".into(), spent.calls.into());
+        map.insert("cost_micros_usd".into(), spent.cost_micros_usd.into());
         map.insert("model".into(), caller.choice.model.clone().into());
     }
     let c = &outcome.report["counts"];
@@ -520,7 +531,8 @@ impl agent::Ask for Caller {
         req.messages.push(Message::user_text(prompt));
         req.max_tokens = 32_000;
         req.effort = Some(Effort::High);
-        req.json_schema = schema.filter(|_| self.structured).cloned();
+        let structured = self.shared().structured;
+        req.json_schema = schema.filter(|_| structured).cloned();
         let r = match self.call_retrying(req.clone()).await {
             // La pregunta falla por el esquema: se repite sin él y la
             // respuesta se lee igual, como texto.
@@ -530,14 +542,18 @@ impl agent::Ask for Caller {
             //   (Decode) o termina con error (Server): se repite sin él y, a
             //   la segunda vez, tampoco se vuelve a mandar.
             Err(CallError::Llm(e)) if req.json_schema.is_some() && is_schema_error(&e) => {
-                self.schema_failures += 1;
-                if matches!(e, LlmError::InvalidRequest(_)) || self.schema_failures >= 2 {
-                    self.structured = false;
-                }
+                let structured = {
+                    let mut sh = self.shared();
+                    sh.schema_failures += 1;
+                    if matches!(e, LlmError::InvalidRequest(_)) || sh.schema_failures >= 2 {
+                        sh.structured = false;
+                    }
+                    sh.structured
+                };
                 tracing::warn!(
                     extraction = %self.extraction_id,
                     error = %e,
-                    structured = self.structured,
+                    structured,
                     "la pregunta con esquema de respuesta falló: se repite sin él"
                 );
                 req.json_schema = None;
@@ -556,12 +572,21 @@ impl agent::Ask for Caller {
     }
 
     fn spent(&self) -> agent::Spent {
+        let sh = self.shared();
         agent::Spent {
-            calls: self.calls,
-            input_tokens: self.input_tokens,
-            output_tokens: self.output_tokens,
-            cost_micros_usd: self.spent_micros,
+            calls: sh.calls,
+            input_tokens: sh.input_tokens,
+            output_tokens: sh.output_tokens,
+            cost_micros_usd: sh.spent_micros,
         }
+    }
+
+    fn fork(&self) -> Option<Box<dyn agent::Ask>> {
+        (self.parallel > 1).then(|| Box::new(self.clone()) as Box<dyn agent::Ask>)
+    }
+
+    fn parallel(&self) -> usize {
+        self.parallel
     }
 
     async fn search(&mut self, query: &str) -> Result<String, String> {
