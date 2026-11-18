@@ -44,6 +44,7 @@ secrets/
 # Editores y sistema
 .vscode/
 .idea/
+.claude/
 *.swp
 .DS_Store
 Thumbs.db
