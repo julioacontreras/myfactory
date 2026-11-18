@@ -230,6 +230,7 @@ async fn start(server: Arc<dyn Remote>, with_identity: bool) -> Option<Env> {
                     file_name: "t.zip".into(),
                     size_bytes: bytes.len() as i64,
                     import_name: "t".into(),
+                    ..Default::default()
                 })),
             },
             ImportZipChunk {

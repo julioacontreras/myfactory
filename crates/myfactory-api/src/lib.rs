@@ -42,6 +42,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(projects::list_projects, projects::create_project))
         .routes(routes!(projects::get_project, projects::delete_project))
         .routes(routes!(modules::list_modules, modules::create_modules))
+        .routes(routes!(modules::import_module))
         .routes(routes!(
             modules::get_module,
             modules::update_module,

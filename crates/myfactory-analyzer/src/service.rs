@@ -186,6 +186,13 @@ impl AnalyzerService for Analyzer {
                 _ => Status::unavailable("myfactory-memory no responde"),
             })?
             .into_inner();
+        // Uno importado conserva su código: no tiene reglas de las que generar.
+        if module.imported {
+            return Err(Status::failed_precondition(format!(
+                "el módulo {} se importó sin migrar: conserva su código y no tiene reglas",
+                module.name
+            )));
+        }
         // Un módulo migrado parte de su legacy; uno nuevo, de su plan.
         let migrated = !module.source_path.is_empty() && !module.analysis_id.is_empty();
         if !migrated && myfactory_rules::plan::is_blank(&module.plan_markdown) {

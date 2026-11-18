@@ -39,6 +39,7 @@ async fn import(ws: &mut Ws, project: &str, zip: Vec<u8>) -> Result<(String, i32
             file_name: "codigo.zip".into(),
             size_bytes: zip.len() as i64,
             import_name: String::new(),
+            ..Default::default()
         })),
     }];
     for chunk in zip.chunks(100) {

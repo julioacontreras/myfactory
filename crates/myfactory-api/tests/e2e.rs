@@ -271,7 +271,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 45);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 46);
     assert!(spec["components"]["schemas"]["ProjectValue"].is_object());
 }
 
@@ -1515,4 +1515,135 @@ async fn rename_and_guard_modules() {
         .await
         .unwrap();
     assert_eq!(r.status(), 204);
+}
+
+/// Un módulo importado de un zip, sin legacy: su código va directo a su
+/// carpeta, se analiza esa carpeta (el resumen queda en el módulo), se prepara
+/// su Docker y no se le extraen reglas.
+#[tokio::test]
+async fn module_imported_from_zip_without_migration() {
+    let Some(env) = start().await else { return };
+    let p = env.new_project().await;
+    let pid = p["id"].as_str().unwrap();
+
+    let zip = make_zip(&[
+        (
+            "package.json",
+            r#"{"name":"pagos","dependencies":{"express":"4"},"scripts":{"start":"node src/app.js"}}"#,
+        ),
+        (
+            "src/app.js",
+            "const app = require('express')();\napp.get('/pagos', h);\napp.listen(3000);\n",
+        ),
+    ]);
+    let import = |zip: Vec<u8>, query: &str| {
+        let part = reqwest::multipart::Part::bytes(zip).file_name("pagos.zip");
+        env.http
+            .post(env.url(&format!("/api/projects/{pid}/modules/import?{query}")))
+            .multipart(reqwest::multipart::Form::new().part("file", part))
+            .send()
+    };
+    let bad = import(zip.clone(), "name=pagos&kind=raro").await.unwrap();
+    assert_eq!(bad.status(), 400);
+    let r = import(zip.clone(), "name=pagos&kind=api").await.unwrap();
+    assert_eq!(r.status(), 201);
+    let created: Value = r.json().await.unwrap();
+    let m = &created["modules"][0];
+    let mid = m["id"].as_str().unwrap().to_owned();
+    assert_eq!(m["name"], "pagos");
+    assert_eq!(m["imported"], true);
+    assert_eq!(m["source_path"], "");
+    // El mismo nombre otra vez: no pisa su carpeta.
+    let again = import(zip, "name=pagos&kind=api").await.unwrap();
+    assert_eq!(again.status(), 409);
+
+    let files: Value = env
+        .http
+        .get(env.url(&format!("/api/projects/{pid}/files?recursive=true")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let paths: Vec<&str> = files["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["is_dir"] == false)
+        .map(|e| e["path"].as_str().unwrap())
+        .collect();
+    assert!(paths.contains(&"pagos/src/app.js"), "{paths:?}");
+    assert!(!paths.iter().any(|p| p.starts_with("legacy/")), "{paths:?}");
+
+    // Se analizó su carpeta y el resumen quedó en el módulo.
+    let analyses: Value = env
+        .http
+        .get(env.url(&format!("/api/projects/{pid}/analyses")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let a = analyses["analyses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["path"] == "pagos")
+        .expect("análisis de la carpeta del módulo");
+    let done = wait_analysis(&env, a["id"].as_str().unwrap()).await;
+    assert_eq!(done["status"], "succeeded", "{}", done["error"]);
+    let got: Value = env
+        .http
+        .get(env.url(&format!("/api/modules/{mid}")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(got["analysis"]["totals"]["files"].as_u64().unwrap() >= 2, "{got}");
+
+    // Sin reglas: está importado y no se le pueden extraer.
+    let list: Value = env
+        .http
+        .get(env.url(&format!("/api/projects/{pid}/modules")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["modules"][0]["status"], "imported");
+    let extract = env
+        .http
+        .post(env.url(&format!("/api/modules/{mid}/rules/extract")))
+        .send()
+        .await
+        .unwrap();
+    assert!(extract.status().is_client_error(), "{}", extract.status());
+
+    // Y su Docker: el Dockerfile aparece en su carpeta.
+    let mut dockerfile = false;
+    for _ in 0..300 {
+        let f: Value = env
+            .http
+            .get(env.url(&format!("/api/projects/{pid}/files?prefix=pagos")))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if f["entries"]
+            .as_array()
+            .is_some_and(|e| e.iter().any(|e| e["path"] == "pagos/Dockerfile"))
+        {
+            dockerfile = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(dockerfile, "no apareció pagos/Dockerfile");
 }

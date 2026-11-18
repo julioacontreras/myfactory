@@ -172,6 +172,7 @@ async fn plan_approve_program_verify_integrate() {
                     file_name: "app.zip".into(),
                     size_bytes: bytes.len() as i64,
                     import_name: String::new(),
+                    ..Default::default()
                 })),
             },
             ImportZipChunk {

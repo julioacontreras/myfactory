@@ -1,7 +1,7 @@
 // Estado de un módulo mientras se crea: sale de la última escritura de sus
 // reglas (myfactory-analyzer). Lo calcula la API en el listado de módulos.
 
-export type ModuleStatus = "new" | "processing" | "done" | "stopped" | "failed";
+export type ModuleStatus = "new" | "processing" | "done" | "stopped" | "failed" | "imported";
 
 export const MODULE_STATUS: Record<
   ModuleStatus,
@@ -31,6 +31,11 @@ export const MODULE_STATUS: Record<
     label: "Error",
     style: "bg-danger/15 text-danger",
     help: "La escritura de sus reglas falló",
+  },
+  imported: {
+    label: "Importado",
+    style: "bg-ok/15 text-ok",
+    help: "Conserva el código de su legacy, sin migrar: solo se prepara su despliegue",
   },
 };
 

@@ -134,6 +134,10 @@ message Module {
   string rules_commit = 12;
   string rules_approved_by = 13;
   google.protobuf.Timestamp rules_approved_at = 14;
+  // Importado tal cual: su código se subió en un zip (o es una copia de
+  // source_path) y lo conserva. No tiene reglas ni se genera; solo se
+  // analiza y se despliega.
+  bool imported = 15;
 }
 
 message NewModule {
@@ -146,6 +150,9 @@ message NewModule {
   // Usa como plan el plan anterior del proyecto (Project.pending_plan_markdown)
   // y lo quita del proyecto.
   bool from_project_plan = 7;
+  // Importa el código de source_path tal cual (lo copia a su carpeta) en vez
+  // de migrarlo. Necesita source_path. (Sin legacy: ImportZip con module_name.)
+  bool imported = 8;
 }
 
 message CreateModulesRequest {
@@ -266,13 +273,19 @@ message ImportZipMetadata {
   // Nombre de la importación (minúsculas, números y guiones). Vacío = se
   // saca del nombre del fichero.
   string import_name = 4;
+  // Si se da, el zip es el código de un módulo nuevo importado tal cual: va a
+  // <module_name>/ (no a legacy/) y el módulo se crea en el mismo commit,
+  // con imported = true. import_name no se usa.
+  string module_name = 5;
+  ModuleKind module_kind = 6;
 }
 
 message ImportZipResponse {
   string commit = 1;
   int32 file_count = 2;
   string import_name = 3;
-  string path = 4;                        // legacy/<importación>
+  string path = 4;                        // legacy/<importación> o <módulo>
+  Module module = 5;                      // el módulo creado, si se pidió
 }
 
 enum WorktreeMode {

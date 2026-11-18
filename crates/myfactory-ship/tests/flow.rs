@@ -187,6 +187,7 @@ async fn generates_deploy_files_for_each_module() {
                 file_name: "tienda.zip".into(),
                 size_bytes: bytes.len() as i64,
                 import_name: "tienda".into(),
+                ..Default::default()
             })),
         },
         ImportZipChunk {

@@ -90,6 +90,7 @@ async fn graph_follows_the_repository() {
                 file_name: "x.zip".into(),
                 size_bytes: zip.len() as i64,
                 import_name: String::new(),
+                ..Default::default()
             })),
         },
         ImportZipChunk {

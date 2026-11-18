@@ -3,7 +3,7 @@
 //! dos casos el nombre lo pone una persona.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use myfactory_proto::analyzer::v1 as an;
@@ -38,6 +38,12 @@ pub async fn list_modules(
     let modules = futures_util::future::join_all(r.modules.into_iter().map(|m| {
         let s = s.clone();
         async move {
+            // Uno importado no tiene reglas: no hay nada que preguntar.
+            if m.imported {
+                let mut out: Module = m.into();
+                out.status = Some("imported");
+                return out;
+            }
             let last = s
                 .analyzer
                 .clone()
@@ -102,9 +108,13 @@ async fn current_step(s: &AppState, job_id: &str) -> Option<String> {
 ///   código legacy no se copia); sus reglas salen del legacy, y su plan, si
 ///   lo tiene, son instrucciones para esa extracción.
 ///
-/// Después se encola la escritura de las reglas de cada uno
-/// (myfactory-analyzer): así un módulo nuevo y uno migrado llegan al mismo
-/// punto, reglas que se revisan y aprueban antes de generar.
+/// - Importado (`imported`, desde un análisis): su carpeta empieza con una
+///   copia del código de `source_path` y se queda con él. No tiene reglas.
+///
+/// Después se encola la escritura de las reglas de cada uno (salvo los
+/// importados) en myfactory-analyzer: así un módulo nuevo y uno migrado
+/// llegan al mismo punto, reglas que se revisan y aprueban antes de generar.
+/// Y a todos se les prepara el Docker.
 #[utoipa::path(post, path = "/api/projects/{project_id}/modules", tag = TAG,
     request_body = ModulesIn,
     responses((status = 201, body = ModuleList), (status = 400, body = ErrorBody),
@@ -150,9 +160,15 @@ pub async fn create_modules(
             kind: kind as i32,
             plan_markdown: m.plan_markdown.unwrap_or_default(),
             from_project_plan: m.from_project_plan,
+            imported: m.imported,
             ..Default::default()
         };
         let source = m.source_path.unwrap_or_default();
+        if new.imported && (source.is_empty() || analysis_id.is_empty()) {
+            return Err(ApiError::bad_request(
+                "importar un módulo necesita el source_path y el analysis_id de su propuesta",
+            ));
+        }
         if !source.is_empty() {
             if analysis_id.is_empty() {
                 // Solo el plan anterior a los módulos puede partir de legacy/ sin análisis.
@@ -216,6 +232,84 @@ pub async fn create_modules(
         StatusCode::CREATED,
         Json(ModuleList {
             modules: r.modules.into_iter().map(Into::into).collect(),
+            commit: Some(r.commit),
+        }),
+    ))
+}
+
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+pub struct ModuleImportQuery {
+    /// Nombre del módulo (minúsculas, números y guiones; no puede ser
+    /// `legacy`). Es también su carpeta.
+    name: String,
+    /// frontend, api o service.
+    kind: String,
+}
+
+/// Importa un módulo tal cual, sin legacy ni migración: el zip (campo `file`)
+/// es su código y va directo a `<nombre>/`, en un commit que crea el módulo
+/// (`imported`). No tiene reglas ni se genera. Después se analiza su carpeta
+/// (el resumen queda en el módulo) y se prepara su Docker.
+#[utoipa::path(post, path = "/api/projects/{project_id}/modules/import", tag = TAG,
+    params(ModuleImportQuery),
+    request_body(content = crate::routes::workspace::ImportForm, content_type = "multipart/form-data"),
+    responses((status = 201, body = ModuleList), (status = 400, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn import_module(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+    Query(q): Query<ModuleImportQuery>,
+    form: Multipart,
+) -> ApiResult<(StatusCode, Json<ModuleList>)> {
+    let kind = kind_to_proto(&q.kind)
+        .ok_or_else(|| ApiError::bad_request("kind debe ser frontend, api o service"))?;
+    if q.name.trim().is_empty() {
+        return Err(ApiError::bad_request("name es obligatorio"));
+    }
+    let r = crate::routes::workspace::send_zip(
+        &s,
+        form,
+        mem::ImportZipMetadata {
+            project_id: project_id.clone(),
+            module_name: q.name,
+            module_kind: kind as i32,
+            ..Default::default()
+        },
+    )
+    .await?;
+    let module = r
+        .module
+        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory no devolvió el módulo")))?;
+    // Su análisis y su Docker. Si no se pueden pedir, el módulo ya está
+    // creado: se piden después desde Analyze o desde su página.
+    if let Err(e) = s
+        .analyzer
+        .clone()
+        .start_analysis(an::StartAnalysisRequest {
+            project_id: project_id.clone(),
+            requested_by: USER.into(),
+            path: module.path.clone(),
+        })
+        .await
+    {
+        tracing::warn!(module = %module.name, error = %e.message(), "no se pudo pedir el análisis del módulo importado");
+    }
+    if let Err(e) = s
+        .ship
+        .clone()
+        .start_ship(myfactory_proto::ship::v1::StartShipRequest {
+            project_id,
+            requested_by: USER.into(),
+            module_id: module.id.clone(),
+        })
+        .await
+    {
+        tracing::warn!(module = %module.name, error = %e.message(), "no se pudo pedir el Docker del módulo importado");
+    }
+    Ok((
+        StatusCode::CREATED,
+        Json(ModuleList {
+            modules: vec![module.into()],
             commit: Some(r.commit),
         }),
     ))
@@ -287,8 +381,12 @@ pub async fn update_module(
     Ok(Json(m.into()))
 }
 
-/// El módulo tiene de dónde sacar sus reglas: su legacy o su plan.
+/// El módulo tiene de dónde sacar sus reglas: su legacy o su plan. Uno
+/// importado no tiene reglas: conserva su código.
 fn has_rules_source(m: &mem::Module) -> bool {
+    if m.imported {
+        return false;
+    }
     (!m.source_path.is_empty() && !m.analysis_id.is_empty())
         || !myfactory_rules::plan::is_blank(&m.plan_markdown)
 }

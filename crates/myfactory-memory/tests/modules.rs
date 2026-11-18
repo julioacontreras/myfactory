@@ -57,6 +57,212 @@ fn new(name: &str, kind: ModuleKind, source: &str) -> NewModule {
 }
 
 #[tokio::test]
+async fn imported_module_keeps_legacy_code() {
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Importar".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut ws = WorkspaceServiceClient::new(h.channel.clone());
+    let mut modules = ModuleServiceClient::new(h.channel.clone());
+    let zip = zip_bytes(&[
+        ("web/package.json", b"{\"name\":\"web\"}"),
+        ("web/src/app.tsx", b"export {}"),
+        ("api/main.go", b"package main"),
+    ]);
+    ws.import_zip(tokio_stream::iter(vec![
+        ImportZipChunk {
+            payload: Some(Payload::Metadata(ImportZipMetadata {
+                project_id: p.id.clone(),
+                file_name: "app.zip".into(),
+                size_bytes: zip.len() as i64,
+                import_name: "app".into(),
+                ..Default::default()
+            })),
+        },
+        ImportZipChunk {
+            payload: Some(Payload::Data(zip)),
+        },
+    ]))
+    .await
+    .unwrap();
+
+    // Importado sin origen: no hay qué copiar.
+    let err = modules
+        .create_modules(CreateModulesRequest {
+            project_id: p.id.clone(),
+            modules: vec![NewModule {
+                imported: true,
+                ..new("suelto", ModuleKind::Api, "")
+            }],
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+
+    // Uno importado (copia del legacy, tal cual) y uno migrado (vacío).
+    let created = modules
+        .create_modules(CreateModulesRequest {
+            project_id: p.id.clone(),
+            modules: vec![
+                NewModule {
+                    imported: true,
+                    ..new("web", ModuleKind::Frontend, "legacy/app/web")
+                },
+                new("api", ModuleKind::Api, "legacy/app/api"),
+            ],
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(created.modules[0].imported);
+    assert!(!created.modules[1].imported);
+    assert_eq!(
+        files(&mut ws, &p.id).await,
+        [
+            "api/.gitkeep",
+            "legacy/app/api/main.go",
+            "legacy/app/web/package.json",
+            "legacy/app/web/src/app.tsx",
+            "web/package.json",
+            "web/src/app.tsx",
+        ]
+    );
+    let copied = ws
+        .read_files(ReadFilesRequest {
+            project_id: p.id.clone(),
+            commit: String::new(),
+            paths: vec!["web/package.json".into()],
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(copied.files[0].content, b"{\"name\":\"web\"}");
+    let got = modules
+        .get_module(GetModuleRequest {
+            module_id: created.modules[0].id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(got.imported);
+    let steps = h.tracker.steps.lock().unwrap().clone();
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.action == "module.create" && s.message.contains("sin migrar"))
+    );
+}
+
+fn zip_chunks(project: &str, meta: ImportZipMetadata, zip: Vec<u8>) -> Vec<ImportZipChunk> {
+    vec![
+        ImportZipChunk {
+            payload: Some(Payload::Metadata(ImportZipMetadata {
+                project_id: project.into(),
+                size_bytes: zip.len() as i64,
+                ..meta
+            })),
+        },
+        ImportZipChunk {
+            payload: Some(Payload::Data(zip)),
+        },
+    ]
+}
+
+#[tokio::test]
+async fn module_imported_from_zip_without_legacy() {
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Sin legacy".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut ws = WorkspaceServiceClient::new(h.channel.clone());
+    let zip = zip_bytes(&[
+        ("repo-main/package.json", b"{\"name\":\"web\"}"),
+        ("repo-main/src/app.tsx", b"export {}"),
+    ]);
+    let meta = ImportZipMetadata {
+        file_name: "repo-main.zip".into(),
+        module_name: "web".into(),
+        module_kind: ModuleKind::Frontend as i32,
+        ..Default::default()
+    };
+    let r = ws
+        .import_zip(tokio_stream::iter(zip_chunks(&p.id, meta.clone(), zip.clone())))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(r.path, "web");
+    let m = r.module.expect("crea el módulo");
+    assert_eq!(m.name, "web");
+    assert_eq!(m.kind(), ModuleKind::Frontend);
+    assert!(m.imported);
+    assert_eq!(m.source_path, "");
+    // El código va directo a su carpeta: no hay legacy/.
+    assert_eq!(
+        files(&mut ws, &p.id).await,
+        ["web/package.json", "web/src/app.tsx"]
+    );
+    let listed = ModuleServiceClient::new(h.channel.clone())
+        .list_modules(ListModulesRequest {
+            project_id: p.id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .modules;
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].imported);
+    let steps = h.tracker.steps.lock().unwrap().clone();
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.action == "module.create" && s.module_id == m.id)
+    );
+
+    // Otra vez con el mismo nombre: no pisa la carpeta ni crea otro módulo.
+    let err = ws
+        .import_zip(tokio_stream::iter(zip_chunks(&p.id, meta.clone(), zip.clone())))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::AlreadyExists);
+    // Nombre reservado o tipo que no existe.
+    for bad in [
+        ImportZipMetadata {
+            module_name: "legacy".into(),
+            ..meta.clone()
+        },
+        ImportZipMetadata {
+            module_name: "otro".into(),
+            module_kind: ModuleKind::Unspecified as i32,
+            ..meta.clone()
+        },
+    ] {
+        let err = ws
+            .import_zip(tokio_stream::iter(zip_chunks(&p.id, bad, zip.clone())))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+    }
+    assert_eq!(
+        files(&mut ws, &p.id).await,
+        ["web/package.json", "web/src/app.tsx"]
+    );
+}
+
+#[tokio::test]
 async fn module_lifecycle() {
     let Some(h) = common::start().await else {
         return;
@@ -85,6 +291,7 @@ async fn module_lifecycle() {
                     file_name: "Tienda vieja.zip".into(),
                     size_bytes: zip.len() as i64,
                     import_name: "shop".into(),
+                    ..Default::default()
                 })),
             },
             ImportZipChunk {

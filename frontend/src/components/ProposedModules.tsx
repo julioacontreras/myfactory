@@ -1,7 +1,8 @@
 // Módulos que propone un análisis: uno por cada parte detectada. La persona
-// pone el nombre de cada uno (obligatorio), puede cambiar el tipo, escribir su
-// plan (opcional: instrucciones para extraer sus reglas del legacy) o
-// descartar la propuesta, y los crea todos a la vez.
+// pone el nombre de cada uno (obligatorio), puede cambiar el tipo, elegir si
+// se migra (sus reglas salen del legacy y el código se genera) o se importa
+// tal cual (se copia su código y solo se prepara su Docker), escribir su plan
+// (opcional, al migrar) o descartar la propuesta, y los crea todos a la vez.
 import { useMemo, useState } from "react";
 
 import { api, type Module, type ModuleKind } from "../api/client";
@@ -9,7 +10,7 @@ import { isUntouchedTemplate, planTemplate } from "../lib/planTemplates";
 import { MODULE_KIND_LABEL, moduleNameError, type ProposedModule } from "../lib/report";
 import { Button, Card, ErrorText, inputClass } from "./ui";
 
-type Draft = { name: string; kind: ModuleKind; skip: boolean; plan: string };
+type Draft = { name: string; kind: ModuleKind; skip: boolean; plan: string; imported: boolean };
 
 export function ProposedModules({
   projectId,
@@ -34,7 +35,7 @@ export function ProposedModules({
   const existing = useMemo(() => new Map(modules.map((m) => [m.source_path, m])), [modules]);
   const pending = proposed.filter((p) => !existing.has(p.source_path));
   const draft = (p: ProposedModule): Draft =>
-    drafts[p.source_path] ?? { name: "", kind: p.kind, skip: false, plan: planTemplate(p.kind, "") };
+    drafts[p.source_path] ?? { name: "", kind: p.kind, skip: false, plan: planTemplate(p.kind, ""), imported: false };
   const set = (p: ProposedModule, patch: Partial<Draft>) =>
     setDrafts((d) => ({ ...d, [p.source_path]: { ...draft(p), ...patch } }));
   // La plantilla sigue al nombre y al tipo mientras no se haya tocado.
@@ -71,7 +72,9 @@ export function ProposedModules({
           name: draft(p).name.trim(),
           kind: draft(p).kind,
           source_path: p.source_path,
-          plan_markdown: draft(p).plan,
+          // Importado: sin plan (no hay reglas que extraer).
+          plan_markdown: draft(p).imported ? "" : draft(p).plan,
+          imported: draft(p).imported,
         })),
         analysisId,
       );
@@ -98,9 +101,10 @@ export function ProposedModules({
     >
       <p className="mb-4 text-sm text-muted">
         El análisis propone un módulo por cada parte que detecta. Pon el nombre de cada uno: será también el nombre de
-        su carpeta (se puede cambiar después en Modules). El código de legacy/ no se copia: al crearlo se extraen sus
-        reglas, que revisas y apruebas antes de generar el código nuevo. Su plan es opcional: instrucciones para esa
-        extracción (qué añadir, cambiar o dejar fuera).
+        su carpeta (se puede cambiar después en Modules). Elige qué hacer con su código. Migrar: el código de legacy/
+        no se copia; se extraen sus reglas, que revisas y apruebas antes de generar el código nuevo, y su plan
+        (opcional) son instrucciones para esa extracción. Importar tal cual: se copia su código de legacy/ sin
+        cambios y solo se prepara su Docker para desplegarlo.
       </p>
       <ul className="space-y-4">
         {proposed.map((p) => {
@@ -164,6 +168,31 @@ export function ProposedModules({
                   </div>
                 </div>
               )}
+              {!done && !d.skip && (
+                <fieldset className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                  <legend className="sr-only">Qué hacer con su código</legend>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name={`mode-${p.source_path}`}
+                      checked={!d.imported}
+                      onChange={() => set(p, { imported: false })}
+                    />
+                    Migrar
+                    <span className="text-xs text-muted">reglas y código nuevo</span>
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name={`mode-${p.source_path}`}
+                      checked={d.imported}
+                      onChange={() => set(p, { imported: true })}
+                    />
+                    Importar tal cual
+                    <span className="text-xs text-muted">mismo código, solo Docker y Ship</span>
+                  </label>
+                </fieldset>
+              )}
               {!done && !d.skip && (p.notes ?? []).length > 0 && (
                 <ul className="mt-3 list-disc pl-5 text-xs text-warn">
                   {(p.notes ?? []).map((n) => (
@@ -171,7 +200,7 @@ export function ProposedModules({
                   ))}
                 </ul>
               )}
-              {!done && !d.skip && (
+              {!done && !d.skip && !d.imported && (
                 <details className="mt-3">
                   <summary className="cursor-pointer text-xs text-link">
                     Plan (opcional): instrucciones para migrarlo

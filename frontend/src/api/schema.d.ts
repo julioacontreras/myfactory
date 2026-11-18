@@ -594,11 +594,37 @@ export interface paths {
          *       código legacy no se copia); sus reglas salen del legacy, y su plan, si
          *       lo tiene, son instrucciones para esa extracción.
          *
-         *     Después se encola la escritura de las reglas de cada uno
-         *     (myfactory-analyzer): así un módulo nuevo y uno migrado llegan al mismo
-         *     punto, reglas que se revisan y aprueban antes de generar.
+         *     - Importado (`imported`, desde un análisis): su carpeta empieza con una
+         *       copia del código de `source_path` y se queda con él. No tiene reglas.
+         *
+         *     Después se encola la escritura de las reglas de cada uno (salvo los
+         *     importados) en myfactory-analyzer: así un módulo nuevo y uno migrado
+         *     llegan al mismo punto, reglas que se revisan y aprueban antes de generar.
+         *     Y a todos se les prepara el Docker.
          */
         post: operations["create_modules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/modules/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Importa un módulo tal cual, sin legacy ni migración: el zip (campo `file`)
+         *     es su código y va directo a `<nombre>/`, en un commit que crea el módulo
+         *     (`imported`). No tiene reglas ni se genera. Después se analiza su carpeta
+         *     (el resumen queda en el módulo) y se prepara su Docker.
+         */
+        post: operations["import_module"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1108,6 +1134,11 @@ export interface components {
             /** Format: date-time */
             created_at?: string | null;
             id: string;
+            /**
+             * @description Importado tal cual: su carpeta es una copia de `source_path` y conserva
+             *     ese código. No tiene reglas ni se genera; solo se despliega.
+             */
+            imported: boolean;
             /** @description frontend, api o service. */
             kind: string;
             /** @description Único en el proyecto; es también su carpeta. */
@@ -1126,7 +1157,8 @@ export interface components {
             /**
              * @description En qué punto está: `new` (sus reglas aún no se han escrito),
              *     `processing` (se están escribiendo), `done` (escritas), `stopped` (las
-             *     paró una persona) o `failed`. Solo en el listado.
+             *     paró una persona), `failed` o `imported` (sin reglas: conserva su
+             *     código). Solo en el listado.
              */
             status?: string | null;
             /**
@@ -1144,6 +1176,11 @@ export interface components {
         ModuleIn: {
             /** @description Usa el plan anterior a los módulos del proyecto. */
             from_project_plan?: boolean;
+            /**
+             * @description Importa el código de `source_path` tal cual (se copia a su carpeta), sin
+             *     migrarlo: no se escriben reglas, solo se prepara su Docker.
+             */
+            imported?: boolean;
             /** @description frontend, api o service. */
             kind: string;
             /** @description Minúsculas, números y guiones; empieza por una letra. No puede ser `legacy`. */
@@ -2715,6 +2752,55 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ModulesIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    import_module: {
+        parameters: {
+            query: {
+                /**
+                 * @description Nombre del módulo (minúsculas, números y guiones; no puede ser
+                 *     `legacy`). Es también su carpeta.
+                 */
+                name: string;
+                /** @description frontend, api o service. */
+                kind: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportForm"];
             };
         };
         responses: {

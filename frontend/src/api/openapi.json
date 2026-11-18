@@ -1798,7 +1798,7 @@
           "modules"
         ],
         "summary": "Crea uno o varios módulos en un solo commit.",
-        "description": "- A mano: nombre, tipo y su plan (lo escribe la persona con la plantilla\n  de su tipo); la carpeta empieza vacía y sus reglas salen del plan.\n- Desde un análisis (`analysis_id`): cada módulo indica el `source_path`\n  de la propuesta que confirma. Su carpeta también empieza vacía (el\n  código legacy no se copia); sus reglas salen del legacy, y su plan, si\n  lo tiene, son instrucciones para esa extracción.\n\nDespués se encola la escritura de las reglas de cada uno\n(myfactory-analyzer): así un módulo nuevo y uno migrado llegan al mismo\npunto, reglas que se revisan y aprueban antes de generar.",
+        "description": "- A mano: nombre, tipo y su plan (lo escribe la persona con la plantilla\n  de su tipo); la carpeta empieza vacía y sus reglas salen del plan.\n- Desde un análisis (`analysis_id`): cada módulo indica el `source_path`\n  de la propuesta que confirma. Su carpeta también empieza vacía (el\n  código legacy no se copia); sus reglas salen del legacy, y su plan, si\n  lo tiene, son instrucciones para esa extracción.\n\n- Importado (`imported`, desde un análisis): su carpeta empieza con una\n  copia del código de `source_path` y se queda con él. No tiene reglas.\n\nDespués se encola la escritura de las reglas de cada uno (salvo los\nimportados) en myfactory-analyzer: así un módulo nuevo y uno migrado\nllegan al mismo punto, reglas que se revisan y aprueban antes de generar.\nY a todos se les prepara el Docker.",
         "operationId": "create_modules",
         "parameters": [
           {
@@ -1815,6 +1815,82 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ModulesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/modules/import": {
+      "post": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Importa un módulo tal cual, sin legacy ni migración: el zip (campo `file`)\nes su código y va directo a `<nombre>/`, en un commit que crea el módulo\n(`imported`). No tiene reglas ni se genera. Después se analiza su carpeta\n(el resumen queda en el módulo) y se prepara su Docker.",
+        "operationId": "import_module",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Nombre del módulo (minúsculas, números y guiones; no puede ser\n`legacy`). Es también su carpeta.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "frontend, api o service.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportForm"
               }
             }
           },
@@ -3322,7 +3398,8 @@
           "kind",
           "path",
           "source_path",
-          "plan_markdown"
+          "plan_markdown",
+          "imported"
         ],
         "properties": {
           "analysis": {
@@ -3352,6 +3429,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "Importado tal cual: su carpeta es una copia de `source_path` y conserva\nese código. No tiene reglas ni se genera; solo se despliega."
           },
           "kind": {
             "type": "string",
@@ -3400,7 +3481,7 @@
               "string",
               "null"
             ],
-            "description": "En qué punto está: `new` (sus reglas aún no se han escrito),\n`processing` (se están escribiendo), `done` (escritas), `stopped` (las\nparó una persona) o `failed`. Solo en el listado."
+            "description": "En qué punto está: `new` (sus reglas aún no se han escrito),\n`processing` (se están escribiendo), `done` (escritas), `stopped` (las\nparó una persona), `failed` o `imported` (sin reglas: conserva su\ncódigo). Solo en el listado."
           },
           "status_detail": {
             "type": [
@@ -3446,6 +3527,10 @@
           "from_project_plan": {
             "type": "boolean",
             "description": "Usa el plan anterior a los módulos del proyecto."
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "Importa el código de `source_path` tal cual (se copia a su carpeta), sin\nmigrarlo: no se escriben reglas, solo se prepara su Docker."
           },
           "kind": {
             "type": "string",

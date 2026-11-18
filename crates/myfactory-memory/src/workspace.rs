@@ -30,7 +30,7 @@ use crate::error::{Error, Result, invalid, not_found, parse_uuid};
 /// Tamaño de cada trozo de un zip exportado.
 const EXPORT_CHUNK: usize = 1024 * 1024;
 use crate::projects::{ProjectRow, load, timestamp};
-use crate::{Ctx, git, lock, tracker, zipimport};
+use crate::{Ctx, git, lock, modules, tracker, zipimport};
 
 /// Carpeta del workspace donde va el código importado: cada zip en
 /// `legacy/<importación>/`. Nadie escribe en ella después de importar.
@@ -519,7 +519,18 @@ impl Workspace {
         };
         let project_id = parse_uuid(&meta.project_id, "project_id")?;
         load(&self.ctx.pool, project_id).await?;
-        let import_name = if meta.import_name.trim().is_empty() {
+        // Con module_name: el código de un módulo importado, a su carpeta.
+        let module = if meta.module_name.trim().is_empty() {
+            None
+        } else {
+            Some((
+                modules::validate_name(&meta.module_name)?,
+                modules::kind_to_db(meta.module_kind)?,
+            ))
+        };
+        let import_name = if let Some((name, _)) = &module {
+            name.clone()
+        } else if meta.import_name.trim().is_empty() {
             import_name_from_file(&meta.file_name)
         } else {
             meta.import_name.trim().to_owned()
@@ -529,7 +540,10 @@ impl Workspace {
                 "el nombre de la importación solo admite minúsculas, números y guiones, y empieza por una letra",
             ));
         }
-        let import_dir = format!("{LEGACY_DIR}/{import_name}");
+        let import_dir = match &module {
+            Some((name, _)) => name.clone(),
+            None => format!("{LEGACY_DIR}/{import_name}"),
+        };
         let limits = self.ctx.config.zip;
         if meta.size_bytes as u64 > limits.max_zip_bytes {
             return Err(invalid(format!(
@@ -585,11 +599,31 @@ impl Workspace {
         let project = load(&mut *tx, project_id).await?;
         let repo = project.repo();
         let main = git::head(&repo).await?;
+        // El módulo no puede pisar una carpeta que ya existe (la importación
+        // a legacy/ sí sustituye la suya).
+        let row = match &module {
+            Some((name, kind)) => {
+                let taken =
+                    git::run_raw(&repo, ["cat-file", "-e", &format!("{main}:{name}")], None)
+                        .await?
+                        .status
+                        == 0;
+                if taken {
+                    return Err(Error::AlreadyExists(format!(
+                        "ya existe {name}/ en el repositorio"
+                    )));
+                }
+                Some(modules::insert_imported(&mut *tx, project_id, name, kind).await?)
+            }
+            None => None,
+        };
         let wt_path = staging.path().join("worktree");
         git::worktree_add(&repo, &wt_path, &main, None, true).await?;
         let result = async {
-            std::fs::create_dir_all(wt_path.join(LEGACY_DIR))
-                .map_err(|e| Error::Internal(e.into()))?;
+            if module.is_none() {
+                std::fs::create_dir_all(wt_path.join(LEGACY_DIR))
+                    .map_err(|e| Error::Internal(e.into()))?;
+            }
             std::fs::rename(&content, wt_path.join(&import_dir))
                 .map_err(|e| Error::Internal(e.into()))?;
             let name = if meta.file_name.is_empty() {
@@ -633,6 +667,9 @@ impl Workspace {
             ),
         );
         step.commit = commit.clone();
+        if let Some(row) = &row {
+            step.module_id = row.id.to_string();
+        }
         step.details = myfactory_rpc::json::json_to_struct(&serde_json::json!({
             "file_name": meta.file_name,
             "import_name": import_name,
@@ -643,6 +680,22 @@ impl Workspace {
             "skipped_dirs": extracted.skipped_dirs.iter().take(100).collect::<Vec<_>>(),
         }));
         tracker::record_best_effort(&self.ctx.tracker, step).await;
+        if let Some(row) = &row {
+            let mut step = tracker::step(
+                &meta.project_id,
+                "module.create",
+                StepStatus::Succeeded,
+                format!(
+                    "Módulo {} ({}) importado de {}, sin migrar",
+                    row.name,
+                    row.kind,
+                    if meta.file_name.is_empty() { "un zip" } else { &meta.file_name }
+                ),
+            );
+            step.module_id = row.id.to_string();
+            step.commit = commit.clone();
+            tracker::record_best_effort(&self.ctx.tracker, step).await;
+        }
         self.sync_graph(&project, &main, &commit, &changed).await;
 
         Ok(ImportZipResponse {
@@ -650,6 +703,7 @@ impl Workspace {
             file_count: extracted.file_count as i32,
             import_name,
             path: import_dir,
+            module: row.as_ref().map(modules::ModuleRow::to_proto),
         })
     }
 

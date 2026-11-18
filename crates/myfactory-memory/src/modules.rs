@@ -5,9 +5,16 @@
 //! crea, cambia y borra módulos. Crear y borrar cambian el repositorio, así
 //! que van con el bloqueo del proyecto y en un solo commit.
 //!
-//! Un módulo creado desde un análisis empieza vacío: el código legacy no se
-//! copia. Su contenido sale de sus reglas (`<módulo>/rules/`), que extrae
-//! myfactory-analyzer y aprueba una persona ([`Modules::approve_rules`]).
+//! Un módulo creado desde un análisis se migra o se importa:
+//! - Migrado: empieza vacío (el código legacy no se copia). Su contenido sale
+//!   de sus reglas (`<módulo>/rules/`), que extrae myfactory-analyzer y
+//!   aprueba una persona ([`Modules::approve_rules`]).
+//! - Importado (`imported`): empieza con una copia de su carpeta de legacy/ y
+//!   se queda con ese código; no tiene reglas, solo se despliega.
+//!
+//! Un módulo también se importa sin legacy: su código llega en un zip que va
+//! directo a su carpeta (`ImportZip` con `module_name`, ver
+//! [`insert_imported`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -49,10 +56,12 @@ pub struct ModuleRow {
     pub rules_commit: String,
     pub rules_approved_by: String,
     pub rules_approved_at: Option<DateTime<Utc>>,
+    pub imported: bool,
 }
 
 const COLUMNS: &str = "id, project_id, name, kind, source_path, analysis_id, analysis, \
-    plan_markdown, created_at, updated_at, rules_commit, rules_approved_by, rules_approved_at";
+    plan_markdown, created_at, updated_at, rules_commit, rules_approved_by, rules_approved_at, \
+    imported";
 
 impl ModuleRow {
     fn from_row(row: &PgRow) -> sqlx::Result<Self> {
@@ -70,10 +79,11 @@ impl ModuleRow {
             rules_commit: row.try_get("rules_commit")?,
             rules_approved_by: row.try_get("rules_approved_by")?,
             rules_approved_at: row.try_get("rules_approved_at")?,
+            imported: row.try_get("imported")?,
         })
     }
 
-    fn to_proto(&self) -> Module {
+    pub fn to_proto(&self) -> Module {
         Module {
             id: self.id.to_string(),
             project_id: self.project_id.to_string(),
@@ -89,6 +99,7 @@ impl ModuleRow {
             rules_commit: self.rules_commit.clone(),
             rules_approved_by: self.rules_approved_by.clone(),
             rules_approved_at: self.rules_approved_at.map(timestamp),
+            imported: self.imported,
         }
     }
 }
@@ -102,7 +113,7 @@ fn kind_from_db(kind: &str) -> ModuleKind {
     }
 }
 
-fn kind_to_db(kind: i32) -> Result<&'static str> {
+pub fn kind_to_db(kind: i32) -> Result<&'static str> {
     match ModuleKind::try_from(kind) {
         Ok(ModuleKind::Frontend) => Ok("frontend"),
         Ok(ModuleKind::Api) => Ok("api"),
@@ -170,14 +181,21 @@ struct Prepared {
     analysis: Option<serde_json::Value>,
     plan_markdown: String,
     from_project_plan: bool,
+    imported: bool,
 }
 
 fn prepare(m: &NewModule) -> Result<Prepared> {
     validate_plan(&m.plan_markdown)?;
+    let source_path = validate_source(&m.source_path)?;
+    if m.imported && source_path.is_empty() {
+        return Err(invalid(
+            "un módulo importado necesita source_path: la carpeta de legacy/ que se copia",
+        ));
+    }
     Ok(Prepared {
         name: validate_name(&m.name)?,
         kind: kind_to_db(m.kind)?,
-        source_path: validate_source(&m.source_path)?,
+        source_path,
         analysis_id: if m.analysis_id.is_empty() {
             None
         } else {
@@ -186,7 +204,39 @@ fn prepare(m: &NewModule) -> Result<Prepared> {
         analysis: m.analysis.as_ref().map(struct_to_json),
         plan_markdown: m.plan_markdown.clone(),
         from_project_plan: m.from_project_plan,
+        imported: m.imported,
     })
+}
+
+/// Crea la fila de un módulo importado sin legacy (su código llega en un zip
+/// a su carpeta). Se llama con el bloqueo del proyecto, en la transacción del
+/// commit que escribe la carpeta.
+pub async fn insert_imported<'e, E>(
+    executor: E,
+    project_id: Uuid,
+    name: &str,
+    kind: &'static str,
+) -> Result<ModuleRow>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO modules (id, project_id, name, kind, imported) \
+         VALUES ($1, $2, $3, $4, true) RETURNING {COLUMNS}"
+    )))
+    .bind(Uuid::now_v7())
+    .bind(project_id)
+    .bind(name)
+    .bind(kind)
+    .fetch_one(executor)
+    .await;
+    match inserted {
+        Ok(r) => Ok(ModuleRow::from_row(&r)?),
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Err(Error::AlreadyExists(
+            format!("ya existe un módulo llamado {name}"),
+        )),
+        Err(e) => Err(e.into()),
+    }
 }
 
 pub struct Modules {
@@ -253,8 +303,8 @@ impl Modules {
                     m.name
                 )));
             }
-            // El origen tiene que existir (de ahí salen sus hechos y sus
-            // reglas), pero no se copia: la carpeta empieza vacía.
+            // El origen tiene que existir: de ahí salen sus hechos y sus
+            // reglas (migrado) o su código (importado).
             if !m.source_path.is_empty()
                 && git::ls_tree(&repo, &main, &m.source_path, false)
                     .await?
@@ -265,8 +315,16 @@ impl Modules {
                     m.source_path
                 )));
             }
-            ops.push(git::TreeOp::EmptyDir {
-                path: m.name.clone(),
+            // Importado: copia de su código. Migrado: la carpeta empieza vacía.
+            ops.push(if m.imported {
+                git::TreeOp::CopyTree {
+                    from: m.source_path.clone(),
+                    to: m.name.clone(),
+                }
+            } else {
+                git::TreeOp::EmptyDir {
+                    path: m.name.clone(),
+                }
             });
         }
 
@@ -274,7 +332,7 @@ impl Modules {
         for m in &new {
             let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "INSERT INTO modules (id, project_id, name, kind, source_path, analysis_id, \
-                 analysis, plan_markdown) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+                 analysis, plan_markdown, imported) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
                  RETURNING {COLUMNS}"
             )))
             .bind(Uuid::now_v7())
@@ -285,6 +343,7 @@ impl Modules {
             .bind(m.analysis_id)
             .bind(&m.analysis)
             .bind(&m.plan_markdown)
+            .bind(m.imported)
             .fetch_one(&mut *tx)
             .await;
             match inserted {
@@ -330,6 +389,11 @@ impl Modules {
                 StepStatus::Succeeded,
                 if row.source_path.is_empty() {
                     format!("Módulo {} ({}) creado por {who}", row.name, row.kind)
+                } else if row.imported {
+                    format!(
+                        "Módulo {} ({}) importado por {who} desde {}, sin migrar",
+                        row.name, row.kind, row.source_path
+                    )
                 } else {
                     format!(
                         "Módulo {} ({}) creado por {who} a partir de {}",

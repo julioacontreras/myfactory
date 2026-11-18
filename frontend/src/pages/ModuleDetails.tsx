@@ -43,7 +43,7 @@ function Stat({ label, value }: { label: string; value: string | number }) {
 
 /** El análisis del legacy del que sale el módulo. */
 export function ModuleAnalysisCard({ module }: { module: Module }) {
-  if (!module.source_path) {
+  if (!module.source_path && !module.imported) {
     return (
       <Card title="Análisis">
         <p className="text-sm text-muted">
@@ -63,7 +63,7 @@ export function ModuleAnalysisCard({ module }: { module: Module }) {
   const serverSide = module.kind !== "frontend";
   return (
     <Card
-      title="Análisis del legacy"
+      title={module.source_path ? "Análisis del legacy" : "Análisis"}
       actions={
         module.analysis_id ? (
           <a
@@ -78,7 +78,16 @@ export function ModuleAnalysisCard({ module }: { module: Module }) {
       }
     >
       <p className="text-sm">
-        Sale de <span className="font-mono">{module.source_path}/</span>
+        {!module.source_path ? (
+          <>
+            Importado de un zip en <span className="font-mono">{module.path}/</span>, sin migrar
+          </>
+        ) : (
+          <>
+            {module.imported ? "Importado tal cual desde " : "Sale de "}
+            <span className="font-mono">{module.source_path}/</span>
+          </>
+        )}
         {str(obj(a.architecture).summary) && (
           <span className="text-muted">
             {" "}
@@ -88,7 +97,9 @@ export function ModuleAnalysisCard({ module }: { module: Module }) {
       </p>
       {Object.keys(a).length === 0 ? (
         <p className="mt-3 text-sm text-muted">
-          El análisis no guardó su resumen.
+          {module.source_path
+            ? "El análisis no guardó su resumen."
+            : "El análisis de su carpeta aún no ha terminado (se ve en Analyze)."}
         </p>
       ) : (
         <>

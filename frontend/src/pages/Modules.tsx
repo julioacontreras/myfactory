@@ -1,7 +1,8 @@
 // Modules (pestaña de Code): los módulos del proyecto. Cada uno es un frontend, una API o un
 // servicio interno, con su carpeta y su plan. Aquí se crean a mano, con su
 // plan escrito sobre la plantilla de su tipo (de él salen sus reglas); los que
-// salen de un análisis se crean en Analyze. También se cambia su tipo y se
+// salen de un análisis se crean en Analyze. También se importan tal cual
+// desde un zip (sin legacy ni migración). Se cambia su tipo y se
 // borran. El plan y las reglas de cada módulo están en su propia página
 // (code/modules/:moduleId).
 import { useEffect, useState, type FormEvent } from "react";
@@ -9,6 +10,7 @@ import { Link, useNavigate, useOutletContext } from "react-router";
 
 import { api, type Module, type ModuleKind } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
+import { ImportModuleCard } from "../components/ImportModule";
 import { ModuleStatusBadge } from "../components/ModuleStatus";
 import { Button, Card, ErrorText, inputClass } from "../components/ui";
 import { formatDate } from "../lib/format";
@@ -300,6 +302,15 @@ export function Modules() {
           <ErrorText error={error} />
         </Card>
 
+        <ImportModuleCard
+          projectId={project.id}
+          modules={modules}
+          onImported={async (m) => {
+            await refresh();
+            navigate(m.id);
+          }}
+        />
+
         <Card title="Módulos del proyecto">
           {modules.length === 0 ? (
             <p className="text-sm text-muted">Todavía no hay módulos.</p>
@@ -335,14 +346,16 @@ export function Modules() {
                     <p className="mt-0.5 text-xs text-muted">
                       {m.source_path ? (
                         <>
-                          Sale de{" "}
+                          {m.imported ? "Importado tal cual de" : "Sale de"}{" "}
                           <span className="font-mono">{m.source_path}/</span>
                         </>
+                      ) : m.imported ? (
+                        "Importado de un zip, sin migrar"
                       ) : (
                         "Creado a mano"
                       )}
                       {" · "}
-                      {m.plan_markdown.trim() ? "con plan" : "sin plan"} ·{" "}
+                      {!m.imported && (m.plan_markdown.trim() ? "con plan · " : "sin plan · ")}
                       {formatDate(m.created_at)}
                     </p>
                   </div>

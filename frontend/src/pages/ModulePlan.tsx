@@ -1,5 +1,6 @@
 // Plan de un módulo: cada módulo tiene su página, con su plan en markdown, y
-// genera su código por separado de los demás.
+// genera su código por separado de los demás. Uno importado tal cual no tiene
+// plan ni reglas: conserva su código y solo se despliega.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -74,8 +75,74 @@ export function ModulePage() {
       </>
     );
   }
+  if (module.imported) return <ImportedModule module={module} />;
   // La clave reinicia el estado al cambiar de módulo.
   return <ModulePlan key={module.id} module={module} />;
+}
+
+const linkButton =
+  "inline-flex min-h-9 items-center justify-center rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-fg transition-colors hover:border-muted hover:bg-elevated";
+
+/** Módulo importado sin migrar: su código es el del legacy; solo Docker y Ship. */
+function ImportedModule({ module }: { module: Module }) {
+  const { project } = useOutletContext<ProjectContext>();
+  return (
+    <>
+      <p className="mb-2 text-sm">
+        <Link to=".." relative="path" className="text-link hover:underline">
+          ← Modules
+        </Link>
+      </p>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="font-mono text-xl font-semibold">{module.name}/</h2>
+            <ModuleStatusBadge status={module.status} detail={module.status_detail} />
+          </div>
+          <p className="mt-1 text-sm text-muted">
+            {module.source_path ? (
+              <>
+                Importado tal cual desde <span className="font-mono">{module.source_path}/</span>, sin migrar.
+              </>
+            ) : (
+              "Importado tal cual de un zip, sin migrar."
+            )}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link to="details" className={linkButton} title="Análisis de su legacy, variables de entorno y Docker">
+            Detalles
+          </Link>
+          <a
+            href={api.moduleZipUrl(module.id)}
+            download
+            className={linkButton}
+            title={`Descarga ${module.path}/ tal como está en main`}
+          >
+            Descargar código (.zip)
+          </a>
+        </div>
+      </div>
+      <Card title="Código">
+        <p className="text-sm">
+          {module.path}/ tiene el código que se importó{module.source_path ? ` de ${module.source_path}/` : ""} y se
+          queda con él: no se extraen reglas ni se genera código nuevo.
+          Su análisis está en Detalles.
+        </p>
+        <p className="mt-2 text-sm text-muted">
+          Su Dockerfile y su compose se preparan solos al crearlo; puedes revisarlos en{" "}
+          <Link to="details" className="text-link hover:underline">
+            Detalles
+          </Link>{" "}
+          y desplegarlo desde{" "}
+          <Link to={`/p/${project.id}/ship`} className="text-link hover:underline">
+            Ship
+          </Link>
+          .
+        </p>
+      </Card>
+    </>
+  );
 }
 
 function ModulePlan({ module }: { module: Module }) {

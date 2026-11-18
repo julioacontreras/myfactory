@@ -98,9 +98,13 @@ pub struct Module {
     pub rules_commit: Option<String>,
     pub rules_approved_by: Option<String>,
     pub rules_approved_at: Option<DateTime<Utc>>,
+    /// Importado tal cual: su carpeta es una copia de `source_path` y conserva
+    /// ese código. No tiene reglas ni se genera; solo se despliega.
+    pub imported: bool,
     /// En qué punto está: `new` (sus reglas aún no se han escrito),
     /// `processing` (se están escribiendo), `done` (escritas), `stopped` (las
-    /// paró una persona) o `failed`. Solo en el listado.
+    /// paró una persona), `failed` o `imported` (sin reglas: conserva su
+    /// código). Solo en el listado.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
     pub status: Option<&'static str>,
@@ -145,6 +149,7 @@ impl From<mem::Module> for Module {
             rules_commit: (!m.rules_commit.is_empty()).then_some(m.rules_commit),
             rules_approved_by: (!m.rules_approved_by.is_empty()).then_some(m.rules_approved_by),
             rules_approved_at: ts(m.rules_approved_at),
+            imported: m.imported,
             status: None,
             status_detail: None,
         }
@@ -259,6 +264,10 @@ pub struct ModuleIn {
     /// Usa el plan anterior a los módulos del proyecto.
     #[serde(default)]
     pub from_project_plan: bool,
+    /// Importa el código de `source_path` tal cual (se copia a su carpeta), sin
+    /// migrarlo: no se escriben reglas, solo se prepara su Docker.
+    #[serde(default)]
+    pub imported: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
