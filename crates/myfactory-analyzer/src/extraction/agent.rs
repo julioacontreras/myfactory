@@ -603,8 +603,17 @@ pub fn rules_summary(rules: &[Value]) -> String {
                 (_, Some(t), Some(v)) => format!(" `{t} = {v}`"),
                 _ => String::new(),
             };
+            let vars = rule_variables(r);
+            let needs = if vars.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " [el flujo necesita antes una variable de: {}]",
+                    vars.join(", ")
+                )
+            };
             format!(
-                "- {} ({}){what}: {}",
+                "- {} ({}){what}: {}{needs}",
                 id_of(r),
                 r["kind"].as_str().unwrap_or("?"),
                 r["statement"].as_str().unwrap_or("")
@@ -612,6 +621,29 @@ pub fn rules_summary(rules: &[Value]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Los términos de los que una regla necesita una variable en el flujo que
+/// la comprueba: las raíces de su condición, su valor y su atributo
+/// (`session.user != null` → `session`). Sin ellas, el paso falla.
+fn rule_variables(rule: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for key in ["condition", "value", "target"] {
+        let Some(src) = rule[key].as_str() else {
+            continue;
+        };
+        let Ok(e) = myfactory_rules::feel::parse_expr(src) else {
+            continue;
+        };
+        for p in e.paths() {
+            if let Some(root) = p.first()
+                && !out.contains(root)
+            {
+                out.push(root.clone());
+            }
+        }
+    }
+    out
 }
 
 /// Decisiones para el paso de flujos: entradas y salidas.
@@ -1019,17 +1051,60 @@ fn validate(files: &Files) -> myfactory_rules::Report {
     let opts = Options {
         forbidden_words: FORBIDDEN_WORDS.iter().map(|s| (*s).to_owned()).collect(),
     };
+    // Si un fichero no se puede leer, los tipos darían problemas falsos (lo
+    // que falta en el conjunto): se miran cuando se pueda.
+    let readable = issues.is_empty();
     let mut report = myfactory_rules::validate(&set, &opts);
     issues.append(&mut report.issues);
-    // Con el validador en verde, los tipos (los necesita el generador de
-    // código): sus problemas vuelven al modelo igual que los demás.
-    if issues
-        .iter()
-        .all(|i| i.severity != myfactory_rules::Severity::Error)
-    {
-        issues.extend(myfactory_ir::type_issues("module", &set));
+    // Los tipos (los necesita el generador de código), en la misma ronda que
+    // el validador: sus problemas vuelven al modelo igual que los demás. Se
+    // dejan fuera los de elementos que ya tienen errores, o que citan uno que
+    // los tiene: salen de esos errores y se van con ellos.
+    if readable {
+        let broken = broken_elements(files, &issues);
+        issues.extend(
+            myfactory_ir::type_issues("module", &set)
+                .into_iter()
+                .filter(|i| !caused_by(i, &broken)),
+        );
     }
     myfactory_rules::Report { issues }
+}
+
+/// Elementos con errores: (fichero, índice) e id.
+fn broken_elements(
+    files: &Files,
+    issues: &[myfactory_rules::Issue],
+) -> (BTreeSet<(String, usize)>, BTreeSet<String>) {
+    let mut at = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    for i in issues
+        .iter()
+        .filter(|i| i.severity == myfactory_rules::Severity::Error)
+    {
+        let Some(idx) = element_index(&i.file, &i.path) else {
+            continue;
+        };
+        if let Some(id) = list_key(&i.file)
+            .and_then(|k| files.get(&i.file).and_then(|v| v[k].get(idx)))
+            .and_then(|el| el["id"].as_str())
+        {
+            ids.insert(id.to_owned());
+        }
+        at.insert((i.file.clone(), idx));
+    }
+    (at, ids)
+}
+
+/// Si un problema de tipos sale de un elemento con errores.
+fn caused_by(
+    issue: &myfactory_rules::Issue,
+    (at, ids): &(BTreeSet<(String, usize)>, BTreeSet<String>),
+) -> bool {
+    element_index(&issue.file, &issue.path).is_some_and(|i| at.contains(&(issue.file.clone(), i)))
+        || ids
+            .iter()
+            .any(|id| issue.message.contains(&format!("`{id}`")))
 }
 
 /// Índice del elemento de un problema: `rules[3].condition` → 3.
@@ -1214,6 +1289,7 @@ pub fn normalize(files: &mut Files, kind: Kind, known_facts: &BTreeSet<String>) 
                     }
                 }
             }
+            plain_words(el);
             if el["status"] == "extracted" && el["confidence"] != "high" {
                 el["status"] = Value::String("needs_review".into());
             }
@@ -1227,6 +1303,40 @@ pub fn normalize(files: &mut Files, kind: Kind, known_facts: &BTreeSet<String>) 
                 }
             }
         }
+    }
+}
+
+/// Funciones de fecha escritas como código en los textos (`now()`): el
+/// validador las rechaza y el modelo solo las cambia por palabras.
+const DATE_CALLS: [(&str, &str); 4] = [
+    ("now()", "la fecha y hora actual"),
+    ("today()", "la fecha de hoy"),
+    ("Date.now()", "la fecha y hora actual"),
+    ("new Date()", "la fecha y hora actual"),
+];
+
+/// Cambia [`DATE_CALLS`] por palabras en las descripciones y enunciados de
+/// un elemento (también en los pasos de su flujo), sin el modelo.
+fn plain_words(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                if matches!(k.as_str(), "description" | "statement")
+                    && let Value::String(text) = x
+                {
+                    // Primero las largas: `Date.now()` antes que `now()`.
+                    for (code, words) in DATE_CALLS.iter().rev() {
+                        if text.contains(code) {
+                            *text = text.replace(code, words);
+                        }
+                    }
+                } else {
+                    plain_words(x);
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(plain_words),
+        _ => {}
     }
 }
 
@@ -2751,5 +2861,87 @@ mod tests {
         let rules = &files[myfactory_rules::RULES]["rules"];
         assert_eq!(rules[0]["terms"], json!(["order.total", "order.status"]));
         assert_eq!(rules[1]["terms"], json!(["user"]));
+    }
+
+    #[test]
+    fn rules_say_which_variables_their_flow_needs() {
+        let rules = [
+            json!({"id": "R-001", "kind": "prohibition", "statement": "Mínimo.",
+            "condition": "order.total < settings.min_order_amount"}),
+        ];
+        assert!(
+            rules_summary(&rules)
+                .contains("[el flujo necesita antes una variable de: order, settings]")
+        );
+        // Sin condición que se pueda leer, no se dice nada.
+        let rules = [json!({"id": "R-002", "kind": "definition", "statement": "Un pedido."})];
+        assert!(!rules_summary(&rules).contains("necesita"));
+    }
+
+    #[test]
+    fn date_calls_become_words() {
+        let mut op = json!({"id": "Login", "description": "Guarda now() como último acceso.",
+            "flow": [{"step": "set", "target": "user.last_login", "value": "now()",
+                      "description": "Date.now() en milisegundos y today()"}]});
+        plain_words(&mut op);
+        assert_eq!(
+            op["description"],
+            "Guarda la fecha y hora actual como último acceso."
+        );
+        assert_eq!(
+            op["flow"][0]["description"],
+            "la fecha y hora actual en milisegundos y la fecha de hoy"
+        );
+        // Las expresiones no son texto: no se tocan.
+        assert_eq!(op["flow"][0]["value"], "now()");
+    }
+
+    #[test]
+    fn types_are_checked_with_the_other_errors() {
+        let mut files: Files = BTreeMap::new();
+        files.insert(
+            myfactory_rules::VOCABULARY.into(),
+            json!({"version": VERSION, "terms": [
+            {"id": "order", "name": "Pedido", "attributes": [
+                {"id": "id", "type": "string", "required": true},
+                {"id": "total", "type": "decimal", "required": true}],
+             "trace": [], "confidence": "high", "status": "edited"},
+            {"id": "settings", "name": "Ajustes", "attributes": [
+                {"id": "min_order_amount", "type": "decimal", "required": true}],
+             "trace": [], "confidence": "high", "status": "edited"}]}),
+        );
+        files.insert(myfactory_rules::RULES.into(), json!({"version": VERSION, "rules": [
+            {"id": "R-001", "kind": "prohibition", "statement": "Un pedido no puede confirmarse por debajo del mínimo.",
+             "condition": "order.total < settings.min_order_amount",
+             "terms": ["order.total", "settings.min_order_amount"], "applies_to": ["ConfirmOrder"],
+             "trace": [], "confidence": "high", "status": "edited"},
+            // Con código en la condición: error del validador.
+            {"id": "R-002", "kind": "obligation", "statement": "Hace falta un usuario.",
+             "condition": "$user != null", "terms": [], "applies_to": [],
+             "trace": [], "confidence": "high", "status": "edited"}]}));
+        files.insert(myfactory_rules::OPERATIONS.into(), json!({"version": VERSION, "operations": [
+            {"id": "ConfirmOrder", "kind": "command", "description": "Confirma un pedido.", "exposure": "internal",
+             "input": [{"id": "order_id", "type": "string", "required": true}],
+             "output": [{"id": "order", "type": "ref", "ref": "order", "required": true}],
+             "errors": [{"id": "ORDER_BELOW_MINIMUM", "description": "No llega.", "rules": ["R-001"]},
+                        {"id": "ORDER_NOT_FOUND", "description": "No existe.", "rules": []}],
+             "rules": ["R-001"], "decisions": [], "reads": ["order", "settings"], "writes": ["order"],
+             // Sin cargar settings: lo dicen los tipos, no el validador.
+             "flow": [
+                {"step": "load", "as": "order", "term": "order", "key": "input.order_id", "error": "ORDER_NOT_FOUND"},
+                {"step": "check", "rule": "R-001", "error": "ORDER_BELOW_MINIMUM"},
+                {"step": "return"}],
+             "trace": [], "confidence": "high", "status": "edited"}]}));
+        let errors = element_errors(&files, &validate(&files));
+        let rules = &errors[&(myfactory_rules::RULES.to_owned(), 1)];
+        assert!(
+            rules.iter().any(|m| m.contains("rules[1].condition")),
+            "{errors:?}"
+        );
+        let ops = &errors[&(myfactory_rules::OPERATIONS.to_owned(), 0)];
+        assert!(
+            ops.iter().any(|m| m.contains("usa `settings`")),
+            "{errors:?}"
+        );
     }
 }
