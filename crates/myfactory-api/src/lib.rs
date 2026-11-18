@@ -83,6 +83,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(code::get_plan))
         .routes(routes!(code::approve_plan))
         .routes(routes!(code::stop_plan))
+        .routes(routes!(code::start_task))
         .routes(routes!(code::retry_task))
         .routes(routes!(code::cancel_task))
         .routes(routes!(ship::start_ship, ship::list_ships))

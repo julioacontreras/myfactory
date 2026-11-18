@@ -2657,6 +2657,54 @@
           }
         }
       }
+    },
+    "/api/tasks/{task_id}/start": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Empieza una tarea que no se aprobó, de un plan ya aprobado (la pone en\ncola). Sus dependencias tienen que estar integradas o en marcha.",
+        "operationId": "start_task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeTask"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

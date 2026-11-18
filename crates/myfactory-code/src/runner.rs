@@ -633,6 +633,8 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     let mut conversation = vec![Message::user_text(brief.clone())];
     let deadline = tokio::time::Instant::now() + timeout;
     let mut rejections = 0u32;
+    // Por qué volvió al programador la última vez (para el motivo del bloqueo).
+    let mut last_problem = String::new();
 
     let outcome: anyhow::Result<Outcome> = async {
         for cycle in 1..=max_cycles {
@@ -719,10 +721,13 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                         &job,
                         "task.rules",
                         StepStatus::Progress,
-                        format!(
-                            "Faltan tests de {}: vuelve al programador",
-                            untested.join(", ")
-                        ),
+                        {
+                            last_problem = format!("faltan tests de {}", untested.join(", "));
+                            format!(
+                                "Faltan tests de {}: vuelve al programador",
+                                untested.join(", ")
+                            )
+                        },
                         "",
                     )
                     .await;
@@ -744,7 +749,13 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                         &job,
                         "task.checks",
                         StepStatus::Progress,
-                        "Las comprobaciones fallan: vuelve al programador",
+                        {
+                            last_problem = format!("fallan las comprobaciones: {}", checks.failures());
+                            format!(
+                                "Las comprobaciones del ciclo {cycle} fallan: {}. Vuelve al programador",
+                                checks.failures()
+                            )
+                        },
                         "",
                     )
                     .await;
@@ -790,7 +801,10 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                         &job,
                         "task.review",
                         StepStatus::Progress,
-                        format!("Revisión rechazada: {}", review.summary),
+                        {
+                            last_problem = format!("el revisor lo rechazó: {}", review.summary);
+                            format!("Revisión rechazada: {}", review.summary)
+                        },
                         "",
                     )
                     .await;
@@ -832,7 +846,14 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         block(
             ctx,
             &task,
-            &format!("agotó los {max_cycles} ciclos programador → verificador"),
+            &format!(
+                "agotó los {max_cycles} ciclos programador → verificador{}",
+                if last_problem.is_empty() {
+                    String::new()
+                } else {
+                    format!(". Último fallo: {last_problem}")
+                }
+            ),
         )
         .await
     }

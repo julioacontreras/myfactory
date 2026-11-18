@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { CodeTask } from "../api/client";
-import { approvable, canStop, toggleSelection, waitingOn } from "./plan";
+import { approvable, canStart, canStop, startBlockedBy, toggleSelection, waitingOn } from "./plan";
 
 const task = (seq: number, depends_on: number[] = [], status = "proposed"): CodeTask =>
   ({ seq, depends_on, status }) as unknown as CodeTask;
@@ -35,5 +35,15 @@ describe("parar y volver a elegir", () => {
     expect(canStop({ status: "done", tasks: [task(1, [], "integrated"), task(2, [], "skipped")] })).toBe(true);
     expect(canStop({ status: "done", tasks: [task(1, [], "integrated")] })).toBe(false);
     expect(canStop({ status: "proposed", tasks: [task(1)] })).toBe(false);
+  });
+});
+
+describe("empezar una tarea omitida", () => {
+  it("solo las omitidas, y cuando sus dependencias están integradas o en marcha", () => {
+    const tasks = [task(1, [], "blocked"), task(2, [1], "skipped"), task(3, [], "integrated"), task(4, [3], "skipped")];
+    expect(canStart(tasks[1]!)).toBe(true);
+    expect(canStart(tasks[0]!)).toBe(false);
+    expect(startBlockedBy(tasks[1]!, tasks)).toEqual([1]);
+    expect(startBlockedBy(tasks[3]!, tasks)).toEqual([]);
   });
 });

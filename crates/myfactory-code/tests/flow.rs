@@ -423,7 +423,11 @@ async fn plan_approve_program_verify_integrate() {
     let plan = wait(&mut code, &plan.id, |pl| pl.status() == PlanStatus::Done).await;
     let (t1, t2) = (&plan.tasks[0], &plan.tasks[1]);
     assert_eq!(t1.status(), TaskStatus::Integrated, "{}", t1.status_reason);
-    assert_eq!((t1.max_cycles, t2.max_cycles), (5, 0), "la 2 usa el límite del proyecto");
+    assert_eq!(
+        (t1.max_cycles, t2.max_cycles),
+        (5, 0),
+        "la 2 usa el límite del proyecto"
+    );
     assert!(plan.default_cycles > 0);
     assert_eq!(t1.changed_paths, ["web/src/suma.ts"]);
     assert_eq!(t1.cycles, 2, "las comprobaciones fallaron una vez");
@@ -619,6 +623,14 @@ async fn plan_approve_program_verify_integrate() {
         })
         .await;
     assert_eq!(again.unwrap_err().code(), tonic::Code::FailedPrecondition);
+    // Una tarea pendiente de aprobación no se empieza suelta: se aprueba.
+    let start = code
+        .start_task(myfactory_proto::code::v1::StartTaskRequest {
+            task_id: stopped.tasks[0].id.clone(),
+            requested_by: "test".into(),
+        })
+        .await;
+    assert_eq!(start.unwrap_err().code(), tonic::Code::FailedPrecondition);
     assert!(
         tracker
             .steps

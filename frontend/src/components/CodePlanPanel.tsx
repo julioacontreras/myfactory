@@ -13,6 +13,8 @@ import {
   canCancel,
   canStop,
   canRetry,
+  canStart,
+  startBlockedBy,
   COMPLEXITY_LABEL,
   PLAN_STATUS,
   TASK_STATUS,
@@ -151,6 +153,7 @@ function TaskRow({
           )}
           {stages.length > 0 && (
             <p className="mt-0.5 text-xs text-muted">
+              {task.cycles > 0 && "todos los intentos: "}
               {stages.map(([name, s]) => `${name} ${formatSpan(s)}`).join(" · ")}
             </p>
           )}
@@ -210,6 +213,19 @@ function TaskRow({
                 ))}
               </select>
             </label>
+          )}
+          {canStart(task) && (
+            <Button
+              onClick={() => act(() => api.startTask(task.id))}
+              disabled={startBlockedBy(task, tasks).length > 0}
+              title={
+                startBlockedBy(task, tasks).length > 0
+                  ? `Antes tiene que estar integrada o en marcha la tarea ${startBlockedBy(task, tasks).join(", ")}`
+                  : "Pone la tarea en cola para generar su código"
+              }
+            >
+              Start
+            </Button>
           )}
           {canRetry(task) && (
             <Button variant="secondary" onClick={() => act(() => api.retryTask(task.id))}>
