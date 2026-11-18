@@ -75,23 +75,34 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let mut providers = myfactory_llm::Providers::new();
-    match api_key()? {
-        Some(key) => {
-            let mut c = ClaudeConfig::new(key);
-            if env("CLAUDE_SERVER_FALLBACKS").as_deref() == Some("false") {
-                c.server_fallbacks = false;
-            }
-            if let Some(path) = env("PRICING_FILE") {
-                c.pricing = Pricing::from_json(&std::fs::read_to_string(&path)?)?;
-            }
-            providers = providers.with("claude", Arc::new(Claude::new(c)?));
+    let key = api_key()?;
+    let has_key = key.is_some();
+    if let Some(key) = key {
+        let mut c = ClaudeConfig::new(key);
+        if env("CLAUDE_SERVER_FALLBACKS").as_deref() == Some("false") {
+            c.server_fallbacks = false;
         }
-        None => tracing::warn!(
-            "sin clave de API de Claude: el planificador y los agentes no podrán trabajar"
-        ),
+        if let Some(path) = env("PRICING_FILE") {
+            c.pricing = Pricing::from_json(&std::fs::read_to_string(&path)?)?;
+        }
+        providers = providers.with("claude", Arc::new(Claude::new(c)?));
     }
 
     let providers = myfactory_llm::with_subscription(providers)?;
+    // Sin clave de API se avisa siempre; lo que cambia es lo que supone:
+    // con la suscripción de Claude Code el planificador y los agentes
+    // trabajan igual.
+    if !has_key {
+        if providers.get("claude").is_some() {
+            tracing::warn!(
+                "sin clave de API de Claude: la API por tokens no está disponible; el planificador y los agentes trabajan con la suscripción de Claude Code"
+            );
+        } else {
+            tracing::warn!(
+                "sin clave de API de Claude ni suscripción de Claude Code (LLM_PROVIDER=claude-code): el planificador y los agentes no podrán trabajar"
+            );
+        }
+    }
 
     let sandbox: Arc<dyn Sandbox> = if env("SANDBOX").as_deref() == Some("docker") {
         Arc::new(DockerSandbox {
