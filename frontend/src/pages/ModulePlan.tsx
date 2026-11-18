@@ -11,6 +11,7 @@ import {
   type Module,
   type ModuleKind,
   type ModuleRules,
+  type Step,
 } from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
 import { ModuleRulesCard } from "../components/ModuleRules";
@@ -113,6 +114,17 @@ function ModulePlan({ module }: { module: Module }) {
             st.action.startsWith("module.rules")),
       )?.id ?? 0,
     [steps],
+  );
+  // Último paso de progreso de la extracción en marcha: su fase y lo que queda.
+  const extractionId = rules?.extraction?.id;
+  const rulesProgress = useMemo(
+    () =>
+      steps.reduce<Step | null>(
+        (last, st) =>
+          st.job_id === extractionId && st.action === "rules.progress" && (!last || st.id > last.id) ? st : last,
+        null,
+      ),
+    [steps, extractionId],
   );
   const loadRules = useCallback(
     async () => setRules(await api.getModuleRules(module.id)),
@@ -263,6 +275,7 @@ function ModulePlan({ module }: { module: Module }) {
             projectId={project.id}
             source={migrated ? "legacy" : "plan"}
             rules={rules}
+            progressStep={rulesProgress}
             error={rulesError}
             busy={rulesBusy}
             onExtract={extractRules}

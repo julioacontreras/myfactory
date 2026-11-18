@@ -4,7 +4,8 @@
 import { useState } from "react";
 import { Link } from "react-router";
 
-import type { ModuleRules as Rules } from "../api/client";
+import type { ModuleRules as Rules, Step } from "../api/client";
+import { extractionProgress } from "../lib/progress";
 import {
   decisions,
   dependencies,
@@ -17,6 +18,7 @@ import {
   uncovered,
   type Trace,
 } from "../lib/rules";
+import { ProgressBar, useNow } from "./ProgressBar";
 import { Button, Card, ErrorText, inputClass } from "./ui";
 
 /** Nombre de cada fichero de reglas para la persona. */
@@ -160,8 +162,11 @@ export function ModuleRulesCard({
   onApprove,
   onSave,
   source = "legacy",
+  progressStep = null,
 }: {
   projectId: string;
+  /** Último paso de progreso de la extracción en marcha (fase y estimación). */
+  progressStep?: Step | null;
   /** De dónde salen las reglas: el legacy (módulo migrado) o el plan (nuevo). */
   source?: "legacy" | "plan";
   rules: Rules | null;
@@ -182,6 +187,9 @@ export function ModuleRulesCard({
   const missing = uncovered(rules?.extraction);
   const hasRules = ts.length > 0;
   const running = extracting(rules);
+  const now = useNow(running);
+  const progress =
+    rules?.extraction?.status === "running" ? extractionProgress(progressStep, rules.extraction.started_at, now) : null;
   const approvedAt = rules?.rules_approved_at ? new Date(rules.rules_approved_at).toLocaleString() : "";
 
   return (
@@ -236,6 +244,7 @@ export function ModuleRulesCard({
           {extractionSummary(rules?.extraction)}
         </span>
       </p>
+      {progress && <ProgressBar progress={progress} />}
       {hasRules && (
         <p className="mt-1 text-sm">
           <span className="font-semibold">Estado: </span>

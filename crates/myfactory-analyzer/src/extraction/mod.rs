@@ -13,6 +13,7 @@
 pub mod agent;
 pub mod connections;
 pub mod llm;
+pub mod progress;
 pub mod schema;
 pub mod skeleton;
 pub mod store;
@@ -297,17 +298,38 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
     let mut caller = Caller::new(ctx.clone(), job.project_id, job.id, settings)?;
     caller.read_prefix = module.source_path.clone();
 
-    // El progreso se registra según llega, sin parar al agente.
+    // El progreso se registra según llega, sin parar al agente. Cada paso
+    // dice en qué fase va y cuánto queda (según las extracciones de antes
+    // del mismo tipo: con pantallas o sin ellas).
+    let history = match store::history(&ctx.pool, 20).await {
+        Ok(runs) => progress::History::new(
+            runs.into_iter()
+                .filter(|(_, r)| {
+                    let screens = r["passes"]
+                        .as_array()
+                        .is_some_and(|p| p.iter().any(|x| x["pass"] == "pantallas"));
+                    screens == (kind == agent::Kind::Frontend)
+                })
+                .take(10)
+                .collect(),
+        ),
+        Err(e) => {
+            tracing::warn!(error = %e, "no se pudo leer el historial de extracciones: sin estimación");
+            progress::History::default()
+        }
+    };
+    let started = std::time::Instant::now();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let recorder = {
         let (ctx, project, id) = (ctx.clone(), project.clone(), job.id.to_string());
         tokio::spawn(async move {
             while let Some(stage) = rx.recv().await {
-                tracker::record_best_effort(
-                    &ctx.tracker,
-                    tracker::step(&project, &id, "rules.progress", StepStatus::Progress, stage),
-                )
-                .await;
+                let details =
+                    progress::details(kind, &stage, started.elapsed().as_secs_f64(), &history);
+                let mut step =
+                    tracker::step(&project, &id, "rules.progress", StepStatus::Progress, stage);
+                step.details = myfactory_rpc::json::json_to_struct(&details);
+                tracker::record_best_effort(&ctx.tracker, step).await;
             }
         })
     };

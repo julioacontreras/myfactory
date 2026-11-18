@@ -82,6 +82,8 @@ pub struct Spent {
 /// Lo que gasta cada paso de la extracción (para el informe).
 struct Meter {
     last: Spent,
+    /// Cuándo empezó el paso en curso.
+    since: std::time::Instant,
     passes: Vec<Value>,
 }
 
@@ -89,6 +91,7 @@ impl Meter {
     fn new(start: Spent) -> Self {
         Self {
             last: start,
+            since: std::time::Instant::now(),
             passes: Vec::new(),
         }
     }
@@ -102,9 +105,13 @@ impl Meter {
             cost_micros_usd: now.cost_micros_usd - self.last.cost_micros_usd,
         };
         self.last = now;
+        // Lo que tardó (para estimar lo que queda en las siguientes).
+        let seconds = self.since.elapsed().as_secs_f64().round();
+        self.since = std::time::Instant::now();
         if d.calls > 0 {
             self.passes.push(json!({
                 "pass": name,
+                "seconds": seconds,
                 "calls": d.calls,
                 "input_tokens": d.input_tokens,
                 "output_tokens": d.output_tokens,
@@ -603,17 +610,8 @@ pub fn rules_summary(rules: &[Value]) -> String {
                 (_, Some(t), Some(v)) => format!(" `{t} = {v}`"),
                 _ => String::new(),
             };
-            let vars = rule_variables(r);
-            let needs = if vars.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    " [el flujo necesita antes una variable de: {}]",
-                    vars.join(", ")
-                )
-            };
             format!(
-                "- {} ({}){what}: {}{needs}",
+                "- {} ({}){what}: {}",
                 id_of(r),
                 r["kind"].as_str().unwrap_or("?"),
                 r["statement"].as_str().unwrap_or("")
@@ -621,29 +619,6 @@ pub fn rules_summary(rules: &[Value]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// Los términos de los que una regla necesita una variable en el flujo que
-/// la comprueba: las raíces de su condición, su valor y su atributo
-/// (`session.user != null` → `session`). Sin ellas, el paso falla.
-fn rule_variables(rule: &Value) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for key in ["condition", "value", "target"] {
-        let Some(src) = rule[key].as_str() else {
-            continue;
-        };
-        let Ok(e) = myfactory_rules::feel::parse_expr(src) else {
-            continue;
-        };
-        for p in e.paths() {
-            if let Some(root) = p.first()
-                && !out.contains(root)
-            {
-                out.push(root.clone());
-            }
-        }
-    }
-    out
 }
 
 /// Decisiones para el paso de flujos: entradas y salidas.
@@ -2861,21 +2836,6 @@ mod tests {
         let rules = &files[myfactory_rules::RULES]["rules"];
         assert_eq!(rules[0]["terms"], json!(["order.total", "order.status"]));
         assert_eq!(rules[1]["terms"], json!(["user"]));
-    }
-
-    #[test]
-    fn rules_say_which_variables_their_flow_needs() {
-        let rules = [
-            json!({"id": "R-001", "kind": "prohibition", "statement": "Mínimo.",
-            "condition": "order.total < settings.min_order_amount"}),
-        ];
-        assert!(
-            rules_summary(&rules)
-                .contains("[el flujo necesita antes una variable de: order, settings]")
-        );
-        // Sin condición que se pueda leer, no se dice nada.
-        let rules = [json!({"id": "R-002", "kind": "definition", "statement": "Un pedido."})];
-        assert!(!rules_summary(&rules).contains("necesita"));
     }
 
     #[test]
