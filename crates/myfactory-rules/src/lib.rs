@@ -28,7 +28,7 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 
 pub use model::*;
-pub use validate::{Issue, Options, Report, Severity, validate};
+pub use validate::{Issue, Options, Report, Severity, UNLISTED_TERMS, validate};
 
 /// Nombres de los ficheros de `rules/`.
 pub const VOCABULARY: &str = "vocabulary.json";

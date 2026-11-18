@@ -1052,6 +1052,65 @@ fn errors_by_element(report: &myfactory_rules::Report) -> BTreeMap<(String, usiz
     out
 }
 
+/// Completa sin el modelo la lista `terms` de cada regla con los términos que
+/// usa su condición o su cálculo y no lista (el aviso
+/// [`myfactory_rules::UNLISTED_TERMS`] del validador). Devuelve cuántas
+/// reglas cambió.
+fn list_used_terms(files: &mut Files, report: &myfactory_rules::Report) -> usize {
+    let mut changed = 0;
+    for i in report.warnings() {
+        let Some(missing) = i.message.strip_prefix(myfactory_rules::UNLISTED_TERMS) else {
+            continue;
+        };
+        if i.file != myfactory_rules::RULES || !i.path.ends_with(".terms") {
+            continue;
+        }
+        let Some(idx) = element_index(&i.file, &i.path) else {
+            continue;
+        };
+        let Some(rule) = files
+            .get_mut(myfactory_rules::RULES)
+            .and_then(|v| list_mut(v, "rules"))
+            .and_then(|l| l.get_mut(idx))
+        else {
+            continue;
+        };
+        if !rule["terms"].is_array() {
+            rule["terms"] = json!([]);
+        }
+        let terms = rule["terms"].as_array_mut().expect("lista");
+        let before = terms.len();
+        for t in missing.split(", ").map(str::trim).filter(|t| !t.is_empty()) {
+            if !terms.iter().any(|x| x == t) {
+                terms.push(Value::String(t.to_owned()));
+            }
+        }
+        if terms.len() > before {
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// Lo que se manda a reparar, para el informe: qué errores salen y cuántas
+/// veces, y así saber cuáles se pueden arreglar sin el modelo.
+fn repair_requests(
+    files: &Files,
+    errors: &BTreeMap<(String, usize), Vec<String>>,
+    round: usize,
+) -> Vec<Value> {
+    errors
+        .iter()
+        .map(|((file, idx), msgs)| {
+            let id = list_key(file)
+                .and_then(|k| files.get(file).and_then(|v| v[k].get(*idx)))
+                .and_then(|el| el["id"].as_str())
+                .unwrap_or_default();
+            json!({"round": round, "file": file, "id": id, "problems": msgs})
+        })
+        .collect()
+}
+
 /// Errores de cada elemento: los del validador y los de los elementos que no
 /// se pueden leer (un tipo de regla que no existe, un campo que falta). Un
 /// elemento ilegible haría ilegible su fichero entero; así se corrige o se
@@ -1763,12 +1822,14 @@ pub async fn extract(
     // Validación: corregir con el modelo y, lo que quede, descartar.
     progress("Reglas: validación".into());
     let mut repaired = 0;
-    for _ in 0..REPAIR_ROUNDS {
+    let mut requests = Vec::new();
+    for round in 1..=REPAIR_ROUNDS {
         let report = validate(&files);
         let errors = element_errors(&files, &report);
         if errors.is_empty() {
             break;
         }
+        requests.extend(repair_requests(&files, &errors, round));
         repaired += repair(ask, &mut files, &errors).await?;
         normalize(&mut files, input.kind, &known);
         if from_plan {
@@ -1792,6 +1853,11 @@ pub async fn extract(
         }
         discarded.extend(discard(&mut files, &errors));
         prune_references(&mut files);
+        report = validate(&files);
+    }
+    // Términos que usan las reglas y no listan: sin el modelo.
+    let listed = list_used_terms(&mut files, &report);
+    if listed > 0 {
         report = validate(&files);
     }
     let fatal = file_errors(&report);
@@ -1831,6 +1897,10 @@ pub async fn extract(
         },
         "needs_review": needs_review,
         "repaired": repaired,
+        // Qué se mandó a reparar (hasta 200), y reglas con `terms` completada
+        // sin el modelo.
+        "repair_requests": requests.iter().take(200).collect::<Vec<_>>(),
+        "terms_listed": listed,
         "discarded": discarded.iter().map(|(f, id, why)| json!({"file": f, "id": id, "reasons": why})).collect::<Vec<_>>(),
         "warnings": report.warnings().take(200).map(ToString::to_string).collect::<Vec<_>>(),
         "coverage": coverage(&input.facts.facts, &set),
@@ -2473,6 +2543,12 @@ mod tests {
         assert_eq!(r["counts"]["rules"], 1);
         assert_eq!(r["needs_review"], 1);
         assert_eq!(r["repaired"], 1);
+        // Queda constancia de lo que se mandó a reparar.
+        let req = &r["repair_requests"][0];
+        assert_eq!(req["round"], 1);
+        assert_eq!(req["file"], "rules.json");
+        assert_eq!(req["id"], "R-002");
+        assert!(!req["problems"].as_array().unwrap().is_empty());
         // branch:2 (la regla descartada) queda sin cubrir; branch:3 es un script.
         assert_eq!(r["coverage"]["total"], 2);
         assert_eq!(r["coverage"]["covered"], 1);
@@ -2639,5 +2715,41 @@ mod tests {
         );
         assert_eq!(files["rules.json"]["rules"][0]["applies_to"], json!(["Op"]));
         assert_eq!(files["rules.json"]["rules"][0]["terms"], json!(["order.t"]));
+    }
+
+    #[test]
+    fn lists_the_terms_a_rule_uses() {
+        let mut files: Files = BTreeMap::new();
+        files.insert(
+            myfactory_rules::RULES.into(),
+            json!({"version": VERSION, "rules": [
+                {"id": "R-001", "terms": ["order.total"]},
+                {"id": "R-002"}
+            ]}),
+        );
+        let warn = |path: &str, msg: &str| {
+            myfactory_rules::Issue::warning(myfactory_rules::RULES, path, msg)
+        };
+        let report = myfactory_rules::Report {
+            issues: vec![
+                warn(
+                    "rules[0].terms",
+                    &format!(
+                        "{}order.total, order.status",
+                        myfactory_rules::UNLISTED_TERMS
+                    ),
+                ),
+                warn(
+                    "rules[1].terms",
+                    &format!("{}user", myfactory_rules::UNLISTED_TERMS),
+                ),
+                // Otros avisos no se tocan.
+                warn("rules[1].statement", "otra cosa"),
+            ],
+        };
+        assert_eq!(list_used_terms(&mut files, &report), 2);
+        let rules = &files[myfactory_rules::RULES]["rules"];
+        assert_eq!(rules[0]["terms"], json!(["order.total", "order.status"]));
+        assert_eq!(rules[1]["terms"], json!(["user"]));
     }
 }
