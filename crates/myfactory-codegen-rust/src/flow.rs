@@ -154,7 +154,16 @@ fn step(ir: &Ir, op: &OperationIr, s: &StepIr) -> String {
                 .map(|(f, x)| format!("{}: {}", ident(&f.name), field_value(f, x)))
                 .collect();
             if *gen_id {
-                fields.push("id: feel::new_id()".into());
+                // El id lleva el tipo de su campo: `Option<String>` si es opcional.
+                let optional = ir
+                    .type_def(term)
+                    .and_then(|t| t.field("id"))
+                    .is_some_and(|f| f.optional);
+                fields.push(if optional {
+                    "id: Some(feel::new_id())".into()
+                } else {
+                    "id: feel::new_id()".into()
+                });
             }
             fields.push("..Default::default()".into());
             format!(
