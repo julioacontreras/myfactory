@@ -6,7 +6,7 @@
 //! todos los servicios, que suma myfactory-tracking), suma su coste a la
 //! extracción y registra un paso `llm.call` con el modelo y los tokens.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use myfactory_llm::settings::{Choice, LlmSettings};
 use myfactory_llm::{LlmError, Request, Response};
@@ -33,20 +33,35 @@ pub enum CallError {
     Other(#[from] anyhow::Error),
 }
 
+/// Quien llama al modelo en una extracción: elige el modelo, respeta el
+/// presupuesto y registra cada llamada.
+///
+/// Se clona para preguntar a la vez (trozos en paralelo): los clones
+/// comparten [`Shared`], así el gasto, el presupuesto y la salida
+/// estructurada son los de toda la extracción.
+#[derive(Clone)]
 pub struct Caller {
     pub ctx: Arc<Ctx>,
     pub project_id: Uuid,
     pub extraction_id: Uuid,
     pub settings: LlmSettings,
     pub choice: Choice,
+    /// Carpeta de `legacy/` que el agente puede leer (la de su parte).
+    pub read_prefix: String,
+    /// Llamadas que se pueden hacer a la vez (1 = de una en una).
+    pub parallel: usize,
+    pub shared: Arc<Mutex<Shared>>,
+}
+
+/// Lo que comparte una extracción entre sus llamadas a la vez.
+#[derive(Debug)]
+pub struct Shared {
     /// Coste acumulado de la extracción (millonésimas de dólar).
     pub spent_micros: i64,
     pub calls: u32,
     /// Tokens de entrada y de salida de la extracción.
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// Carpeta de `legacy/` que el agente puede leer (la de su parte).
-    pub read_prefix: String,
     /// Si se pide salida estructurada cuando el paso tiene esquema. Se
     /// apaga para el resto de la extracción si el proveedor rechaza uno.
     pub structured: bool,
@@ -68,14 +83,23 @@ impl Caller {
             extraction_id,
             settings,
             choice,
-            spent_micros: 0,
-            calls: 0,
-            input_tokens: 0,
-            output_tokens: 0,
             read_prefix: String::new(),
-            structured: true,
-            schema_failures: 0,
+            parallel: 1,
+            shared: Arc::new(Mutex::new(Shared {
+                spent_micros: 0,
+                calls: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                structured: true,
+                schema_failures: 0,
+            })),
         })
+    }
+
+    /// El estado compartido (nunca se guarda entre esperas).
+    pub fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
+        // Un pánico con el candado cogido no deja datos a medias: se sigue.
+        self.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Gasto de IA del proyecto: el de todos los servicios según Tracking o,
@@ -101,7 +125,7 @@ impl Caller {
     pub async fn call(&mut self, request: Request) -> Result<Response, CallError> {
         let limits = &self.settings.limits;
         let job_budget = (limits.task_cost_usd * 1e6) as i64;
-        if job_budget > 0 && self.spent_micros >= job_budget {
+        if job_budget > 0 && self.shared().spent_micros >= job_budget {
             return Err(CallError::Limit(format!(
                 "se agotó el coste máximo de la extracción (${:.2})",
                 limits.task_cost_usd
@@ -128,7 +152,6 @@ impl Caller {
         let mut request = request;
         request.model = self.choice.model.clone();
         let response = provider.complete(&request).await;
-        self.calls += 1;
 
         let (usage, model, status, message) = match &response {
             Ok(r) => (
@@ -145,10 +168,14 @@ impl Caller {
             ),
         };
         let cost = usage.cost_micros_usd as i64;
-        self.spent_micros += cost;
-        self.input_tokens +=
-            usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
-        self.output_tokens += usage.output_tokens;
+        {
+            let mut sh = self.shared();
+            sh.calls += 1;
+            sh.spent_micros += cost;
+            sh.input_tokens +=
+                usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
+            sh.output_tokens += usage.output_tokens;
+        }
         if cost > 0
             && let Err(e) = store::add_cost(&self.ctx.pool, self.extraction_id, cost).await
         {
