@@ -16,8 +16,11 @@ use uuid::Uuid;
 use super::store;
 use crate::{Ctx, tracker};
 
-/// Propósito de las llamadas (ver la configuración de perfiles).
+/// Propósito de las llamadas que razonan (ver la configuración de perfiles).
 pub const PURPOSE: &str = "extract_rules";
+/// Propósito de las que transcriben o corrigen: vocabulario, operaciones y
+/// reparación. Si el proyecto no lo tiene, se usa el de [`PURPOSE`].
+pub const LIGHT_PURPOSE: &str = "extract_rules_light";
 
 #[derive(Debug, thiserror::Error)]
 pub enum CallError {
@@ -45,7 +48,10 @@ pub struct Caller {
     pub project_id: Uuid,
     pub extraction_id: Uuid,
     pub settings: LlmSettings,
+    /// Modelo de las preguntas en curso: [`Caller::deep`] o [`Caller::light`].
     pub choice: Choice,
+    pub deep: Choice,
+    pub light: Choice,
     /// Carpeta de `legacy/` que el agente puede leer (la de su parte).
     pub read_prefix: String,
     /// Llamadas que se pueden hacer a la vez (1 = de una en una).
@@ -83,13 +89,18 @@ impl Caller {
         extraction_id: Uuid,
         settings: LlmSettings,
     ) -> anyhow::Result<Self> {
-        let choice = settings.choose(PURPOSE)?;
+        let deep = settings.choose(PURPOSE)?;
+        let light = settings
+            .choose(LIGHT_PURPOSE)
+            .unwrap_or_else(|_| deep.clone());
         Ok(Self {
             ctx,
             project_id,
             extraction_id,
             settings,
-            choice,
+            choice: deep.clone(),
+            deep,
+            light,
             read_prefix: String::new(),
             parallel: 1,
             shared: Arc::new(Mutex::new(Shared {
@@ -170,13 +181,13 @@ impl Caller {
                 r.usage.clone(),
                 r.model.clone(),
                 StepStatus::Progress,
-                format!("{PURPOSE} con {}", r.model),
+                format!("{} con {}", self.choice.purpose, r.model),
             ),
             Err(e) => (
                 Default::default(),
                 self.choice.model.clone(),
                 StepStatus::Failed,
-                format!("{PURPOSE} con {} falló: {e}", self.choice.model),
+                format!("{} con {} falló: {e}", self.choice.purpose, self.choice.model),
             ),
         };
         let cost = usage.cost_micros_usd as i64;
@@ -203,7 +214,7 @@ impl Caller {
             message,
         );
         step.llm_usage = Some(LlmUsage {
-            purpose: PURPOSE.into(),
+            purpose: self.choice.purpose.clone(),
             profile: self.choice.profile.clone(),
             provider: self.choice.provider.clone(),
             model,

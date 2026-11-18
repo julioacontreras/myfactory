@@ -381,7 +381,8 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         let spent = agent::Ask::spent(&caller);
         map.insert("calls".into(), spent.calls.into());
         map.insert("cost_micros_usd".into(), spent.cost_micros_usd.into());
-        map.insert("model".into(), caller.choice.model.clone().into());
+        map.insert("model".into(), caller.deep.model.clone().into());
+        map.insert("light_model".into(), caller.light.model.clone().into());
     }
     let c = &outcome.report["counts"];
     let summary = format!(
@@ -613,6 +614,13 @@ impl agent::Ask for Caller {
 
     fn parallel(&self) -> usize {
         self.parallel
+    }
+
+    fn set_tier(&mut self, tier: agent::Tier) {
+        self.choice = match tier {
+            agent::Tier::Deep => self.deep.clone(),
+            agent::Tier::Light => self.light.clone(),
+        };
     }
 
     async fn search(&mut self, query: &str) -> Result<String, String> {

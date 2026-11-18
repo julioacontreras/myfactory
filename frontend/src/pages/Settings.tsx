@@ -27,6 +27,8 @@ const PURPOSE_LABEL: Record<string, string> = {
   review: "Revisar un diff",
   plan: "Planificar",
   split_monolith: "Decidir si un monolito se divide",
+  extract_rules: "Extraer reglas: reglas, decisiones, flujos y pantallas",
+  extract_rules_light: "Extraer reglas: vocabulario, operaciones y reparación",
   ship: "Completar los Dockerfile (Ship)",
 };
 
