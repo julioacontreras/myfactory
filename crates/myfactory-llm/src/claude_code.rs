@@ -192,6 +192,15 @@ fn error_of(text: &str) -> LlmError {
         }
     } else if lower.contains("overloaded") {
         LlmError::Overloaded
+    } else if lower.contains("can't reach")
+        || lower.contains("enotfound")
+        || lower.contains("econnreset")
+        || lower.contains("econnrefused")
+        || lower.contains("etimedout")
+        || lower.contains("network error")
+    {
+        // Sin red (p. ej. al despertar el equipo): se puede repetir.
+        LlmError::Transport(text.chars().take(500).collect())
     } else if lower.contains("invalid api key")
         || lower.contains("not logged in")
         || lower.contains("authentication")
@@ -463,5 +472,11 @@ mod tests {
             LlmError::Auth(_)
         ));
         assert!(matches!(error_of("algo raro"), LlmError::Server { .. }));
+        assert!(matches!(
+            error_of(
+                "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"
+            ),
+            LlmError::Transport(_)
+        ));
     }
 }
