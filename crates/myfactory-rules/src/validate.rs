@@ -18,6 +18,10 @@ use crate::model::*;
 use crate::table::{self, Kind};
 use crate::{DECISIONS, OPERATIONS, RULES, RuleSet, SCREENS, VERSION, VOCABULARY};
 
+/// Comienzo del aviso de una regla que usa términos que no lista en
+/// `terms`; tras él van los términos, separados por `, `.
+pub const UNLISTED_TERMS: &str = "usa y no lista: ";
+
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
@@ -569,7 +573,7 @@ impl<'a> V<'a> {
                 self.warn(
                     f,
                     &format!("{p}.terms"),
-                    format!("usa y no lista: {}", list.join(", ")),
+                    format!("{UNLISTED_TERMS}{}", list.join(", ")),
                 );
             }
         }
