@@ -1,12 +1,13 @@
 // Tracking: evolución del proyecto, en vivo, con rollback a un commit anterior.
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useOutletContext } from "react-router";
 
 import { api, type Step } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, PageHeader } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
-import { formatDate, shortCommit, STATUS_LABEL, STATUS_STYLE } from "../lib/format";
+import { formatDate, shortCommit, STATUS_LABEL, STATUS_STYLE, stepDurations } from "../lib/format";
+import { formatSpan } from "../lib/timings";
 
 /** Pasos que dejan main en un commit al que se puede volver. */
 const HEAD_ACTIONS = new Set(["workspace.import", "workspace.integrate", "workspace.rollback"]);
@@ -17,6 +18,8 @@ export function Tracking() {
   // Todo el proyecto, o solo los pasos del módulo elegido.
   const [onlyModule, setOnlyModule] = useState(false);
   const steps = onlyModule && module ? all.filter((s) => s.module_id === module.id) : all;
+  // Sobre todos los pasos cargados: el inicio de un trabajo puede no ser del módulo.
+  const durations = useMemo(() => stepDurations(all), [all]);
   const moduleName = (id?: string | null) => modules.find((m) => m.id === id)?.name;
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -79,6 +82,7 @@ export function Tracking() {
                         <span className="font-mono">{shortCommit(s.commit)}</span>
                       </>
                     )}
+                    {durations.has(s.id) && ` · Duración: ${formatSpan(durations.get(s.id)! / 1000)}`}
                     {s.llm_usage && ` · ${s.llm_usage.model} · $${s.llm_usage.cost_usd.toFixed(4)}`}
                   </p>
                 </div>

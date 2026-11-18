@@ -41,3 +41,33 @@ export function mergeSteps<T extends { id: number }>(current: T[], incoming: T[]
   for (const s of incoming) byId.set(s.id, s);
   return [...byId.values()].sort((a, b) => b.id - a.id);
 }
+
+interface TimedStep {
+  id: number;
+  service: string;
+  job_id?: string | null;
+  occurred_at?: string | null;
+}
+
+/**
+ * Tiempo gastado hasta cada paso desde el primero de su trabajo (mismo servicio
+ * y job_id) entre los pasos cargados. Sin entrada para el primero de cada
+ * trabajo ni para los pasos sueltos (sin job_id).
+ */
+export function stepDurations(steps: TimedStep[]): Map<number, number> {
+  const start = new Map<string, { id: number; t: number }>();
+  for (const s of steps) {
+    if (!s.job_id || !s.occurred_at) continue;
+    const key = `${s.service}\u0000${s.job_id}`;
+    const t = Date.parse(s.occurred_at);
+    const cur = start.get(key);
+    if (!cur || t < cur.t || (t === cur.t && s.id < cur.id)) start.set(key, { id: s.id, t });
+  }
+  const out = new Map<number, number>();
+  for (const s of steps) {
+    if (!s.job_id || !s.occurred_at) continue;
+    const first = start.get(`${s.service}\u0000${s.job_id}`);
+    if (first && first.id !== s.id) out.set(s.id, Date.parse(s.occurred_at) - first.t);
+  }
+  return out;
+}
