@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import { api, type CodePlan, type CodeTask, type Ticket } from "../api/client";
 import { formatDate, shortCommit } from "../lib/format";
+import { tasksProgress } from "../lib/progress";
 import {
   canCancel,
   canRetry,
@@ -14,6 +15,7 @@ import {
   toggleSelection,
   waitingOn,
 } from "../lib/plan";
+import { ProgressBar, useNow } from "./ProgressBar";
 import { Button, ErrorText } from "./ui";
 
 function Badge({ map, value }: { map: Record<string, { label: string; style: string }>; value: string }) {
@@ -179,6 +181,9 @@ export function CodePlanPanel({ plan, projectId, onChanged }: { plan: CodePlan; 
   const [selected, setSelected] = useState<Set<number>>(() => new Set(tasks.map((t) => t.seq)));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const generating = plan.status === "running";
+  const now = useNow(generating);
+  const progress = generating ? tasksProgress(tasks, now) : null;
   const counts = tasks.reduce<Record<string, number>>((acc, t) => ({ ...acc, [t.status]: (acc[t.status] ?? 0) + 1 }), {});
 
   // Tickets de Jira (si el proyecto lo usa). Se recargan cuando cambia el plan.
@@ -224,6 +229,11 @@ export function CodePlanPanel({ plan, projectId, onChanged }: { plan: CodePlan; 
           </span>
         )}
       </div>
+      {progress && (
+        <div className="mb-3">
+          <ProgressBar progress={progress} />
+        </div>
+      )}
       {plan.status === "planning" && <p className="text-sm text-muted">El planificador está dividiendo el plan en tareas…</p>}
       {plan.status === "failed" && (
         <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{plan.error}</p>

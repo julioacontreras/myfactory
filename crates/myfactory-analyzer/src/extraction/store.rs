@@ -227,6 +227,24 @@ pub async fn list(pool: &PgPool, module_id: Uuid, limit: i64) -> sqlx::Result<Ve
     rows.iter().map(ExtractionRow::from_row).collect()
 }
 
+/// Duración (segundos) e informe de las últimas extracciones que terminaron
+/// bien, para estimar cuánto tarda una nueva.
+pub async fn history(pool: &PgPool, limit: i64) -> sqlx::Result<Vec<(f64, serde_json::Value)>> {
+    let rows = sqlx::query(
+        "SELECT EXTRACT(EPOCH FROM finished_at - started_at)::float8 AS seconds, report \
+         FROM rules_extractions \
+         WHERE status = 'succeeded' AND started_at IS NOT NULL AND finished_at IS NOT NULL \
+           AND report IS NOT NULL \
+         ORDER BY finished_at DESC LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|r| Ok((r.try_get("seconds")?, r.try_get("report")?)))
+        .collect()
+}
+
 /// Lo que ha gastado myfactory-analyzer en IA en un proyecto (por si
 /// myfactory-tracking no responde).
 pub async fn project_spend(pool: &PgPool, project_id: Uuid) -> sqlx::Result<i64> {
