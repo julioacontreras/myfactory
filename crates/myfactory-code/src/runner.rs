@@ -164,6 +164,17 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                 nothing_left = p.nothing;
             }
         }
+        // Los servicios internos a los que puede llamar: su contrato gRPC.
+        rules_context.push_str(
+            &rules::services(
+                ctx,
+                &project,
+                &listing_commit,
+                &plan.module_name,
+                &plan.module_kind,
+            )
+            .await,
+        );
         // El planificador ve los ficheros de su módulo; el resto del
         // repositorio lo consultan los programadores con sus herramientas.
         let files = ctx
@@ -620,6 +631,20 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         &task.acceptance,
         &stack,
     );
+    // Los contratos de los servicios internos, tal como están en main.
+    let services = rules::services(
+        ctx,
+        &project,
+        "",
+        &plan.module_name,
+        &plan.module_kind,
+    )
+    .await;
+    let brief = if services.is_empty() {
+        brief
+    } else {
+        format!("{brief}\n\n{}", services.trim_end())
+    };
     let mut workspace = Workspace::new(&wt.path).writable_in(&plan.module_name);
     if from_rules {
         workspace = workspace.protect(&rules::protected(&plan.module_name));

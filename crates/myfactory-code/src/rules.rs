@@ -100,6 +100,118 @@ pub fn proto_path(module: &str) -> String {
     format!("{module}/proto/{}.proto", module.replace('-', "_"))
 }
 
+/// Caracteres del contrato de cada servicio en el prompt.
+const MAX_SERVICE_CHARS: usize = 40_000;
+
+/// Variable con la dirección gRPC de un `service`: `PEDIDOS_CORE_GRPC_ADDR`.
+/// Es la que pone myfactory-ship en el Docker Compose.
+pub fn grpc_addr_var(module: &str) -> String {
+    format!(
+        "{}_GRPC_ADDR",
+        module.to_ascii_uppercase().replace('-', "_")
+    )
+}
+
+/// El .proto sin líneas vacías ni la cabecera «Generado por …», para que ocupe
+/// menos en el prompt. Lo demás queda igual: rpc, comentarios, mensajes y enums.
+fn compact_proto(text: &str) -> String {
+    let mut out = String::new();
+    let mut header = true;
+    for line in text.lines() {
+        let t = line.trim();
+        if header && (t.is_empty() || t.starts_with("//")) {
+            continue;
+        }
+        header = false;
+        if !t.is_empty() {
+            out.push_str(line.trim_end());
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Los servicios internos a los que puede llamar un módulo: para cada uno, su
+/// contrato gRPC (cada rpc con lo que recibe y devuelve), su .proto y la
+/// variable con su dirección. `services` son pares (carpeta, .proto). Vacío si
+/// no hay ninguno.
+pub fn services_text(services: &[(String, String)]) -> String {
+    if services.is_empty() {
+        return String::new();
+    }
+    let mut s = String::from(
+        "<servicios>\nServicios internos del proyecto. Este módulo los llama por gRPC con `tonic`: \
+         compila su .proto en `build.rs` con `tonic-prost-build` y `protoc-bin-vendored`, y lee su \
+         dirección de la variable que se indica. Lo que hace uno de ellos se le pide a él: no se \
+         reimplementa ni se sustituye por una versión en memoria, y no queda pendiente decidir a \
+         quién llamar. Los contratos son de solo lectura. Si a un servicio le falta algo que este \
+         módulo necesita (un dato en un mensaje, un rpc), dilo en la tarea en vez de inventarlo.\n",
+    );
+    for (dir, proto) in services {
+        let mut body = compact_proto(proto);
+        if body.chars().count() > MAX_SERVICE_CHARS {
+            body = body.chars().take(MAX_SERVICE_CHARS).collect();
+            body.push_str("\n// [recortado: el contrato completo está en el .proto]\n");
+        }
+        s.push_str(&format!(
+            "\n## {dir}\n- Contrato: `{path}` (desde otro módulo: `../{path}`).\n- Dirección: \
+             `{var}` (en Docker Compose, `http://{dir}:50051`).\n\n```proto\n{body}```\n",
+            path = proto_path(dir),
+            var = grpc_addr_var(dir),
+        ));
+    }
+    s.push_str("</servicios>\n\n");
+    s
+}
+
+/// [`services_text`] de los `service` del proyecto que no son `own`, con sus
+/// .proto en `commit` (vacío: el actual). Solo para módulos `api` y `service`.
+/// Un servicio sin .proto (importado tal cual) no se incluye.
+pub async fn services(ctx: &Ctx, project: &str, commit: &str, own: &str, kind: &str) -> String {
+    use myfactory_proto::memory::v1::{ListModulesRequest, ModuleKind};
+    if !matches!(kind, "api" | "service") {
+        return String::new();
+    }
+    let modules = match ctx
+        .memory
+        .modules
+        .clone()
+        .list_modules(ListModulesRequest {
+            project_id: project.to_owned(),
+        })
+        .await
+    {
+        Ok(r) => r.into_inner().modules,
+        Err(s) => {
+            tracing::warn!(error = %s.message(), "no se pudieron leer los módulos del proyecto");
+            return String::new();
+        }
+    };
+    let mut found = Vec::new();
+    for m in modules
+        .iter()
+        .filter(|m| m.kind == ModuleKind::Service as i32 && m.path != own)
+    {
+        let read = ctx
+            .memory
+            .workspace
+            .clone()
+            .read_files(ReadFilesRequest {
+                project_id: project.to_owned(),
+                commit: commit.to_owned(),
+                paths: vec![proto_path(&m.path)],
+            })
+            .await;
+        if let Ok(r) = read
+            && let Some(f) = r.into_inner().files.into_iter().next()
+            && !f.content.is_empty()
+        {
+            found.push((m.path.clone(), String::from_utf8_lossy(&f.content).into_owned()));
+        }
+    }
+    services_text(&found)
+}
+
 /// Carpetas del módulo que un programador no puede tocar.
 pub fn protected(module: &str) -> Vec<String> {
     vec![
@@ -447,6 +559,26 @@ pub fn missing(root: &Path, module: &str, ids: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn services_give_contract_and_address() {
+        assert_eq!(services_text(&[]), "");
+        let proto = "// Generado por myfactory-rules.\n// No se edita.\n\nsyntax = \"proto3\";\n\n\
+                     service AuthService {\n  // Inicia sesión.\n  rpc Login(LoginRequest) returns (LoginResponse);\n}\n\n\
+                     message LoginRequest {\n  string email = 1;\n\n  string password = 2;\n}\n";
+        let s = services_text(&[("auth-core".into(), proto.into())]);
+        assert!(s.starts_with("<servicios>"), "{s}");
+        assert!(s.contains("## auth-core"), "{s}");
+        assert!(s.contains("`../auth-core/proto/auth_core.proto`"), "{s}");
+        assert!(s.contains("`AUTH_CORE_GRPC_ADDR`"), "{s}");
+        assert!(s.contains("http://auth-core:50051"), "{s}");
+        // El contrato entero, sin la cabecera ni líneas vacías.
+        assert!(s.contains(
+            "  // Inicia sesión.\n  rpc Login(LoginRequest) returns (LoginResponse);"
+        ));
+        assert!(s.contains("message LoginRequest {\n  string email = 1;\n  string password = 2;\n}"));
+        assert!(!s.contains("Generado por"));
+    }
 
     #[test]
     fn ids_and_names() {
