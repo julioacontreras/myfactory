@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::Context;
 use myfactory_proto::memory::v1::{
@@ -138,6 +139,54 @@ async fn execute(ctx: &Arc<Ctx>, job: &AnalysisRow) -> anyhow::Result<(String, S
     Ok((wt.base_commit, summary))
 }
 
+/// Lo que tarda cada etapa de un análisis (`timings` del informe): para ver
+/// dónde se va el tiempo.
+#[derive(Debug)]
+struct Stopwatch {
+    began: Instant,
+    current: Option<(String, Instant)>,
+    stages: Vec<serde_json::Value>,
+}
+
+/// Segundos con una décima (las etapas del análisis suelen durar poco).
+fn tenths(d: std::time::Duration) -> f64 {
+    (d.as_secs_f64() * 10.0).round() / 10.0
+}
+
+impl Stopwatch {
+    fn new() -> Self {
+        Self {
+            began: Instant::now(),
+            current: None,
+            stages: Vec::new(),
+        }
+    }
+
+    /// Empieza la etapa `stage` en `at` y cierra la anterior.
+    fn start(&mut self, stage: &str, at: Instant) {
+        self.close(at);
+        self.current = Some((stage.to_owned(), at));
+    }
+
+    fn close(&mut self, at: Instant) {
+        if let Some((stage, from)) = self.current.take() {
+            self.stages.push(serde_json::json!({
+                "stage": stage,
+                "seconds": tenths(at.saturating_duration_since(from)),
+            }));
+        }
+    }
+
+    /// Cierra la última etapa: `{"total_seconds", "stages": [{stage, seconds}]}`.
+    fn finish(mut self) -> serde_json::Value {
+        self.close(Instant::now());
+        serde_json::json!({
+            "total_seconds": tenths(self.began.elapsed()),
+            "stages": self.stages,
+        })
+    }
+}
+
 async fn analyze_worktree(
     ctx: &Arc<Ctx>,
     job: &AnalysisRow,
@@ -145,6 +194,7 @@ async fn analyze_worktree(
     commit: &str,
 ) -> anyhow::Result<String> {
     let (project, id) = (job.project_id.to_string(), job.id.to_string());
+    let mut watch = Stopwatch::new();
     store::set_commit(&ctx.pool, job.id, commit).await?;
     let root_rel = job.root.as_str();
     let is_import = root_rel == LEGACY_DIR || root_rel.starts_with(&format!("{LEGACY_DIR}/"));
@@ -165,13 +215,13 @@ async fn analyze_worktree(
 
     // El análisis es CPU y disco: va en un hilo de bloqueo. Las etapas llegan
     // por un canal y se registran según pasan.
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, Instant)>();
     let walk_root = root.clone();
     // Los ficheros se leen y se parsean una vez: las partes propuestas salen
     // del mismo `Scan`.
     let task = tokio::task::spawn_blocking(move || {
         let mut progress = |stage: &str| {
-            let _ = tx.send(stage.to_owned());
+            let _ = tx.send((stage.to_owned(), Instant::now()));
         };
         let scan = analysis::scan(&walk_root, &mut progress)?;
         let output = analysis::build(&scan, progress);
@@ -188,7 +238,8 @@ async fn analyze_worktree(
         step.commit = commit.to_owned();
         tracker::record_best_effort(&ctx.tracker, step)
     };
-    while let Some(stage) = rx.recv().await {
+    while let Some((stage, at)) = rx.recv().await {
+        watch.start(&stage, at);
         progress(stage).await;
     }
     let (scan, output) = task
@@ -197,6 +248,7 @@ async fn analyze_worktree(
         .with_context(|| format!("no se pudo leer la carpeta {root_rel}/"))?;
 
     // Vulnerabilidades.
+    watch.start("Vulnerabilidades (Trivy)", Instant::now());
     progress("Vulnerabilidades (Trivy)".into()).await;
     let security = security::scan(&root, &ctx.config.trivy).await;
     if !security.available {
@@ -204,6 +256,7 @@ async fn analyze_worktree(
     }
 
     // Grafo.
+    watch.start("Grafo", Instant::now());
     progress(format!("Grafo de {root_rel}")).await;
     let graph = ctx
         .memory
@@ -224,7 +277,8 @@ async fn analyze_worktree(
         .into_inner();
 
     // Plan e informe.
-    progress("Plan e informe PDF".into()).await;
+    watch.start("Plan", Instant::now());
+    progress("Plan".into()).await;
     let project_name = ctx
         .memory
         .projects
@@ -239,6 +293,7 @@ async fn analyze_worktree(
     let root_title = root_rel.rsplit('/').next().unwrap_or(root_rel);
     let plan_markdown = plan::generate(root_title, root_rel, commit, report, &security, &[]);
     let proposed = if is_import {
+        watch.start("Módulos propuestos y hechos", Instant::now());
         progress("Módulos propuestos".into()).await;
         let parts = propose_modules(&scan, root_rel, report, &security, &output.facts).await;
         // Hechos de cada parte, con las rutas relativas al repositorio: son
@@ -291,6 +346,8 @@ async fn analyze_worktree(
         map.insert("proposed_modules".into(), proposed.clone().into());
     }
     // Sin PDF el análisis sigue siendo válido: se registra y se continúa.
+    watch.start("Informe PDF", Instant::now());
+    progress("Informe PDF".into()).await;
     let pdf = match pdf::render(&project_name, &result, &ctx.config.typst).await {
         Ok(bytes) => Some(bytes),
         Err(e) => {
@@ -322,6 +379,11 @@ async fn analyze_worktree(
             // El informe ya está guardado: el resumen del módulo no es crítico.
             tracing::warn!(error = %e, "no se pudo guardar el resumen en el módulo");
         }
+    }
+
+    // Lo que tardó cada etapa (sin guardar el informe, que es lo último).
+    if let serde_json::Value::Object(map) = &mut result {
+        map.insert("timings".into(), watch.finish());
     }
 
     // Al final, para que quien vea el análisis terminado ya tenga el resumen.
@@ -610,6 +672,23 @@ fn to_code_file(root: &str, f: &CodeFileInfo) -> CodeFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopwatch_times_each_stage_until_the_next() {
+        let mut w = Stopwatch::new();
+        let t0 = w.began;
+        w.start("Leyendo ficheros", t0);
+        w.start("Endpoints", t0 + std::time::Duration::from_millis(1500));
+        w.start("Grafo", t0 + std::time::Duration::from_millis(4250));
+        let t = w.finish();
+        let stages = t["stages"].as_array().unwrap();
+        assert_eq!(stages.len(), 3);
+        assert_eq!(stages[0]["stage"], "Leyendo ficheros");
+        assert_eq!(stages[0]["seconds"], 1.5);
+        assert_eq!(stages[1]["seconds"], 2.8);
+        assert_eq!(stages[2]["stage"], "Grafo");
+        assert!(t["total_seconds"].as_f64().unwrap() >= 0.0);
+    }
 
     /// Compila el PDF de un proyecto con dos partes. Necesita Typst: se salta
     /// si no está `TEST_TYPST_BIN`. Con `TEST_PDF_OUT` deja el PDF ahí.

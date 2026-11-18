@@ -5,6 +5,8 @@ import { useState } from "react";
 import { Link } from "react-router";
 
 import type { ModuleRules as Rules, Step } from "../api/client";
+import { extractionTimings, formatSpan } from "../lib/timings";
+import { TimingsTable } from "./Timings";
 import { extractionProgress } from "../lib/progress";
 import {
   decisions,
@@ -185,6 +187,7 @@ export function ModuleRulesCard({
   const ss = rules ? screens(rules) : [];
   const deps = rules ? dependencies(rules) : [];
   const missing = uncovered(rules?.extraction);
+  const timings = rules?.extraction?.status === "succeeded" ? extractionTimings(rules.extraction) : null;
   const hasRules = ts.length > 0;
   const running = extracting(rules);
   const now = useNow(running);
@@ -245,6 +248,19 @@ export function ModuleRulesCard({
         </span>
       </p>
       {progress && <ProgressBar progress={progress} />}
+      {timings && (
+        <details className="mt-3 rounded-lg border border-line">
+          <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">
+            Tiempos de la extracción{" "}
+            <span className="font-normal text-muted">
+              ({formatSpan(timings.total)}; el paso más lento: {timings.slowest})
+            </span>
+          </summary>
+          <div className="border-t border-line px-3 py-2">
+            <TimingsTable timings={timings} />
+          </div>
+        </details>
+      )}
       {hasRules && (
         <p className="mt-1 text-sm">
           <span className="font-semibold">Estado: </span>

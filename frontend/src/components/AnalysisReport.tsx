@@ -7,6 +7,8 @@ import { countByEcosystem, KIND_LABEL, STYLE_LABEL, type Report } from "../lib/r
 import { api } from "../api/client";
 import { PlanSection, SecuritySection } from "./SecurityReport";
 import { Card } from "./ui";
+import { TimingsTable } from "./Timings";
+import { analysisTimings } from "../lib/timings";
 
 function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
   return (
@@ -90,6 +92,7 @@ export function AnalysisReport({
   const a11y = report.accessibility;
   const langs = report.languages.filter((l) => l.programming);
   const ecosystems = countByEcosystem(report.dependencies);
+  const timings = analysisTimings(report);
 
   return (
     <div className="space-y-6">
@@ -131,6 +134,12 @@ export function AnalysisReport({
           </Link>
         </p>
       </Card>
+
+      {timings && (
+        <Card title="Tiempos del análisis">
+          <TimingsTable timings={timings} />
+        </Card>
+      )}
 
       <SecuritySection security={report.security} />
 
