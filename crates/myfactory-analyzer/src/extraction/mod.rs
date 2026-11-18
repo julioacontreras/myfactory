@@ -19,10 +19,11 @@ pub mod store;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use myfactory_llm::settings::LlmSettings;
-use myfactory_llm::{Effort, LlmError, Message, Request, StopReason};
+use myfactory_llm::{Effort, LlmError, Message, Request, Response, StopReason};
 use myfactory_proto::memory::v1::{
     AcquireWorktreeRequest, GetLlmSettingsRequest, GetModuleRequest, IntegrateRequest, ModuleKind,
     ReadFilesRequest, ReleaseWorktreeRequest, WorktreeMode, integrate_response,
@@ -441,6 +442,50 @@ fn is_schema_error(e: &LlmError) -> bool {
     )
 }
 
+/// Esperas antes de cada reintento de una llamada que falló por la red o
+/// por el proveedor. La primera, corta (un corte de red); las siguientes,
+/// más largas (el equipo al despertar, el proveedor sobrecargado).
+const RETRY_WAITS: [Duration; 3] = [
+    Duration::from_secs(30),
+    Duration::from_secs(2 * 60),
+    Duration::from_secs(5 * 60),
+];
+
+/// Fallos pasajeros: la misma llamada puede ir bien más tarde. No la cuota
+/// de la suscripción (tarda horas en volver) ni las credenciales.
+fn is_transient(e: &LlmError) -> bool {
+    match e {
+        LlmError::Transport(_) | LlmError::Overloaded => true,
+        LlmError::Server { status, .. } => *status >= 500,
+        _ => false,
+    }
+}
+
+impl Caller {
+    /// [`Caller::call`], repitiendo los fallos pasajeros: una llamada que
+    /// se cuelga o se queda sin red no tumba toda la extracción.
+    async fn call_retrying(&mut self, req: Request) -> Result<Response, CallError> {
+        let mut waits = RETRY_WAITS.iter();
+        loop {
+            match self.call(req.clone()).await {
+                Err(CallError::Llm(e)) if is_transient(&e) => {
+                    let Some(wait) = waits.next() else {
+                        return Err(CallError::Llm(e));
+                    };
+                    tracing::warn!(
+                        extraction = %self.extraction_id,
+                        error = %e,
+                        wait_secs = wait.as_secs(),
+                        "la llamada al modelo falló: se repite"
+                    );
+                    tokio::time::sleep(*wait).await;
+                }
+                r => return r,
+            }
+        }
+    }
+}
+
 #[tonic::async_trait]
 impl agent::Ask for Caller {
     async fn ask(
@@ -454,7 +499,7 @@ impl agent::Ask for Caller {
         req.max_tokens = 32_000;
         req.effort = Some(Effort::High);
         req.json_schema = schema.filter(|_| self.structured).cloned();
-        let r = match self.call(req.clone()).await {
+        let r = match self.call_retrying(req.clone()).await {
             // La pregunta falla por el esquema: se repite sin él y la
             // respuesta se lee igual, como texto.
             // - La API lo rechaza (InvalidRequest: demasiado complejo, una
@@ -474,7 +519,7 @@ impl agent::Ask for Caller {
                     "la pregunta con esquema de respuesta falló: se repite sin él"
                 );
                 req.json_schema = None;
-                self.call(req).await?
+                self.call_retrying(req).await?
             }
             r => r?,
         };

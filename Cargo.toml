@@ -67,3 +67,12 @@ thiserror = "2"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Sin esto, target/ llegaba a ~70 GB: cada binario de test llevaba los símbolos
+# de depuración completos de las ~450 dependencias. Las trazas de error siguen
+# dando fichero y línea del código propio.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
