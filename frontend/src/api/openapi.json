@@ -1221,6 +1221,54 @@
         }
       }
     },
+    "/api/plans/{plan_id}/stop": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Para el plan y lo vuelve a dejar propuesto, para elegir de nuevo qué\ntareas aprobar. Las integradas no se tocan; las que están en marcha\nvuelven a estar pendientes cuando se paran.",
+        "operationId": "stop_plan",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodePlan"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects": {
       "get": {
         "tags": [

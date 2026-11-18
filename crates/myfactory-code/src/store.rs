@@ -726,8 +726,70 @@ pub async fn latest_done_plans(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
     .await
 }
 
-/// Al arrancar: lo que estaba en marcha vuelve a la cola.
+/// Para un plan: lo devuelve a «propuesto». Las tareas sin integrar vuelven
+/// a estar pendientes de aprobación; a las que están en marcha se les pide
+/// que paren (vuelven al soltarlas el runner, ver [`back_if_stopped`]).
+/// Devuelve (las que vuelven ya, las que se están parando); `None` si el
+/// plan no está en marcha ni terminado.
+pub async fn stop_plan(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<Option<(u64, u64)>> {
+    let mut tx = pool.begin().await?;
+    let plan = sqlx::query(
+        "UPDATE plans SET status = 'proposed', updated_at = now() \
+         WHERE id = $1 AND status IN ('running', 'done')",
+    )
+    .bind(plan_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if plan == 0 {
+        return Ok(None);
+    }
+    let back = sqlx::query(
+        "UPDATE tasks SET status = 'proposed', status_reason = '', finished_at = NULL, \
+         cancel_requested = false \
+         WHERE plan_id = $1 AND status IN ('queued', 'skipped', 'blocked', 'failed', 'cancelled')",
+    )
+    .bind(plan_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let stopping = sqlx::query(
+        "UPDATE tasks SET cancel_requested = true \
+         WHERE plan_id = $1 AND status IN ('running', 'verifying')",
+    )
+    .bind(plan_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(Some((back, stopping)))
+}
+
+/// Una tarea que el runner acaba de soltar sin integrar vuelve a estar
+/// pendiente si su plan se paró mientras tanto.
+pub async fn back_if_stopped(pool: &PgPool, task_id: Uuid) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE tasks t SET status = 'proposed', status_reason = '', finished_at = NULL, \
+         cancel_requested = false \
+         WHERE t.id = $1 AND t.status IN ('cancelled', 'blocked', 'failed', 'queued') \
+         AND EXISTS (SELECT 1 FROM plans p WHERE p.id = t.plan_id AND p.status = 'proposed')",
+    )
+    .bind(task_id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// Al arrancar: lo que estaba en marcha vuelve a la cola (o, si su plan se
+/// paró, a estar pendiente de aprobación).
 pub async fn recover(pool: &PgPool) -> sqlx::Result<u64> {
+    sqlx::query(
+        "UPDATE tasks t SET status = 'proposed', status_reason = '', cancel_requested = false \
+         WHERE t.status IN ('running', 'verifying') \
+         AND EXISTS (SELECT 1 FROM plans p WHERE p.id = t.plan_id AND p.status = 'proposed')",
+    )
+    .execute(pool)
+    .await?;
     let t = sqlx::query(
         "UPDATE tasks SET status = 'queued', queued_at = now(), \
          status_reason = 'Reanudada tras reiniciar el servicio' \

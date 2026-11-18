@@ -41,13 +41,24 @@ export function toggleSelection(tasks: CodeTask[], selected: Set<number>, seq: n
     };
     unselect(seq);
   } else {
+    // Las dependencias integradas ya están hechas: no hace falta elegirlas.
     const select = (s: number) => {
       next.add(s);
-      for (const d of bySeq.get(s)?.depends_on ?? []) if (!next.has(d)) select(d);
+      for (const d of bySeq.get(s)?.depends_on ?? [])
+        if (!next.has(d) && bySeq.get(d)?.status !== "integrated") select(d);
     };
     select(seq);
   }
   return next;
+}
+
+/** Tareas que se pueden aprobar (las pendientes: tras parar un plan, no las integradas). */
+export const approvable = (tasks: CodeTask[]) => tasks.filter((t) => t.status === "proposed");
+
+/** Se puede parar el plan y volver a elegir: en marcha, o terminado con tareas sin integrar. */
+export function canStop(plan: { status: string; tasks: CodeTask[] }): boolean {
+  if (plan.status === "running") return true;
+  return plan.status === "done" && plan.tasks.some((t) => ["skipped", "blocked", "failed", "cancelled"].includes(t.status));
 }
 
 /** Tareas de las que espera una tarea en cola (dependencias sin integrar). */

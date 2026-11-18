@@ -25,6 +25,10 @@ service CodeService {
   rpc RetryTask(RetryTaskRequest) returns (Task);
   // Cancela una tarea pendiente, en cola o en marcha.
   rpc CancelTask(CancelTaskRequest) returns (Task);
+  // Para un plan en marcha (o terminado) y lo vuelve a dejar propuesto: las
+  // tareas sin integrar vuelven a estar pendientes de aprobación (las que
+  // están en marcha, cuando se paran). Las integradas no se tocan.
+  rpc StopPlan(StopPlanRequest) returns (Plan);
 }
 
 enum PlanStatus {
@@ -131,4 +135,9 @@ message RetryTaskRequest {
 message CancelTaskRequest {
   string task_id = 1;
   string requested_by = 2;
+}
+
+message StopPlanRequest {
+  string plan_id = 1;
+  string stopped_by = 2;
 }

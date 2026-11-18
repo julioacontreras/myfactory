@@ -9,7 +9,9 @@ import { formatDate, formatTokenUse, shortCommit } from "../lib/format";
 import { tasksProgress } from "../lib/progress";
 import { formatSpan } from "../lib/timings";
 import {
+  approvable,
   canCancel,
+  canStop,
   canRetry,
   COMPLEXITY_LABEL,
   PLAN_STATUS,
@@ -215,7 +217,9 @@ export function CodePlanPanel({
 }) {
   const tasks = plan.tasks;
   const proposed = plan.status === "proposed";
-  const [selected, setSelected] = useState<Set<number>>(() => new Set(tasks.map((t) => t.seq)));
+  const [selected, setSelected] = useState<Set<number>>(() => new Set(approvable(tasks).map((t) => t.seq)));
+  // Tras parar el plan, las que estaban en marcha tardan en soltarse.
+  const stopping = proposed ? tasks.filter((t) => t.status === "running" || t.status === "verifying").length : 0;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const generating = plan.status === "running";
@@ -242,6 +246,28 @@ export function CodePlanPanel({
       })
       .catch(() => setTickets(new Map()));
   }, [projectId, plan.id, proposed, stamp]);
+
+  const stop = async () => {
+    const running = tasks.filter((t) => t.status === "running" || t.status === "verifying").length;
+    if (
+      !confirm(
+        "¿Parar la generación y volver a elegir las tareas? Las que no están integradas vuelven a estar pendientes" +
+          (running ? ` (las ${running} en marcha, cuando se paren)` : "") +
+          ". El código ya integrado no se toca.",
+      )
+    )
+      return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.stopCodePlan(plan.id);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const approve = async () => {
     setBusy(true);
@@ -270,6 +296,17 @@ export function CodePlanPanel({
             {counts.blocked ? ` · ${counts.blocked} bloqueadas` : ""}
           </span>
         )}
+        {canStop(plan) && (
+          <Button
+            variant="secondary"
+            className="ml-auto"
+            onClick={() => void stop()}
+            disabled={busy}
+            title="Para la generación y vuelve a las tareas propuestas, para elegir de nuevo cuáles aprobar"
+          >
+            {plan.status === "running" ? "Parar y volver a elegir" : "Volver a elegir tareas"}
+          </Button>
+        )}
       </div>
       {progress && (
         <div className="mb-3">
@@ -284,11 +321,15 @@ export function CodePlanPanel({
       )}
       {proposed && (
         <div className="mb-2 flex items-center gap-3">
-          <Button onClick={approve} disabled={busy || selected.size === 0}>
+          <Button onClick={approve} disabled={busy || selected.size === 0 || stopping > 0}>
             Aprobar {selected.size} {selected.size === 1 ? "tarea" : "tareas"}
           </Button>
           <p className="text-xs text-muted">
-            Cada tarea aprobada se programa en su propia rama, se verifica (build, tests y revisión) y se integra en main.
+            {stopping > 0
+              ? `Parando ${stopping} ${stopping === 1 ? "tarea" : "tareas"} en marcha: cuando se paren, podrás aprobar.`
+              : (counts.integrated ?? 0) > 0
+                ? `Las ${counts.integrated} integradas ya están hechas. Elige cuáles de las pendientes se programan.`
+                : "Cada tarea aprobada se programa en su propia rama, se verifica (build, tests y revisión) y se integra en main."}
           </p>
         </div>
       )}
@@ -309,7 +350,7 @@ export function CodePlanPanel({
               task={t}
               tasks={tasks}
               projectId={projectId}
-              selectable={proposed}
+              selectable={proposed && t.status === "proposed"}
               selected={selected.has(t.seq)}
               onToggle={() => setSelected((s) => toggleSelection(tasks, s, t.seq))}
               onChanged={onChanged}

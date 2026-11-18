@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use myfactory_proto::code::v1::{
     ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetPlanRequest, ListPlansRequest,
-    ListPlansResponse, Plan, RetryTaskRequest, Task, code_service_server::CodeService,
+    ListPlansResponse, Plan, RetryTaskRequest, StopPlanRequest, Task,
+    code_service_server::CodeService,
 };
 use myfactory_proto::memory::v1::{
     GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest, ListFilesRequest, ModuleKind,
@@ -259,7 +260,26 @@ impl CodeService for Coder {
             ));
         }
         let tasks = store::tasks_of(&self.ctx.pool, id).await.map_err(db)?;
-        let all: HashSet<i32> = tasks.iter().map(|t| t.seq).collect();
+        // Tras parar el plan, las que estaban en marcha tardan en soltarse.
+        if tasks
+            .iter()
+            .any(|t| matches!(t.status.as_str(), "running" | "verifying"))
+        {
+            return Err(Status::failed_precondition(
+                "todavía hay tareas parándose: espera a que terminen de pararse",
+            ));
+        }
+        // Las integradas (de antes de parar el plan) ya están hechas.
+        let done: HashSet<i32> = tasks
+            .iter()
+            .filter(|t| t.status == "integrated")
+            .map(|t| t.seq)
+            .collect();
+        let all: HashSet<i32> = tasks
+            .iter()
+            .filter(|t| t.status == "proposed")
+            .map(|t| t.seq)
+            .collect();
         let approved: HashSet<i32> = if req.approved_seqs.is_empty() {
             all.clone()
         } else {
@@ -272,7 +292,11 @@ impl CodeService for Coder {
         }
         // Una tarea aprobada no puede depender de otra que no se aprueba.
         for t in tasks.iter().filter(|t| approved.contains(&t.seq)) {
-            if let Some(d) = t.depends_on.iter().find(|d| !approved.contains(d)) {
+            if let Some(d) = t
+                .depends_on
+                .iter()
+                .find(|d| !approved.contains(d) && !done.contains(d))
+            {
                 return Err(Status::invalid_argument(format!(
                     "la tarea {} depende de la {d}, que no está aprobada",
                     t.seq
@@ -292,6 +316,39 @@ impl CodeService for Coder {
         )
         .await;
         self.ctx.wake.notify_waiters();
+        Ok(Response::new(self.plan_with_tasks(id).await?))
+    }
+
+    async fn stop_plan(&self, request: Request<StopPlanRequest>) -> Result<Response<Plan>, Status> {
+        let req = request.into_inner();
+        let id = uuid(&req.plan_id, "plan_id")?;
+        let plan = store::get_plan(&self.ctx.pool, id)
+            .await
+            .map_err(db)?
+            .ok_or_else(|| Status::not_found("el plan no existe"))?;
+        let Some((back, stopping)) = store::stop_plan(&self.ctx.pool, id).await.map_err(db)? else {
+            return Err(Status::failed_precondition(
+                "solo se para un plan en marcha o terminado",
+            ));
+        };
+        self.step(
+            &plan.project_id.to_string(),
+            &plan.id.to_string(),
+            "plan.stopped",
+            StepStatus::Progress,
+            if stopping > 0 {
+                format!(
+                    "Plan parado por {}: {back} tareas vuelven a estar pendientes y {stopping} se están parando",
+                    who(&req.stopped_by)
+                )
+            } else {
+                format!(
+                    "Plan parado por {}: {back} tareas vuelven a estar pendientes de aprobación",
+                    who(&req.stopped_by)
+                )
+            },
+        )
+        .await;
         Ok(Response::new(self.plan_with_tasks(id).await?))
     }
 

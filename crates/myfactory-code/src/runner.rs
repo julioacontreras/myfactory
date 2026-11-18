@@ -850,6 +850,26 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     if !matches!(outcome, Ok(Outcome::Requeued)) {
         sandbox::cleanup(&ctx.config.sandbox_root, &project, &job);
     }
+    // Si el plan se paró mientras tanto, la tarea vuelve a estar pendiente.
+    match store::back_if_stopped(&ctx.pool, task.id).await {
+        Ok(true) => {
+            record(
+                ctx,
+                &project,
+                &job,
+                "task.stopped",
+                StepStatus::Progress,
+                format!(
+                    "Tarea {} parada: vuelve a estar pendiente de aprobación",
+                    task.seq
+                ),
+                "",
+            )
+            .await;
+        }
+        Ok(false) => {}
+        Err(e) => tracing::error!(error = %e, "no se pudo devolver la tarea a pendiente"),
+    }
     outcome.map(|_| ())
 }
 

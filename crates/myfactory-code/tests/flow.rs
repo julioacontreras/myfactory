@@ -491,7 +491,10 @@ async fn plan_approve_program_verify_integrate() {
     for action in ["plan.planner", "task.program", "task.reviewing"] {
         assert!(steps.iter().any(|s| s.action == action), "falta {action}");
     }
-    assert!(plan.planning_ms > 0, "se guarda lo que tardó la planificación");
+    assert!(
+        plan.planning_ms > 0,
+        "se guarda lo que tardó la planificación"
+    );
     let integrated = plan
         .tasks
         .iter()
@@ -579,6 +582,35 @@ async fn plan_approve_program_verify_integrate() {
     let plan2 = wait(&mut code, &plan2.id, |pl| pl.status() == PlanStatus::Done).await;
     assert_eq!(plan2.tasks[0].status(), TaskStatus::Blocked);
     assert!(plan2.tasks[0].status_reason.contains("cyber"));
+
+    // Parar el plan lo vuelve a dejar propuesto: la bloqueada vuelve a estar
+    // pendiente de aprobación. Un plan ya propuesto no se para.
+    let stopped = code
+        .stop_plan(myfactory_proto::code::v1::StopPlanRequest {
+            plan_id: plan2.id.clone(),
+            stopped_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(stopped.status(), PlanStatus::Proposed);
+    assert_eq!(stopped.tasks[0].status(), TaskStatus::Proposed);
+    assert!(stopped.tasks[0].status_reason.is_empty());
+    let again = code
+        .stop_plan(myfactory_proto::code::v1::StopPlanRequest {
+            plan_id: plan2.id.clone(),
+            stopped_by: "test".into(),
+        })
+        .await;
+    assert_eq!(again.unwrap_err().code(), tonic::Code::FailedPrecondition);
+    assert!(
+        tracker
+            .steps
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.action == "plan.stopped" && s.job_id == plan2.id)
+    );
 
     // El presupuesto del proyecto es común: lo que gasta myfactory-ship con el
     // LLM también cuenta, y el planificador ya no llama al modelo.

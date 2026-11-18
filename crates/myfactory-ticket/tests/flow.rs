@@ -151,6 +151,12 @@ impl CodeService for FakeCode {
         let r = r.into_inner();
         self.record("cancel", &r.task_id, &r.requested_by)
     }
+    async fn stop_plan(
+        &self,
+        _: Request<myfactory_proto::code::v1::StopPlanRequest>,
+    ) -> Result<Response<Plan>, Status> {
+        Err(Status::unimplemented("stop_plan"))
+    }
 }
 
 async fn pool(url: &str, prefix: &str) -> sqlx::PgPool {
