@@ -729,6 +729,12 @@ pub struct CodeTask {
     pub tokens_read: i64,
     /// Tokens que escribió el modelo.
     pub tokens_written: i64,
+    /// Tiempo de cada etapa, sumando todos los ciclos: el programador
+    /// (modelo y herramientas), build y tests, revisión e integración.
+    pub program_seconds: f64,
+    pub checks_seconds: f64,
+    pub review_seconds: f64,
+    pub integrate_seconds: f64,
     pub commit: String,
     pub changed_paths: Vec<String>,
     pub started_at: Option<DateTime<Utc>>,
@@ -755,6 +761,10 @@ impl From<myfactory_proto::code::v1::Task> for CodeTask {
             cost_usd: t.cost_micros_usd as f64 / 1e6,
             tokens_read: t.tokens_read,
             tokens_written: t.tokens_written,
+            program_seconds: t.program_ms as f64 / 1000.0,
+            checks_seconds: t.checks_ms as f64 / 1000.0,
+            review_seconds: t.review_ms as f64 / 1000.0,
+            integrate_seconds: t.integrate_ms as f64 / 1000.0,
             started_at: ts(t.started_at),
             finished_at: ts(t.finished_at),
             id: t.id,
@@ -793,6 +803,8 @@ pub struct CodePlan {
     /// Planificador y tareas: entrada + caché (leída y escrita).
     pub tokens_read: i64,
     pub tokens_written: i64,
+    /// Del inicio a las tareas propuestas; 0 si no ha terminado.
+    pub planning_seconds: f64,
     /// Vacío en los listados.
     pub tasks: Vec<CodeTask>,
     pub created_at: Option<DateTime<Utc>>,
@@ -815,6 +827,7 @@ impl From<myfactory_proto::code::v1::Plan> for CodePlan {
             cost_usd: p.cost_micros_usd as f64 / 1e6,
             tokens_read: p.tokens_read,
             tokens_written: p.tokens_written,
+            planning_seconds: p.planning_ms as f64 / 1000.0,
             created_at: ts(p.created_at),
             updated_at: ts(p.updated_at),
             tasks: p.tasks.into_iter().map(Into::into).collect(),

@@ -71,6 +71,11 @@ message Task {
   google.protobuf.Timestamp finished_at = 19;
   int64 tokens_read = 20;                 // entrada + caché
   int64 tokens_written = 21;              // salida
+  // Tiempo de cada etapa, sumando todos los ciclos (milisegundos).
+  int64 program_ms = 22;                  // el programador (modelo y herramientas)
+  int64 checks_ms = 23;                   // build y tests
+  int64 review_ms = 24;                   // revisión del diff
+  int64 integrate_ms = 25;                // integración en main
 }
 
 message Plan {
@@ -88,6 +93,7 @@ message Plan {
   string module_name = 12;                // también es la carpeta del módulo
   int64 tokens_read = 13;                 // planificador + todas las tareas
   int64 tokens_written = 14;
+  int64 planning_ms = 15;                 // del inicio a las tareas propuestas; 0 si no ha terminado
 }
 
 message CreatePlanRequest {
