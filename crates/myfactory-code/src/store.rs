@@ -35,13 +35,14 @@ pub struct PlanRow {
     pub cost_micros: i64,
     pub tokens_read: i64,
     pub tokens_written: i64,
+    pub planning_ms: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 const PLAN_COLUMNS: &str = "id, project_id, module_id, module_name, module_analysis, status, \
     error, base_commit, requested_by, plan_markdown, llm_settings, cost_micros, created_at, \
-    updated_at, module_kind, rules_commit, tokens_read, tokens_written";
+    updated_at, module_kind, rules_commit, tokens_read, tokens_written, planning_ms";
 
 impl PlanRow {
     fn from_row(r: &PgRow) -> sqlx::Result<Self> {
@@ -62,6 +63,7 @@ impl PlanRow {
             cost_micros: r.try_get("cost_micros")?,
             tokens_read: r.try_get("tokens_read")?,
             tokens_written: r.try_get("tokens_written")?,
+            planning_ms: r.try_get("planning_ms")?,
             created_at: r.try_get("created_at")?,
             updated_at: r.try_get("updated_at")?,
         })
@@ -88,6 +90,7 @@ impl PlanRow {
             cost_micros_usd: self.cost_micros + task_cost,
             tokens_read: self.tokens_read + task_read,
             tokens_written: self.tokens_written + task_written,
+            planning_ms: self.planning_ms,
             tasks,
             created_at: Some(timestamp(self.created_at)),
             updated_at: Some(timestamp(self.updated_at)),
@@ -117,6 +120,7 @@ pub struct TaskRow {
     pub cost_micros: i64,
     pub tokens_read: i64,
     pub tokens_written: i64,
+    pub times: StageTimes,
     pub extra_budget_micros: i64,
     pub commit: String,
     pub changed_paths: Vec<String>,
@@ -128,7 +132,7 @@ pub struct TaskRow {
 const TASK_COLUMNS: &str = "id, plan_id, project_id, seq, title, description, files, acceptance, \
     complexity, depends_on, status, status_reason, cycles, profile, model, cost_micros, \
     extra_budget_micros, commit, changed_paths, cancel_requested, started_at, finished_at, \
-    tokens_read, tokens_written";
+    tokens_read, tokens_written, program_ms, checks_ms, review_ms, integrate_ms";
 
 fn strings(v: serde_json::Value) -> Vec<String> {
     serde_json::from_value(v).unwrap_or_default()
@@ -170,6 +174,12 @@ impl TaskRow {
             cost_micros: r.try_get("cost_micros")?,
             tokens_read: r.try_get("tokens_read")?,
             tokens_written: r.try_get("tokens_written")?,
+            times: StageTimes {
+                program_ms: r.try_get("program_ms")?,
+                checks_ms: r.try_get("checks_ms")?,
+                review_ms: r.try_get("review_ms")?,
+                integrate_ms: r.try_get("integrate_ms")?,
+            },
             extra_budget_micros: r.try_get("extra_budget_micros")?,
             commit: r.try_get("commit")?,
             changed_paths: strings(r.try_get("changed_paths")?),
@@ -198,12 +208,69 @@ impl TaskRow {
             cost_micros_usd: self.cost_micros,
             tokens_read: self.tokens_read,
             tokens_written: self.tokens_written,
+            program_ms: self.times.program_ms,
+            checks_ms: self.times.checks_ms,
+            review_ms: self.times.review_ms,
+            integrate_ms: self.times.integrate_ms,
             commit: self.commit.clone(),
             changed_paths: self.changed_paths.clone(),
             started_at: self.started_at.map(timestamp),
             finished_at: self.finished_at.map(timestamp),
         }
     }
+}
+
+/// Tiempo de cada etapa de una tarea, sumando sus ciclos (milisegundos).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StageTimes {
+    pub program_ms: i64,
+    pub checks_ms: i64,
+    pub review_ms: i64,
+    pub integrate_ms: i64,
+}
+
+/// Etapa de una tarea, para sumarle tiempo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Program,
+    Checks,
+    Review,
+    Integrate,
+}
+
+impl Stage {
+    fn column(self) -> &'static str {
+        match self {
+            Stage::Program => "program_ms",
+            Stage::Checks => "checks_ms",
+            Stage::Review => "review_ms",
+            Stage::Integrate => "integrate_ms",
+        }
+    }
+}
+
+/// Suma lo que tardó una etapa de la tarea.
+pub async fn add_stage_time(pool: &PgPool, id: Uuid, stage: Stage, ms: i64) -> sqlx::Result<()> {
+    let col = stage.column();
+    // Solo se interpola el nombre de la columna, que es una constante.
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE tasks SET {col} = {col} + $2 WHERE id = $1"
+    )))
+    .bind(id)
+    .bind(ms)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Guarda lo que tardó la planificación.
+pub async fn set_planning_time(pool: &PgPool, id: Uuid, ms: i64) -> sqlx::Result<()> {
+    sqlx::query("UPDATE plans SET planning_ms = $2 WHERE id = $1")
+        .bind(id)
+        .bind(ms)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// Coste y tokens de una llamada al modelo.

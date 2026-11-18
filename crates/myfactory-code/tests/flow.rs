@@ -485,6 +485,19 @@ async fn plan_approve_program_verify_integrate() {
             .iter()
             .any(|s| s.action == "task.integrated" && !s.commit.is_empty())
     );
+    // Etapas en Tracking: el planificador, cada ciclo del programador y la
+    // revisión; y los tiempos guardados (la planificación y lo que programó
+    // la tarea integrada).
+    for action in ["plan.planner", "task.program", "task.reviewing"] {
+        assert!(steps.iter().any(|s| s.action == action), "falta {action}");
+    }
+    assert!(plan.planning_ms > 0, "se guarda lo que tardó la planificación");
+    let integrated = plan
+        .tasks
+        .iter()
+        .find(|t| t.status() == TaskStatus::Integrated)
+        .unwrap();
+    assert!(integrated.program_ms + integrated.checks_ms + integrated.review_ms > 0);
 
     // Mientras la tarea 2 espera, el módulo se renombra: al reintentarla
     // escribe en la carpeta nueva.

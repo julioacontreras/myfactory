@@ -154,6 +154,8 @@ function ModulePlan({ module }: { module: Module }) {
 
   // Último plan de generación y sus tareas, al día con los pasos en vivo.
   const [codePlan, setCodePlan] = useState<CodePlan | null>(null);
+  // Lo que tardó en planificarse cada plan anterior: para estimar el actual.
+  const [previousPlanning, setPreviousPlanning] = useState<number[]>([]);
   const { steps } = useSteps(project.id);
   const lastCodeStep = useMemo(
     () => steps.find((st) => st.service === "myfactory-code")?.id ?? 0,
@@ -161,6 +163,7 @@ function ModulePlan({ module }: { module: Module }) {
   );
   const loadCodePlan = useCallback(async () => {
     const { plans } = await api.listCodePlans(module.id);
+    setPreviousPlanning(plans.slice(1).map((p) => p.planning_seconds));
     setCodePlan(plans[0] ? await api.getCodePlan(plans[0].id) : null);
   }, [module.id]);
   useEffect(() => {
@@ -451,6 +454,8 @@ function ModulePlan({ module }: { module: Module }) {
               plan={codePlan}
               projectId={project.id}
               onChanged={loadCodePlan}
+              steps={steps}
+              previousPlanning={previousPlanning}
             />
           </Card>
         </div>

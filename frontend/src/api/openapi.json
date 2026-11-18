@@ -2741,6 +2741,7 @@
           "cost_usd",
           "tokens_read",
           "tokens_written",
+          "planning_seconds",
           "tasks"
         ],
         "properties": {
@@ -2774,6 +2775,11 @@
           },
           "module_name": {
             "type": "string"
+          },
+          "planning_seconds": {
+            "type": "number",
+            "format": "double",
+            "description": "Del inicio a las tareas propuestas; 0 si no ha terminado."
           },
           "project_id": {
             "type": "string"
@@ -2844,6 +2850,10 @@
           "cost_usd",
           "tokens_read",
           "tokens_written",
+          "program_seconds",
+          "checks_seconds",
+          "review_seconds",
+          "integrate_seconds",
           "commit",
           "changed_paths"
         ],
@@ -2859,6 +2869,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "checks_seconds": {
+            "type": "number",
+            "format": "double"
           },
           "commit": {
             "type": "string"
@@ -2901,6 +2915,10 @@
           "id": {
             "type": "string"
           },
+          "integrate_seconds": {
+            "type": "number",
+            "format": "double"
+          },
           "model": {
             "type": "string"
           },
@@ -2909,6 +2927,15 @@
           },
           "profile": {
             "type": "string"
+          },
+          "program_seconds": {
+            "type": "number",
+            "format": "double",
+            "description": "Tiempo de cada etapa, sumando todos los ciclos: el programador\n(modelo y herramientas), build y tests, revisión e integración."
+          },
+          "review_seconds": {
+            "type": "number",
+            "format": "double"
           },
           "seq": {
             "type": "integer",

@@ -938,6 +938,11 @@ export interface components {
             /** @description Módulo del plan (vacío en los planes anteriores a los módulos). */
             module_id?: string | null;
             module_name: string;
+            /**
+             * Format: double
+             * @description Del inicio a las tareas propuestas; 0 si no ha terminado.
+             */
+            planning_seconds: number;
             project_id: string;
             requested_by: string;
             /** @description planning, proposed, running, done o failed. */
@@ -960,6 +965,8 @@ export interface components {
         CodeTask: {
             acceptance_criteria: string[];
             changed_paths: string[];
+            /** Format: double */
+            checks_seconds: number;
             commit: string;
             /** @description low, medium o high. */
             complexity: string;
@@ -973,9 +980,19 @@ export interface components {
             /** Format: date-time */
             finished_at?: string | null;
             id: string;
+            /** Format: double */
+            integrate_seconds: number;
             model: string;
             plan_id: string;
             profile: string;
+            /**
+             * Format: double
+             * @description Tiempo de cada etapa, sumando todos los ciclos: el programador
+             *     (modelo y herramientas), build y tests, revisión e integración.
+             */
+            program_seconds: number;
+            /** Format: double */
+            review_seconds: number;
             /**
              * Format: int32
              * @description Orden en el plan (1, 2, 3...).

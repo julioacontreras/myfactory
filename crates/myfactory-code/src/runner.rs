@@ -103,6 +103,7 @@ pub async fn planner_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<
 
 async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
     let (project, job) = (plan.project_id.to_string(), plan.id.to_string());
+    let began = std::time::Instant::now();
     record(
         ctx,
         &project,
@@ -208,6 +209,20 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
         if nothing_left {
             return Ok::<_, CallError>(Vec::new());
         }
+        record(
+            ctx,
+            &project,
+            &job,
+            "plan.planner",
+            StepStatus::Progress,
+            format!(
+                "El planificador divide el plan en tareas con {} ({} ficheros del módulo)",
+                choice.model,
+                files.len()
+            ),
+            "",
+        )
+        .await;
         let tasks = agents::plan(&mut caller, &choice, prompt).await?;
         agents::check_module_files(&tasks, &plan.module_name)
             .map_err(|e| CallError::Other(anyhow::anyhow!(e)))?;
@@ -217,6 +232,10 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
     match result {
         Ok(tasks) => {
             store::propose(&ctx.pool, &plan, &tasks).await?;
+            let ms = began.elapsed().as_millis() as i64;
+            if let Err(e) = store::set_planning_time(&ctx.pool, plan.id, ms).await {
+                tracing::error!(error = %e, "no se pudo guardar el tiempo de la planificación");
+            }
             record(
                 ctx,
                 &project,
@@ -613,6 +632,17 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         for cycle in 1..=limits.cycles_per_task.max(1) {
             store::set_task_cycles(&ctx.pool, task.id, cycle as i32).await?;
             store::set_task_status(&ctx.pool, task.id, "running", "").await?;
+            record(
+                ctx,
+                &project,
+                &job,
+                "task.program",
+                StepStatus::Progress,
+                format!("Programando el ciclo {cycle} con {}", choice.model),
+                "",
+            )
+            .await;
+            let stage = std::time::Instant::now();
             let attempt = agents::program(
                 &mut caller,
                 &choice,
@@ -623,6 +653,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                 &cancel,
             )
             .await;
+            stage_time(ctx, task.id, store::Stage::Program, stage).await;
             let summary = match attempt {
                 Ok(Attempt::Done(s)) => s,
                 Ok(Attempt::Cancelled) => {
@@ -667,7 +698,9 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                     "",
                 )
                 .await;
+                let stage = std::time::Instant::now();
                 let checks = tools_ctx.checks().await;
+                stage_time(ctx, task.id, store::Stage::Checks, stage).await;
                 if checks.infra_error {
                     return block(ctx, &task, &checks.note).await;
                 }
@@ -715,18 +748,35 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                     )
                 } else {
                     let diff = tools_ctx.workspace.diff(MAX_DIFF);
-                    let review =
-                        match agents::review(&mut caller, &review_choice, &brief, &checks, &diff)
-                            .await
-                        {
-                            Ok(r) => r,
-                            Err(CallError::Limit(reason)) => {
-                                return block(ctx, &task, &reason).await;
-                            }
-                            Err(e) => return Err(e.into()),
-                        };
+                    record(
+                        ctx,
+                        &project,
+                        &job,
+                        "task.reviewing",
+                        StepStatus::Progress,
+                        format!(
+                            "Comprobaciones correctas: revisando el diff con {}",
+                            review_choice.model
+                        ),
+                        "",
+                    )
+                    .await;
+                    let stage = std::time::Instant::now();
+                    let reviewed =
+                        agents::review(&mut caller, &review_choice, &brief, &checks, &diff).await;
+                    stage_time(ctx, task.id, store::Stage::Review, stage).await;
+                    let review = match reviewed {
+                        Ok(r) => r,
+                        Err(CallError::Limit(reason)) => {
+                            return block(ctx, &task, &reason).await;
+                        }
+                        Err(e) => return Err(e.into()),
+                    };
                     if review.approved {
-                        return integrate(ctx, &task, &wt.id, &summary, &changed).await;
+                        let stage = std::time::Instant::now();
+                        let r = integrate(ctx, &task, &wt.id, &summary, &changed).await;
+                        stage_time(ctx, task.id, store::Stage::Integrate, stage).await;
+                        return r;
                     }
                     record(
                         ctx,
@@ -819,6 +869,14 @@ async fn block(ctx: &Arc<Ctx>, task: &TaskRow, reason: &str) -> anyhow::Result<O
     )
     .await;
     Ok(Outcome::Stopped)
+}
+
+/// Suma a la tarea lo que tardó una etapa (si no se puede, solo se avisa).
+async fn stage_time(ctx: &Ctx, task: uuid::Uuid, stage: store::Stage, since: std::time::Instant) {
+    let ms = since.elapsed().as_millis() as i64;
+    if let Err(e) = store::add_stage_time(&ctx.pool, task, stage, ms).await {
+        tracing::error!(error = %e, "no se pudo guardar el tiempo de la etapa");
+    }
 }
 
 async fn integrate(

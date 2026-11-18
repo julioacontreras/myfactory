@@ -1,10 +1,13 @@
-// Generación de código: tareas del plan (propuestas, en marcha y terminadas).
+// Generación de código: tareas del plan (propuestas, en marcha y terminadas),
+// con la etapa en la que va cada una y dónde se fue el tiempo.
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
-import { api, type CodePlan, type CodeTask, type Ticket } from "../api/client";
+import { api, type CodePlan, type CodeTask, type Step, type Ticket } from "../api/client";
+import { planningProgress, planTimings, taskSeconds, taskStage, taskStages } from "../lib/codeProgress";
 import { formatDate, formatTokenUse, shortCommit } from "../lib/format";
 import { tasksProgress } from "../lib/progress";
+import { formatSpan } from "../lib/timings";
 import {
   canCancel,
   canRetry,
@@ -15,6 +18,7 @@ import {
   waitingOn,
 } from "../lib/plan";
 import { ProgressBar, useNow } from "./ProgressBar";
+import { TimingsTable } from "./Timings";
 import { Button, ErrorText } from "./ui";
 
 function Badge({ map, value }: { map: Record<string, { label: string; style: string }>; value: string }) {
@@ -61,8 +65,12 @@ function TaskRow({
   onToggle,
   onChanged,
   ticket,
+  steps,
+  now,
 }: {
   ticket?: Ticket;
+  steps: Step[];
+  now: number;
   task: CodeTask;
   tasks: CodeTask[];
   projectId: string;
@@ -74,6 +82,9 @@ function TaskRow({
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const waiting = waitingOn(task, tasks);
+  const stage = taskStage(task, steps);
+  const spent = taskSeconds(task, now);
+  const stages = taskStages(task);
   const act = async (f: () => Promise<unknown>) => {
     setError(null);
     try {
@@ -118,7 +129,20 @@ function TaskRow({
               </>
             )}
             {task.finished_at ? formatDate(task.finished_at) : task.started_at ? `desde ${formatDate(task.started_at)}` : ""}
+            {spent !== null && ` · ${task.finished_at ? "tardó" : "lleva"} ${formatSpan(spent)}`}
           </p>
+          {stage && (
+            <p className="mt-1 flex items-center gap-2 text-sm text-violet">
+              <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-violet" />
+              {stage.label}
+              {stage.since && <span className="text-xs text-muted">· {formatSpan(Math.max(0, (now - Date.parse(stage.since)) / 1000))}</span>}
+            </p>
+          )}
+          {stages.length > 0 && (
+            <p className="mt-0.5 text-xs text-muted">
+              {stages.map(([name, s]) => `${name} ${formatSpan(s)}`).join(" · ")}
+            </p>
+          )}
           {waiting.length > 0 && <p className="mt-1 text-xs text-muted">Espera a la tarea {waiting.join(", ")}.</p>}
           {task.status_reason && (
             <p className={`mt-1 text-sm ${task.status === "blocked" ? "text-warn" : task.status === "failed" ? "text-danger" : "text-muted"}`}>
@@ -174,15 +198,34 @@ function TaskRow({
   );
 }
 
-export function CodePlanPanel({ plan, projectId, onChanged }: { plan: CodePlan; projectId: string; onChanged: () => void }) {
+export function CodePlanPanel({
+  plan,
+  projectId,
+  onChanged,
+  steps = [],
+  previousPlanning = [],
+}: {
+  plan: CodePlan;
+  projectId: string;
+  onChanged: () => void;
+  /** Pasos en vivo del proyecto: la etapa de cada tarea y de la planificación. */
+  steps?: Step[];
+  /** Lo que tardó en planificarse cada plan anterior (segundos), para estimar. */
+  previousPlanning?: number[];
+}) {
   const tasks = plan.tasks;
   const proposed = plan.status === "proposed";
   const [selected, setSelected] = useState<Set<number>>(() => new Set(tasks.map((t) => t.seq)));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const generating = plan.status === "running";
-  const now = useNow(generating);
-  const progress = generating ? tasksProgress(tasks, now) : null;
+  const now = useNow(generating || plan.status === "planning");
+  const running = tasks.filter((t) => t.status === "running" || t.status === "verifying").length;
+  const taskBar = generating ? tasksProgress(tasks, now) : null;
+  const progress =
+    planningProgress(plan, steps, previousPlanning, now) ??
+    (taskBar && running > 0 ? { ...taskBar, label: `${taskBar.label} · ${running} en curso` } : taskBar);
+  const timings = tasks.some((t) => t.finished_at) || plan.planning_seconds > 0 ? planTimings(plan) : null;
   const counts = tasks.reduce<Record<string, number>>((acc, t) => ({ ...acc, [t.status]: (acc[t.status] ?? 0) + 1 }), {});
 
   // Tickets de Jira (si el proyecto lo usa). Se recargan cuando cambia el plan.
@@ -233,7 +276,9 @@ export function CodePlanPanel({ plan, projectId, onChanged }: { plan: CodePlan; 
           <ProgressBar progress={progress} />
         </div>
       )}
-      {plan.status === "planning" && <p className="text-sm text-muted">El planificador está dividiendo el plan en tareas…</p>}
+      {plan.status === "planning" && !progress && (
+        <p className="text-sm text-muted">El planificador está dividiendo el plan en tareas…</p>
+      )}
       {plan.status === "failed" && (
         <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{plan.error}</p>
       )}
@@ -269,9 +314,23 @@ export function CodePlanPanel({ plan, projectId, onChanged }: { plan: CodePlan; 
               onToggle={() => setSelected((s) => toggleSelection(tasks, s, t.seq))}
               onChanged={onChanged}
               ticket={tickets.get(t.id)}
+              steps={steps}
+              now={now}
             />
           ))}
         </ol>
+      )}
+      {timings && (
+        <details className="mt-4" open={plan.status === "done"}>
+          <summary className="cursor-pointer text-sm font-semibold">Dónde se va el tiempo</summary>
+          <div className="mt-2">
+            <TimingsTable timings={timings} />
+            <p className="mt-2 text-xs text-muted">
+              Cada etapa suma todas las tareas. Las tareas van en paralelo, así que el total puede pasar del tiempo
+              real. «Programar» incluye el modelo y sus herramientas.
+            </p>
+          </div>
+        </details>
       )}
     </div>
   );
