@@ -198,6 +198,8 @@ export const api = {
     request<{ plans: CodePlan[] }>("GET", `${m(moduleId)}/plans`),
   getCodePlan: (planId: string) =>
     request<CodePlan>("GET", `/api/plans/${enc(planId)}`),
+  stopCodePlan: (planId: string) =>
+    request<CodePlan>("POST", `/api/plans/${enc(planId)}/stop`),
   approveCodePlan: (planId: string, approved_seqs: number[]) =>
     request<CodePlan>("POST", `/api/plans/${enc(planId)}/approve`, {
       approved_seqs,

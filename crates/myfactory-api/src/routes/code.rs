@@ -135,6 +135,27 @@ pub async fn approve_plan(
     Ok(Json(p.into()))
 }
 
+/// Para el plan y lo vuelve a dejar propuesto, para elegir de nuevo qué
+/// tareas aprobar. Las integradas no se tocan; las que están en marcha
+/// vuelven a estar pendientes cuando se paran.
+#[utoipa::path(post, path = "/api/plans/{plan_id}/stop", tag = TAG,
+    responses((status = 200, body = CodePlan), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn stop_plan(
+    State(s): State<AppState>,
+    Path(plan_id): Path<String>,
+) -> ApiResult<Json<CodePlan>> {
+    let p = s
+        .code
+        .clone()
+        .stop_plan(code::StopPlanRequest {
+            plan_id,
+            stopped_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(p.into()))
+}
+
 /// Vuelve a encolar una tarea bloqueada, fallida o cancelada, con otro
 /// presupuesto de tarea.
 #[utoipa::path(post, path = "/api/tasks/{task_id}/retry", tag = TAG,

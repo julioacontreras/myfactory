@@ -1,7 +1,7 @@
 // Plan de un módulo: cada módulo tiene su página, con su plan en markdown, y
 // genera su código por separado de los demás. Uno importado tal cual no tiene
 // plan ni reglas: conserva su código y solo se despliega.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Link, Navigate, useOutletContext, useParams } from "react-router";
@@ -27,6 +27,7 @@ import {
   withoutComments,
 } from "../lib/planTemplates";
 import { extracting, needsApproval } from "../lib/rules";
+import { extractionChime, planChime, playChime, type Chime } from "../lib/sound";
 
 /** Ruta antigua `plan`: lleva al plan del módulo elegido, o a la lista si no hay. */
 export function PlanRedirect() {
@@ -173,6 +174,11 @@ function ModulePlan({ module }: { module: Module }) {
   // Reglas del módulo: se recargan con cada paso de la extracción
   // (myfactory-analyzer) o de la aprobación (myfactory-memory).
   const [rules, setRules] = useState<ModuleRules | null>(null);
+
+  // Aviso sonoro al terminar un paso largo: planificar, generar el código o
+  // extraer las reglas. Compara con el estado anterior del mismo trabajo.
+  useChime(codePlan?.id, codePlan?.status, planChime);
+  useChime(rules?.extraction?.id, rules?.extraction?.status, extractionChime);
   const [rulesError, setRulesError] = useState<string | null>(null);
   const [rulesBusy, setRulesBusy] = useState(false);
   const lastRulesStep = useMemo(
@@ -450,7 +456,7 @@ function ModulePlan({ module }: { module: Module }) {
         <div className="mt-6">
           <Card title="Generación de código">
             <CodePlanPanel
-              key={`${codePlan.id}-${codePlan.status}`}
+              key={`${codePlan.id}-${codePlan.status}-${codePlan.tasks.filter((t) => t.status === "proposed").length}`}
               plan={codePlan}
               projectId={project.id}
               onChanged={loadCodePlan}
@@ -462,4 +468,21 @@ function ModulePlan({ module }: { module: Module }) {
       )}
     </>
   );
+}
+
+/** Suena al cambiar de estado un trabajo (mismo id), según `rule`. */
+function useChime(
+  id: string | undefined,
+  status: string | undefined,
+  rule: (previous: string | undefined, current: string | undefined) => Chime | null,
+) {
+  const last = useRef<{ id?: string; status?: string }>({});
+  useEffect(() => {
+    const prev = last.current;
+    if (id && prev.id === id) {
+      const chime = rule(prev.status, status);
+      if (chime) playChime(chime);
+    }
+    last.current = { id, status };
+  }, [id, status, rule]);
 }
