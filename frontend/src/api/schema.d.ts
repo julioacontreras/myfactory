@@ -944,6 +944,13 @@ export interface components {
             status: string;
             /** @description Vacío en los listados. */
             tasks: components["schemas"]["CodeTask"][];
+            /**
+             * Format: int64
+             * @description Planificador y tareas: entrada + caché (leída y escrita).
+             */
+            tokens_read: number;
+            /** Format: int64 */
+            tokens_written: number;
             /** Format: date-time */
             updated_at?: string | null;
         };
@@ -980,6 +987,16 @@ export interface components {
             status: string;
             status_reason: string;
             title: string;
+            /**
+             * Format: int64
+             * @description Tokens que leyó el modelo: entrada + caché (leída y escrita).
+             */
+            tokens_read: number;
+            /**
+             * Format: int64
+             * @description Tokens que escribió el modelo.
+             */
+            tokens_written: number;
         };
         Deploy: {
             /** @description Commit desplegado. */
@@ -1104,6 +1121,8 @@ export interface components {
         LlmUsage: {
             /** Format: int64 */
             cache_read_tokens: number;
+            /** Format: int64 */
+            cache_write_tokens: number;
             /** Format: double */
             cost_usd: number;
             /** Format: int64 */
@@ -1115,14 +1134,24 @@ export interface components {
             provider: string;
             purpose: string;
         };
-        /** @description Gasto real de IA de un proyecto. */
+        /** @description Uso real de IA de un proyecto: tokens y coste (0 con la suscripción). */
         LlmUsageSummary: {
-            /** @description De más a menos gasto. */
+            /** @description De más a menos tokens. */
             by_service: components["schemas"]["ServiceUsage"][];
             /** Format: int64 */
             calls: number;
             /** Format: double */
             cost_usd: number;
+            /**
+             * Format: int64
+             * @description Tokens que leyó el modelo: entrada + caché (leída y escrita).
+             */
+            tokens_read: number;
+            /**
+             * Format: int64
+             * @description Tokens que escribió el modelo.
+             */
+            tokens_written: number;
         };
         Module: {
             /** @description Parte del informe del análisis que le corresponde. */
@@ -1333,6 +1362,16 @@ export interface components {
             started_at?: string | null;
             /** @description queued, running, succeeded, failed o blocked. */
             status: string;
+            /**
+             * Format: int64
+             * @description Tokens que leyó el modelo: entrada + caché (leída y escrita).
+             */
+            tokens_read: number;
+            /**
+             * Format: int64
+             * @description Tokens que escribió el modelo.
+             */
+            tokens_written: number;
         };
         ServiceUsage: {
             /** Format: int64 */
@@ -1340,6 +1379,16 @@ export interface components {
             /** Format: double */
             cost_usd: number;
             service: string;
+            /**
+             * Format: int64
+             * @description Tokens que leyó el modelo: entrada + caché (leída y escrita).
+             */
+            tokens_read: number;
+            /**
+             * Format: int64
+             * @description Tokens que escribió el modelo.
+             */
+            tokens_written: number;
         };
         ShipModule: {
             /** @description Servicios de apoyo en su compose (postgres, mysql, redis, mongodb). */
@@ -1388,6 +1437,16 @@ export interface components {
             started_at?: string | null;
             /** @description queued, running, succeeded o failed. */
             status: string;
+            /**
+             * Format: int64
+             * @description Tokens que leyó el modelo: entrada + caché (leída y escrita).
+             */
+            tokens_read: number;
+            /**
+             * Format: int64
+             * @description Tokens que escribió el modelo.
+             */
+            tokens_written: number;
         };
         ShipRunList: {
             runs: components["schemas"]["ShipRun"][];

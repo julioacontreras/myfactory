@@ -49,6 +49,8 @@ pub struct RunRow {
     pub commit: String,
     pub result: Option<serde_json::Value>,
     pub cost_micros: i64,
+    pub tokens_read: i64,
+    pub tokens_written: i64,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -57,9 +59,10 @@ pub struct RunRow {
 }
 
 const COLUMNS: &str = "id, project_id, status, requested_by, error, commit, result, cost_micros, \
-    created_at, started_at, finished_at, module_id";
+    created_at, started_at, finished_at, module_id, tokens_read, tokens_written";
 const COLUMNS_NO_RESULT: &str = "id, project_id, status, requested_by, error, commit, \
-    NULL::jsonb AS result, cost_micros, created_at, started_at, finished_at, module_id";
+    NULL::jsonb AS result, cost_micros, created_at, started_at, finished_at, module_id, \
+    tokens_read, tokens_written";
 
 fn timestamp(t: DateTime<Utc>) -> prost_types::Timestamp {
     prost_types::Timestamp {
@@ -79,6 +82,8 @@ impl RunRow {
             commit: r.try_get("commit")?,
             result: r.try_get("result")?,
             cost_micros: r.try_get("cost_micros")?,
+            tokens_read: r.try_get("tokens_read")?,
+            tokens_written: r.try_get("tokens_written")?,
             created_at: r.try_get("created_at")?,
             started_at: r.try_get("started_at")?,
             finished_at: r.try_get("finished_at")?,
@@ -126,6 +131,8 @@ impl RunRow {
                 .collect(),
             files: result.files,
             cost_micros_usd: self.cost_micros,
+            tokens_read: self.tokens_read,
+            tokens_written: self.tokens_written,
             created_at: Some(timestamp(self.created_at)),
             started_at: self.started_at.map(timestamp),
             finished_at: self.finished_at.map(timestamp),
@@ -207,10 +214,22 @@ pub async fn fail(pool: &PgPool, id: Uuid, error: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
-pub async fn add_cost(pool: &PgPool, id: Uuid, micros: i64) -> sqlx::Result<()> {
-    sqlx::query("UPDATE runs SET cost_micros = cost_micros + $2 WHERE id = $1")
+/// Suma el coste y los tokens (leídos y escritos) de una llamada.
+pub async fn add_cost(
+    pool: &PgPool,
+    id: Uuid,
+    micros: i64,
+    tokens_read: i64,
+    tokens_written: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE runs SET cost_micros = cost_micros + $2, tokens_read = tokens_read + $3, \
+         tokens_written = tokens_written + $4 WHERE id = $1",
+    )
         .bind(id)
         .bind(micros)
+        .bind(tokens_read)
+        .bind(tokens_written)
         .execute(pool)
         .await?;
     Ok(())

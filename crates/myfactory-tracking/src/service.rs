@@ -104,14 +104,18 @@ impl TrackingService for Tracking {
         let rows = self.store.llm_usage(project_id).await.map_err(db_error)?;
         Ok(Response::new(LlmUsageSummary {
             project_id: req.project_id,
-            cost_micros_usd: rows.iter().map(|r| r.1).sum(),
-            calls: rows.iter().map(|r| r.2).sum(),
+            cost_micros_usd: rows.iter().map(|r| r.cost_micros_usd).sum(),
+            calls: rows.iter().map(|r| r.calls).sum(),
+            tokens_read: rows.iter().map(|r| r.tokens_read).sum(),
+            tokens_written: rows.iter().map(|r| r.tokens_written).sum(),
             by_service: rows
                 .into_iter()
-                .map(|(service, cost_micros_usd, calls)| ServiceUsage {
-                    service,
-                    cost_micros_usd,
-                    calls,
+                .map(|r| ServiceUsage {
+                    service: r.service,
+                    cost_micros_usd: r.cost_micros_usd,
+                    calls: r.calls,
+                    tokens_read: r.tokens_read,
+                    tokens_written: r.tokens_written,
                 })
                 .collect(),
         }))

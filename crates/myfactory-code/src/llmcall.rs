@@ -115,10 +115,11 @@ impl Caller {
         };
         let cost = usage.cost_micros_usd as i64;
         self.spent_micros += cost;
-        if cost > 0 {
+        let used = store::Used::of(&usage);
+        if !used.is_empty() {
             let r = match self.job {
-                Job::Plan(id) => store::add_plan_cost(&self.ctx.pool, id, cost).await,
-                Job::Task(id) => store::add_task_cost(&self.ctx.pool, id, cost)
+                Job::Plan(id) => store::add_plan_cost(&self.ctx.pool, id, used).await,
+                Job::Task(id) => store::add_task_cost(&self.ctx.pool, id, used)
                     .await
                     .map(|_| ()),
             };
@@ -141,6 +142,7 @@ impl Caller {
             input_tokens: usage.input_tokens as i64,
             output_tokens: usage.output_tokens as i64,
             cache_read_tokens: usage.cache_read_tokens as i64,
+            cache_write_tokens: usage.cache_write_tokens as i64,
             cost_micros_usd: cost,
         });
         tracker::record_best_effort(&self.ctx.tracker, step).await;

@@ -2,6 +2,7 @@
 // Los ficheros llegan como JSON sin tipar: aquí se convierten en listas
 // seguras de usar aunque falte algún campo.
 import type { ModuleRules, RulesExtraction } from "../api/client";
+import { formatTokenUse } from "./format";
 
 export type Trace = { file: string; line: number; fact?: string };
 
@@ -276,8 +277,8 @@ export function extractionSummary(
       ];
       if (n(c.screens) > 0) parts.push(`${n(c.screens)} pantallas`);
       const review = n(r.needs_review);
-      const cost = (e.cost_micros_usd / 1e6).toFixed(2);
-      return `${parts.join(", ")}. ${review} para revisar. Cobertura de la lógica: ${n(cov.percent)} %. Coste: $${cost}.`;
+      const tokens = formatTokenUse(e);
+      return `${parts.join(", ")}. ${review} para revisar. Cobertura de la lógica: ${n(cov.percent)} %.${tokens ? ` Uso: ${tokens}.` : ""}`;
     }
     default:
       return e.status;

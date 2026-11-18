@@ -3,13 +3,12 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
 import { api, type CodePlan, type CodeTask, type Ticket } from "../api/client";
-import { formatDate, shortCommit } from "../lib/format";
+import { formatDate, formatTokenUse, shortCommit } from "../lib/format";
 import { tasksProgress } from "../lib/progress";
 import {
   canCancel,
   canRetry,
   COMPLEXITY_LABEL,
-  formatUsd,
   PLAN_STATUS,
   TASK_STATUS,
   toggleSelection,
@@ -112,7 +111,7 @@ function TaskRow({
           <p className="mt-0.5 text-xs text-muted">
             {task.model && `${task.model} · `}
             {task.cycles > 0 && `ciclo ${task.cycles} · `}
-            {task.cost_usd > 0 && `${formatUsd(task.cost_usd)} · `}
+            {formatTokenUse(task) && `${formatTokenUse(task)} · `}
             {task.commit && (
               <>
                 commit <span className="font-mono">{shortCommit(task.commit)}</span> ·{" "}
@@ -219,8 +218,8 @@ export function CodePlanPanel({ plan, projectId, onChanged }: { plan: CodePlan; 
       <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
         <Badge map={PLAN_STATUS} value={plan.status} />
         <span className="text-muted">
-          {formatDate(plan.created_at)} · commit <span className="font-mono">{shortCommit(plan.base_commit)}</span> · coste{" "}
-          {formatUsd(plan.cost_usd)}
+          {formatDate(plan.created_at)} · commit <span className="font-mono">{shortCommit(plan.base_commit)}</span>
+          {formatTokenUse(plan) && ` · ${formatTokenUse(plan)}`}
         </span>
         {tasks.length > 0 && !proposed && (
           <span className="text-muted">

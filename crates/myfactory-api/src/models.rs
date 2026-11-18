@@ -168,6 +168,10 @@ pub struct RulesExtraction {
     /// Commit que escribió `<módulo>/rules/`.
     pub commit: String,
     pub cost_micros_usd: i64,
+    /// Tokens que leyó el modelo: entrada + caché (leída y escrita).
+    pub tokens_read: i64,
+    /// Tokens que escribió el modelo.
+    pub tokens_written: i64,
     /// Recuentos, avisos, descartes y cobertura (lógica sin cubrir).
     #[schema(value_type = Option<HashMap<String, Value>>)]
     pub report: Option<JsonObject>,
@@ -200,6 +204,8 @@ impl From<myfactory_proto::analyzer::v1::RulesExtraction> for RulesExtraction {
             requested_by: e.requested_by,
             commit: e.commit,
             cost_micros_usd: e.cost_micros_usd,
+            tokens_read: e.tokens_read,
+            tokens_written: e.tokens_written,
         }
     }
 }
@@ -320,14 +326,22 @@ pub struct ServiceUsage {
     pub service: String,
     pub cost_usd: f64,
     pub calls: i64,
+    /// Tokens que leyó el modelo: entrada + caché (leída y escrita).
+    pub tokens_read: i64,
+    /// Tokens que escribió el modelo.
+    pub tokens_written: i64,
 }
 
-/// Gasto real de IA de un proyecto.
+/// Uso real de IA de un proyecto: tokens y coste (0 con la suscripción).
 #[derive(Serialize, ToSchema)]
 pub struct LlmUsageSummary {
     pub cost_usd: f64,
     pub calls: i64,
-    /// De más a menos gasto.
+    /// Tokens que leyó el modelo: entrada + caché (leída y escrita).
+    pub tokens_read: i64,
+    /// Tokens que escribió el modelo.
+    pub tokens_written: i64,
+    /// De más a menos tokens.
     pub by_service: Vec<ServiceUsage>,
 }
 
@@ -336,6 +350,8 @@ impl From<myfactory_proto::tracking::v1::LlmUsageSummary> for LlmUsageSummary {
         Self {
             cost_usd: u.cost_micros_usd as f64 / 1e6,
             calls: u.calls,
+            tokens_read: u.tokens_read,
+            tokens_written: u.tokens_written,
             by_service: u
                 .by_service
                 .into_iter()
@@ -343,6 +359,8 @@ impl From<myfactory_proto::tracking::v1::LlmUsageSummary> for LlmUsageSummary {
                     service: s.service,
                     cost_usd: s.cost_micros_usd as f64 / 1e6,
                     calls: s.calls,
+                    tokens_read: s.tokens_read,
+                    tokens_written: s.tokens_written,
                 })
                 .collect(),
         }
@@ -474,6 +492,7 @@ pub struct LlmUsage {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
     pub cost_usd: f64,
 }
 
@@ -523,6 +542,7 @@ impl From<trk::Step> for Step {
                 model: u.model,
                 input_tokens: u.input_tokens,
                 output_tokens: u.output_tokens,
+                cache_write_tokens: u.cache_write_tokens,
                 cache_read_tokens: u.cache_read_tokens,
             }),
             project_id: non_empty(s.project_id),
@@ -705,6 +725,10 @@ pub struct CodeTask {
     pub profile: String,
     pub model: String,
     pub cost_usd: f64,
+    /// Tokens que leyó el modelo: entrada + caché (leída y escrita).
+    pub tokens_read: i64,
+    /// Tokens que escribió el modelo.
+    pub tokens_written: i64,
     pub commit: String,
     pub changed_paths: Vec<String>,
     pub started_at: Option<DateTime<Utc>>,
@@ -729,6 +753,8 @@ impl From<myfactory_proto::code::v1::Task> for CodeTask {
         Self {
             status: status.to_owned(),
             cost_usd: t.cost_micros_usd as f64 / 1e6,
+            tokens_read: t.tokens_read,
+            tokens_written: t.tokens_written,
             started_at: ts(t.started_at),
             finished_at: ts(t.finished_at),
             id: t.id,
@@ -764,6 +790,9 @@ pub struct CodePlan {
     pub requested_by: String,
     /// Planificador y tareas.
     pub cost_usd: f64,
+    /// Planificador y tareas: entrada + caché (leída y escrita).
+    pub tokens_read: i64,
+    pub tokens_written: i64,
     /// Vacío en los listados.
     pub tasks: Vec<CodeTask>,
     pub created_at: Option<DateTime<Utc>>,
@@ -784,6 +813,8 @@ impl From<myfactory_proto::code::v1::Plan> for CodePlan {
         Self {
             status: status.to_owned(),
             cost_usd: p.cost_micros_usd as f64 / 1e6,
+            tokens_read: p.tokens_read,
+            tokens_written: p.tokens_written,
             created_at: ts(p.created_at),
             updated_at: ts(p.updated_at),
             tasks: p.tasks.into_iter().map(Into::into).collect(),
@@ -852,6 +883,10 @@ pub struct ShipRun {
     /// Ficheros del proyecto: Compose, NGINX y workflow.
     pub files: Vec<String>,
     pub cost_usd: f64,
+    /// Tokens que leyó el modelo: entrada + caché (leída y escrita).
+    pub tokens_read: i64,
+    /// Tokens que escribió el modelo.
+    pub tokens_written: i64,
     pub created_at: Option<DateTime<Utc>>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -880,6 +915,8 @@ impl From<myfactory_proto::ship::v1::ShipRun> for ShipRun {
         Self {
             status: status.to_owned(),
             cost_usd: r.cost_micros_usd as f64 / 1e6,
+            tokens_read: r.tokens_read,
+            tokens_written: r.tokens_written,
             created_at: ts(r.created_at),
             started_at: ts(r.started_at),
             finished_at: ts(r.finished_at),

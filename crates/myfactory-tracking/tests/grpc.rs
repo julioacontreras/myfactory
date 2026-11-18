@@ -113,11 +113,13 @@ async fn records_lists_and_validates() {
         output_tokens: 200,
         cache_read_tokens: 800,
         cost_micros_usd: 4000,
+        cache_write_tokens: 300,
     });
     let first = h.client.record_step(req).await.unwrap().into_inner();
     assert!(first.id > 0);
     assert_eq!(first.status, StepStatus::Succeeded as i32);
     assert_eq!(first.llm_usage.as_ref().unwrap().model, "claude-sonnet-5-5");
+    assert_eq!(first.llm_usage.as_ref().unwrap().cache_write_tokens, 300);
     assert_eq!(
         myfactory_rpc::json::struct_to_json(first.details.as_ref().unwrap()),
         json!({"files": ["a.rs"], "turns": 12})
@@ -322,7 +324,7 @@ async fn module_is_inherited_by_job_and_filters() {
     h.stop().await;
 }
 
-/// El gasto de IA del proyecto suma las llamadas de todos los servicios.
+/// El uso de IA del proyecto (tokens y coste) suma las llamadas de todos los servicios.
 #[tokio::test]
 async fn llm_usage_sums_every_service() {
     let Some(mut h) = start().await else {
@@ -335,7 +337,11 @@ async fn llm_usage_sums_every_service() {
         provider: "claude".into(),
         model: "claude-sonnet-5-5".into(),
         cost_micros_usd: cost,
-        ..Default::default()
+        // Leídos = entrada + caché: cost + 15. Escritos: cost / 10.
+        input_tokens: cost,
+        cache_read_tokens: 10,
+        cache_write_tokens: 5,
+        output_tokens: cost / 10,
     };
     for (service, cost) in [
         ("myfactory-code", 1_000),
@@ -377,16 +383,25 @@ async fn llm_usage_sums_every_service() {
         .unwrap()
         .into_inner();
     assert_eq!((u.cost_micros_usd, u.calls), (3_900, 3));
-    let by: Vec<(String, i64, i64)> = u
+    assert_eq!((u.tokens_read, u.tokens_written), (3_945, 390));
+    let by: Vec<(String, i64, i64, i64, i64)> = u
         .by_service
         .iter()
-        .map(|s| (s.service.clone(), s.cost_micros_usd, s.calls))
+        .map(|s| {
+            (
+                s.service.clone(),
+                s.cost_micros_usd,
+                s.calls,
+                s.tokens_read,
+                s.tokens_written,
+            )
+        })
         .collect();
     assert_eq!(
         by,
         [
-            ("myfactory-code".to_owned(), 3_500, 2),
-            ("myfactory-ship".to_owned(), 400, 1)
+            ("myfactory-code".to_owned(), 3_500, 2, 3_530, 350),
+            ("myfactory-ship".to_owned(), 400, 1, 415, 40)
         ]
     );
     let empty = h

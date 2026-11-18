@@ -582,8 +582,9 @@ async fn ask(
         ),
     };
     let cost = usage.cost_micros_usd as i64;
-    if cost > 0
-        && let Err(e) = store::add_cost(&ctx.pool, job.id, cost).await
+    let (read, written) = (usage.tokens_read() as i64, usage.output_tokens as i64);
+    if (cost > 0 || read > 0 || written > 0)
+        && let Err(e) = store::add_cost(&ctx.pool, job.id, cost, read, written).await
     {
         tracing::error!(error = %e, "no se pudo guardar el coste");
     }
@@ -603,6 +604,7 @@ async fn ask(
         input_tokens: usage.input_tokens as i64,
         output_tokens: usage.output_tokens as i64,
         cache_read_tokens: usage.cache_read_tokens as i64,
+        cache_write_tokens: usage.cache_write_tokens as i64,
         cost_micros_usd: cost,
     });
     tracker::record_best_effort(&ctx.tracker, step).await;

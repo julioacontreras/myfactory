@@ -143,6 +143,11 @@ impl Usage {
         self.cost_micros_usd += other.cost_micros_usd;
     }
 
+    /// Tokens que leyó el modelo: la entrada más la caché (leída y escrita).
+    pub fn tokens_read(&self) -> u64 {
+        self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
+    }
+
     pub fn cost_usd(&self) -> f64 {
         self.cost_micros_usd as f64 / 1_000_000.0
     }

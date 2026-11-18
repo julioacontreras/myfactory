@@ -9,7 +9,7 @@ use uuid::Uuid;
 const COLUMNS: &str = "id, project_id, service, job_id, parent_step_id, action, status, \
     commit, message, details, llm_purpose, llm_profile, llm_provider, llm_model, \
     llm_input_tokens, llm_output_tokens, llm_cache_read_tokens, llm_cost_micros_usd, occurred_at, \
-    module_id";
+    module_id, llm_cache_write_tokens";
 
 /// Paso nuevo, ya validado.
 #[derive(Debug, Clone)]
@@ -55,11 +55,11 @@ impl Store {
             "INSERT INTO steps (project_id, service, job_id, parent_step_id, action, status, \
              commit, message, details, llm_purpose, llm_profile, llm_provider, llm_model, \
              llm_input_tokens, llm_output_tokens, llm_cache_read_tokens, llm_cost_micros_usd, \
-             module_id) \
+             module_id, llm_cache_write_tokens) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
              COALESCE($18, (SELECT s.module_id FROM steps s \
                             WHERE $3::text IS NOT NULL AND s.job_id = $3 AND s.module_id IS NOT NULL \
-                            ORDER BY s.id LIMIT 1))) \
+                            ORDER BY s.id LIMIT 1)), $19) \
              RETURNING {COLUMNS}"
         )))
         .bind(step.project_id)
@@ -80,6 +80,7 @@ impl Store {
         .bind(usage.map(|u| u.cache_read_tokens))
         .bind(usage.map(|u| u.cost_micros_usd))
         .bind(step.module_id)
+        .bind(usage.map(|u| u.cache_write_tokens))
         .fetch_one(&self.pool)
         .await?;
         row_to_step(&row)
@@ -124,25 +125,30 @@ impl Store {
         rows.iter().map(row_to_step).collect()
     }
 
-    /// Gasto de IA de un proyecto por servicio: (servicio, coste, llamadas),
-    /// de más a menos gasto.
-    pub async fn llm_usage(&self, project_id: Uuid) -> sqlx::Result<Vec<(String, i64, i64)>> {
+    /// Uso de IA de un proyecto por servicio, de más a menos tokens.
+    pub async fn llm_usage(&self, project_id: Uuid) -> sqlx::Result<Vec<ServiceUse>> {
         let rows = sqlx::query(
-            "SELECT service, COALESCE(SUM(llm_cost_micros_usd), 0)::bigint AS cost, \
-             COUNT(*)::bigint AS calls FROM steps \
-             WHERE project_id = $1 AND llm_model IS NOT NULL \
-             GROUP BY service ORDER BY cost DESC, service",
+            "SELECT * FROM (SELECT service, \
+               COALESCE(SUM(llm_cost_micros_usd), 0)::bigint AS cost, \
+               COUNT(*)::bigint AS calls, \
+               COALESCE(SUM(COALESCE(llm_input_tokens, 0) + COALESCE(llm_cache_read_tokens, 0) \
+                 + COALESCE(llm_cache_write_tokens, 0)), 0)::bigint AS tokens_read, \
+               COALESCE(SUM(llm_output_tokens), 0)::bigint AS tokens_written FROM steps \
+               WHERE project_id = $1 AND llm_model IS NOT NULL GROUP BY service) u \
+             ORDER BY tokens_read + tokens_written DESC, cost DESC, service",
         )
         .bind(project_id)
         .fetch_all(&self.pool)
         .await?;
         rows.iter()
             .map(|r| {
-                Ok((
-                    r.try_get("service")?,
-                    r.try_get("cost")?,
-                    r.try_get("calls")?,
-                ))
+                Ok(ServiceUse {
+                    service: r.try_get("service")?,
+                    cost_micros_usd: r.try_get("cost")?,
+                    calls: r.try_get("calls")?,
+                    tokens_read: r.try_get("tokens_read")?,
+                    tokens_written: r.try_get("tokens_written")?,
+                })
             })
             .collect()
     }
@@ -222,6 +228,9 @@ fn row_to_step(row: &PgRow) -> sqlx::Result<Step> {
             cost_micros_usd: row
                 .try_get::<Option<i64>, _>("llm_cost_micros_usd")?
                 .unwrap_or_default(),
+            cache_write_tokens: row
+                .try_get::<Option<i64>, _>("llm_cache_write_tokens")?
+                .unwrap_or_default(),
         }),
         None => None,
     };
@@ -255,4 +264,15 @@ fn row_to_step(row: &PgRow) -> sqlx::Result<Step> {
             nanos: occurred_at.timestamp_subsec_nanos() as i32,
         }),
     })
+}
+
+/// Uso de IA de un servicio en un proyecto.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceUse {
+    pub service: String,
+    pub cost_micros_usd: i64,
+    pub calls: i64,
+    /// Entrada + caché (leída y escrita).
+    pub tokens_read: i64,
+    pub tokens_written: i64,
 }
