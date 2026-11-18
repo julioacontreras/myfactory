@@ -218,6 +218,9 @@ export function CodePlanPanel({
   const tasks = plan.tasks;
   const proposed = plan.status === "proposed";
   const [selected, setSelected] = useState<Set<number>>(() => new Set(approvable(tasks).map((t) => t.seq)));
+  // Las que se pueden aprobar, y si están todas elegidas.
+  const pending = approvable(tasks);
+  const allSelected = pending.length > 0 && pending.every((t) => selected.has(t.seq));
   // Tras parar el plan, las que estaban en marcha tardan en soltarse.
   const stopping = proposed ? tasks.filter((t) => t.status === "running" || t.status === "verifying").length : 0;
   const [error, setError] = useState<string | null>(null);
@@ -341,6 +344,23 @@ export function CodePlanPanel({
             Revisa Settings
           </Link>
         </p>
+      )}
+      {proposed && pending.length > 0 && (
+        <label className="flex items-center gap-3 border-b border-line/60 py-2 text-sm">
+          <input
+            type="checkbox"
+            className="accent-primary"
+            checked={allSelected}
+            ref={(el) => {
+              if (el) el.indeterminate = selected.size > 0 && !allSelected;
+            }}
+            onChange={() => setSelected(allSelected ? new Set() : new Set(pending.map((t) => t.seq)))}
+            aria-label="Seleccionar o deseleccionar todas las tareas"
+          />
+          <span className="text-muted">
+            {allSelected ? "Deseleccionar todas" : "Seleccionar todas"} ({selected.size} de {pending.length})
+          </span>
+        </label>
       )}
       {tasks.length > 0 && (
         <ol className="divide-y divide-line/60">
