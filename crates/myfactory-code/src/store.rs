@@ -33,13 +33,15 @@ pub struct PlanRow {
     pub plan_markdown: String,
     pub llm_settings: serde_json::Value,
     pub cost_micros: i64,
+    pub tokens_read: i64,
+    pub tokens_written: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 const PLAN_COLUMNS: &str = "id, project_id, module_id, module_name, module_analysis, status, \
     error, base_commit, requested_by, plan_markdown, llm_settings, cost_micros, created_at, \
-    updated_at, module_kind, rules_commit";
+    updated_at, module_kind, rules_commit, tokens_read, tokens_written";
 
 impl PlanRow {
     fn from_row(r: &PgRow) -> sqlx::Result<Self> {
@@ -58,6 +60,8 @@ impl PlanRow {
             plan_markdown: r.try_get("plan_markdown")?,
             llm_settings: r.try_get("llm_settings")?,
             cost_micros: r.try_get("cost_micros")?,
+            tokens_read: r.try_get("tokens_read")?,
+            tokens_written: r.try_get("tokens_written")?,
             created_at: r.try_get("created_at")?,
             updated_at: r.try_get("updated_at")?,
         })
@@ -65,6 +69,8 @@ impl PlanRow {
 
     pub fn to_proto(&self, tasks: Vec<Task>) -> Plan {
         let task_cost: i64 = tasks.iter().map(|t| t.cost_micros_usd).sum();
+        let task_read: i64 = tasks.iter().map(|t| t.tokens_read).sum();
+        let task_written: i64 = tasks.iter().map(|t| t.tokens_written).sum();
         Plan {
             id: self.id.to_string(),
             project_id: self.project_id.to_string(),
@@ -80,6 +86,8 @@ impl PlanRow {
             base_commit: self.base_commit.clone(),
             requested_by: self.requested_by.clone(),
             cost_micros_usd: self.cost_micros + task_cost,
+            tokens_read: self.tokens_read + task_read,
+            tokens_written: self.tokens_written + task_written,
             tasks,
             created_at: Some(timestamp(self.created_at)),
             updated_at: Some(timestamp(self.updated_at)),
@@ -107,6 +115,8 @@ pub struct TaskRow {
     pub profile: String,
     pub model: String,
     pub cost_micros: i64,
+    pub tokens_read: i64,
+    pub tokens_written: i64,
     pub extra_budget_micros: i64,
     pub commit: String,
     pub changed_paths: Vec<String>,
@@ -117,7 +127,8 @@ pub struct TaskRow {
 
 const TASK_COLUMNS: &str = "id, plan_id, project_id, seq, title, description, files, acceptance, \
     complexity, depends_on, status, status_reason, cycles, profile, model, cost_micros, \
-    extra_budget_micros, commit, changed_paths, cancel_requested, started_at, finished_at";
+    extra_budget_micros, commit, changed_paths, cancel_requested, started_at, finished_at, \
+    tokens_read, tokens_written";
 
 fn strings(v: serde_json::Value) -> Vec<String> {
     serde_json::from_value(v).unwrap_or_default()
@@ -157,6 +168,8 @@ impl TaskRow {
             profile: r.try_get("profile")?,
             model: r.try_get("model")?,
             cost_micros: r.try_get("cost_micros")?,
+            tokens_read: r.try_get("tokens_read")?,
+            tokens_written: r.try_get("tokens_written")?,
             extra_budget_micros: r.try_get("extra_budget_micros")?,
             commit: r.try_get("commit")?,
             changed_paths: strings(r.try_get("changed_paths")?),
@@ -183,11 +196,35 @@ impl TaskRow {
             profile: self.profile.clone(),
             model: self.model.clone(),
             cost_micros_usd: self.cost_micros,
+            tokens_read: self.tokens_read,
+            tokens_written: self.tokens_written,
             commit: self.commit.clone(),
             changed_paths: self.changed_paths.clone(),
             started_at: self.started_at.map(timestamp),
             finished_at: self.finished_at.map(timestamp),
         }
+    }
+}
+
+/// Coste y tokens de una llamada al modelo.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Used {
+    pub micros: i64,
+    pub tokens_read: i64,
+    pub tokens_written: i64,
+}
+
+impl Used {
+    pub fn of(u: &myfactory_llm::Usage) -> Self {
+        Self {
+            micros: u.cost_micros_usd as i64,
+            tokens_read: u.tokens_read() as i64,
+            tokens_written: u.output_tokens as i64,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.micros == 0 && self.tokens_read == 0 && self.tokens_written == 0
     }
 }
 
@@ -314,12 +351,16 @@ pub async fn set_plan_status(
     Ok(())
 }
 
-pub async fn add_plan_cost(pool: &PgPool, id: Uuid, micros: i64) -> sqlx::Result<()> {
+/// Suma el coste y los tokens de una llamada al plan.
+pub async fn add_plan_cost(pool: &PgPool, id: Uuid, used: Used) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE plans SET cost_micros = cost_micros + $2, updated_at = now() WHERE id = $1",
+        "UPDATE plans SET cost_micros = cost_micros + $2, tokens_read = tokens_read + $3, \
+         tokens_written = tokens_written + $4, updated_at = now() WHERE id = $1",
     )
     .bind(id)
-    .bind(micros)
+    .bind(used.micros)
+    .bind(used.tokens_read)
+    .bind(used.tokens_written)
     .execute(pool)
     .await?;
     Ok(())
@@ -502,12 +543,16 @@ pub async fn set_task_cycles(pool: &PgPool, id: Uuid, cycles: i32) -> sqlx::Resu
     Ok(())
 }
 
-pub async fn add_task_cost(pool: &PgPool, id: Uuid, micros: i64) -> sqlx::Result<i64> {
+/// Suma el coste y los tokens de una llamada a la tarea.
+pub async fn add_task_cost(pool: &PgPool, id: Uuid, used: Used) -> sqlx::Result<i64> {
     let r = sqlx::query(
-        "UPDATE tasks SET cost_micros = cost_micros + $2 WHERE id = $1 RETURNING cost_micros",
+        "UPDATE tasks SET cost_micros = cost_micros + $2, tokens_read = tokens_read + $3, \
+         tokens_written = tokens_written + $4 WHERE id = $1 RETURNING cost_micros",
     )
     .bind(id)
-    .bind(micros)
+    .bind(used.micros)
+    .bind(used.tokens_read)
+    .bind(used.tokens_written)
     .fetch_one(pool)
     .await?;
     r.try_get("cost_micros")

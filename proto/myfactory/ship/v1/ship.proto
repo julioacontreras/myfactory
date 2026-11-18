@@ -71,6 +71,8 @@ message ShipRun {
   // Módulo cuyos ficheros se generaron ('' = todos). Los del proyecto se
   // ponen al día siempre.
   string module_id = 13;
+  int64 tokens_read = 14;                 // entrada + caché
+  int64 tokens_written = 15;              // salida
 }
 
 message StartShipRequest {

@@ -2739,6 +2739,8 @@
           "base_commit",
           "requested_by",
           "cost_usd",
+          "tokens_read",
+          "tokens_written",
           "tasks"
         ],
         "properties": {
@@ -2790,6 +2792,15 @@
             },
             "description": "Vacío en los listados."
           },
+          "tokens_read": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Planificador y tareas: entrada + caché (leída y escrita)."
+          },
+          "tokens_written": {
+            "type": "integer",
+            "format": "int64"
+          },
           "updated_at": {
             "type": [
               "string",
@@ -2831,6 +2842,8 @@
           "profile",
           "model",
           "cost_usd",
+          "tokens_read",
+          "tokens_written",
           "commit",
           "changed_paths"
         ],
@@ -2918,6 +2931,16 @@
           },
           "title": {
             "type": "string"
+          },
+          "tokens_read": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens que leyó el modelo: entrada + caché (leída y escrita)."
+          },
+          "tokens_written": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens que escribió el modelo."
           }
         }
       },
@@ -3330,10 +3353,15 @@
           "input_tokens",
           "output_tokens",
           "cache_read_tokens",
+          "cache_write_tokens",
           "cost_usd"
         ],
         "properties": {
           "cache_read_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cache_write_tokens": {
             "type": "integer",
             "format": "int64"
           },
@@ -3365,10 +3393,12 @@
       },
       "LlmUsageSummary": {
         "type": "object",
-        "description": "Gasto real de IA de un proyecto.",
+        "description": "Uso real de IA de un proyecto: tokens y coste (0 con la suscripción).",
         "required": [
           "cost_usd",
           "calls",
+          "tokens_read",
+          "tokens_written",
           "by_service"
         ],
         "properties": {
@@ -3377,7 +3407,7 @@
             "items": {
               "$ref": "#/components/schemas/ServiceUsage"
             },
-            "description": "De más a menos gasto."
+            "description": "De más a menos tokens."
           },
           "calls": {
             "type": "integer",
@@ -3386,6 +3416,16 @@
           "cost_usd": {
             "type": "number",
             "format": "double"
+          },
+          "tokens_read": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens que leyó el modelo: entrada + caché (leída y escrita)."
+          },
+          "tokens_written": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens que escribió el modelo."
           }
         }
       },
@@ -3950,7 +3990,9 @@
           "error",
           "requested_by",
           "commit",
-          "cost_micros_usd"
+          "cost_micros_usd",
+          "tokens_read",
+          "tokens_written"
         ],
         "properties": {
           "commit": {
@@ -4008,6 +4050,16 @@
           "status": {
             "type": "string",
             "description": "queued, running, succeeded, failed o blocked."
+          },
+          "tokens_read": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens que leyó el modelo: entrada + caché (leída y escrita)."
+          },
+          "tokens_written": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens que escribió el modelo."
           }
         }
       },
@@ -4016,7 +4068,9 @@
         "required": [
           "service",
           "cost_usd",
-          "calls"
+          "calls",
+          "tokens_read",
+          "tokens_written"
         ],
         "properties": {
           "calls": {
@@ -4029,6 +4083,16 @@
           },
           "service": {
             "type": "string"
+          },
+          "tokens_read": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens que leyó el modelo: entrada + caché (leída y escrita)."
+          },
+          "tokens_written": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens que escribió el modelo."
           }
         }
       },
@@ -4123,7 +4187,9 @@
           "commit",
           "modules",
           "files",
-          "cost_usd"
+          "cost_usd",
+          "tokens_read",
+          "tokens_written"
         ],
         "properties": {
           "commit": {
@@ -4191,6 +4257,16 @@
           "status": {
             "type": "string",
             "description": "queued, running, succeeded o failed."
+          },
+          "tokens_read": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens que leyó el modelo: entrada + caché (leída y escrita)."
+          },
+          "tokens_written": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens que escribió el modelo."
           }
         }
       },

@@ -56,4 +56,3 @@ export function waitingOn(task: CodeTask, tasks: CodeTask[]): number[] {
   return task.depends_on.filter((d) => tasks.find((t) => t.seq === d)?.status !== "integrated");
 }
 
-export const formatUsd = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;

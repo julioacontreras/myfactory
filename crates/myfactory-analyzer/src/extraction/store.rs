@@ -17,6 +17,8 @@ pub struct ExtractionRow {
     pub error: String,
     pub commit: String,
     pub cost_micros: i64,
+    pub tokens_read: i64,
+    pub tokens_written: i64,
     pub report: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
@@ -24,7 +26,7 @@ pub struct ExtractionRow {
 }
 
 const COLUMNS: &str = "id, project_id, module_id, status, requested_by, error, commit, \
-    cost_micros, report, created_at, started_at, finished_at";
+    cost_micros, report, created_at, started_at, finished_at, tokens_read, tokens_written";
 
 fn timestamp(t: DateTime<Utc>) -> prost_types::Timestamp {
     prost_types::Timestamp {
@@ -44,6 +46,8 @@ impl ExtractionRow {
             error: row.try_get("error")?,
             commit: row.try_get("commit")?,
             cost_micros: row.try_get("cost_micros")?,
+            tokens_read: row.try_get("tokens_read")?,
+            tokens_written: row.try_get("tokens_written")?,
             report: row.try_get("report")?,
             created_at: row.try_get("created_at")?,
             started_at: row.try_get("started_at")?,
@@ -69,6 +73,8 @@ impl ExtractionRow {
             requested_by: self.requested_by.clone(),
             commit: self.commit.clone(),
             cost_micros_usd: self.cost_micros,
+            tokens_read: self.tokens_read,
+            tokens_written: self.tokens_written,
             report: self
                 .report
                 .as_ref()
@@ -126,10 +132,22 @@ pub async fn claim(pool: &PgPool) -> sqlx::Result<Option<ExtractionRow>> {
     row.map(|r| ExtractionRow::from_row(&r)).transpose()
 }
 
-pub async fn add_cost(pool: &PgPool, id: Uuid, micros: i64) -> sqlx::Result<()> {
-    sqlx::query("UPDATE rules_extractions SET cost_micros = cost_micros + $2 WHERE id = $1")
+/// Suma el coste y los tokens (leídos y escritos) de una llamada.
+pub async fn add_cost(
+    pool: &PgPool,
+    id: Uuid,
+    micros: i64,
+    tokens_read: i64,
+    tokens_written: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE rules_extractions SET cost_micros = cost_micros + $2, \
+         tokens_read = tokens_read + $3, tokens_written = tokens_written + $4 WHERE id = $1",
+    )
         .bind(id)
         .bind(micros)
+        .bind(tokens_read)
+        .bind(tokens_written)
         .execute(pool)
         .await?;
     Ok(())

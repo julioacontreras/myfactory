@@ -10,7 +10,7 @@ import { BackingBadges } from "../components/ModuleDocker";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, PageHeader } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
-import { formatDate, shortCommit } from "../lib/format";
+import { formatDate, formatTokenUse, shortCommit } from "../lib/format";
 import { composeServices, projectSlug } from "../lib/docker";
 import { MODULE_KIND_LABEL } from "../lib/report";
 
@@ -236,7 +236,7 @@ export function Ship() {
                   <span className="font-mono">
                     {shortCommit(latest.commit)}
                   </span>
-                  {latest.cost_usd > 0 && ` · $${latest.cost_usd.toFixed(4)}`} ·{" "}
+                  {formatTokenUse(latest) && ` · ${formatTokenUse(latest)}`} ·{" "}
                   <Link to="../code" className="text-link hover:underline">
                     ver en Code
                   </Link>

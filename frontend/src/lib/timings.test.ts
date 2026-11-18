@@ -11,6 +11,8 @@ const extraction = (report: Record<string, unknown>, extra: Partial<RulesExtract
   requested_by: "",
   commit: "",
   cost_micros_usd: 0,
+  tokens_read: 0,
+  tokens_written: 0,
   report,
   ...extra,
 });

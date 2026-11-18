@@ -6,8 +6,8 @@ import { api, type Step } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, PageHeader } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
-import { formatDate, shortCommit, STATUS_LABEL, STATUS_STYLE, stepDurations } from "../lib/format";
 import { formatSpan } from "../lib/timings";
+import { formatDate, formatTokenUse, shortCommit, stepTokens, STATUS_LABEL, STATUS_STYLE, stepDurations } from "../lib/format";
 
 /** Pasos que dejan main en un commit al que se puede volver. */
 const HEAD_ACTIONS = new Set(["workspace.import", "workspace.integrate", "workspace.rollback"]);
@@ -83,7 +83,7 @@ export function Tracking() {
                       </>
                     )}
                     {durations.has(s.id) && ` · Duración: ${formatSpan(durations.get(s.id)! / 1000)}`}
-                    {s.llm_usage && ` · ${s.llm_usage.model} · $${s.llm_usage.cost_usd.toFixed(4)}`}
+                    {s.llm_usage && ` · ${s.llm_usage.model} · ${formatTokenUse(stepTokens(s.llm_usage)) || "0 tokens"}`}
                   </p>
                 </div>
                 {s.commit &&

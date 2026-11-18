@@ -69,6 +69,8 @@ message Task {
   repeated string changed_paths = 17;
   google.protobuf.Timestamp started_at = 18;
   google.protobuf.Timestamp finished_at = 19;
+  int64 tokens_read = 20;                 // entrada + caché
+  int64 tokens_written = 21;              // salida
 }
 
 message Plan {
@@ -84,6 +86,8 @@ message Plan {
   google.protobuf.Timestamp updated_at = 10;
   string module_id = 11;
   string module_name = 12;                // también es la carpeta del módulo
+  int64 tokens_read = 13;                 // planificador + todas las tareas
+  int64 tokens_written = 14;
 }
 
 message CreatePlanRequest {

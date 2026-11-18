@@ -14,6 +14,24 @@ export function formatBytes(n: number): string {
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
 }
 
+/** Cantidad de tokens corta: 850, 35 k, 1,2 M. */
+export function formatTokens(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) {
+    const k = n / 1000;
+    return `${k.toLocaleString("es-ES", { maximumFractionDigits: k < 10 ? 1 : 0 })} k`;
+  }
+  const m = n / 1_000_000;
+  return `${m.toLocaleString("es-ES", { maximumFractionDigits: m < 10 ? 1 : 0 })} M`;
+}
+
+/** Tokens usados (con la suscripción el coste es 0): el total y, aparte, los escritos. */
+export function formatTokenUse(u: { tokens_read: number; tokens_written: number }): string {
+  const total = u.tokens_read + u.tokens_written;
+  if (total === 0) return "";
+  return `${formatTokens(total)} tokens (${formatTokens(u.tokens_written)} escritos)`;
+}
+
 export function formatDate(iso?: string | null): string {
   if (!iso) return "";
   return new Date(iso).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "medium" });
@@ -70,4 +88,17 @@ export function stepDurations(steps: TimedStep[]): Map<number, number> {
     if (first && first.id !== s.id) out.set(s.id, Date.parse(s.occurred_at) - first.t);
   }
   return out;
+}
+
+/** Tokens de una llamada (un paso de Tracking): leídos = entrada + caché. */
+export function stepTokens(u: {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+}): { tokens_read: number; tokens_written: number } {
+  return {
+    tokens_read: u.input_tokens + u.cache_read_tokens + u.cache_write_tokens,
+    tokens_written: u.output_tokens,
+  };
 }

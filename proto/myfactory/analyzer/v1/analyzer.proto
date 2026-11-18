@@ -123,6 +123,8 @@ message RulesExtraction {
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp started_at = 11;
   google.protobuf.Timestamp finished_at = 12;
+  int64 tokens_read = 13;                 // entrada + caché
+  int64 tokens_written = 14;              // salida
 }
 
 message StartRulesExtractionRequest {

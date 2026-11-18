@@ -185,12 +185,13 @@ impl Caller {
             sh.calls += 1;
             sh.call_millis += millis;
             sh.spent_micros += cost;
-            sh.input_tokens +=
-                usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
+            sh.input_tokens += usage.tokens_read();
             sh.output_tokens += usage.output_tokens;
         }
-        if cost > 0
-            && let Err(e) = store::add_cost(&self.ctx.pool, self.extraction_id, cost).await
+        let (read, written) = (usage.tokens_read() as i64, usage.output_tokens as i64);
+        if (cost > 0 || read > 0 || written > 0)
+            && let Err(e) =
+                store::add_cost(&self.ctx.pool, self.extraction_id, cost, read, written).await
         {
             tracing::error!(error = %e, "no se pudo guardar el coste");
         }
@@ -209,6 +210,7 @@ impl Caller {
             input_tokens: usage.input_tokens as i64,
             output_tokens: usage.output_tokens as i64,
             cache_read_tokens: usage.cache_read_tokens as i64,
+            cache_write_tokens: usage.cache_write_tokens as i64,
             cost_micros_usd: cost,
         });
         tracker::record_best_effort(&self.ctx.tracker, step).await;

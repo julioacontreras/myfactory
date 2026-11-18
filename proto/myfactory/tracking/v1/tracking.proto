@@ -39,6 +39,7 @@ message LlmUsage {
   int64 output_tokens = 6;
   int64 cache_read_tokens = 7;
   int64 cost_micros_usd = 8;              // coste en millonésimas de dólar
+  int64 cache_write_tokens = 9;
 }
 
 message Step {
@@ -100,11 +101,15 @@ message ServiceUsage {
   string service = 1;
   int64 cost_micros_usd = 2;
   int64 calls = 3;
+  int64 tokens_read = 4;                  // entrada + caché
+  int64 tokens_written = 5;               // salida
 }
 
 message LlmUsageSummary {
   string project_id = 1;
   int64 cost_micros_usd = 2;              // total del proyecto
   int64 calls = 3;
-  repeated ServiceUsage by_service = 4;   // de más a menos gasto
+  repeated ServiceUsage by_service = 4;   // de más a menos tokens
+  int64 tokens_read = 5;                  // entrada + caché
+  int64 tokens_written = 6;               // salida
 }

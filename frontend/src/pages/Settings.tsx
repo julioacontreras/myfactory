@@ -5,7 +5,7 @@ import { useOutletContext } from "react-router";
 import { api, type LlmSettings, type LlmUsage, type Value } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass, PageHeader } from "../components/ui";
-import { formatDate } from "../lib/format";
+import { formatDate, formatTokens, formatTokenUse } from "../lib/format";
 import { JiraCard } from "../components/JiraCard";
 
 type Profile = { provider: string; model: string };
@@ -76,26 +76,36 @@ export function budgetRatio(spentUsd: number, budgetUsd: number): number {
 function UsageBar({ usage, budget, warnAt }: { usage: LlmUsage; budget: number; warnAt: number }) {
   const ratio = budgetRatio(usage.cost_usd, budget);
   const color = ratio >= 1 ? "bg-danger" : ratio >= warnAt ? "bg-warn" : "bg-primary";
+  // Con la suscripción el coste es 0: lo que cuenta son los tokens. El
+  // presupuesto (en dólares) solo se muestra si hay gasto por tokens de API.
+  const paid = usage.cost_usd > 0;
   const services = usage.by_service
-    .map((s) => `${s.service.replace("myfactory-", "")} $${s.cost_usd.toFixed(2)}`)
+    .map((s) => `${s.service.replace("myfactory-", "")} ${formatTokens(s.tokens_read + s.tokens_written)}`)
     .join(" · ");
   return (
     <div className="rounded-lg border border-line bg-bg/40 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <span className="font-semibold">Gasto de IA del proyecto</span>
+        <span className="font-semibold">Uso de IA del proyecto</span>
         <span className="tabular-nums">
-          ${usage.cost_usd.toFixed(2)}
-          {budget > 0 && <span className="text-muted"> de ${budget.toFixed(2)}</span>}
+          {formatTokenUse(usage) || "0 tokens"}
+          {paid && (
+            <span className="text-muted">
+              {" "}
+              · ${usage.cost_usd.toFixed(2)}
+              {budget > 0 && ` de $${budget.toFixed(2)}`}
+            </span>
+          )}
         </span>
       </div>
-      {budget > 0 && (
+      {paid && budget > 0 && (
         <div className="mt-2 h-1.5 rounded bg-elevated">
           <div className={`h-1.5 rounded ${color}`} style={{ width: `${Math.max(ratio * 100, 1)}%` }} />
         </div>
       )}
       <p className="mt-2 text-xs text-muted">
-        {usage.calls} llamadas a modelos{services && ` · ${services}`}. Cuenta el gasto de todos los servicios: al llegar
-        al presupuesto, ninguno llama más al modelo.
+        {usage.calls} llamadas a modelos{services && ` · tokens por servicio: ${services}`}. Los leídos incluyen la
+        caché.
+        {paid && " Cuenta el gasto de todos los servicios: al llegar al presupuesto, ninguno llama más al modelo."}
       </p>
     </div>
   );

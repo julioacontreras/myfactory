@@ -15,7 +15,7 @@ import {
 } from "./rules";
 
 const extraction = (status: string, report: Record<string, unknown> | null = null, error = ""): RulesExtraction =>
-  ({ id: "e1", module_id: "m1", status, error, report, cost_micros_usd: 1_250_000 }) as unknown as RulesExtraction;
+  ({ id: "e1", module_id: "m1", status, error, report, cost_micros_usd: 0, tokens_read: 1_180_000, tokens_written: 42_500 }) as unknown as RulesExtraction;
 
 const rules = (files: Record<string, unknown>, approved = false, ext: RulesExtraction | null = null): ModuleRules =>
   ({ module_id: "m1", commit: "abc", files, approved, extraction: ext }) as unknown as ModuleRules;
@@ -101,7 +101,7 @@ describe("rules", () => {
       coverage: { percent: 87.5, uncovered: [{ id: "branch:9", file: "legacy/a.php", line: 3, kind: "branch", summary: "if x" }] },
     });
     expect(extractionSummary(done)).toBe(
-      "3 términos, 2 operaciones, 5 reglas, 1 decisiones. 2 para revisar. Cobertura de la lógica: 87.5 %. Coste: $1.25.",
+      "3 términos, 2 operaciones, 5 reglas, 1 decisiones. 2 para revisar. Cobertura de la lógica: 87.5 %. Uso: 1,2 M tokens (43 k escritos).",
     );
     expect(uncovered(done)).toEqual([{ id: "branch:9", file: "legacy/a.php", line: 3, kind: "branch", summary: "if x" }]);
   });
