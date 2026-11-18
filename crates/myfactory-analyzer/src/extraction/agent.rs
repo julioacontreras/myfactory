@@ -202,8 +202,9 @@ pub trait Ask: Send {
         1
     }
 
-    /// Cambia el modelo de las preguntas siguientes (y de los `fork`).
-    fn set_tier(&mut self, _tier: Tier) {}
+    /// Empieza un paso: su nombre (para Tracking) y el modelo de las
+    /// preguntas siguientes (y de los `fork`).
+    fn set_pass(&mut self, _pass: &str, _tier: Tier) {}
 }
 
 /// Búsquedas por ronda.
@@ -1854,7 +1855,7 @@ pub async fn extract(
 
     // 1. Vocabulario.
     progress("Reglas: vocabulario".into());
-    ask.set_tier(Tier::Light);
+    ask.set_pass("vocabulario", Tier::Light);
     // El vocabulario sale de todo lo que nombra datos: tipos, accesos a
     // datos, operaciones (también las rutas de los endpoints: `/orders`),
     // validaciones (sus campos) y constantes (los enums). No de las
@@ -1896,6 +1897,7 @@ pub async fn extract(
     let mut ops: Vec<Value> = Vec::new();
     if input.kind != Kind::Frontend {
         progress("Reglas: operaciones".into());
+        ask.set_pass("operaciones", Tier::Light);
         // Los endpoints ya dicen qué operaciones hay (sin LLM): el agente
         // recibe una línea por endpoint y las llamadas de fuera, no todas las
         // funciones públicas.
@@ -1962,7 +1964,7 @@ pub async fn extract(
 
     // 3. Reglas y decisiones.
     progress("Reglas: reglas y decisiones".into());
-    ask.set_tier(Tier::Deep);
+    ask.set_pass("reglas y decisiones", Tier::Deep);
     let rule_lines = pick(&|d| {
         matches!(
             d,
@@ -1996,6 +1998,7 @@ pub async fn extract(
     // generar su código sin LLM.
     if matches!(input.kind, Kind::Service | Kind::Api) && !ops.is_empty() {
         progress("Reglas: flujos de las operaciones".into());
+        ask.set_pass("flujos", Tier::Deep);
         let vocab = vocabulary_summary(&terms);
         let rules_text = rules_summary(&rules);
         let decisions_text = decisions_summary(&decisions);
@@ -2040,6 +2043,7 @@ pub async fn extract(
         });
         if !screen_lines.is_empty() {
             progress("Reglas: pantallas".into());
+            ask.set_pass("pantallas", Tier::Deep);
             let vocab = vocabulary_summary(&terms);
             let rule_list = rules
                 .iter()
@@ -2105,7 +2109,7 @@ pub async fn extract(
 
     // Validación: corregir con el modelo y, lo que quede, descartar.
     progress("Reglas: validación".into());
-    ask.set_tier(Tier::Light);
+    ask.set_pass("reparación", Tier::Light);
     let mut repaired = 0;
     let mut requests = Vec::new();
     for round in 1..=REPAIR_ROUNDS {
@@ -2280,7 +2284,7 @@ mod tests {
                 .ok_or_else(|| CallError::Other(anyhow::anyhow!("sin más respuestas")))
         }
 
-        fn set_tier(&mut self, tier: Tier) {
+        fn set_pass(&mut self, _pass: &str, tier: Tier) {
             self.tier = tier;
         }
 

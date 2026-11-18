@@ -487,6 +487,24 @@ async fn analyzes_the_imported_code() {
             ("extract_rules", model),
         ]
     );
+    // El texto dice el paso y el modelo de verdad.
+    let messages: Vec<String> = tracker
+        .steps
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| s.job_id == extraction.id && s.action == "llm.call")
+        .map(|s| s.message.clone())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            format!("Reglas (vocabulario) con {light}"),
+            format!("Reglas (operaciones) con {light}"),
+            format!("Reglas (reglas y decisiones) con {model}"),
+            format!("Reglas (flujos) con {model}"),
+        ]
+    );
 
     // Un módulo creado a mano no tiene de dónde sacar reglas.
     let manual = modules
