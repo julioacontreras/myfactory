@@ -462,6 +462,7 @@ async fn service_module_is_written_from_its_rules_in_rust() {
         plan_id: plan.id.clone(),
         approved_seqs: vec![],
         approved_by: "test".into(),
+        max_cycles: Default::default(),
     })
     .await
     .unwrap();

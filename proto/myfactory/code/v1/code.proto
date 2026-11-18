@@ -80,6 +80,7 @@ message Task {
   int64 checks_ms = 23;                   // build y tests
   int64 review_ms = 24;                   // revisión del diff
   int64 integrate_ms = 25;                // integración en main
+  int32 max_cycles = 26;                  // ciclos que puede gastar; 0 = el límite del proyecto
 }
 
 message Plan {
@@ -98,6 +99,7 @@ message Plan {
   int64 tokens_read = 13;                 // planificador + todas las tareas
   int64 tokens_written = 14;
   int64 planning_ms = 15;                 // del inicio a las tareas propuestas; 0 si no ha terminado
+  int32 default_cycles = 16;              // ciclos por tarea si no se eligen (cycles_per_task del plan)
 }
 
 message CreatePlanRequest {
@@ -125,6 +127,9 @@ message ApprovePlanRequest {
   // Tareas aprobadas (seq). Vacío = todas. Las demás quedan omitidas.
   repeated int32 approved_seqs = 2;
   string approved_by = 3;
+  // Ciclos de cada tarea (seq → ciclos, de 1 a 20). Las que no estén usan
+  // el límite del proyecto.
+  map<int32, int32> max_cycles = 4;
 }
 
 message RetryTaskRequest {

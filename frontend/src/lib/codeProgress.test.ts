@@ -78,6 +78,9 @@ describe("etapa de una tarea", () => {
     expect(taskSeconds(task(), T0 + 90_000)).toBe(90);
     expect(taskSeconds(task({ finished_at: at(300) }), T0 + 999_000)).toBe(300);
     expect(taskSeconds(task({ started_at: null }), T0)).toBeNull();
+    // Tras parar el plan, una pendiente no sigue contando.
+    expect(taskSeconds(task({ status: "proposed" }), T0 + 90_000)).toBeNull();
+    expect(taskSeconds(task({ status: "proposed", finished_at: at(60) }), T0 + 90_000)).toBe(60);
     expect(taskStages(task({ program_seconds: 240, checks_seconds: 30, integrate_seconds: 1 }))).toEqual([
       ["programar", 240],
       ["build y tests", 30],

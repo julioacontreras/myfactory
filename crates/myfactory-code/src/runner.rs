@@ -533,6 +533,12 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     let limits = settings.limits.clone();
     let mut choice = settings.choose(&format!("code_{}", task.complexity))?;
     let review_choice = settings.choose("review")?;
+    // Los ciclos elegidos al aprobarla o, si no, el límite del proyecto.
+    let max_cycles = if task.max_cycles > 0 {
+        task.max_cycles as u32
+    } else {
+        limits.cycles_per_task.max(1)
+    };
     store::set_task_model(&ctx.pool, task.id, &choice.profile, &choice.model).await?;
     // El primer paso de la tarea lleva el módulo: los demás lo heredan.
     let mut start = tracker::step(
@@ -629,7 +635,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     let mut rejections = 0u32;
 
     let outcome: anyhow::Result<Outcome> = async {
-        for cycle in 1..=limits.cycles_per_task.max(1) {
+        for cycle in 1..=max_cycles {
             store::set_task_cycles(&ctx.pool, task.id, cycle as i32).await?;
             store::set_task_status(&ctx.pool, task.id, "running", "").await?;
             record(
@@ -826,10 +832,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         block(
             ctx,
             &task,
-            &format!(
-                "agotó los {} ciclos programador → verificador",
-                limits.cycles_per_task
-            ),
+            &format!("agotó los {max_cycles} ciclos programador → verificador"),
         )
         .await
     }

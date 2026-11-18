@@ -395,14 +395,27 @@ async fn plan_approve_program_verify_integrate() {
             plan_id: plan.id.clone(),
             approved_seqs: vec![2],
             approved_by: "test".into(),
+            max_cycles: Default::default(),
         })
         .await
         .unwrap_err();
     assert!(e.message().contains("depende"), "{}", e.message());
+    // Los ciclos de cada tarea van de 1 a 20.
+    let e = code
+        .approve_plan(ApprovePlanRequest {
+            plan_id: plan.id.clone(),
+            approved_seqs: vec![],
+            approved_by: "test".into(),
+            max_cycles: [(1, 0)].into(),
+        })
+        .await
+        .unwrap_err();
+    assert!(e.message().contains("de 1 a 20"), "{}", e.message());
     code.approve_plan(ApprovePlanRequest {
         plan_id: plan.id.clone(),
         approved_seqs: vec![],
         approved_by: "test".into(),
+        max_cycles: [(1, 5)].into(),
     })
     .await
     .unwrap();
@@ -410,6 +423,8 @@ async fn plan_approve_program_verify_integrate() {
     let plan = wait(&mut code, &plan.id, |pl| pl.status() == PlanStatus::Done).await;
     let (t1, t2) = (&plan.tasks[0], &plan.tasks[1]);
     assert_eq!(t1.status(), TaskStatus::Integrated, "{}", t1.status_reason);
+    assert_eq!((t1.max_cycles, t2.max_cycles), (5, 0), "la 2 usa el límite del proyecto");
+    assert!(plan.default_cycles > 0);
     assert_eq!(t1.changed_paths, ["web/src/suma.ts"]);
     assert_eq!(t1.cycles, 2, "las comprobaciones fallaron una vez");
     assert!(!t1.commit.is_empty());
@@ -576,6 +591,7 @@ async fn plan_approve_program_verify_integrate() {
         plan_id: plan2.id.clone(),
         approved_seqs: vec![],
         approved_by: "test".into(),
+        max_cycles: Default::default(),
     })
     .await
     .unwrap();

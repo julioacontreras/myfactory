@@ -69,7 +69,15 @@ function TaskRow({
   ticket,
   steps,
   now,
+  defaultCycles,
+  cycles,
+  onCycles,
 }: {
+  /** Ciclos si no se eligen (el límite del proyecto). */
+  defaultCycles: number;
+  /** Ciclos elegidos para esta tarea (al aprobar); undefined = los del proyecto. */
+  cycles?: number;
+  onCycles?: (n: number) => void;
   ticket?: Ticket;
   steps: Step[];
   now: number;
@@ -123,7 +131,8 @@ function TaskRow({
           </div>
           <p className="mt-0.5 text-xs text-muted">
             {task.model && `${task.model} · `}
-            {task.cycles > 0 && `ciclo ${task.cycles} · `}
+            {task.status === "proposed" && task.started_at && "intento anterior: "}
+            {task.cycles > 0 && `ciclo ${task.cycles} de ${task.max_cycles || defaultCycles} · `}
             {formatTokenUse(task) && `${formatTokenUse(task)} · `}
             {task.commit && (
               <>
@@ -183,7 +192,25 @@ function TaskRow({
           )}
           <ErrorText error={error} />
         </div>
-        <div className="flex shrink-0 gap-2">
+        <div className="flex shrink-0 items-center gap-2">
+          {selectable && onCycles && (
+            <label className="flex items-center gap-1.5 text-xs text-muted" title="Ciclos programador → verificador que puede gastar antes de bloquearse">
+              Ciclos
+              <select
+                className="rounded border border-line bg-surface px-1.5 py-1 text-sm text-fg"
+                value={cycles ?? defaultCycles}
+                onChange={(e) => onCycles(Number(e.target.value))}
+                aria-label={`Ciclos de la tarea ${task.seq}`}
+              >
+                {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                    {n === defaultCycles ? " (proyecto)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {canRetry(task) && (
             <Button variant="secondary" onClick={() => act(() => api.retryTask(task.id))}>
               Reintentar
@@ -218,6 +245,11 @@ export function CodePlanPanel({
   const tasks = plan.tasks;
   const proposed = plan.status === "proposed";
   const [selected, setSelected] = useState<Set<number>>(() => new Set(approvable(tasks).map((t) => t.seq)));
+  // Ciclos elegidos por tarea (seq → ciclos); las demás, los del proyecto.
+  const defaultCycles = plan.default_cycles || 3;
+  const [cycles, setCycles] = useState<Map<number, number>>(
+    () => new Map(tasks.filter((t) => t.max_cycles > 0).map((t) => [t.seq, t.max_cycles])),
+  );
   // Las que se pueden aprobar, y si están todas elegidas.
   const pending = approvable(tasks);
   const allSelected = pending.length > 0 && pending.every((t) => selected.has(t.seq));
@@ -276,7 +308,11 @@ export function CodePlanPanel({
     setBusy(true);
     setError(null);
     try {
-      await api.approveCodePlan(plan.id, [...selected]);
+      // Solo los ciclos que cambian respecto al proyecto, de las aprobadas.
+      const chosen = Object.fromEntries(
+        [...cycles].filter(([seq, n]) => selected.has(seq) && n !== defaultCycles),
+      );
+      await api.approveCodePlan(plan.id, [...selected], chosen);
       onChanged();
     } catch (e) {
       setError((e as Error).message);
@@ -377,6 +413,9 @@ export function CodePlanPanel({
               ticket={tickets.get(t.id)}
               steps={steps}
               now={now}
+              defaultCycles={defaultCycles}
+              cycles={cycles.get(t.seq)}
+              onCycles={(n) => setCycles((m) => new Map(m).set(t.seq, n))}
             />
           ))}
         </ol>

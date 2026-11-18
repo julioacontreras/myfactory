@@ -128,6 +128,7 @@ pub async fn approve_plan(
         .approve_plan(code::ApprovePlanRequest {
             plan_id,
             approved_seqs: body.approved_seqs,
+            max_cycles: body.max_cycles,
             approved_by: USER.into(),
         })
         .await?
