@@ -102,6 +102,12 @@ export const api = {
       modules,
       analysis_id: analysisId,
     }),
+  /** Módulo importado tal cual desde un zip: su código va directo a su carpeta, sin legacy ni migración. */
+  importModule: (id: string, name: string, kind: ModuleKind, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<ModuleList>("POST", `${p(id)}/modules/import${qs({ name, kind })}`, form);
+  },
   updateModule: (
     moduleId: string,
     patch: { kind?: ModuleKind; plan_markdown?: string },

@@ -220,6 +220,7 @@ async fn analyzes_the_imported_code() {
                 file_name: "auth.zip".into(),
                 size_bytes: bytes.len() as i64,
                 import_name: String::new(),
+                ..Default::default()
             })),
         },
         ImportZipChunk {

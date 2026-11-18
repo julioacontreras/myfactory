@@ -40,8 +40,36 @@ pub async fn import_zip(
     State(s): State<AppState>,
     Path(project_id): Path<String>,
     Query(q): Query<ImportQuery>,
-    mut form: Multipart,
+    form: Multipart,
 ) -> ApiResult<(StatusCode, Json<Import>)> {
+    let r = send_zip(
+        &s,
+        form,
+        mem::ImportZipMetadata {
+            project_id,
+            import_name: q.name,
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(Import {
+            commit: r.commit,
+            file_count: r.file_count,
+            name: r.import_name,
+            path: r.path,
+        }),
+    ))
+}
+
+/// Envía el campo `file` del formulario a `ImportZip` de myfactory-memory, en
+/// trozos según llega, con `meta` (el nombre del fichero se toma del campo).
+pub async fn send_zip(
+    s: &AppState,
+    mut form: Multipart,
+    mut meta: mem::ImportZipMetadata,
+) -> ApiResult<mem::ImportZipResponse> {
     let bad = |e: axum::extract::multipart::MultipartError| ApiError::bad_request(e.body_text());
     let mut field = loop {
         match form.next_field().await.map_err(bad)? {
@@ -50,14 +78,10 @@ pub async fn import_zip(
             None => return Err(ApiError::bad_request("falta el campo file")),
         }
     };
+    meta.file_name = field.file_name().unwrap_or_default().to_owned();
     let (tx, rx) = tokio::sync::mpsc::channel::<mem::ImportZipChunk>(8);
     tx.send(mem::ImportZipChunk {
-        payload: Some(Payload::Metadata(mem::ImportZipMetadata {
-            project_id,
-            file_name: field.file_name().unwrap_or_default().to_owned(),
-            size_bytes: 0,
-            import_name: q.name,
-        })),
+        payload: Some(Payload::Metadata(meta)),
     })
     .await
     .map_err(|_| ApiError::from(anyhow::anyhow!("canal cerrado")))?;
@@ -93,19 +117,10 @@ pub async fn import_zip(
             .await;
     }
     drop(tx);
-    let r = call
+    Ok(call
         .await
         .map_err(|e| ApiError::from(anyhow::anyhow!(e)))??
-        .into_inner();
-    Ok((
-        StatusCode::CREATED,
-        Json(Import {
-            commit: r.commit,
-            file_count: r.file_count,
-            name: r.import_name,
-            path: r.path,
-        }),
-    ))
+        .into_inner())
 }
 
 #[derive(Deserialize, IntoParams)]
