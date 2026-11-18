@@ -616,7 +616,8 @@ impl agent::Ask for Caller {
         self.parallel
     }
 
-    fn set_tier(&mut self, tier: agent::Tier) {
+    fn set_pass(&mut self, pass: &str, tier: agent::Tier) {
+        self.pass = pass.to_owned();
         self.choice = match tier {
             agent::Tier::Deep => self.deep.clone(),
             agent::Tier::Light => self.light.clone(),

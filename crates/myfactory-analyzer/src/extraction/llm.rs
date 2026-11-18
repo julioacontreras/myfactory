@@ -52,6 +52,9 @@ pub struct Caller {
     pub choice: Choice,
     pub deep: Choice,
     pub light: Choice,
+    /// Paso en curso (vocabulario, reglas y decisiones...), para el texto
+    /// de cada llamada en Tracking. Vacío fuera de un paso.
+    pub pass: String,
     /// Carpeta de `legacy/` que el agente puede leer (la de su parte).
     pub read_prefix: String,
     /// Llamadas que se pueden hacer a la vez (1 = de una en una).
@@ -101,6 +104,7 @@ impl Caller {
             choice: deep.clone(),
             deep,
             light,
+            pass: String::new(),
             read_prefix: String::new(),
             parallel: 1,
             shared: Arc::new(Mutex::new(Shared {
@@ -115,6 +119,15 @@ impl Caller {
                 lost_millis: 0,
             })),
         })
+    }
+
+    /// Qué hace la llamada, para Tracking: «Reglas (vocabulario)».
+    fn what(&self) -> String {
+        if self.pass.is_empty() {
+            "Reglas".into()
+        } else {
+            format!("Reglas ({})", self.pass)
+        }
     }
 
     /// El estado compartido (nunca se guarda entre esperas).
@@ -181,13 +194,13 @@ impl Caller {
                 r.usage.clone(),
                 r.model.clone(),
                 StepStatus::Progress,
-                format!("{} con {}", self.choice.purpose, r.model),
+                format!("{} con {}", self.what(), r.model),
             ),
             Err(e) => (
                 Default::default(),
                 self.choice.model.clone(),
                 StepStatus::Failed,
-                format!("{} con {} falló: {e}", self.choice.purpose, self.choice.model),
+                format!("{} con {} falló: {e}", self.what(), self.choice.model),
             ),
         };
         let cost = usage.cost_micros_usd as i64;
