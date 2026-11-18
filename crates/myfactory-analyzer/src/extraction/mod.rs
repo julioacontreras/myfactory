@@ -239,6 +239,7 @@ async fn other_modules(ctx: &Arc<Ctx>, project: &str, own: &str) -> Vec<connecti
 /// Ejecuta la extracción. Devuelve el commit, el informe y el texto final.
 async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, String), JobError> {
     let project = job.project_id.to_string();
+    let began = std::time::Instant::now();
     let module = ctx
         .memory
         .modules
@@ -333,6 +334,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         vocabulary_chunks: agent::vocabulary_chunks(&input),
     };
     let started = std::time::Instant::now();
+    let prepared = (started - began).as_secs_f64().round();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let recorder = {
         let (ctx, project, id) = (ctx.clone(), project.clone(), job.id.to_string());
@@ -360,9 +362,22 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
     let _ = recorder.await;
     let mut outcome = result?;
 
+    let writing = std::time::Instant::now();
     let commit = write_rules(ctx, job, &module.name, &module.source_path, &outcome.set).await?;
+    let written = writing.elapsed().as_secs_f64().round();
 
     if let Value::Object(map) = &mut outcome.report {
+        // Lo de antes y después del agente, sin modelo: leer el módulo, los
+        // hechos y los ajustes; escribir rules/ y su commit.
+        if let Some(Value::Array(passes)) = map.get_mut("passes") {
+            let none = agent::Spent::default();
+            passes.insert(0, agent::pass_json("preparación", prepared, &none));
+            passes.push(agent::pass_json("escritura y commit", written, &none));
+        }
+        map.insert(
+            "total_seconds".into(),
+            began.elapsed().as_secs_f64().round().into(),
+        );
         let spent = agent::Ask::spent(&caller);
         map.insert("calls".into(), spent.calls.into());
         map.insert("cost_micros_usd".into(), spent.cost_micros_usd.into());
@@ -500,11 +515,19 @@ impl Caller {
     async fn call_retrying(&mut self, req: Request) -> Result<Response, CallError> {
         let mut waits = RETRY_WAITS.iter();
         loop {
+            let began = std::time::Instant::now();
             match self.call(req.clone()).await {
                 Err(CallError::Llm(e)) if is_transient(&e) => {
                     let Some(wait) = waits.next() else {
+                        self.shared().lost_millis += began.elapsed().as_millis() as u64;
                         return Err(CallError::Llm(e));
                     };
+                    {
+                        let mut sh = self.shared();
+                        sh.retries += 1;
+                        sh.lost_millis +=
+                            (began.elapsed() + *wait).as_millis() as u64;
+                    }
                     tracing::warn!(
                         extraction = %self.extraction_id,
                         error = %e,
@@ -578,6 +601,9 @@ impl agent::Ask for Caller {
             input_tokens: sh.input_tokens,
             output_tokens: sh.output_tokens,
             cost_micros_usd: sh.spent_micros,
+            call_millis: sh.call_millis,
+            retries: sh.retries,
+            lost_millis: sh.lost_millis,
         }
     }
 

@@ -67,6 +67,13 @@ pub struct Shared {
     pub structured: bool,
     /// Preguntas con esquema que fallaron por él.
     pub schema_failures: u32,
+    /// Milisegundos de todas las llamadas al modelo (sumados: con trozos en
+    /// paralelo, más que el tiempo de reloj).
+    pub call_millis: u64,
+    /// Reintentos por fallos pasajeros y lo que se perdió en ellos (la
+    /// llamada que falló y la espera antes de repetirla).
+    pub retries: u32,
+    pub lost_millis: u64,
 }
 
 impl Caller {
@@ -92,6 +99,9 @@ impl Caller {
                 output_tokens: 0,
                 structured: true,
                 schema_failures: 0,
+                call_millis: 0,
+                retries: 0,
+                lost_millis: 0,
             })),
         })
     }
@@ -151,7 +161,9 @@ impl Caller {
             })?;
         let mut request = request;
         request.model = self.choice.model.clone();
+        let began = std::time::Instant::now();
         let response = provider.complete(&request).await;
+        let millis = began.elapsed().as_millis() as u64;
 
         let (usage, model, status, message) = match &response {
             Ok(r) => (
@@ -171,6 +183,7 @@ impl Caller {
         {
             let mut sh = self.shared();
             sh.calls += 1;
+            sh.call_millis += millis;
             sh.spent_micros += cost;
             sh.input_tokens +=
                 usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;

@@ -77,6 +77,11 @@ pub struct Spent {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_micros_usd: i64,
+    /// Milisegundos de las llamadas, sumados (ver `Shared::call_millis`).
+    pub call_millis: u64,
+    /// Reintentos y lo perdido en ellos (fallos y esperas), en milisegundos.
+    pub retries: u32,
+    pub lost_millis: u64,
 }
 
 /// Lo que gasta cada paso de la extracción (para el informe).
@@ -96,29 +101,54 @@ impl Meter {
         }
     }
 
-    /// Cierra el paso `name` con lo gastado desde el anterior.
+    /// Cierra el paso `name` con lo gastado desde el anterior. Los pasos
+    /// sin llamadas que tardan menos de un segundo no se apuntan (no se
+    /// hicieron: las pantallas de una API).
     fn mark(&mut self, name: &str, now: Spent) {
+        self.close(name, now, false);
+    }
+
+    /// Como [`Meter::mark`], pero se apunta siempre (la estimación de lo que
+    /// queda la necesita aunque no haya llamadas).
+    fn mark_always(&mut self, name: &str, now: Spent) {
+        self.close(name, now, true);
+    }
+
+    fn close(&mut self, name: &str, now: Spent, always: bool) {
         let d = Spent {
             calls: now.calls - self.last.calls,
             input_tokens: now.input_tokens - self.last.input_tokens,
             output_tokens: now.output_tokens - self.last.output_tokens,
             cost_micros_usd: now.cost_micros_usd - self.last.cost_micros_usd,
+            call_millis: now.call_millis - self.last.call_millis,
+            retries: now.retries - self.last.retries,
+            lost_millis: now.lost_millis - self.last.lost_millis,
         };
         self.last = now;
-        // Lo que tardó (para estimar lo que queda en las siguientes).
+        // Lo que tardó (para el informe y para estimar lo que queda).
         let seconds = self.since.elapsed().as_secs_f64().round();
         self.since = std::time::Instant::now();
-        if d.calls > 0 {
-            self.passes.push(json!({
-                "pass": name,
-                "seconds": seconds,
-                "calls": d.calls,
-                "input_tokens": d.input_tokens,
-                "output_tokens": d.output_tokens,
-                "cost_micros_usd": d.cost_micros_usd,
-            }));
+        if always || d.calls > 0 || seconds >= 1.0 {
+            self.passes.push(pass_json(name, seconds, &d));
         }
     }
+}
+
+/// Un paso del informe (`passes[]`): cuánto tardó (de reloj), cuánto
+/// estuvo el modelo trabajando (sumando las llamadas a la vez), llamadas,
+/// tokens, coste y reintentos.
+pub fn pass_json(name: &str, seconds: f64, d: &Spent) -> Value {
+    json!({
+        "pass": name,
+        "seconds": seconds,
+        "model_seconds": (d.call_millis as f64 / 1000.0).round(),
+        "calls": d.calls,
+        "input_tokens": d.input_tokens,
+        "output_tokens": d.output_tokens,
+        "cost_micros_usd": d.cost_micros_usd,
+        "retries": d.retries,
+        "lost_seconds": (d.lost_millis as f64 / 1000.0).round(),
+    })
 }
 
 #[tonic::async_trait]
@@ -2123,8 +2153,10 @@ pub async fn extract(
         )));
     }
 
-    meter.mark("validación y reparación", ask.spent());
+    meter.mark_always("validación y reparación", ask.spent());
     progress("Reglas: cobertura".into());
+    let covered = coverage(&input.facts.facts, &set);
+    meter.mark("cobertura", ask.spent());
     let needs_review = count_needs_review(&set);
     let report = json!({
         "counts": {
@@ -2142,9 +2174,9 @@ pub async fn extract(
         "terms_listed": listed,
         "discarded": discarded.iter().map(|(f, id, why)| json!({"file": f, "id": id, "reasons": why})).collect::<Vec<_>>(),
         "warnings": report.warnings().take(200).map(ToString::to_string).collect::<Vec<_>>(),
-        "coverage": coverage(&input.facts.facts, &set),
+        "coverage": covered,
         "facts_truncated": input.facts.truncated,
-        // Llamadas, tokens y coste de cada paso.
+        // Tiempo, llamadas, tokens y coste de cada paso.
         "passes": meter.passes,
     });
     Ok(Outcome { set, report })
@@ -2233,8 +2265,7 @@ mod tests {
             Spent {
                 calls: self.prompts.len() as u32,
                 input_tokens: self.prompts.iter().map(|p| p.len() as u64 / 4).sum(),
-                output_tokens: 0,
-                cost_micros_usd: 0,
+                ..Default::default()
             }
         }
 
@@ -3011,6 +3042,13 @@ mod tests {
             ]
         );
         assert!(r["passes"][0]["input_tokens"].as_u64().unwrap() > 0);
+        // Y cuánto tardó, con lo que estuvo el modelo y lo perdido en fallos.
+        for p in r["passes"].as_array().unwrap() {
+            assert!(p["seconds"].is_number(), "{p}");
+            assert!(p["model_seconds"].is_number(), "{p}");
+            assert_eq!(p["retries"], 0);
+            assert_eq!(p["lost_seconds"], 0.0);
+        }
     }
 
     #[tokio::test]
