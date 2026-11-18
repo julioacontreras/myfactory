@@ -1458,8 +1458,82 @@ fn discard(
     out
 }
 
-/// Pide al modelo que corrija los elementos con errores. Devuelve cuántos
-/// cambió.
+/// Elementos por lote de reparación, y caracteres (de los elementos) por
+/// lote: la respuesta reescribe cada elemento, así que un lote grande no
+/// termina a tiempo.
+const REPAIR_BATCH_ITEMS: usize = 15;
+const REPAIR_BATCH_CHARS: usize = 20_000;
+
+/// Agrupa los elementos (en orden) en lotes de como mucho
+/// [`REPAIR_BATCH_ITEMS`] y [`REPAIR_BATCH_CHARS`]; uno solo más grande va
+/// en su propio lote.
+fn repair_batches<T>(items: Vec<(T, String)>) -> Vec<Vec<(T, String)>> {
+    let mut out: Vec<Vec<(T, String)>> = Vec::new();
+    let mut chars = 0;
+    for (key, text) in items {
+        let full = out.last().is_none_or(|b| {
+            b.len() >= REPAIR_BATCH_ITEMS || chars + text.len() > REPAIR_BATCH_CHARS
+        });
+        if full {
+            out.push(Vec::new());
+            chars = 0;
+        }
+        chars += text.len();
+        out.last_mut().expect("hay lote").push((key, text));
+    }
+    out
+}
+
+/// Hace varias preguntas, a la vez si [`Ask::parallel`] > 1 (como
+/// [`ask_chunks`]), y devuelve las respuestas en su orden. Una respuesta
+/// demasiado larga vuelve como `{}` (sin nada).
+async fn ask_many(
+    ask: &mut dyn Ask,
+    prompts: Vec<String>,
+    schema: Option<&Value>,
+) -> Result<Vec<Value>, CallError> {
+    async fn one(a: &mut dyn Ask, prompt: String, schema: Option<&Value>) -> Result<Value, CallError> {
+        match ask_json(a, prompt, schema).await {
+            Err(CallError::TooLong) => Ok(json!({})),
+            r => r,
+        }
+    }
+    let total = prompts.len();
+    let lanes = ask.parallel().clamp(1, total.max(1));
+    let mut forks: Vec<Box<dyn Ask>> = (1..lanes).filter_map(|_| ask.fork()).collect();
+    if forks.is_empty() {
+        let mut out = Vec::new();
+        for prompt in prompts {
+            out.push(one(ask, prompt, schema).await?);
+        }
+        return Ok(out);
+    }
+    let lanes = forks.len() + 1;
+    let mut groups: Vec<Vec<(usize, String)>> = vec![Vec::new(); lanes];
+    for (i, prompt) in prompts.into_iter().enumerate() {
+        groups[i % lanes].push((i, prompt));
+    }
+    let mut askers: Vec<&mut dyn Ask> = Vec::with_capacity(lanes);
+    askers.push(ask);
+    askers.extend(forks.iter_mut().map(|f| f.as_mut() as &mut dyn Ask));
+    let runs = askers.into_iter().zip(groups).map(|(a, group)| async move {
+        let mut out = Vec::new();
+        for (i, prompt) in group {
+            out.push((i, one(a, prompt, schema).await?));
+        }
+        Ok::<_, CallError>(out)
+    });
+    let mut all: Vec<(usize, Value)> = futures_util::future::try_join_all(runs)
+        .await?
+        .into_iter()
+        .flatten()
+        .collect();
+    all.sort_by_key(|(i, _)| *i);
+    Ok(all.into_iter().map(|(_, v)| v).collect())
+}
+
+/// Pide al modelo que corrija los elementos con errores, por lotes (a la vez
+/// si se puede). Devuelve cuántos cambió.
 async fn repair(
     ask: &mut dyn Ask,
     files: &mut Files,
@@ -1473,18 +1547,22 @@ async fn repair(
         .get(myfactory_rules::OPERATIONS)
         .map(|v| array(v, "operations"))
         .unwrap_or_default();
-    let mut items = String::new();
+    let mut items = Vec::new();
     for ((file, idx), msgs) in errors {
         let key = list_key(file).unwrap_or_default();
         let Some(el) = files.get(file).and_then(|v| v[key].get(*idx)) else {
             continue;
         };
-        items.push_str(&format!(
-            "- file: {file}, index: {idx}\n  problemas:\n{}\n  elemento: {el}\n",
-            msgs.iter()
-                .map(|m| format!("    - {m}"))
-                .collect::<Vec<_>>()
-                .join("\n")
+        let flow = msgs.iter().any(|m| m.contains("].flow"));
+        items.push((
+            flow,
+            format!(
+                "- file: {file}, index: {idx}\n  problemas:\n{}\n  elemento: {el}\n",
+                msgs.iter()
+                    .map(|m| format!("    - {m}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
         ));
     }
     // Para corregir un flujo hace falta saber qué reglas y decisiones existen
@@ -1497,26 +1575,31 @@ async fn repair(
         .get(myfactory_rules::DECISIONS)
         .map(|v| array(v, "decisions"))
         .unwrap_or_default();
-    let flows = errors.values().flatten().any(|m| m.contains("].flow"));
-    let flow_help = if flows {
-        format!(
-            "\n\nReglas que existen:\n{}\n\nDecisiones que existen:\n{}\n\nSi un flujo cita una regla o decisión que no existe, usa una que exista o di esa condición con `fail` o ese cálculo con `set`.\n\n{FLOW_STEPS}",
-            rules_summary(&rules),
-            decisions_summary(&decisions)
-        )
-    } else {
-        String::new()
-    };
-    let prompt = format!(
-        "El validador rechaza estos elementos de las reglas. Corrige cada uno con lo mínimo para que pase, sin cambiar su id ni su significado. Si no se puede corregir sin inventar, devuélvelo con \"element\": null y se descartará.\n\nVocabulario:\n{}\n\nOperaciones:\n{}{flow_help}\n\nElementos:\n{items}\nFormato: {{\"fixes\": [{{\"file\": \"rules.json\", \"index\": 3, \"element\": {{...}}}}]}}",
-        vocabulary_summary(&terms),
-        operations_summary(&ops),
+    let vocab = vocabulary_summary(&terms);
+    let ops_text = operations_summary(&ops);
+    let flow_help = format!(
+        "\n\nReglas que existen:\n{}\n\nDecisiones que existen:\n{}\n\nSi un flujo cita una regla o decisión que no existe, usa una que exista o di esa condición con `fail` o ese cálculo con `set`.\n\n{FLOW_STEPS}",
+        rules_summary(&rules),
+        decisions_summary(&decisions)
     );
+    let prompts = repair_batches(items)
+        .into_iter()
+        .map(|batch| {
+            let flows = batch.iter().any(|(flow, _)| *flow);
+            let items: String = batch.into_iter().map(|(_, t)| t).collect();
+            let help = if flows { flow_help.as_str() } else { "" };
+            format!(
+                "El validador rechaza estos elementos de las reglas. Corrige cada uno con lo mínimo para que pase, sin cambiar su id ni su significado. Si no se puede corregir sin inventar, devuélvelo con \"element\": null y se descartará.\n\nVocabulario:\n{vocab}\n\nOperaciones:\n{ops_text}{help}\n\nElementos:\n{items}\nFormato: {{\"fixes\": [{{\"file\": \"rules.json\", \"index\": 3, \"element\": {{...}}}}]}}"
+            )
+        })
+        .collect();
     // Sin esquema: un arreglo puede ser un elemento de cualquier fichero.
-    let answer = ask_json(ask, prompt, None).await?;
+    // Todos los lotes miran los mismos índices: se aplican al final.
+    let answers = ask_many(ask, prompts, None).await?;
+    let fixes: Vec<Value> = answers.iter().flat_map(|a| array(a, "fixes")).collect();
     let mut changed = 0;
     let mut removals: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for fix in array(&answer, "fixes") {
+    for fix in fixes {
         let (Some(file), Some(idx)) = (fix["file"].as_str(), fix["index"].as_u64()) else {
             continue;
         };
@@ -1545,6 +1628,7 @@ async fn repair(
         let key = list_key(&file).unwrap_or_default();
         if let Some(list) = files.get_mut(&file).and_then(|v| list_mut(v, key)) {
             idxs.sort_unstable();
+            idxs.dedup();
             for idx in idxs.into_iter().rev() {
                 list.remove(idx);
                 changed += 1;
@@ -2231,6 +2315,91 @@ mod tests {
         fn parallel(&self) -> usize {
             self.parallel
         }
+    }
+
+    /// Repara lo que le piden: cada `index: N` vuelve con `fixed` (y el 0, con
+    /// null: se descarta). Cuenta cuántos preguntan a la vez.
+    #[derive(Clone)]
+    struct Repairer {
+        state: std::sync::Arc<std::sync::Mutex<(usize, usize, usize)>>,
+    }
+
+    #[tonic::async_trait]
+    impl Ask for Repairer {
+        async fn ask(
+            &mut self,
+            _system: &str,
+            prompt: String,
+            _schema: Option<&Value>,
+        ) -> Result<String, CallError> {
+            {
+                let mut s = self.state.lock().unwrap();
+                s.0 += 1;
+                s.1 = s.1.max(s.0);
+                s.2 += 1;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            self.state.lock().unwrap().0 -= 1;
+            let fixes: Vec<Value> = prompt
+                .lines()
+                .filter_map(|l| l.strip_prefix("- file: rules.json, index: "))
+                .map(|i| {
+                    let i: u64 = i.parse().unwrap();
+                    let element = if i == 0 {
+                        Value::Null
+                    } else {
+                        json!({"id": format!("r{i}"), "fixed": true})
+                    };
+                    json!({"file": "rules.json", "index": i, "element": element})
+                })
+                .collect();
+            Ok(json!({"fixes": fixes}).to_string())
+        }
+
+        fn fork(&self) -> Option<Box<dyn Ask>> {
+            Some(Box::new(self.clone()))
+        }
+
+        fn parallel(&self) -> usize {
+            2
+        }
+    }
+
+    #[test]
+    fn repair_batches_are_capped_by_items_and_size() {
+        let small: Vec<(usize, String)> = (0..40).map(|i| (i, "x".repeat(10))).collect();
+        let sizes: Vec<usize> = repair_batches(small).iter().map(Vec::len).collect();
+        assert_eq!(sizes, [15, 15, 10]);
+        let big: Vec<(usize, String)> = (0..5).map(|i| (i, "x".repeat(9_000))).collect();
+        let sizes: Vec<usize> = repair_batches(big).iter().map(Vec::len).collect();
+        assert_eq!(sizes, [2, 2, 1]);
+        // Uno solo más grande que el máximo va en su lote.
+        let huge = vec![(0, "x".repeat(50_000)), (1, "y".into())];
+        let sizes: Vec<usize> = repair_batches(huge).iter().map(Vec::len).collect();
+        assert_eq!(sizes, [1, 1]);
+        assert!(repair_batches(Vec::<(usize, String)>::new()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn repair_asks_batches_at_the_same_time_and_applies_every_fix() {
+        let rules: Vec<Value> = (0..40).map(|i| json!({"id": format!("r{i}")})).collect();
+        let mut files = Files::new();
+        files.insert(myfactory_rules::RULES.into(), json!({"rules": rules}));
+        let errors: BTreeMap<(String, usize), Vec<String>> = (0..40)
+            .map(|i| ((myfactory_rules::RULES.to_owned(), i), vec!["mal".to_owned()]))
+            .collect();
+        let mut ask = Repairer {
+            state: Default::default(),
+        };
+        let changed = repair(&mut ask, &mut files, &errors).await.unwrap();
+        assert_eq!(changed, 40, "39 corregidas y 1 descartada");
+        let (_, max, calls) = *ask.state.lock().unwrap();
+        assert_eq!(calls, 3, "tres lotes de 15, 15 y 10");
+        assert_eq!(max, 2, "dos a la vez");
+        let left = array(&files[myfactory_rules::RULES], "rules");
+        assert_eq!(left.len(), 39);
+        assert!(left.iter().all(|r| r["fixed"] == true));
+        assert_eq!(left[0]["id"], "r1");
     }
 
     /// Siete trozos de dos líneas cada uno (cada línea casi llena un trozo).
