@@ -21,6 +21,7 @@
     "plan": "deep",
     "split_monolith": "deep",
     "extract_rules": "deep",
+    "extract_rules_light": "standard",
     "ship": "standard"
   },
   "limits": {

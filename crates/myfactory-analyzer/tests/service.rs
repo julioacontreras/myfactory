@@ -108,9 +108,11 @@ async fn analyzes_the_imported_code() {
     // (vocabulario, operaciones, reglas y flujos).
     let llm = Arc::new(Scripted::new());
     let model = "claude-opus-5-5";
+    // Vocabulario y operaciones van con el modelo rápido (extract_rules_light).
+    let light = "claude-sonnet-5-5";
     let tr = |line: u32, fact: &str| serde_json::json!([{"file": "legacy/auth/src/routes.ts", "line": line, "fact": fact}]);
     llm.push(scripted::text(
-        model,
+        light,
         &serde_json::json!({"terms": [{"id": "credentials", "name": "Credenciales",
             "attributes": [{"id": "user", "type": "string", "required": true}],
             "trace": tr(1, "operation:1"), "confidence": "high", "status": "extracted"}]})
@@ -118,7 +120,7 @@ async fn analyzes_the_imported_code() {
         1_000,
     ))
     .push(scripted::text(
-        model,
+        light,
         &serde_json::json!({"operations": [{"id": "Login", "kind": "command",
             "description": "Inicia una sesión.", "exposure": "public",
             "input": [{"id": "user", "type": "string", "required": true}],
@@ -463,7 +465,7 @@ async fn analyzes_the_imported_code() {
         .unwrap()
         .into_inner();
     assert_eq!(listed.extractions.len(), 1);
-    // Las llamadas quedan en Tracking con su propósito y su coste.
+    // Las llamadas quedan en Tracking con su propósito y su modelo.
     let calls: Vec<_> = tracker
         .steps
         .lock()
@@ -472,11 +474,18 @@ async fn analyzes_the_imported_code() {
         .filter(|s| s.job_id == extraction.id && s.action == "llm.call")
         .filter_map(|s| s.llm_usage.clone())
         .collect();
-    assert_eq!(calls.len(), 4);
-    assert!(
-        calls
-            .iter()
-            .all(|u| u.purpose == "extract_rules" && u.model == model)
+    let used: Vec<(&str, &str)> = calls
+        .iter()
+        .map(|u| (u.purpose.as_str(), u.model.as_str()))
+        .collect();
+    assert_eq!(
+        used,
+        [
+            ("extract_rules_light", light),
+            ("extract_rules_light", light),
+            ("extract_rules", model),
+            ("extract_rules", model),
+        ]
     );
 
     // Un módulo creado a mano no tiene de dónde sacar reglas.

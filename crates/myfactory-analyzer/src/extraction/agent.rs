@@ -151,6 +151,16 @@ pub fn pass_json(name: &str, seconds: f64, d: &Spent) -> Value {
     })
 }
 
+/// Qué modelo usan las preguntas de un paso: el de `extract_rules` para
+/// lo que razona (reglas, decisiones, flujos, pantallas) o el de
+/// `extract_rules_light` para lo que transcribe o corrige (vocabulario,
+/// operaciones y reparación), más rápido.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    Deep,
+    Light,
+}
+
 #[tonic::async_trait]
 pub trait Ask: Send {
     /// Pregunta al modelo. Con `schema`, la respuesta es un JSON que lo
@@ -191,6 +201,9 @@ pub trait Ask: Send {
     fn parallel(&self) -> usize {
         1
     }
+
+    /// Cambia el modelo de las preguntas siguientes (y de los `fork`).
+    fn set_tier(&mut self, _tier: Tier) {}
 }
 
 /// Búsquedas por ronda.
@@ -1841,6 +1854,7 @@ pub async fn extract(
 
     // 1. Vocabulario.
     progress("Reglas: vocabulario".into());
+    ask.set_tier(Tier::Light);
     // El vocabulario sale de todo lo que nombra datos: tipos, accesos a
     // datos, operaciones (también las rutas de los endpoints: `/orders`),
     // validaciones (sus campos) y constantes (los enums). No de las
@@ -1948,6 +1962,7 @@ pub async fn extract(
 
     // 3. Reglas y decisiones.
     progress("Reglas: reglas y decisiones".into());
+    ask.set_tier(Tier::Deep);
     let rule_lines = pick(&|d| {
         matches!(
             d,
@@ -2090,6 +2105,7 @@ pub async fn extract(
 
     // Validación: corregir con el modelo y, lo que quede, descartar.
     progress("Reglas: validación".into());
+    ask.set_tier(Tier::Light);
     let mut repaired = 0;
     let mut requests = Vec::new();
     for round in 1..=REPAIR_ROUNDS {
@@ -2243,6 +2259,9 @@ mod tests {
         pub prompts: Vec<String>,
         /// Si cada pregunta llevó esquema de respuesta.
         pub schemas: Vec<bool>,
+        /// Modelo de cada pregunta (el que estaba puesto al hacerla).
+        pub tier: Tier,
+        pub tiers: Vec<Tier>,
     }
 
     #[tonic::async_trait]
@@ -2255,9 +2274,14 @@ mod tests {
         ) -> Result<String, CallError> {
             self.prompts.push(prompt);
             self.schemas.push(schema.is_some());
+            self.tiers.push(self.tier);
             self.answers
                 .pop_front()
                 .ok_or_else(|| CallError::Other(anyhow::anyhow!("sin más respuestas")))
+        }
+
+        fn set_tier(&mut self, tier: Tier) {
+            self.tier = tier;
         }
 
         /// Una llamada por prompt; unos 4 caracteres por token.
@@ -2630,6 +2654,8 @@ mod tests {
             answers,
             prompts: vec![],
             schemas: vec![],
+            tier: Tier::Deep,
+            tiers: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2678,6 +2704,8 @@ mod tests {
             answers: VecDeque::new(),
             prompts: vec![],
             schemas: vec![],
+            tier: Tier::Deep,
+            tiers: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2705,6 +2733,8 @@ mod tests {
             answers,
             prompts: vec![],
             schemas: vec![],
+            tier: Tier::Deep,
+            tiers: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2842,6 +2872,8 @@ mod tests {
             answers,
             prompts: vec![],
             schemas: vec![],
+            tier: Tier::Deep,
+            tiers: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2876,6 +2908,8 @@ mod tests {
             answers,
             prompts: vec![],
             schemas: vec![],
+            tier: Tier::Deep,
+            tiers: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2961,6 +2995,8 @@ mod tests {
             answers,
             prompts: vec![],
             schemas: vec![],
+            tier: Tier::Deep,
+            tiers: vec![],
         };
         let input = Input {
             module: "orders",
@@ -2988,6 +3024,10 @@ mod tests {
         // Salida estructurada en vocabulario, operaciones y reglas; los
         // flujos (mapas) y la corrección (cualquier fichero) van sin esquema.
         assert_eq!(fake.schemas, [true, true, true, false, false]);
+        // Vocabulario, operaciones y corrección con el modelo rápido; reglas y
+        // flujos con el de razonar.
+        use Tier::{Deep, Light};
+        assert_eq!(fake.tiers, [Light, Light, Deep, Deep, Light]);
 
         let set = &out.set;
         let op = &set.operations.as_ref().unwrap().operations[0];
@@ -3063,6 +3103,8 @@ mod tests {
             answers,
             prompts: vec![],
             schemas: vec![],
+            tier: Tier::Deep,
+            tiers: vec![],
         };
         let input = Input {
             module: "orders",
@@ -3107,6 +3149,8 @@ mod tests {
             answers: vec![answers[0].clone(), rules_answer, screens_answer].into(),
             prompts: vec![],
             schemas: vec![],
+            tier: Tier::Deep,
+            tiers: vec![],
         };
         let input = Input {
             module: "web",
