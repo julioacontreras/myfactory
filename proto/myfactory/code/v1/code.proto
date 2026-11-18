@@ -29,6 +29,9 @@ service CodeService {
   // tareas sin integrar vuelven a estar pendientes de aprobación (las que
   // están en marcha, cuando se paran). Las integradas no se tocan.
   rpc StopPlan(StopPlanRequest) returns (Plan);
+  // Empieza una tarea que no se aprobó (omitida) de un plan ya aprobado: la
+  // pone en cola. Sus dependencias tienen que estar integradas o en marcha.
+  rpc StartTask(StartTaskRequest) returns (Task);
 }
 
 enum PlanStatus {
@@ -138,6 +141,11 @@ message RetryTaskRequest {
 }
 
 message CancelTaskRequest {
+  string task_id = 1;
+  string requested_by = 2;
+}
+
+message StartTaskRequest {
   string task_id = 1;
   string requested_by = 2;
 }

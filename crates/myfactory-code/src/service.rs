@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use myfactory_proto::code::v1::{
     ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetPlanRequest, ListPlansRequest,
-    ListPlansResponse, Plan, RetryTaskRequest, StopPlanRequest, Task,
+    ListPlansResponse, Plan, RetryTaskRequest, StartTaskRequest, StopPlanRequest, Task,
     code_service_server::CodeService,
 };
 use myfactory_proto::memory::v1::{
@@ -366,6 +366,55 @@ impl CodeService for Coder {
         )
         .await;
         Ok(Response::new(self.plan_with_tasks(id).await?))
+    }
+
+    async fn start_task(
+        &self,
+        request: Request<StartTaskRequest>,
+    ) -> Result<Response<Task>, Status> {
+        let req = request.into_inner();
+        let id = uuid(&req.task_id, "task_id")?;
+        let task = self.task(id).await?;
+        if task.status != "skipped" {
+            return Err(Status::failed_precondition(
+                "solo se empiezan tareas que no se aprobaron",
+            ));
+        }
+        // Sus dependencias tienen que estar hechas o en camino.
+        let tasks = store::tasks_of(&self.ctx.pool, task.plan_id)
+            .await
+            .map_err(db)?;
+        let started = ["integrated", "queued", "running", "verifying"];
+        if let Some(d) = task.depends_on.iter().find(|d| {
+            !tasks
+                .iter()
+                .any(|t| t.seq == **d && started.contains(&t.status.as_str()))
+        }) {
+            return Err(Status::failed_precondition(format!(
+                "la tarea {} depende de la {d}, que no está integrada ni en marcha: empieza antes la {d}",
+                task.seq
+            )));
+        }
+        store::requeue(&self.ctx.pool, id, "", 0)
+            .await
+            .map_err(db)?;
+        store::reopen_plan(&self.ctx.pool, task.plan_id)
+            .await
+            .map_err(db)?;
+        self.step(
+            &task.project_id.to_string(),
+            &task.id.to_string(),
+            "task.queued",
+            StepStatus::Progress,
+            format!(
+                "Tarea {} puesta en marcha por {}",
+                task.seq,
+                who(&req.requested_by)
+            ),
+        )
+        .await;
+        self.ctx.wake.notify_waiters();
+        Ok(Response::new(self.task(id).await?.to_proto()))
     }
 
     async fn retry_task(

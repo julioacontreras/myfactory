@@ -77,6 +77,41 @@ pub struct CheckReport {
 }
 
 impl CheckReport {
+    /// Qué falla, en corto, para Tracking: «api · test: error[E0432]: …»
+    /// por cada comprobación que falla (la primera línea con un error, o la
+    /// última de su salida).
+    pub fn failures(&self) -> String {
+        let mut out = Vec::new();
+        for m in &self.modules {
+            for st in m.steps.iter().filter(|s| !s.ok) {
+                let lines: Vec<&str> = st
+                    .output
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                let line = lines
+                    .iter()
+                    .find(|l| {
+                        let l = l.to_lowercase();
+                        l.contains("error") || l.contains("failed") || l.contains("panicked")
+                    })
+                    .or(lines.last())
+                    .copied()
+                    .unwrap_or("");
+                let mut line = line.to_owned();
+                crate::tools::truncate_bytes(&mut line, 240);
+                let dir = if m.dir.is_empty() { "/" } else { &m.dir };
+                out.push(if line.is_empty() {
+                    format!("{dir} · {}", st.name)
+                } else {
+                    format!("{dir} · {}: {line}", st.name)
+                });
+            }
+        }
+        out.join("; ")
+    }
+
     /// Texto para el modelo (programador o verificador).
     pub fn render(&self) -> String {
         let mut s = String::new();
@@ -721,6 +756,36 @@ pub fn cleanup(root: &Path, project_id: &str, task_id: &str) {
 mod tests {
     use super::*;
     use myfactory_sandbox_proxy::policy::{INSTALL_COMMANDS, Policy};
+
+    #[test]
+    fn failures_say_which_check_fails_and_its_error() {
+        let step = |name: &str, ok: bool, output: &str| StepResult {
+            name: name.into(),
+            ok,
+            output: output.into(),
+        };
+        let report = CheckReport {
+            passed: false,
+            modules: vec![ModuleCheck {
+                dir: "api".into(),
+                ecosystem: Ecosystem::Rust,
+                steps: vec![
+                    step("build", true, ""),
+                    step(
+                        "test",
+                        false,
+                        "running 3 tests\nerror[E0432]: unresolved import `crate::support`\n  --> src/lib.rs:3",
+                    ),
+                    step("lint", false, "warning: x\nlast line"),
+                ],
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            report.failures(),
+            "api · test: error[E0432]: unresolved import `crate::support`; api · lint: last line"
+        );
+    }
 
     fn write(root: &Path, p: &str, c: &str) {
         let p = root.join(p);

@@ -157,6 +157,26 @@ pub async fn stop_plan(
     Ok(Json(p.into()))
 }
 
+/// Empieza una tarea que no se aprobó, de un plan ya aprobado (la pone en
+/// cola). Sus dependencias tienen que estar integradas o en marcha.
+#[utoipa::path(post, path = "/api/tasks/{task_id}/start", tag = TAG,
+    responses((status = 200, body = CodeTask), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn start_task(
+    State(s): State<AppState>,
+    Path(task_id): Path<String>,
+) -> ApiResult<Json<CodeTask>> {
+    let t = s
+        .code
+        .clone()
+        .start_task(code::StartTaskRequest {
+            task_id,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(t.into()))
+}
+
 /// Vuelve a encolar una tarea bloqueada, fallida o cancelada, con otro
 /// presupuesto de tarea.
 #[utoipa::path(post, path = "/api/tasks/{task_id}/retry", tag = TAG,

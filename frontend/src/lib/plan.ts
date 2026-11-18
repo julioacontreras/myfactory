@@ -26,6 +26,15 @@ export const COMPLEXITY_LABEL: Record<string, string> = { low: "Baja", medium: "
 export const canRetry = (t: CodeTask) => ["blocked", "failed", "cancelled"].includes(t.status);
 export const canCancel = (t: CodeTask) => ["queued", "running", "verifying"].includes(t.status);
 
+/** Se puede empezar suelta: no se aprobó (omitida) en un plan ya aprobado. */
+export const canStart = (t: CodeTask) => t.status === "skipped";
+
+/** Dependencias que impiden empezarla: las que no están integradas ni en marcha. */
+export function startBlockedBy(task: CodeTask, tasks: CodeTask[]): number[] {
+  const started = new Set(["integrated", "queued", "running", "verifying"]);
+  return task.depends_on.filter((d) => !started.has(tasks.find((t) => t.seq === d)?.status ?? ""));
+}
+
 /**
  * Cambia la selección de una tarea propuesta respetando las dependencias:
  * al marcarla se marcan las tareas de las que depende; al desmarcarla, las

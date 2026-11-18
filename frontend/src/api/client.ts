@@ -205,6 +205,8 @@ export const api = {
       approved_seqs,
       max_cycles,
     }),
+  startTask: (taskId: string) =>
+    request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/start`),
   retryTask: (taskId: string) =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/retry`),
   cancelTask: (taskId: string) =>
