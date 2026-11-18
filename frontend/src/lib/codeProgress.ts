@@ -92,6 +92,8 @@ export function taskStage(task: CodeTask, steps: Step[]): TaskStage | null {
 /** Lo que lleva o lo que tardó una tarea (segundos); null si no ha empezado. */
 export function taskSeconds(task: CodeTask, now: number): number | null {
   if (!task.started_at) return null;
+  // Pendiente otra vez (se paró su plan): lo del intento anterior, si se sabe.
+  if (task.status === "proposed" && !task.finished_at) return null;
   const end = task.finished_at ? Date.parse(task.finished_at) : now;
   return seconds(end - Date.parse(task.started_at));
 }

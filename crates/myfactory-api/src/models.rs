@@ -722,6 +722,8 @@ pub struct CodeTask {
     pub status: String,
     pub status_reason: String,
     pub cycles: i32,
+    /// Ciclos que puede gastar (0 = el límite del proyecto).
+    pub max_cycles: i32,
     pub profile: String,
     pub model: String,
     pub cost_usd: f64,
@@ -778,6 +780,7 @@ impl From<myfactory_proto::code::v1::Task> for CodeTask {
             depends_on: t.depends_on,
             status_reason: t.status_reason,
             cycles: t.cycles,
+            max_cycles: t.max_cycles,
             profile: t.profile,
             model: t.model,
             commit: t.commit,
@@ -805,6 +808,8 @@ pub struct CodePlan {
     pub tokens_written: i64,
     /// Del inicio a las tareas propuestas; 0 si no ha terminado.
     pub planning_seconds: f64,
+    /// Ciclos por tarea si no se eligen al aprobar.
+    pub default_cycles: i32,
     /// Vacío en los listados.
     pub tasks: Vec<CodeTask>,
     pub created_at: Option<DateTime<Utc>>,
@@ -828,6 +833,7 @@ impl From<myfactory_proto::code::v1::Plan> for CodePlan {
             tokens_read: p.tokens_read,
             tokens_written: p.tokens_written,
             planning_seconds: p.planning_ms as f64 / 1000.0,
+            default_cycles: p.default_cycles,
             created_at: ts(p.created_at),
             updated_at: ts(p.updated_at),
             tasks: p.tasks.into_iter().map(Into::into).collect(),
@@ -852,6 +858,10 @@ pub struct ApproveIn {
     /// Tareas aprobadas (seq). Vacío = todas.
     #[serde(default)]
     pub approved_seqs: Vec<i32>,
+    /// Ciclos de cada tarea (seq → de 1 a 20). Las que no estén usan el
+    /// límite del proyecto.
+    #[serde(default)]
+    pub max_cycles: std::collections::HashMap<i32, i32>,
 }
 
 // --- Despliegue ---------------------------------------------------------------

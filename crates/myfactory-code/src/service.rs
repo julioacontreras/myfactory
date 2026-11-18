@@ -303,8 +303,24 @@ impl CodeService for Coder {
                 )));
             }
         }
+        if let Some((seq, c)) = req.max_cycles.iter().find(|(_, c)| !(1..=20).contains(*c)) {
+            return Err(Status::invalid_argument(format!(
+                "la tarea {seq} tiene {c} ciclos: tienen que ser de 1 a 20"
+            )));
+        }
+        if let Some(seq) = req.max_cycles.keys().find(|s| !all.contains(s)) {
+            return Err(Status::invalid_argument(format!(
+                "la tarea {seq} no está pendiente de aprobación"
+            )));
+        }
+        let max_cycles: std::collections::HashMap<i32, i32> = req
+            .max_cycles
+            .iter()
+            .filter(|(s, _)| approved.contains(s))
+            .map(|(s, c)| (*s, *c))
+            .collect();
         let seqs: Vec<i32> = approved.iter().copied().collect();
-        let n = store::approve(&self.ctx.pool, id, &seqs)
+        let n = store::approve(&self.ctx.pool, id, &seqs, &max_cycles)
             .await
             .map_err(db)?;
         self.step(

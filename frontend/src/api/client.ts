@@ -200,9 +200,10 @@ export const api = {
     request<CodePlan>("GET", `/api/plans/${enc(planId)}`),
   stopCodePlan: (planId: string) =>
     request<CodePlan>("POST", `/api/plans/${enc(planId)}/stop`),
-  approveCodePlan: (planId: string, approved_seqs: number[]) =>
+  approveCodePlan: (planId: string, approved_seqs: number[], max_cycles: Record<number, number> = {}) =>
     request<CodePlan>("POST", `/api/plans/${enc(planId)}/approve`, {
       approved_seqs,
+      max_cycles,
     }),
   retryTask: (taskId: string) =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/retry`),

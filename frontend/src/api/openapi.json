@@ -2773,6 +2773,18 @@
               "format": "int32"
             },
             "description": "Tareas aprobadas (seq). Vacío = todas."
+          },
+          "max_cycles": {
+            "type": "object",
+            "description": "Ciclos de cada tarea (seq → de 1 a 20). Las que no estén usan el\nlímite del proyecto.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "propertyNames": {
+              "type": "integer",
+              "format": "int32"
+            }
           }
         }
       },
@@ -2790,6 +2802,7 @@
           "tokens_read",
           "tokens_written",
           "planning_seconds",
+          "default_cycles",
           "tasks"
         ],
         "properties": {
@@ -2807,6 +2820,11 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "default_cycles": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ciclos por tarea si no se eligen al aprobar."
           },
           "error": {
             "type": "string"
@@ -2893,6 +2911,7 @@
           "status",
           "status_reason",
           "cycles",
+          "max_cycles",
           "profile",
           "model",
           "cost_usd",
@@ -2966,6 +2985,11 @@
           "integrate_seconds": {
             "type": "number",
             "format": "double"
+          },
+          "max_cycles": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ciclos que puede gastar (0 = el límite del proyecto)."
           },
           "model": {
             "type": "string"

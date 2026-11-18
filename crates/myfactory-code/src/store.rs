@@ -91,6 +91,9 @@ impl PlanRow {
             tokens_read: self.tokens_read + task_read,
             tokens_written: self.tokens_written + task_written,
             planning_ms: self.planning_ms,
+            default_cycles: myfactory_llm::settings::LlmSettings::from_json(&self.llm_settings)
+                .map(|s| s.limits.cycles_per_task as i32)
+                .unwrap_or(0),
             tasks,
             created_at: Some(timestamp(self.created_at)),
             updated_at: Some(timestamp(self.updated_at)),
@@ -115,6 +118,8 @@ pub struct TaskRow {
     pub status: String,
     pub status_reason: String,
     pub cycles: i32,
+    /// Ciclos que puede gastar (0 = el límite del proyecto).
+    pub max_cycles: i32,
     pub profile: String,
     pub model: String,
     pub cost_micros: i64,
@@ -132,7 +137,7 @@ pub struct TaskRow {
 const TASK_COLUMNS: &str = "id, plan_id, project_id, seq, title, description, files, acceptance, \
     complexity, depends_on, status, status_reason, cycles, profile, model, cost_micros, \
     extra_budget_micros, commit, changed_paths, cancel_requested, started_at, finished_at, \
-    tokens_read, tokens_written, program_ms, checks_ms, review_ms, integrate_ms";
+    tokens_read, tokens_written, program_ms, checks_ms, review_ms, integrate_ms, max_cycles";
 
 fn strings(v: serde_json::Value) -> Vec<String> {
     serde_json::from_value(v).unwrap_or_default()
@@ -169,6 +174,7 @@ impl TaskRow {
             status: r.try_get("status")?,
             status_reason: r.try_get("status_reason")?,
             cycles: r.try_get("cycles")?,
+            max_cycles: r.try_get("max_cycles")?,
             profile: r.try_get("profile")?,
             model: r.try_get("model")?,
             cost_micros: r.try_get("cost_micros")?,
@@ -203,6 +209,7 @@ impl TaskRow {
             status: task_status(&self.status) as i32,
             status_reason: self.status_reason.clone(),
             cycles: self.cycles,
+            max_cycles: self.max_cycles,
             profile: self.profile.clone(),
             model: self.model.clone(),
             cost_micros_usd: self.cost_micros,
@@ -475,8 +482,23 @@ pub async fn propose(pool: &PgPool, plan: &PlanRow, tasks: &[NewTask]) -> sqlx::
 }
 
 /// Aprueba las tareas (`seqs` vacío = todas) y omite el resto.
-pub async fn approve(pool: &PgPool, plan_id: Uuid, seqs: &[i32]) -> sqlx::Result<u64> {
+pub async fn approve(
+    pool: &PgPool,
+    plan_id: Uuid,
+    seqs: &[i32],
+    max_cycles: &std::collections::HashMap<i32, i32>,
+) -> sqlx::Result<u64> {
     let mut tx = pool.begin().await?;
+    for (seq, cycles) in max_cycles {
+        sqlx::query(
+            "UPDATE tasks SET max_cycles = $3 WHERE plan_id = $1 AND seq = $2 AND status = 'proposed'",
+        )
+        .bind(plan_id)
+        .bind(seq)
+        .bind(cycles)
+        .execute(&mut *tx)
+        .await?;
+    }
     let approved = sqlx::query(
         "UPDATE tasks SET status = 'queued', queued_at = now() \
          WHERE plan_id = $1 AND status = 'proposed' AND (cardinality($2::int[]) = 0 OR seq = ANY($2))",
@@ -745,8 +767,7 @@ pub async fn stop_plan(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<Option<(u64
         return Ok(None);
     }
     let back = sqlx::query(
-        "UPDATE tasks SET status = 'proposed', status_reason = '', finished_at = NULL, \
-         cancel_requested = false \
+        "UPDATE tasks SET status = 'proposed', status_reason = '', cancel_requested = false \
          WHERE plan_id = $1 AND status IN ('queued', 'skipped', 'blocked', 'failed', 'cancelled')",
     )
     .bind(plan_id)
@@ -769,8 +790,8 @@ pub async fn stop_plan(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<Option<(u64
 /// pendiente si su plan se paró mientras tanto.
 pub async fn back_if_stopped(pool: &PgPool, task_id: Uuid) -> sqlx::Result<bool> {
     let r = sqlx::query(
-        "UPDATE tasks t SET status = 'proposed', status_reason = '', finished_at = NULL, \
-         cancel_requested = false \
+        "UPDATE tasks t SET status = 'proposed', status_reason = '', cancel_requested = false, \
+         finished_at = COALESCE(t.finished_at, now()) \
          WHERE t.id = $1 AND t.status IN ('cancelled', 'blocked', 'failed', 'queued') \
          AND EXISTS (SELECT 1 FROM plans p WHERE p.id = t.plan_id AND p.status = 'proposed')",
     )
@@ -784,7 +805,8 @@ pub async fn back_if_stopped(pool: &PgPool, task_id: Uuid) -> sqlx::Result<bool>
 /// paró, a estar pendiente de aprobación).
 pub async fn recover(pool: &PgPool) -> sqlx::Result<u64> {
     sqlx::query(
-        "UPDATE tasks t SET status = 'proposed', status_reason = '', cancel_requested = false \
+        "UPDATE tasks t SET status = 'proposed', status_reason = '', cancel_requested = false, \
+         finished_at = now() \
          WHERE t.status IN ('running', 'verifying') \
          AND EXISTS (SELECT 1 FROM plans p WHERE p.id = t.plan_id AND p.status = 'proposed')",
     )

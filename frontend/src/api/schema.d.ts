@@ -944,6 +944,13 @@ export interface components {
         ApproveIn: {
             /** @description Tareas aprobadas (seq). Vacío = todas. */
             approved_seqs?: number[];
+            /**
+             * @description Ciclos de cada tarea (seq → de 1 a 20). Las que no estén usan el
+             *     límite del proyecto.
+             */
+            max_cycles?: {
+                [key: string]: number;
+            };
         };
         CodePlan: {
             base_commit: string;
@@ -954,6 +961,11 @@ export interface components {
             cost_usd: number;
             /** Format: date-time */
             created_at?: string | null;
+            /**
+             * Format: int32
+             * @description Ciclos por tarea si no se eligen al aprobar.
+             */
+            default_cycles: number;
             error: string;
             id: string;
             /** @description Módulo del plan (vacío en los planes anteriores a los módulos). */
@@ -1003,6 +1015,11 @@ export interface components {
             id: string;
             /** Format: double */
             integrate_seconds: number;
+            /**
+             * Format: int32
+             * @description Ciclos que puede gastar (0 = el límite del proyecto).
+             */
+            max_cycles: number;
             model: string;
             plan_id: string;
             profile: string;
