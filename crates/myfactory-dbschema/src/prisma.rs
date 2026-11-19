@@ -351,14 +351,14 @@ pub fn from_prisma(text: &str) -> crate::parse::Parsed {
         },
         ..Default::default()
     };
-    let provider = blocks
-        .iter()
-        .find(|b| b.kind == "datasource")
-        .map(|_| {
-            text.lines()
+    // El `provider` del bloque `datasource` (no el del `generator`).
+    let provider = regex::Regex::new(r"(?s)datasource\s+\w+\s*\{([^}]*)\}")
+        .expect("regex válida")
+        .captures(text)
+        .and_then(|c| {
+            c[1].lines()
                 .find(|l| l.trim_start().starts_with("provider"))
                 .map(|l| unquote(l.split_once('=').map(|(_, v)| v).unwrap_or("")))
-                .unwrap_or_default()
         })
         .unwrap_or_default();
     if !provider.is_empty() && provider != "postgresql" && provider != "postgres" {
@@ -532,6 +532,10 @@ mod tests {
     use super::*;
 
     const SCHEMA: &str = r#"
+generator client {
+  provider = "prisma-client-js"
+}
+
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")

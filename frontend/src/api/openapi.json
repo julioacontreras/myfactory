@@ -1696,6 +1696,64 @@
         }
       }
     },
+    "/api/projects/{project_id}/databases/connect": {
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Lee el schema de una base de datos PostgreSQL en marcha (en una\ntransacción de solo lectura), lo guarda como `databases/<nombre>/schema.sql`\ny encola su análisis. La URL no se guarda.",
+        "operationId": "connect_database",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseImported"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/databases/{name}": {
       "get": {
         "tags": [
@@ -3979,6 +4037,22 @@
             "type": "integer",
             "format": "int64",
             "description": "Tokens que escribió el modelo."
+          }
+        }
+      },
+      "ConnectIn": {
+        "type": "object",
+        "required": [
+          "name",
+          "url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "`postgres://usuario:clave@host:5432/bd`. No se guarda ni se registra."
           }
         }
       },

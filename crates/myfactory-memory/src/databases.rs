@@ -885,69 +885,6 @@ impl Databases {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn groups_legacy_files() {
-        let paths: Vec<String> = [
-            "legacy/maia-db/prisma/schema.prisma",
-            "legacy/maia-db/prisma/migrations/20260101_init/migration.sql",
-            "legacy/maia-db/prisma/migrations/20260102_more/migration.sql",
-            "legacy/shop/db/migrations/V10__c.sql",
-            "legacy/shop/db/migrations/V2__b.sql",
-            "legacy/shop/db/migrations/V1__a.sql",
-            "legacy/shop/db/migrations/U1__a.sql",
-            "legacy/shop/dump.sql",
-            "legacy/web/node_modules/x/schema.prisma",
-            "legacy/multi/prisma/schema/a.prisma",
-            "legacy/multi/prisma/schema/b.prisma",
-            "otro/schema.sql",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        let c = candidates(&paths);
-        let find =
-            |kind: &str, path: &str| c.iter().find(|x| x.kind == kind && x.path == path).cloned();
-        assert_eq!(
-            find("prisma", "legacy/maia-db/prisma/schema.prisma")
-                .unwrap()
-                .files
-                .len(),
-            1
-        );
-        assert_eq!(
-            find("prisma", "legacy/multi/prisma/schema")
-                .unwrap()
-                .files
-                .len(),
-            2
-        );
-        assert_eq!(
-            find("migrations", "legacy/maia-db/prisma/migrations")
-                .unwrap()
-                .files
-                .len(),
-            2
-        );
-        let flyway = find("migrations", "legacy/shop/db/migrations").unwrap();
-        assert_eq!(
-            flyway.files,
-            [
-                "legacy/shop/db/migrations/V1__a.sql",
-                "legacy/shop/db/migrations/V2__b.sql",
-                "legacy/shop/db/migrations/V10__c.sql"
-            ]
-        );
-        assert!(find("sql", "legacy/shop/dump.sql").is_some());
-        assert_eq!(c.len(), 5, "{c:#?}");
-        assert_eq!(suggested("legacy/maia-db/prisma/schema.prisma"), "maia-db");
-        assert_eq!(suggested("legacy/2024_app/x.sql"), "db-2024-app");
-    }
-}
-
 #[tonic::async_trait]
 impl DatabaseService for Databases {
     async fn import_database_schema(
@@ -1011,5 +948,68 @@ impl DatabaseService for Databases {
         r: Request<ApproveDatabaseSplitRequest>,
     ) -> std::result::Result<Response<Database>, Status> {
         Ok(Response::new(self.approve_split(r.into_inner()).await?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_legacy_files() {
+        let paths: Vec<String> = [
+            "legacy/maia-db/prisma/schema.prisma",
+            "legacy/maia-db/prisma/migrations/20260101_init/migration.sql",
+            "legacy/maia-db/prisma/migrations/20260102_more/migration.sql",
+            "legacy/shop/db/migrations/V10__c.sql",
+            "legacy/shop/db/migrations/V2__b.sql",
+            "legacy/shop/db/migrations/V1__a.sql",
+            "legacy/shop/db/migrations/U1__a.sql",
+            "legacy/shop/dump.sql",
+            "legacy/web/node_modules/x/schema.prisma",
+            "legacy/multi/prisma/schema/a.prisma",
+            "legacy/multi/prisma/schema/b.prisma",
+            "otro/schema.sql",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let c = candidates(&paths);
+        let find =
+            |kind: &str, path: &str| c.iter().find(|x| x.kind == kind && x.path == path).cloned();
+        assert_eq!(
+            find("prisma", "legacy/maia-db/prisma/schema.prisma")
+                .unwrap()
+                .files
+                .len(),
+            1
+        );
+        assert_eq!(
+            find("prisma", "legacy/multi/prisma/schema")
+                .unwrap()
+                .files
+                .len(),
+            2
+        );
+        assert_eq!(
+            find("migrations", "legacy/maia-db/prisma/migrations")
+                .unwrap()
+                .files
+                .len(),
+            2
+        );
+        let flyway = find("migrations", "legacy/shop/db/migrations").unwrap();
+        assert_eq!(
+            flyway.files,
+            [
+                "legacy/shop/db/migrations/V1__a.sql",
+                "legacy/shop/db/migrations/V2__b.sql",
+                "legacy/shop/db/migrations/V10__c.sql"
+            ]
+        );
+        assert!(find("sql", "legacy/shop/dump.sql").is_some());
+        assert_eq!(c.len(), 5, "{c:#?}");
+        assert_eq!(suggested("legacy/maia-db/prisma/schema.prisma"), "maia-db");
+        assert_eq!(suggested("legacy/2024_app/x.sql"), "db-2024-app");
     }
 }
