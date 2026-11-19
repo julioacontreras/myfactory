@@ -4,6 +4,13 @@
       "additionalProperties": false,
       "description": "Atributo de un término, o campo de la entrada o la salida de una operación.",
       "properties": {
+        "column": {
+          "description": "Columna de la que sale en la base de datos del legacy (la tabla es la\nde su término). Solo en el vocabulario.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "description": {
           "type": [
             "string",
@@ -111,6 +118,13 @@
         },
         "status": {
           "$ref": "#/$defs/Status"
+        },
+        "table": {
+          "description": "Tabla de la que sale en la base de datos del legacy\n(`public.auth_users`), si el módulo tiene tablas en un reparto aprobado.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "trace": {
           "default": [],

@@ -68,6 +68,7 @@ const TABS = [
   { to: "", label: "Workspace", end: true },
   { to: "graph", label: "Graph", end: false },
   { to: "modules", label: "Modules", end: false },
+  { to: "ticket", label: "Ticket", end: false },
 ];
 
 /** Contenedor de las pestañas; cada pestaña es una ruta hija de `code`. */

@@ -10,6 +10,7 @@ license.workspace = true
 [dependencies]
 myfactory-ir.workspace = true
 myfactory-rules.workspace = true
+myfactory-dbschema.workspace = true
 prettyplease.workspace = true
 syn.workspace = true
 serde_json.workspace = true

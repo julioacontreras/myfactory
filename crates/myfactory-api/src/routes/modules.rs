@@ -546,7 +546,8 @@ pub async fn delete_module(
 
 /// Guarda reglas editadas por una persona, en un commit. Se validan junto
 /// con las que no cambian; si no pasan, no se guarda nada (400 con los
-/// problemas). Quita la aprobación: hay que volver a aprobarlas.
+/// problemas). Quita la aprobación: hay que volver a aprobarlas (salvo si solo
+/// cambia `scenarios.json`, que no cambia lo que se genera).
 #[utoipa::path(put, path = "/api/modules/{module_id}/rules", tag = TAG,
     request_body = ModuleRulesIn,
     responses((status = 200, body = ModuleRulesSaved), (status = 400, body = ErrorBody),

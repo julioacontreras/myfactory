@@ -1,7 +1,9 @@
 //! La cola de validaciones (tabla `validations` del esquema `validation`).
 
 use chrono::{DateTime, Utc};
-use myfactory_proto::validation::v1::{CaseResult, ModuleResult, Validation, ValidationStatus};
+use myfactory_proto::validation::v1::{
+    CaseResult, ModuleResult, ScenarioStep, Validation, ValidationStatus,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
@@ -38,6 +40,9 @@ pub struct CaseOut {
     pub skipped: bool,
     pub ms: i64,
     pub tracking_id: String,
+    /// Los pasos de un escenario (fase `stack`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<crate::probe::StepOut>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -181,6 +186,19 @@ impl ValidationRow {
                         skipped: c.skipped,
                         ms: c.ms,
                         tracking_id: c.tracking_id.clone(),
+                        steps: c
+                            .steps
+                            .iter()
+                            .map(|s| ScenarioStep {
+                                label: s.label.clone(),
+                                request: s.request.clone(),
+                                expected: s.expected.clone(),
+                                actual: s.actual.clone(),
+                                passed: s.passed,
+                                skipped: s.skipped,
+                                ms: s.ms,
+                            })
+                            .collect(),
                     })
                     .collect()
             } else {

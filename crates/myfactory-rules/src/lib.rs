@@ -8,6 +8,8 @@
 //! - `decisions.json`: tablas de decisión (DMN).
 //! - `operations.json`: contratos de las operaciones.
 //! - `screens.json`: pantallas (solo módulos `frontend`).
+//! - `scenarios.json`: recorridos de prueba con estado (los ejecuta el
+//!   Verifier; no los usa el generador).
 //!
 //! Este crate tiene sus tipos ([`model`]), el validador ([`validate()`]), que es
 //! quien garantiza que no hay código, y el generador del `.proto` de un
@@ -36,7 +38,8 @@ pub const RULES: &str = "rules.json";
 pub const DECISIONS: &str = "decisions.json";
 pub const OPERATIONS: &str = "operations.json";
 pub const SCREENS: &str = "screens.json";
-pub const FILES: [&str; 5] = [VOCABULARY, RULES, DECISIONS, OPERATIONS, SCREENS];
+pub const SCENARIOS: &str = "scenarios.json";
+pub const FILES: [&str; 6] = [VOCABULARY, RULES, DECISIONS, OPERATIONS, SCREENS, SCENARIOS];
 
 /// Las reglas de un módulo. Cada fichero es opcional.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -46,6 +49,7 @@ pub struct RuleSet {
     pub decisions: Option<Decisions>,
     pub operations: Option<Operations>,
     pub screens: Option<Screens>,
+    pub scenarios: Option<Scenarios>,
 }
 
 impl RuleSet {
@@ -63,6 +67,7 @@ impl RuleSet {
                 DECISIONS => set.decisions = parse_file(name, content, &mut issues),
                 OPERATIONS => set.operations = parse_file(name, content, &mut issues),
                 SCREENS => set.screens = parse_file(name, content, &mut issues),
+                SCENARIOS => set.scenarios = parse_file(name, content, &mut issues),
                 other => issues.push(Issue::error(
                     other,
                     "",
@@ -107,6 +112,7 @@ impl RuleSet {
         put(&mut out, DECISIONS, &self.decisions);
         put(&mut out, OPERATIONS, &self.operations);
         put(&mut out, SCREENS, &self.screens);
+        put(&mut out, SCENARIOS, &self.scenarios);
         out
     }
 
@@ -116,6 +122,7 @@ impl RuleSet {
             && self.decisions.is_none()
             && self.operations.is_none()
             && self.screens.is_none()
+            && self.scenarios.is_none()
     }
 
     pub fn term(&self, id: &str) -> Option<&Term> {

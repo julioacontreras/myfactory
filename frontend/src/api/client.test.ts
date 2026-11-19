@@ -68,6 +68,14 @@ describe("api", () => {
     expect(f.mock.calls[1]![0]).toBe("/api/modules/m1/plans");
   });
 
+  it("un cambio pedido va en el cuerpo del plan", async () => {
+    const f = mockFetchEach(200);
+    await api.createCodePlan("m1", "Añade el campo notas");
+    expect(f.mock.calls[0]![0]).toBe("/api/modules/m1/plans");
+    expect(f.mock.calls[0]![1]?.method).toBe("POST");
+    expect(JSON.parse(f.mock.calls[0]![1]?.body as string)).toEqual({ request: "Añade el campo notas" });
+  });
+
   it("importa con nombre y analiza una carpeta", async () => {
     const f = mockFetchEach(201);
     await api.importZip("p1", new File(["x"], "a.zip"), "tienda");

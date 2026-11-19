@@ -8,10 +8,12 @@ import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 import { Layout } from "./components/Layout";
 import { Analyze } from "./pages/Analyze";
+import { Databases } from "./pages/Databases";
 import { Code, CodeGraphTab, CodeWorkspace } from "./pages/Code";
 import { ModulePage, ModulesRedirect, PlanRedirect } from "./pages/ModulePlan";
 import { ModuleDetails } from "./pages/ModuleDetails";
 import { Modules } from "./pages/Modules";
+import { CodeTicket, TicketChanges, TicketSettings } from "./pages/CodeTicket";
 import { Projects } from "./pages/Projects";
 import { Settings } from "./pages/Settings";
 import { Ship } from "./pages/Ship";
@@ -26,6 +28,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <Navigate to="analyze" replace /> },
       { path: "analyze", element: <Analyze /> },
+      { path: "database", element: <Databases /> },
       {
         path: "code",
         element: <Code />,
@@ -35,6 +38,14 @@ const router = createBrowserRouter([
           { path: "modules", element: <Modules /> },
           { path: "modules/:moduleId", element: <ModulePage /> },
           { path: "modules/:moduleId/details", element: <ModuleDetails /> },
+          {
+            path: "ticket",
+            element: <CodeTicket />,
+            children: [
+              { index: true, element: <TicketChanges /> },
+              { path: "settings", element: <TicketSettings /> },
+            ],
+          },
         ],
       },
       // Rutas antiguas: Modules ahora es una pestaña de Code y el plan vive dentro de cada módulo.

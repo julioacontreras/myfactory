@@ -271,6 +271,103 @@ pub struct Input<'a> {
     pub plan: Option<&'a str>,
     /// Los otros módulos del proyecto: a quién llama este.
     pub others: &'a [crate::extraction::connections::OtherModule],
+    /// Las tablas de la base de datos legacy que son de este módulo en un
+    /// reparto aprobado (`databases/<nombre>/split.json`). Guían el
+    /// vocabulario: un término por tabla, con `table` y `column`.
+    pub tables: &'a [myfactory_dbschema::Table],
+}
+
+/// Las tablas del módulo para el prompt: una línea por tabla.
+pub fn tables_text(tables: &[myfactory_dbschema::Table]) -> String {
+    tables
+        .iter()
+        .map(|t| {
+            let cols: Vec<String> = t
+                .columns
+                .iter()
+                .map(|c| {
+                    let mut s = format!("{} {}", c.name, c.data_type.to_lowercase());
+                    if t.primary_key.contains(&c.name) {
+                        s.push_str(" PK");
+                    } else if !c.nullable {
+                        s.push_str(" NOT NULL");
+                    }
+                    s
+                })
+                .collect();
+            let fks: Vec<String> = t
+                .foreign_keys
+                .iter()
+                .map(|f| format!("{} → {}", f.columns.join(", "), f.ref_table))
+                .collect();
+            let mut line = format!("- {}: {}", t.id(), cols.join(", "));
+            if !fks.is_empty() {
+                line.push_str(&format!("; FK {}", fks.join("; ")));
+            }
+            if let Some(c) = &t.comment {
+                line.push_str(&format!(" ({c})"));
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Quita lo que el modelo puso y no está en las tablas del módulo (una tabla
+/// de otro, una columna que no existe) y dice qué tablas quedaron sin
+/// término: `{"total", "with_term", "missing", "dropped"}`.
+pub fn check_tables(set: &mut RuleSet, tables: &[myfactory_dbschema::Table]) -> Value {
+    let mut dropped = Vec::new();
+    if let Some(voc) = &mut set.vocabulary {
+        for term in &mut voc.terms {
+            let table = term
+                .table
+                .as_deref()
+                .and_then(|id| tables.iter().find(|t| t.id() == id));
+            match table {
+                Some(t) => {
+                    for a in &mut term.attributes {
+                        if let Some(c) = &a.column
+                            && t.column(c).is_none()
+                        {
+                            dropped.push(format!(
+                                "{}.{}: columna {c} no está en {}",
+                                term.id,
+                                a.id,
+                                t.id()
+                            ));
+                            a.column = None;
+                        }
+                    }
+                }
+                None => {
+                    if let Some(id) = term.table.take() {
+                        dropped.push(format!("{}: la tabla {id} no es de este módulo", term.id));
+                    }
+                    for a in &mut term.attributes {
+                        a.column = None;
+                    }
+                }
+            }
+        }
+    }
+    let with: std::collections::BTreeSet<String> = set
+        .vocabulary
+        .iter()
+        .flat_map(|v| &v.terms)
+        .filter_map(|t| t.table.clone())
+        .collect();
+    let missing: Vec<String> = tables
+        .iter()
+        .map(|t| t.id())
+        .filter(|id| !with.contains(id))
+        .collect();
+    json!({
+        "total": tables.len(),
+        "with_term": tables.len() - missing.len(),
+        "missing": missing,
+        "dropped": dropped,
+    })
 }
 
 pub struct Outcome {
@@ -1536,7 +1633,11 @@ async fn ask_many(
     prompts: Vec<String>,
     schema: Option<&Value>,
 ) -> Result<Vec<Value>, CallError> {
-    async fn one(a: &mut dyn Ask, prompt: String, schema: Option<&Value>) -> Result<Value, CallError> {
+    async fn one(
+        a: &mut dyn Ask,
+        prompt: String,
+        schema: Option<&Value>,
+    ) -> Result<Value, CallError> {
         match ask_json(a, prompt, schema).await {
             Err(CallError::TooLong) => Ok(json!({})),
             r => r,
@@ -1770,7 +1871,12 @@ pub fn vocabulary_chunks(input: &Input<'_>) -> usize {
         .facts
         .iter()
         .filter(|f| !is_noise(&f.file))
-        .filter(|f| !matches!(f.data, FactData::Branch { .. } | FactData::ExternalCall { .. }))
+        .filter(|f| {
+            !matches!(
+                f.data,
+                FactData::Branch { .. } | FactData::ExternalCall { .. }
+            )
+        })
         .map(line)
         .collect();
     chunks(&lines, MAX_CHUNK_CHARS).len().max(1)
@@ -1862,6 +1968,20 @@ pub async fn extract(
     // condiciones ni de las llamadas de fuera.
     let vocab_lines =
         pick(&|d| !matches!(d, FactData::Branch { .. } | FactData::ExternalCall { .. }));
+    // Con tablas legacy y sin hechos de datos, el vocabulario sale de ellas.
+    let vocab_lines = if vocab_lines.is_empty() && !input.tables.is_empty() {
+        vec!["(sin hechos de datos: el vocabulario sale de las tablas)".to_owned()]
+    } else {
+        vocab_lines
+    };
+    let tables_note = if input.tables.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nTablas de la base de datos legacy que son de este módulo (reparto aprobado). Cada tabla de negocio es un término: pon en \"table\" su nombre tal cual (esquema.tabla) y, en cada atributo que sale de una columna, \"column\" con el nombre de la columna. Las FK a otra de estas tablas son atributos ref a su término; a una tabla de otro módulo, un atributo con su id. Deja fuera lo técnico (columnas de auditoría o de control) si el negocio no lo usa. No pongas \"table\" ni \"column\" que no estén aquí.\n{}\n",
+            tables_text(input.tables)
+        )
+    };
     let mut terms: Vec<Value> = Vec::new();
     let vocab_schema = schema::response(schema::Pass::Vocabulary);
     if !vocab_lines.is_empty() {
@@ -1876,7 +1996,7 @@ pub async fn extract(
                 )
             };
             let prompt = format!(
-                "{header}\nPaso 1 de 3 (trozo {}): el vocabulario. {intro_vocab} escribe los términos del dominio: las entidades, sus atributos y sus relaciones (atributos `ref`). Une en un solo término lo que el legacy reparte en varias clases (modelo, petición, respuesta). No incluyas términos técnicos.\n{known_terms}\nFormato: {{\"terms\": [{{\"id\": \"order\", \"name\": \"Pedido\", \"description\": \"...\", \"attributes\": [{{\"id\": \"total\", \"name\": \"Importe total\", \"type\": \"decimal\", \"required\": true}}], \"trace\": [{{\"file\": \"...\", \"line\": 9, \"fact\": \"type:7\"}}], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\n{label}:\n{chunk}",
+                "{header}\nPaso 1 de 3 (trozo {}): el vocabulario. {intro_vocab} escribe los términos del dominio: las entidades, sus atributos y sus relaciones (atributos `ref`). Une en un solo término lo que el legacy reparte en varias clases (modelo, petición, respuesta). No incluyas términos técnicos.\n{tables_note}{known_terms}\nFormato: {{\"terms\": [{{\"id\": \"order\", \"name\": \"Pedido\", \"description\": \"...\", \"attributes\": [{{\"id\": \"total\", \"name\": \"Importe total\", \"type\": \"decimal\", \"required\": true}}], \"trace\": [{{\"file\": \"...\", \"line\": 9, \"fact\": \"type:7\"}}], \"confidence\": \"high\", \"status\": \"extracted\"}}]}}\n\n{label}:\n{chunk}",
                 n + 1
             );
             parts.push(ask_json(ask, prompt, Some(&vocab_schema)).await?);
@@ -2445,7 +2565,12 @@ mod tests {
         let mut files = Files::new();
         files.insert(myfactory_rules::RULES.into(), json!({"rules": rules}));
         let errors: BTreeMap<(String, usize), Vec<String>> = (0..40)
-            .map(|i| ((myfactory_rules::RULES.to_owned(), i), vec!["mal".to_owned()]))
+            .map(|i| {
+                (
+                    (myfactory_rules::RULES.to_owned(), i),
+                    vec!["mal".to_owned()],
+                )
+            })
             .collect();
         let mut ask = Repairer {
             state: Default::default(),
@@ -2477,7 +2602,9 @@ mod tests {
         let lines = seven_chunks();
         assert_eq!(chunks(&lines, MAX_CHUNK_CHARS).len(), 7);
         let mut ask = Concurrent::new(3);
-        let out = ask_chunks(&mut ask, &lines, &prompt_of, None).await.unwrap();
+        let out = ask_chunks(&mut ask, &lines, &prompt_of, None)
+            .await
+            .unwrap();
         let ns: Vec<u64> = out.iter().map(|v| v["n"].as_u64().unwrap()).collect();
         assert_eq!(ns, [1, 2, 3, 4, 5, 6, 7]);
         let (max, asked) = ask.seen();
@@ -2489,7 +2616,9 @@ mod tests {
     async fn one_at_a_time_without_parallelism() {
         let lines = seven_chunks();
         let mut ask = Concurrent::new(1);
-        let out = ask_chunks(&mut ask, &lines, &prompt_of, None).await.unwrap();
+        let out = ask_chunks(&mut ask, &lines, &prompt_of, None)
+            .await
+            .unwrap();
         assert_eq!(out.len(), 7);
         let (max, asked) = ask.seen();
         assert_eq!(max, 1);
@@ -2501,7 +2630,9 @@ mod tests {
         let lines = seven_chunks();
         let mut ask = Concurrent::new(3);
         ask.too_long = Some(2);
-        let out = ask_chunks(&mut ask, &lines, &prompt_of, None).await.unwrap();
+        let out = ask_chunks(&mut ask, &lines, &prompt_of, None)
+            .await
+            .unwrap();
         // El trozo 2 vuelve en dos mitades de una línea, en su sitio.
         let got: Vec<(u64, u64)> = out
             .iter()
@@ -2509,7 +2640,16 @@ mod tests {
             .collect();
         assert_eq!(
             got,
-            [(1, 2), (2, 1), (2, 1), (3, 2), (4, 2), (5, 2), (6, 2), (7, 2)]
+            [
+                (1, 2),
+                (2, 1),
+                (2, 1),
+                (3, 2),
+                (4, 2),
+                (5, 2),
+                (6, 2),
+                (7, 2)
+            ]
         );
     }
 
@@ -2667,6 +2807,7 @@ mod tests {
             source: "",
             facts: &empty,
             others: &[],
+            tables: &[],
             plan: Some(SHOP_PLAN),
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
@@ -2702,6 +2843,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn legacy_tables_guide_the_vocabulary() {
+        let empty = FactSet::default();
+        let tables = myfactory_dbschema::parse(
+            "CREATE TABLE public.orders (id text PRIMARY KEY, total numeric NOT NULL,
+               customer_id text REFERENCES public.customers(id));
+             CREATE TABLE public.audit (id int PRIMARY KEY);",
+        )
+        .schema
+        .tables;
+        let mut answers: VecDeque<String> = shop_answers().into();
+        // El modelo pone la tabla y las columnas; una tabla que no es del
+        // módulo y una columna que no existe se quitan después.
+        answers[0] = json!({"terms": [
+            {"id": "order", "name": "Pedido", "table": "public.orders",
+             "attributes": [{"id": "total", "type": "decimal", "required": true, "column": "total"},
+                            {"id": "note", "type": "string", "column": "nota"}],
+             "trace": [], "confidence": "high", "status": "extracted"},
+            {"id": "settings", "name": "Ajustes", "table": "public.settings",
+             "attributes": [{"id": "min_order_amount", "type": "decimal", "required": true, "column": "min"}],
+             "trace": [], "confidence": "medium", "status": "extracted"}
+        ]})
+        .to_string();
+        answers.push_back(flows_answer());
+        answers.push_back(
+            json!({"fixes": [{"file": "rules.json", "index": 1, "element": null}]}).to_string(),
+        );
+        let mut fake = Fake {
+            answers,
+            prompts: vec![],
+            schemas: vec![],
+            tier: Tier::Deep,
+            tiers: vec![],
+        };
+        let input = Input {
+            module: "orders",
+            kind: Kind::Service,
+            source: "",
+            facts: &empty,
+            others: &[],
+            tables: &tables,
+            plan: Some(SHOP_PLAN),
+        };
+        let mut out = extract(&mut fake, &input, &|_| {}).await.unwrap();
+        let p = &fake.prompts[0];
+        assert!(p.contains("Tablas de la base de datos legacy"), "{p}");
+        assert!(
+            p.contains("- public.orders: id text PK, total numeric NOT NULL, customer_id text; FK customer_id → public.customers"),
+            "{p}"
+        );
+        let check = check_tables(&mut out.set, &tables);
+        let voc = out.set.vocabulary.as_ref().unwrap();
+        let order = voc.terms.iter().find(|t| t.id == "order").unwrap();
+        assert_eq!(order.table.as_deref(), Some("public.orders"));
+        assert_eq!(order.attributes[0].column.as_deref(), Some("total"));
+        assert_eq!(order.attributes[1].column, None);
+        let settings = voc.terms.iter().find(|t| t.id == "settings").unwrap();
+        assert_eq!(settings.table, None);
+        assert_eq!(settings.attributes[0].column, None);
+        assert_eq!(check["total"], 2);
+        assert_eq!(check["with_term"], 1);
+        assert_eq!(check["missing"], json!(["public.audit"]));
+        assert_eq!(check["dropped"].as_array().unwrap().len(), 2, "{check}");
+        assert!(myfactory_rules::validate(&out.set, &Options::default()).is_valid());
+    }
+
+    #[tokio::test]
     async fn a_blank_plan_without_legacy_is_an_error() {
         let empty = FactSet::default();
         let mut fake = Fake {
@@ -2717,6 +2924,7 @@ mod tests {
             source: "",
             facts: &empty,
             others: &[],
+            tables: &[],
             plan: Some("# Plan de orders\n<!-- rellena -->\n## Responsabilidad\n- \n"),
         };
         let Err(CallError::Other(e)) = extract(&mut fake, &input, &|_| {}).await else {
@@ -2746,6 +2954,7 @@ mod tests {
             source: "legacy/shop",
             facts: &facts,
             others: &[],
+            tables: &[],
             plan: Some("No migres los cupones.\n<!-- comentario -->"),
         };
         extract(&mut fake, &input, &|_| {}).await.unwrap();
@@ -2886,6 +3095,7 @@ mod tests {
             facts: &facts,
             plan: None,
             others: &[],
+            tables: &[],
         };
         extract(&mut fake, &input, &|_| {}).await.unwrap();
         let second = &fake.prompts[1];
@@ -2922,6 +3132,7 @@ mod tests {
             facts: &facts,
             plan: None,
             others: &[],
+            tables: &[],
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(out.report["counts"]["terms"], 2);
@@ -3009,6 +3220,7 @@ mod tests {
             facts: &facts,
             plan: None,
             others: &[],
+            tables: &[],
         };
         let stages = std::sync::Mutex::new(Vec::new());
         let progress = |s: String| stages.lock().unwrap().push(s);
@@ -3117,6 +3329,7 @@ mod tests {
             facts: &facts,
             plan: None,
             others: &[],
+            tables: &[],
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(out.report["counts"]["rules"], 1);
@@ -3163,6 +3376,7 @@ mod tests {
             facts: &facts,
             plan: None,
             others: &[],
+            tables: &[],
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(fake.prompts.len(), 3, "vocabulario, reglas y pantallas");

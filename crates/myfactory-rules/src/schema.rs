@@ -45,6 +45,10 @@ pub fn schemas() -> Vec<(&'static str, Value)> {
             "screens.schema.json",
             schema::<Screens>("screens.schema.json"),
         ),
+        (
+            "scenarios.schema.json",
+            schema::<Scenarios>("scenarios.schema.json"),
+        ),
     ]
 }
 

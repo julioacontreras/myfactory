@@ -149,8 +149,8 @@ impl Store {
                 .unwrap_or_else(|| origin.container.clone());
             let row = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "INSERT INTO log_lines (project_id, module_id, module, source, source_id, container, \
-                 ts, level, tracking_id, operation, message, fields, line_hash) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+                 ts, level, tracking_id, operation, message, fields, line_hash, raw) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
                  ON CONFLICT DO NOTHING RETURNING {COLUMNS}"
             )))
             .bind(origin.project_id)
@@ -166,6 +166,7 @@ impl Store {
             .bind(&p.message)
             .bind(&p.fields)
             .bind(hash)
+            .bind(raw)
             .fetch_optional(&mut *tx)
             .await?;
             if let Some(r) = row {
@@ -174,6 +175,38 @@ impl Store {
         }
         tx.commit().await?;
         Ok(out)
+    }
+
+    /// Las líneas tal cual llegaron de un módulo desde `since` (incluida), de
+    /// la más antigua a la más reciente, `limit` como mucho. Para `export`.
+    pub async fn raw_since(
+        &self,
+        project_id: Uuid,
+        module_id: Uuid,
+        since: DateTime<Utc>,
+        limit: i64,
+    ) -> sqlx::Result<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT raw FROM log_lines WHERE project_id = $1 AND module_id = $2 AND ts >= $3 \
+             AND raw IS NOT NULL ORDER BY ts, id LIMIT $4",
+        )
+        .bind(project_id)
+        .bind(module_id)
+        .bind(since)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Si un módulo ha enviado alguna línea.
+    pub async fn has_lines(&self, project_id: Uuid, module_id: Uuid) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM log_lines WHERE project_id = $1 AND module_id = $2)",
+        )
+        .bind(project_id)
+        .bind(module_id)
+        .fetch_one(&self.pool)
+        .await
     }
 
     /// De la más reciente a la más antigua, con id menor que `before_id`.

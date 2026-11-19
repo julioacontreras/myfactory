@@ -36,13 +36,15 @@ pub struct PlanRow {
     pub tokens_read: i64,
     pub tokens_written: i64,
     pub planning_ms: i64,
+    /// Cambio pedido con un prompt ('' = el plan completo del módulo).
+    pub request: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 const PLAN_COLUMNS: &str = "id, project_id, module_id, module_name, module_analysis, status, \
     error, base_commit, requested_by, plan_markdown, llm_settings, cost_micros, created_at, \
-    updated_at, module_kind, rules_commit, tokens_read, tokens_written, planning_ms";
+    updated_at, module_kind, rules_commit, tokens_read, tokens_written, planning_ms, request";
 
 impl PlanRow {
     fn from_row(r: &PgRow) -> sqlx::Result<Self> {
@@ -64,6 +66,7 @@ impl PlanRow {
             tokens_read: r.try_get("tokens_read")?,
             tokens_written: r.try_get("tokens_written")?,
             planning_ms: r.try_get("planning_ms")?,
+            request: r.try_get("request")?,
             created_at: r.try_get("created_at")?,
             updated_at: r.try_get("updated_at")?,
         })
@@ -99,6 +102,7 @@ impl PlanRow {
             updated_at: Some(timestamp(self.updated_at)),
             module_id: self.module_id.map(|m| m.to_string()).unwrap_or_default(),
             module_name: self.module_name.clone(),
+            request: self.request.clone(),
         }
     }
 }
@@ -313,26 +317,34 @@ pub struct PlanModule<'a> {
     pub rules_commit: &'a str,
 }
 
+/// De qué sale el plan: el plan escrito del módulo y, si es un cambio pedido
+/// con un prompt, ese cambio.
+pub struct PlanSource<'a> {
+    pub plan_markdown: &'a str,
+    /// '' = el plan completo del módulo.
+    pub request: &'a str,
+}
+
 /// Encola un plan. Si el módulo ya tiene uno planificándose, devuelve ese.
 pub async fn create_plan(
     pool: &PgPool,
     project_id: Uuid,
     module: &PlanModule<'_>,
     requested_by: &str,
-    plan_markdown: &str,
+    source: &PlanSource<'_>,
     base_commit: &str,
     llm_settings: &serde_json::Value,
 ) -> sqlx::Result<(PlanRow, bool)> {
     let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO plans (id, project_id, status, requested_by, plan_markdown, base_commit, \
-         llm_settings, module_id, module_name, module_analysis, module_kind, rules_commit) \
-         VALUES ($1, $2, 'planning', $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+         llm_settings, module_id, module_name, module_analysis, module_kind, rules_commit, request) \
+         VALUES ($1, $2, 'planning', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
          ON CONFLICT (module_id) WHERE status = 'planning' DO NOTHING RETURNING {PLAN_COLUMNS}"
     )))
     .bind(Uuid::now_v7())
     .bind(project_id)
     .bind(requested_by)
-    .bind(plan_markdown)
+    .bind(source.plan_markdown)
     .bind(base_commit)
     .bind(llm_settings)
     .bind(module.id)
@@ -340,6 +352,7 @@ pub async fn create_plan(
     .bind(module.analysis)
     .bind(module.kind)
     .bind(module.rules_commit)
+    .bind(source.request)
     .fetch_optional(pool)
     .await?;
     if let Some(r) = inserted {
@@ -352,6 +365,33 @@ pub async fn create_plan(
     .fetch_one(pool)
     .await?;
     Ok((PlanRow::from_row(&r)?, false))
+}
+
+/// Último plan del módulo que no ha terminado (propuesto o en marcha) y sus
+/// tareas sin integrar.
+pub async fn module_unfinished_plan(
+    pool: &PgPool,
+    module_id: Uuid,
+) -> sqlx::Result<Option<(String, i64)>> {
+    sqlx::query_as(
+        "SELECT p.status, (SELECT count(*) FROM tasks t WHERE t.plan_id = p.id \
+           AND t.status NOT IN ('integrated', 'cancelled', 'skipped')) \
+         FROM plans p WHERE p.module_id = $1 AND p.status IN ('proposed', 'running') \
+         ORDER BY p.created_at DESC LIMIT 1",
+    )
+    .bind(module_id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Si el módulo tiene algún plan terminado (ya tiene código).
+pub async fn module_has_done_plan(pool: &PgPool, module_id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM plans WHERE module_id = $1 AND status = 'done')",
+    )
+    .bind(module_id)
+    .fetch_one(pool)
+    .await
 }
 
 /// Nombre actual del módulo del plan (cambia si se renombra).

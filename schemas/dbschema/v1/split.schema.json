@@ -1,0 +1,173 @@
+{
+  "$defs": {
+    "Confidence": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "type": "string"
+    },
+    "Counts": {
+      "description": "Lecturas y escrituras de un módulo sobre una tabla.",
+      "properties": {
+        "reads": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "writes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reads",
+        "writes"
+      ],
+      "type": "object"
+    },
+    "CrossFk": {
+      "additionalProperties": false,
+      "description": "Una FK entre tablas de módulos distintos.",
+      "properties": {
+        "columns": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "from_module": {
+          "type": "string"
+        },
+        "ref_table": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "to_module": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "table",
+        "columns",
+        "ref_table",
+        "from_module",
+        "to_module"
+      ],
+      "type": "object"
+    },
+    "Status": {
+      "oneOf": [
+        {
+          "const": "owned",
+          "description": "Solo un módulo la escribe.",
+          "type": "string"
+        },
+        {
+          "const": "read_only",
+          "description": "Nadie la escribe; la lee un módulo (o uno más que los demás).",
+          "type": "string"
+        },
+        {
+          "const": "shared",
+          "description": "La escriben varios: hay que decidir.",
+          "type": "string"
+        },
+        {
+          "const": "inherited",
+          "description": "Nadie la toca; va con sus vecinas por FK.",
+          "type": "string"
+        },
+        {
+          "const": "unowned",
+          "description": "Nadie la toca y no hay de quién heredar.",
+          "type": "string"
+        },
+        {
+          "const": "manual",
+          "description": "La puso la persona.",
+          "type": "string"
+        }
+      ]
+    },
+    "TableSplit": {
+      "additionalProperties": false,
+      "description": "Una tabla en el reparto.",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "owner": {
+          "description": "El módulo dueño; `None` si está por decidir.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "Por qué, para la persona.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        },
+        "table": {
+          "description": "`public.orders`.",
+          "type": "string"
+        },
+        "usage": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Counts"
+          },
+          "description": "Uso por módulo.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "table",
+        "status",
+        "confidence",
+        "reason"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://myfactory.local/schemas/dbschema/v1/split.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`split.json`: el reparto de una base de datos.",
+  "properties": {
+    "cross_fks": {
+      "items": {
+        "$ref": "#/$defs/CrossFk"
+      },
+      "type": "array"
+    },
+    "tables": {
+      "items": {
+        "$ref": "#/$defs/TableSplit"
+      },
+      "type": "array"
+    },
+    "unmatched": {
+      "description": "Lo que el código nombra y no está en el schema (`módulo: entidad`).",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "tables"
+  ],
+  "title": "Split",
+  "type": "object"
+}

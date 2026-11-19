@@ -62,11 +62,12 @@ message CaseResult {
   string id = 1;                          // c-001
   string module = 2;
   // isolated: el módulo solo. connected: la api con sus service.
-  // service_down: la api con sus service parados.
+  // service_down: la api con sus service parados. stack: como en el compose
+  // de Ship, cada módulo con su base de datos y myfactory-logs.
   string phase = 3;
   string transport = 4;                   // grpc o http
   string operation = 5;
-  // contract, minimal, invalid, not_found, rule, sequence
+  // contract, minimal, invalid, not_found, rule, sequence, scenario
   string kind = 6;
   string description = 7;
   string request = 8;                     // método y ruta, o rpc, y el cuerpo en JSON
@@ -76,6 +77,18 @@ message CaseResult {
   bool skipped = 12;                      // no se pudo ejecutar (motivo en actual)
   int64 ms = 13;
   string tracking_id = 14;                // para ver su flujo en myfactory-logs
+  repeated ScenarioStep steps = 15;       // los pasos de un escenario
+}
+
+// Un paso de un escenario de rules/scenarios.json.
+message ScenarioStep {
+  string label = 1;                       // POST /auth/login o SQL auth
+  string request = 2;                     // con los valores ya puestos
+  string expected = 3;
+  string actual = 4;
+  bool passed = 5;
+  bool skipped = 6;                       // no se ejecutó: falló uno anterior
+  int64 ms = 7;
 }
 
 message ModuleResult {

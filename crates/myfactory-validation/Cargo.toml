@@ -38,8 +38,10 @@ anyhow.workspace = true
 tracing.workspace = true
 toml = "0.9"
 regex.workspace = true
+serde_yaml_ng = "0.10"
 
 [dev-dependencies]
+myfactory-ship = { path = "../myfactory-ship" }
 myfactory-sandbox-proxy = { path = "../myfactory-sandbox-proxy" }
 tempfile.workspace = true
 myfactory-memory = { path = "../myfactory-memory" }

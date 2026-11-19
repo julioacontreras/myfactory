@@ -136,6 +136,12 @@ pub fn validate_name(name: &str) -> Result<String> {
             "'{LEGACY_DIR}' está reservado para el código importado"
         )));
     }
+    if name == crate::databases::DATABASES_DIR {
+        return Err(invalid(format!(
+            "'{}' está reservado para las bases de datos del legacy",
+            crate::databases::DATABASES_DIR
+        )));
+    }
     Ok(name.to_owned())
 }
 
@@ -415,7 +421,7 @@ impl Modules {
 
     /// Aplica `ops` sobre main en un worktree sin checkout y avanza main.
     /// Debe llamarse con el bloqueo del proyecto.
-    async fn commit_ops(
+    pub(crate) async fn commit_ops(
         &self,
         repo: &std::path::Path,
         main: &str,
@@ -711,7 +717,7 @@ const MAX_RULES_FILE: u64 = 8 * 1024 * 1024;
 
 impl Modules {
     /// Reglas del módulo en `commit`, por nombre de fichero.
-    async fn read_rules(
+    pub(crate) async fn read_rules(
         repo: &std::path::Path,
         commit: &str,
         module: &str,
@@ -865,7 +871,11 @@ pub fn modules_with_rules_changes(changed: &[String]) -> Vec<String> {
         .filter_map(|p| {
             let mut parts = p.split('/');
             let module = parts.next()?;
-            (parts.next()? == "rules").then(|| module.to_owned())
+            let in_rules = parts.next()? == "rules";
+            // Los escenarios son pruebas del Verifier: no cambian lo que se
+            // genera, así que no quitan la aprobación.
+            let file = parts.next();
+            (in_rules && file != Some(myfactory_rules::SCENARIOS)).then(|| module.to_owned())
         })
         .collect();
     names.into_iter().collect()
@@ -963,6 +973,22 @@ impl ModuleService for Modules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scenarios_do_not_invalidate_rules() {
+        let changed = |p: &[&str]| {
+            modules_with_rules_changes(&p.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            changed(&["api/rules/rules.json", "api/src/main.rs"]),
+            ["api"]
+        );
+        assert!(changed(&["api/rules/scenarios.json"]).is_empty());
+        assert_eq!(
+            changed(&["api/rules/scenarios.json", "auth/rules/operations.json"]),
+            ["auth"]
+        );
+    }
 
     #[test]
     fn names() {

@@ -12,6 +12,9 @@
 //!    falta, ejecuta `docker compose up -d --build` del módulo y apunta
 //!    `<ruta>/<módulo>/current` a la release nueva. Si algo falla, `current`
 //!    sigue en la anterior.
+//!    Antes, si la release trae `deploy/logs/`, pone al día los logs del
+//!    proyecto (`<ruta>/logs`: myfactory-logs y su Postgres, con la clave
+//!    creada en el servidor la primera vez).
 //! 4. Pone al día la pasarela (`<ruta>/gateway`, aparte de los módulos),
 //!    comprueba que los contenedores siguen en marcha y borra las releases
 //!    antiguas del módulo (se conservan 5).
@@ -20,7 +23,8 @@
 //! `deploy`) y las suyas, que mandan. Van en `<módulo>/compose.env.yaml`
 //! (0600) dentro de la release, nunca en el repositorio ni en el registro.
 //! Si tiene `POSTGRES_PASSWORD`, va también a `<módulo>/.env` (0600): es la
-//! clave de su base de datos.
+//! clave de su base de datos. Si envía sus logs (`LOGS_GRPC_ADDR` en su
+//! compose), lleva además `MYFACTORY_PROJECT_ID` y `MYFACTORY_MODULE_ID`.
 //!
 //! Volver atrás: repite la release de un despliegue correcto del módulo que
 //! sigue en el servidor y mueve su `current`.
@@ -61,6 +65,10 @@ pub const HOST_KEY: &str = "DEPLOY_HOST_KEY";
 pub const USER: &str = "DEPLOY_USER";
 pub const PORT: &str = "DEPLOY_PORT";
 pub const PATH: &str = "DEPLOY_PATH";
+
+/// Variables con las que un módulo firma los logs que envía.
+pub const PROJECT_ID_VAR: &str = "MYFACTORY_PROJECT_ID";
+pub const MODULE_ID_VAR: &str = "MYFACTORY_MODULE_ID";
 
 /// Destino de los valores del proyecto que son variables de entorno.
 pub const ENV_DESTINATION: &str = "deploy";
@@ -429,6 +437,24 @@ pub mod script {
         )
     }
 
+    /// Pone al día los logs del proyecto con los de la release: copia su
+    /// compose a `<ruta>/logs` (fuera de las releases), crea la clave de su
+    /// Postgres la primera vez (`.env`, 0600) y los arranca. Sin logs en la
+    /// release, no hace nada.
+    pub fn logs_up(project_base: &str, base: &str, release: &str, project: &str) -> String {
+        let src = sh_quote(&format!("{base}/releases/{release}/deploy/logs"));
+        let dst = sh_quote(&format!("{project_base}/logs"));
+        format!(
+            "set -eu; [ -f {src}/compose.yaml ] || {{ echo sin-logs; exit 0; }}; mkdir -p {dst}; \
+             cp {src}/compose.yaml {dst}/; cd {dst}; \
+             if [ ! -f .env ]; then umask 077; \
+             printf 'LOGS_DB_PASSWORD=%s\\n' \"$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32)\" > .env; fi; \
+             docker compose -p {project} up -d 2>&1; \
+             docker compose -p {project} ps --all --format json",
+            project = sh_quote(project),
+        )
+    }
+
     /// Código HTTP de la pasarela, con curl o con wget.
     pub fn gateway() -> String {
         "if command -v curl >/dev/null 2>&1; then curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:8080/; \
@@ -454,6 +480,37 @@ pub mod script {
             since = sh_quote(since),
         )
     }
+
+    /// Logs de un módulo: los que envió al myfactory-logs del proyecto
+    /// (`export`, tal cual llegaron) si está en marcha y el módulo le ha
+    /// enviado algo; si no, los de Docker ([`logs`]).
+    pub fn module_logs(
+        logs_project: &str,
+        project_id: &str,
+        module_id: &str,
+        module_project: &str,
+        since: &str,
+        limit: u32,
+    ) -> String {
+        format!(
+            "if docker compose -p {lp} ps --status running -q {svc} 2>/dev/null | grep -q .; then \
+             e=$(mktemp); rc=0; \
+             docker compose -p {lp} exec -T {svc} /usr/local/bin/app export --project-id {pid} --module-id {mid} \
+             --since {since} --limit {limit} 2>\"$e\" || rc=$?; \
+             if [ \"$rc\" -ne {never} ]; then cat \"$e\" >&2; rm -f \"$e\"; exit \"$rc\"; fi; rm -f \"$e\"; fi; {fallback}",
+            lp = sh_quote(logs_project),
+            svc = sh_quote(crate::templates::LOGS_HOST),
+            pid = sh_quote(project_id),
+            mid = sh_quote(module_id),
+            since = sh_quote(since),
+            never = NEVER_SENT,
+            fallback = logs(module_project, since, limit),
+        )
+    }
+
+    /// Código de salida de `export` si el módulo nunca envió logs (el de
+    /// `myfactory_logs::export::NEVER_SENT`).
+    pub const NEVER_SENT: i32 = 4;
 }
 
 /// Marca de tiempo válida para `--since` (solo dígitos, `-`, `:`, `.`, `T`, `Z`).
@@ -508,7 +565,14 @@ pub async fn fetch_logs(
         .remote
         .run(
             &cfg.target,
-            &script::logs(&compose_project, since, max_lines),
+            &script::module_logs(
+                &format!("{slug}-logs"),
+                project_id,
+                module_id,
+                &compose_project,
+                since,
+                max_lines,
+            ),
             None,
             Duration::from_secs(60),
         )
@@ -867,6 +931,32 @@ async fn execute(
         }
     };
 
+    // Los logs del proyecto, antes del módulo: así envía desde que arranca.
+    progress(ctx, job, "Poniendo al día los logs del proyecto").await;
+    let out = run(
+        script::logs_up(&cfg.path, &base, &release, &format!("{slug}-logs")),
+        None,
+        ctx.config.up_timeout,
+    )
+    .await?;
+    log.add("logs del proyecto", &out.text);
+    if !out.ok {
+        log.warnings.push(format!(
+            "No se pudieron poner en marcha los logs del proyecto ({}): el módulo se despliega igual, pero sus logs se leerán de Docker.",
+            templates::LOGS_IMAGE
+        ));
+    } else if !out.text.contains("sin-logs")
+        && parse_ps(&out.text)
+            .get(templates::LOGS_HOST)
+            .map(String::as_str)
+            != Some("running")
+    {
+        log.warnings.push(
+            "myfactory-logs no está en marcha en el servidor: revisa su registro (deploy/logs)."
+                .into(),
+        );
+    }
+
     progress(ctx, job, format!("Construyendo y arrancando {module}")).await;
     let out = run(
         script::up(
@@ -1004,8 +1094,16 @@ async fn pack(
     let packed = match &compose {
         None => None,
         Some(compose) => {
-            let (env, warnings) = env_for(module, shared_env, own_env);
+            let (mut env, warnings) = env_for(module, shared_env, own_env);
             log.warnings.extend(warnings);
+            // Con quién firma sus logs en myfactory-logs.
+            if compose.contains(templates::LOGS_ADDR_VAR) {
+                env.insert(PROJECT_ID_VAR.into(), project.to_owned());
+                env.insert(
+                    MODULE_ID_VAR.into(),
+                    job.module_id.map(|m| m.to_string()).unwrap_or_default(),
+                );
+            }
             log.env = BTreeMap::from([(module.to_owned(), env.keys().cloned().collect())]);
             let mut extra = Vec::new();
             if !env.is_empty() {
@@ -1032,6 +1130,7 @@ async fn pack(
                     .map(|d| format!("{d}/proto")),
             );
             only.push("deploy/gateway".into());
+            only.push("deploy/logs".into());
             let root = root.clone();
             Some(tokio::task::spawn_blocking(move || bundle(&root, &only, &extra)).await)
         }
@@ -1255,6 +1354,33 @@ mod tests {
         assert!(gw.contains("cp '/srv/t/api/releases/r1/deploy/gateway'/compose.yaml '/srv/t/api/releases/r1/deploy/gateway'/nginx.conf '/srv/t/gateway'/"), "{gw}");
         assert!(gw.contains("docker compose -p 'tienda-gateway' exec -T gateway nginx -s reload"));
         assert!(script::prune("p").contains("tail -n +6"));
+        let lg = script::logs_up("/srv/t", "/srv/t/api", "r1", "tienda-logs");
+        assert!(lg.contains("[ -f '/srv/t/api/releases/r1/deploy/logs'/compose.yaml ] || { echo sin-logs; exit 0; }"), "{lg}");
+        assert!(
+            lg.contains("cd '/srv/t/logs'; if [ ! -f .env ]; then umask 077;"),
+            "{lg}"
+        );
+        assert!(lg.contains("docker compose -p 'tienda-logs' up -d"), "{lg}");
+        let ml = script::module_logs(
+            "tienda-logs",
+            "p1",
+            "m1",
+            "tienda-api",
+            "2026-11-19T10:00:00Z",
+            50,
+        );
+        assert!(
+            ml.starts_with(
+                "if docker compose -p 'tienda-logs' ps --status running -q 'myfactory-logs'"
+            ),
+            "{ml}"
+        );
+        assert!(ml.contains("exec -T 'myfactory-logs' /usr/local/bin/app export --project-id 'p1' --module-id 'm1' --since '2026-11-19T10:00:00Z' --limit 50"), "{ml}");
+        assert!(ml.contains("if [ \"$rc\" -ne 4 ]"), "{ml}");
+        assert!(
+            ml.ends_with(&script::logs("tienda-api", "2026-11-19T10:00:00Z", 50)),
+            "{ml}"
+        );
     }
 
     #[test]

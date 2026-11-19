@@ -243,3 +243,52 @@ async fn ingest_query_flow_and_tail() {
     drop(tail);
     h.server.await.unwrap().unwrap();
 }
+
+/// En el servidor del proyecto: lo que envía un módulo sale por `export` tal
+/// cual llegó, y MyFactory lo guarda sin repetir lo que ya tenía.
+#[tokio::test]
+async fn export_gives_the_lines_as_they_came() {
+    let Some(mut h) = start().await else { return };
+    let store = myfactory_logs::store::Store::new(h.pool.clone());
+    let (project, api) = (PROJECT.parse().unwrap(), API.parse().unwrap());
+    assert!(!store.has_lines(project, api).await.unwrap(), "nunca envió");
+
+    let lines = [
+        r#"2026-11-19T10:00:00.000Z {"timestamp":"2026-11-19T10:00:00.000Z","level":"INFO","message":"uno"}"#,
+        r#"2026-11-19T10:00:02.000Z {"timestamp":"2026-11-19T10:00:02.000Z","level":"INFO","message":"dos"}"#,
+    ];
+    let mut b = batch(API, "tienda-api", &lines);
+    b.source = LogSource::Deploy as i32;
+    b.source_id = String::new();
+    h.client
+        .ingest(IngestRequest {
+            batches: vec![b.clone()],
+        })
+        .await
+        .unwrap();
+    assert!(store.has_lines(project, api).await.unwrap());
+
+    let all = store
+        .raw_since(project, api, "2026-11-19T00:00:00Z".parse().unwrap(), 100)
+        .await
+        .unwrap();
+    assert_eq!(all, lines);
+    let later = store
+        .raw_since(project, api, "2026-11-19T10:00:01Z".parse().unwrap(), 100)
+        .await
+        .unwrap();
+    assert_eq!(later, [lines[1]]);
+
+    // Lo exportado, guardado otra vez con el mismo origen, no se repite.
+    b.lines = all;
+    let r = h
+        .client
+        .ingest(IngestRequest { batches: vec![b] })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!((r.stored, r.duplicated), (0, 2));
+
+    let _ = h.shutdown.take().unwrap().send(());
+    h.server.await.unwrap().unwrap();
+}

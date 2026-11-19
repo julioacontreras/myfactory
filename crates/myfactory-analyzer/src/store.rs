@@ -260,3 +260,47 @@ pub async fn facts_by_source(
     row.map(|(v,)| serde_json::from_value(v).map_err(|e| sqlx::Error::Decode(Box::new(e))))
         .transpose()
 }
+
+/// Los hechos de una parte del legacy en su último análisis terminado.
+pub struct PartFacts {
+    pub source_path: String,
+    /// El nombre que se propuso para su módulo (`proposed_modules`).
+    pub suggested_name: String,
+    pub facts: crate::analysis::facts::FactSet,
+}
+
+/// Por cada carpeta del legacy con hechos, los de su análisis más reciente.
+pub async fn latest_facts_by_source(
+    pool: &PgPool,
+    project_id: Uuid,
+) -> sqlx::Result<Vec<PartFacts>> {
+    let rows: Vec<(String, serde_json::Value, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT DISTINCT ON (f.source_path) f.source_path, f.facts, a.result->'proposed_modules' \
+         FROM facts f JOIN analyses a ON a.id = f.analysis_id \
+         WHERE a.project_id = $1 AND a.status = 'succeeded' \
+         ORDER BY f.source_path, a.finished_at DESC NULLS LAST",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (source_path, facts, proposed) in rows {
+        let facts = serde_json::from_value(facts).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+        let suggested_name = proposed
+            .as_ref()
+            .and_then(|p| p.as_array())
+            .and_then(|a| {
+                a.iter()
+                    .find(|m| m["source_path"].as_str() == Some(source_path.as_str()))
+            })
+            .and_then(|m| m["suggested_name"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        out.push(PartFacts {
+            source_path,
+            suggested_name,
+            facts,
+        });
+    }
+    Ok(out)
+}

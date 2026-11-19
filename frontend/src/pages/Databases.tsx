@@ -1,0 +1,783 @@
+// Base de datos: subir el DDL de una base de datos grande del legacy
+// (databases/<nombre>/schema.sql), ver sus tablas y repartirlas por módulo.
+// El reparto propuesto sale del código que usa cada tabla y de las FKs (sin
+// IA); la persona lo revisa, lo guarda y lo aprueba, y entonces se escribe el
+// DDL de cada servicio (databases/<nombre>/split/<módulo>.sql).
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useOutletContext } from "react-router";
+
+import {
+  api,
+  type Analysis,
+  type Database,
+  type LegacyDatabase,
+} from "../api/client";
+import type { ProjectContext } from "../components/Layout";
+import {
+  Button,
+  Card,
+  ErrorText,
+  inputClass,
+  PageHeader,
+} from "../components/ui";
+import { useSteps } from "../hooks/useSteps";
+import { formatBytes, formatDate, shortCommit } from "../lib/format";
+import {
+  byOwner,
+  crossFks,
+  DB_NAME,
+  initialSplit,
+  pending,
+  setOwner,
+  STATUS_LABEL,
+  tableId,
+  type DbReport,
+  type Split,
+} from "../lib/dbschema";
+import { ANALYSIS_STATUS } from "../lib/report";
+
+const ACTIVE = new Set(["queued", "running"]);
+
+function Stat({ label, value }: { label: string; value: number | string }) {
+  return (
+    <div className="rounded-lg border border-line px-3 py-2">
+      <div className="text-lg font-semibold">{value}</div>
+      <div className="text-xs text-muted">{label}</div>
+    </div>
+  );
+}
+
+function Upload({
+  projectId,
+  onDone,
+}: {
+  projectId: string;
+  onDone: (name: string, a: Analysis) => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ok = DB_NAME.test(name);
+  const upload = async () => {
+    if (!file || !ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.importDatabase(projectId, name, file);
+      onDone(r.database.name, r.analysis);
+      setFile(null);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card title="Subir el DDL">
+      <p className="mb-3 text-sm text-muted">
+        Solo la estructura, de PostgreSQL:{" "}
+        <span className="font-mono">
+          pg_dump --schema-only --no-owner --no-privileges &lt;bd&gt; &gt;
+          schema.sql
+        </span>
+        . Se guarda en databases/&lt;nombre&gt;/schema.sql y se analiza.
+      </p>
+      <div className="grid items-start gap-3 sm:grid-cols-[1fr_14rem_auto]">
+        <input
+          type="file"
+          accept=".sql,text/plain"
+          className={inputClass}
+          onChange={(e) => {
+            const f = e.target.files?.[0] ?? null;
+            setFile(f);
+            if (f && !name)
+              setName(
+                f.name
+                  .replace(/\.sql$/i, "")
+                  .toLowerCase()
+                  .replace(/[^a-z0-9-]+/g, "-"),
+              );
+          }}
+        />
+        <div>
+          <input
+            aria-label="Nombre de la base de datos"
+            className={`${inputClass} font-mono ${name && !ok ? "border-danger" : ""}`}
+            placeholder="nombre"
+            value={name}
+            maxLength={40}
+            onChange={(e) => setName(e.target.value.toLowerCase())}
+          />
+          {name && !ok && (
+            <p className="mt-1 text-xs text-danger">
+              Minúsculas, números y guiones
+            </p>
+          )}
+        </div>
+        <Button onClick={upload} disabled={!file || !ok || busy}>
+          {busy ? "Subiendo…" : "Subir y analizar"}
+        </Button>
+      </div>
+      {file && (
+        <p className="mt-2 text-xs text-muted">
+          {file.name} · {formatBytes(file.size)}
+        </p>
+      )}
+      <ErrorText error={error} />
+    </Card>
+  );
+}
+
+const KIND_LABEL: Record<string, string> = {
+  prisma: "schema.prisma",
+  migrations: "migraciones SQL",
+  sql: "fichero SQL",
+};
+
+/** Lo que se puede leer del código importado (schema.prisma, migraciones, .sql). */
+function LegacyCard({
+  projectId,
+  known,
+  onDone,
+}: {
+  projectId: string;
+  known: string[];
+  onDone: (name: string, a: Analysis) => void;
+}) {
+  const [found, setFound] = useState<LegacyDatabase[] | null>(null);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api
+      .detectLegacyDatabases(projectId)
+      .then((r) => setFound(r.databases))
+      .catch((e: Error) => setError(e.message));
+  }, [projectId]);
+  if (error) return <ErrorText error={error} />;
+  if (!found || found.length === 0) return null;
+  const key = (d: LegacyDatabase) => `${d.kind}:${d.path}`;
+  const use = async (d: LegacyDatabase) => {
+    const name = names[key(d)] ?? d.suggested_name;
+    setBusy(key(d));
+    setError(null);
+    try {
+      const r = await api.importLegacyDatabase(projectId, {
+        name,
+        kind: d.kind,
+        path: d.path,
+      });
+      onDone(r.database.name, r.analysis);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Card title="Detectado en el legacy">
+      <p className="mb-3 text-sm text-muted">
+        Esquemas de base de datos en el código importado. Si hay schema.prisma y
+        migraciones, las migraciones dicen lo que hay de verdad en la base de
+        datos.
+      </p>
+      <ul className="divide-y divide-line/50 text-sm">
+        {found.map((d) => {
+          const name = names[key(d)] ?? d.suggested_name;
+          const ok = DB_NAME.test(name);
+          return (
+            <li key={key(d)} className="flex flex-wrap items-center gap-3 py-2">
+              <div className="min-w-0 flex-1">
+                <span className="font-mono">{d.path}</span>
+                <div className="text-xs text-muted">
+                  {KIND_LABEL[d.kind] ?? d.kind} · {d.tables} tablas
+                  {d.files > 1 ? ` · ${d.files} ficheros` : ""}
+                </div>
+                {d.warnings.slice(0, 3).map((w) => (
+                  <div key={w} className="text-xs text-warn">
+                    {w}
+                  </div>
+                ))}
+              </div>
+              <input
+                aria-label={`Nombre para ${d.path}`}
+                className={`${inputClass} w-44 font-mono ${ok ? "" : "border-danger"}`}
+                value={name}
+                onChange={(e) =>
+                  setNames({ ...names, [key(d)]: e.target.value.toLowerCase() })
+                }
+              />
+              <Button
+                variant="secondary"
+                disabled={!ok || busy !== null}
+                onClick={() => use(d)}
+              >
+                {busy === key(d)
+                  ? "Leyendo…"
+                  : known.includes(name)
+                    ? "Sustituir"
+                    : "Usar"}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+function TablesCard({ report }: { report: DbReport }) {
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const tables = report.schema.tables.filter((t) =>
+    tableId(t).includes(q.toLowerCase()),
+  );
+  return (
+    <Card title={`Tablas (${report.schema.tables.length})`}>
+      <input
+        className={`${inputClass} mb-3`}
+        placeholder="Buscar tabla"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+      <ul className="divide-y divide-line/50 text-sm">
+        {tables.map((t) => {
+          const id = tableId(t);
+          return (
+            <li key={id} className="py-1.5">
+              <button
+                className="flex w-full justify-between text-left"
+                onClick={() => setOpen(open === id ? null : id)}
+              >
+                <span className="font-mono">{id}</span>
+                <span className="text-xs text-muted">
+                  {t.columns.length} columnas
+                  {t.foreign_keys?.length
+                    ? ` · ${t.foreign_keys.length} FK`
+                    : ""}
+                </span>
+              </button>
+              {open === id && (
+                <div className="mt-2 space-y-2 pl-3 text-xs">
+                  {t.comment && <p className="text-muted">{t.comment}</p>}
+                  <table className="w-full">
+                    <tbody className="divide-y divide-line/40">
+                      {t.columns.map((c) => (
+                        <tr key={c.name}>
+                          <td className="py-0.5 pr-2 font-mono">
+                            {t.primary_key?.includes(c.name) ? "🔑 " : ""}
+                            {c.name}
+                          </td>
+                          <td className="pr-2 font-mono text-muted">
+                            {c.type}
+                          </td>
+                          <td className="pr-2 text-muted">
+                            {c.nullable ? "" : "NOT NULL"}
+                          </td>
+                          <td className="font-mono text-muted">
+                            {c.default ?? ""}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {t.foreign_keys?.map((f, i) => (
+                    <p key={i} className="font-mono text-muted">
+                      FK ({f.columns.join(", ")}) → {f.ref_table}
+                      {f.on_delete ? ` ON DELETE ${f.on_delete}` : ""}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+function SplitCard({
+  projectId,
+  report,
+  db,
+  modules,
+  onSaved,
+}: {
+  projectId: string;
+  report: DbReport;
+  db: Database;
+  modules: string[];
+  onSaved: (d: Database) => void;
+}) {
+  const saved = (db.split as Split | null | undefined) ?? null;
+  const [split, setSplit] = useState<Split>(() => initialSplit(report, saved));
+  const [filter, setFilter] = useState<"all" | "todo">("todo");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setSplit(initialSplit(report, saved)), [report, saved]);
+
+  const cross = useMemo(
+    () => crossFks(report.schema, split),
+    [report.schema, split],
+  );
+  const todo = pending(split);
+  const owners = byOwner(split);
+  const dirty =
+    JSON.stringify(split.tables) !==
+    JSON.stringify(initialSplit(report, saved).tables);
+  // Módulos del proyecto y los propuestos que aún no existen.
+  const choices = useMemo(() => {
+    const set = new Set(modules);
+    for (const t of split.tables) if (t.owner) set.add(t.owner);
+    return [...set].sort();
+  }, [modules, split.tables]);
+  const missing = choices.filter((m) => !modules.includes(m));
+  const rows = split.tables.filter(
+    (t) => filter === "all" || !t.owner || t.status === "shared",
+  );
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(
+        await api.saveDatabaseSplit(projectId, db.name, {
+          ...split,
+          cross_fks: cross,
+        }),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const migrate = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await api.writeDatabaseMigration(projectId, db.name));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const approve = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await api.approveDatabaseSplit(projectId, db.name));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card
+      title="Reparto por servicio"
+      actions={
+        <div className="flex items-center gap-2">
+          {db.split_commit ? (
+            <span className="rounded bg-ok/15 px-1.5 py-0.5 text-xs font-medium text-ok">
+              Aprobado por {db.approved_by} · {shortCommit(db.split_commit)}
+            </span>
+          ) : saved ? (
+            <span className="rounded bg-warn/15 px-1.5 py-0.5 text-xs font-medium text-warn">
+              Guardado sin aprobar
+            </span>
+          ) : (
+            <span className="rounded bg-elevated px-1.5 py-0.5 text-xs text-muted">
+              Propuesta
+            </span>
+          )}
+          <Button
+            variant="secondary"
+            onClick={save}
+            disabled={busy || missing.length > 0}
+          >
+            Guardar
+          </Button>
+          <Button
+            onClick={approve}
+            disabled={
+              busy || dirty || !saved || todo.unowned > 0 || !!db.split_commit
+            }
+          >
+            Aprobar
+          </Button>
+        </div>
+      }
+    >
+      <p className="mb-3 text-sm text-muted">
+        Cada tabla va al módulo que la escribe en el código; si nadie la usa,
+        con sus vecinas por FK. Las que escriben varios módulos son un
+        conflicto: elige un dueño, y los demás la pedirán por su contrato. Al
+        aprobar se escribe el DDL de cada servicio.
+      </p>
+      <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {Object.entries(owners)
+          .filter(([m]) => m)
+          .map(([m, n]) => (
+            <Stat key={m} label={m} value={`${n} tablas`} />
+          ))}
+        <Stat label="sin dueño" value={todo.unowned} />
+        <Stat label="compartidas" value={todo.shared} />
+        <Stat label="FKs que cruzan" value={cross.length} />
+      </div>
+      {missing.length > 0 && (
+        <p className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
+          Módulos propuestos que aún no existen: {missing.join(", ")}. Créalos
+          en Analyze o reasigna sus tablas antes de guardar.
+        </p>
+      )}
+      <ErrorText error={error} />
+      <div className="mb-2 flex gap-3 text-xs">
+        <button
+          className={filter === "todo" ? "text-link" : "text-muted"}
+          onClick={() => setFilter("todo")}
+        >
+          Por decidir ({todo.unowned + todo.shared})
+        </button>
+        <button
+          className={filter === "all" ? "text-link" : "text-muted"}
+          onClick={() => setFilter("all")}
+        >
+          Todas ({split.tables.length})
+        </button>
+      </div>
+      <table className="w-full text-left text-xs">
+        <thead className="text-muted">
+          <tr>
+            <th className="py-1">Tabla</th>
+            <th>Uso en el código</th>
+            <th>Por qué</th>
+            <th>Dueño</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line/50">
+          {rows.map((t) => {
+            const st = STATUS_LABEL[t.status];
+            return (
+              <tr key={t.table} className="align-top">
+                <td className="py-1 pr-2 font-mono">{t.table}</td>
+                <td className="pr-2 text-muted">
+                  {Object.entries(t.usage ?? {}).map(([m, c]) => (
+                    <div key={m}>
+                      {m}: {c.writes} escrituras, {c.reads} lecturas
+                    </div>
+                  ))}
+                </td>
+                <td className="max-w-sm pr-2">
+                  <span className={`mr-1 rounded px-1 py-0.5 ${st.style}`}>
+                    {st.label}
+                  </span>
+                  <span className="text-muted">{t.reason}</span>
+                </td>
+                <td>
+                  <select
+                    aria-label={`Dueño de ${t.table}`}
+                    className={inputClass}
+                    value={t.owner ?? ""}
+                    onChange={(e) =>
+                      setSplit(setOwner(split, t.table, e.target.value || null))
+                    }
+                  >
+                    <option value="">— sin dueño —</option>
+                    {choices.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {cross.length > 0 && (
+        <details className="mt-4 text-xs">
+          <summary className="cursor-pointer text-sm font-semibold">
+            FKs que cruzan servicios ({cross.length})
+          </summary>
+          <p className="my-1 text-muted">
+            En bases de datos separadas no puede haber FK: cada servicio guarda
+            el id y pide el resto por el contrato del otro.
+          </p>
+          <ul className="space-y-0.5 font-mono">
+            {cross.map((c, i) => (
+              <li key={i}>
+                {c.table} ({c.columns.join(", ")}) → {c.ref_table} ·{" "}
+                {c.from_module} → {c.to_module}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {db.split_commit && (
+        <div className="mt-4 rounded-lg border border-line px-3 py-2 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Migración de datos: un{" "}
+              <span className="font-mono">INSERT … SELECT</span> por tabla desde
+              la BD legacy, con el vocabulario de cada módulo (
+              <span className="font-mono">table</span> y{" "}
+              <span className="font-mono">column</span>). Extrae antes las
+              reglas de cada módulo.
+            </span>
+            <Button variant="secondary" onClick={migrate} disabled={busy}>
+              Preparar migración de datos
+            </Button>
+          </div>
+          {db.migration_files.length > 0 && (
+            <p className="mt-2 text-xs text-muted">
+              <span className="font-mono">{db.migration_files.join(", ")}</span>
+            </p>
+          )}
+        </div>
+      )}
+      {db.ddl_files.length > 0 && (
+        <p className="mt-3 text-xs text-muted">
+          DDL por servicio:{" "}
+          <span className="font-mono">{db.ddl_files.join(", ")}</span>
+        </p>
+      )}
+      {report.proposal.unmatched && report.proposal.unmatched.length > 0 && (
+        <details className="mt-3 text-xs">
+          <summary className="cursor-pointer text-muted">
+            El código nombra {report.proposal.unmatched.length} entidades que no
+            están en el schema
+          </summary>
+          <ul className="mt-1 font-mono text-muted">
+            {report.proposal.unmatched.map((u) => (
+              <li key={u}>{u}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </Card>
+  );
+}
+
+export function Databases() {
+  const { project, modules } = useOutletContext<ProjectContext>();
+  const [dbs, setDbs] = useState<Database[]>([]);
+  const [selected, setSelected] = useState<string>("");
+  const [db, setDb] = useState<Database | null>(null);
+  const [latest, setLatest] = useState<Analysis | null>(null);
+  const [report, setReport] = useState<DbReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { steps } = useSteps(project.id);
+
+  const loadList = useCallback(async () => {
+    const r = await api.listDatabases(project.id);
+    setDbs(r.databases);
+    setSelected((s) => s || r.databases[0]?.name || "");
+  }, [project.id]);
+
+  const load = useCallback(async () => {
+    if (!selected) return;
+    const [d, analyses] = await Promise.all([
+      api.getDatabase(project.id, selected),
+      api.listAnalyses(project.id, 50),
+    ]);
+    setDb(d);
+    const mine = analyses.analyses.filter((a) => a.path === d.path);
+    setLatest(mine[0] ?? null);
+    const done = mine.find((a) => a.status === "succeeded");
+    setReport(
+      done
+        ? ((await api.getAnalysis(done.id)).result as unknown as DbReport)
+        : null,
+    );
+  }, [project.id, selected]);
+
+  useEffect(() => {
+    loadList().catch((e: Error) => setError(e.message));
+  }, [loadList]);
+  useEffect(() => {
+    load().catch((e: Error) => setError(e.message));
+  }, [load]);
+
+  const progress = useMemo(
+    () =>
+      latest
+        ? steps
+            .filter((s) => s.job_id === latest.id)
+            .sort((a, b) => a.id - b.id)
+        : [],
+    [steps, latest],
+  );
+  const finished = progress.some((s) => s.action === "analysis.finish");
+  useEffect(() => {
+    if (finished && latest && ACTIVE.has(latest.status))
+      load().catch((e: Error) => setError(e.message));
+  }, [finished, latest, load]);
+  const running = latest !== null && ACTIVE.has(latest.status) && !finished;
+  const status = latest ? ANALYSIS_STATUS[latest.status] : null;
+
+  return (
+    <>
+      <PageHeader
+        title="Database"
+        description="Sube el schema de una base de datos grande del legacy, revisa qué tablas van a cada servicio y apruébalo para tener el DDL de cada uno."
+      />
+      <div className="space-y-6">
+        <Upload
+          projectId={project.id}
+          onDone={(name, a) => {
+            setSelected(name);
+            setLatest(a);
+            loadList().catch((e: Error) => setError(e.message));
+          }}
+        />
+        <LegacyCard
+          projectId={project.id}
+          known={dbs.map((d) => d.name)}
+          onDone={(name, a) => {
+            setSelected(name);
+            setLatest(a);
+            loadList().catch((e: Error) => setError(e.message));
+          }}
+        />
+        <ErrorText error={error} />
+        {dbs.length > 0 && (
+          <Card
+            title="Base de datos"
+            actions={
+              <div className="flex items-center gap-3">
+                {status && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-xs font-medium ${status.style}`}
+                  >
+                    {status.label}
+                  </span>
+                )}
+                <Button
+                  variant="secondary"
+                  disabled={!db || running}
+                  onClick={() =>
+                    db &&
+                    api
+                      .startAnalysis(project.id, db.path)
+                      .then(setLatest)
+                      .catch((e: Error) => setError(e.message))
+                  }
+                >
+                  {running ? "Analizando…" : "Analizar de nuevo"}
+                </Button>
+              </div>
+            }
+          >
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <select
+                aria-label="Base de datos"
+                className={`${inputClass} w-56`}
+                value={selected}
+                onChange={(e) => setSelected(e.target.value)}
+              >
+                {dbs.map((d) => (
+                  <option key={d.name} value={d.name}>
+                    {d.name} ({d.tables} tablas)
+                  </option>
+                ))}
+              </select>
+              {db && (
+                <span className="text-muted">
+                  <span className="font-mono">{db.path}/schema.sql</span> ·{" "}
+                  {db.source} · commit{" "}
+                  <span className="font-mono">
+                    {shortCommit(db.schema_commit)}
+                  </span>{" "}
+                  · {formatDate(db.updated_at)}
+                </span>
+              )}
+            </div>
+            {latest?.status === "failed" && (
+              <p className="mt-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
+                {latest.error || "El análisis falló."}
+              </p>
+            )}
+            {running && (
+              <ol className="mt-3 space-y-1 text-sm">
+                {progress.length === 0 && (
+                  <li className="text-muted">En cola…</li>
+                )}
+                {progress.map((s) => (
+                  <li key={s.id} className="text-muted">
+                    {s.message}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {report && (
+              <>
+                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-6">
+                  <Stat label="tablas" value={report.stats.tables} />
+                  <Stat label="columnas" value={report.stats.columns} />
+                  <Stat label="FKs" value={report.stats.foreign_keys} />
+                  <Stat label="índices" value={report.stats.indexes} />
+                  <Stat label="enums" value={report.stats.enums} />
+                  <Stat label="vistas" value={report.stats.views} />
+                </div>
+                {report.usage.length === 0 && (
+                  <p className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
+                    No hay análisis de código del legacy: sin él no se sabe qué
+                    módulo usa cada tabla. Importa y analiza el código en
+                    Analyze y vuelve a analizar esta base de datos.
+                  </p>
+                )}
+                {report.warnings.length > 0 && (
+                  <ul className="mt-3 list-disc pl-5 text-xs text-warn">
+                    {report.warnings.slice(0, 20).map((w) => (
+                      <li key={w}>{w}</li>
+                    ))}
+                  </ul>
+                )}
+                {report.ignored.length > 0 && (
+                  <details className="mt-3 text-xs">
+                    <summary className="cursor-pointer text-muted">
+                      Sentencias que no se modelan (
+                      {report.ignored.reduce((n, i) => n + i.count, 0)} de{" "}
+                      {report.stats.statements})
+                    </summary>
+                    <ul className="mt-1 space-y-0.5">
+                      {report.ignored.map((i) => (
+                        <li
+                          key={i.kind}
+                          className={i.unparsed ? "text-warn" : "text-muted"}
+                        >
+                          {i.kind} × {i.count}
+                          {i.unparsed ? " (no se entendió)" : ""} ·{" "}
+                          <span className="font-mono">{i.sample}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </>
+            )}
+          </Card>
+        )}
+        {report && db && (
+          <SplitCard
+            projectId={project.id}
+            report={report}
+            db={db}
+            modules={modules.map((m) => m.name)}
+            onSaved={(d) => {
+              setDb(d);
+              loadList().catch(() => {});
+            }}
+          />
+        )}
+        {report && <TablesCard report={report} />}
+      </div>
+    </>
+  );
+}

@@ -123,7 +123,11 @@ async fn execute(ctx: &Arc<Ctx>, job: &AnalysisRow) -> anyhow::Result<(String, S
         .await
         .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
         .into_inner();
-    let result = analyze_worktree(ctx, job, &wt.path, &wt.base_commit).await;
+    let result = if crate::database::is_database(&job.root) {
+        crate::database::analyze(ctx, job, &wt.path, &wt.base_commit).await
+    } else {
+        analyze_worktree(ctx, job, &wt.path, &wt.base_commit).await
+    };
     if let Err(e) = ctx
         .memory
         .workspace

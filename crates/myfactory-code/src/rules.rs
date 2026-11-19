@@ -64,7 +64,8 @@ pub fn stack(kind: &str, module: &str) -> String {
              escribe las tablas de otro módulo. Lo que necesite de otro, se lo pide por su contrato \
              (gRPC), y lo que otro necesite de este, lo expone como operación.\n\
              - Logs con `tracing` (`tracing::info!`, `warn!`, `error!`), nunca `println!`: salen en \
-             JSON con el `tracking_id` de la petición (`src/generated/tracking.rs`). Si llama a \
+             JSON con el `tracking_id` de la petición (`src/generated/tracking.rs`), que además \
+             los envía a myfactory-logs al desplegar: no los envíes tú a ningún sitio. Si llama a \
              otro `service`, le pasa el mismo trackingId: `let (k, v) = \
              crate::generated::tracking::header(); request.metadata_mut().insert(k, v.parse().unwrap());`.\n\
              - `cargo build` y `cargo test` deben pasar."
@@ -92,7 +93,8 @@ pub fn stack(kind: &str, module: &str) -> String {
              petición: `let (k, v) = crate::generated::tracking::header(); \
              request.metadata_mut().insert(k, v.parse().unwrap());`.\n\
              - Logs con `tracing` (`tracing::info!`, `warn!`, `error!`), nunca `println!`: salen en \
-             JSON con el `tracking_id` de la petición.\n\
+             JSON con el `tracking_id` de la petición y `src/generated/tracking.rs` los envía a \
+             myfactory-logs al desplegar: no los envíes tú a ningún sitio.\n\
              - `Cargo.toml` en la raíz del módulo; `cargo build` y `cargo test` deben pasar."
             .to_owned(),
         "frontend" => "Frontend con Vite, React, TypeScript y Tailwind CSS.\n\

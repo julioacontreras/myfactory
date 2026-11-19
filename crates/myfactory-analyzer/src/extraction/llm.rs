@@ -133,7 +133,9 @@ impl Caller {
     /// El estado compartido (nunca se guarda entre esperas).
     pub fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
         // Un pánico con el candado cogido no deja datos a medias: se sigue.
-        self.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Gasto de IA del proyecto: el de todos los servicios según Tracking o,

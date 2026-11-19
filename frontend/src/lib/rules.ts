@@ -278,7 +278,14 @@ export function extractionSummary(
       if (n(c.screens) > 0) parts.push(`${n(c.screens)} pantallas`);
       const review = n(r.needs_review);
       const tokens = formatTokenUse(e);
-      return `${parts.join(", ")}. ${review} para revisar. Cobertura de la lógica: ${n(cov.percent)} %.${tokens ? ` Uso: ${tokens}.` : ""}`;
+      // Con tablas de la base de datos legacy (reparto aprobado).
+      const lt = obj(r.legacy_tables);
+      const missing = arr(lt.missing).map(str);
+      const tables =
+        n(lt.total) > 0
+          ? ` Tablas legacy: ${n(lt.with_term)} de ${n(lt.total)} con término${missing.length ? ` (faltan ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? "…" : ""})` : ""}.`
+          : "";
+      return `${parts.join(", ")}. ${review} para revisar. Cobertura de la lógica: ${n(cov.percent)} %.${tables}${tokens ? ` Uso: ${tokens}.` : ""}`;
     }
     default:
       return e.status;

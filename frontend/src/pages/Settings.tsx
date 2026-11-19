@@ -1,6 +1,6 @@
 // Settings: ajustes de IA del proyecto y valores (incluidos los secretos).
 import { useEffect, useMemo, useState, type FormEvent, type CSSProperties } from "react";
-import { useOutletContext } from "react-router";
+import { Link, useOutletContext } from "react-router";
 
 import { api, type LlmSettings, type LlmUsage, type Value } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
@@ -369,6 +369,13 @@ export function Settings() {
         <LlmCard projectId={project.id} />
         <ValuesCard projectId={project.id} onValues={setValues} />
         <JiraCard projectId={project.id} values={values} />
+        <p className="text-xs text-muted">
+          Jira también se configura en{" "}
+          <Link to={`/p/${project.id}/code/ticket/settings`} className="text-link hover:underline">
+            Code → Ticket → Settings
+          </Link>
+          , donde se piden los cambios con un prompt.
+        </p>
       </div>
     </>
   );

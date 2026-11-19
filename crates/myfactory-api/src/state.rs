@@ -6,9 +6,9 @@ use myfactory_proto::analyzer::v1::analyzer_service_client::AnalyzerServiceClien
 use myfactory_proto::code::v1::code_service_client::CodeServiceClient;
 use myfactory_proto::logs::v1::logs_service_client::LogsServiceClient;
 use myfactory_proto::memory::v1::{
-    graph_service_client::GraphServiceClient, module_service_client::ModuleServiceClient,
-    project_service_client::ProjectServiceClient, value_service_client::ValueServiceClient,
-    workspace_service_client::WorkspaceServiceClient,
+    database_service_client::DatabaseServiceClient, graph_service_client::GraphServiceClient,
+    module_service_client::ModuleServiceClient, project_service_client::ProjectServiceClient,
+    value_service_client::ValueServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
 use myfactory_proto::ship::v1::ship_service_client::ShipServiceClient;
 use myfactory_proto::ticket::v1::ticket_service_client::TicketServiceClient;
@@ -26,6 +26,8 @@ pub struct AppState {
     pub modules: ModuleServiceClient<Channel>,
     pub values: ValueServiceClient<Channel>,
     pub workspace: WorkspaceServiceClient<Channel>,
+    /// Bases de datos del legacy (un DDL grande pasa de los 4 MiB).
+    pub databases: DatabaseServiceClient<Channel>,
     pub tracking: TrackingServiceClient<Channel>,
     pub graph: GraphServiceClient<Channel>,
     pub analyzer: AnalyzerServiceClient<Channel>,
@@ -87,6 +89,9 @@ impl AppState {
             modules: ModuleServiceClient::new(memory.clone())
                 .max_decoding_message_size(MAX_MESSAGE),
             values: ValueServiceClient::new(memory.clone()),
+            databases: DatabaseServiceClient::new(memory.clone())
+                .max_decoding_message_size(MAX_MESSAGE)
+                .max_encoding_message_size(MAX_MESSAGE),
             workspace: WorkspaceServiceClient::new(memory).max_decoding_message_size(MAX_MESSAGE),
             tracking: TrackingServiceClient::new(tracking),
         })

@@ -5,7 +5,10 @@ import type { Module, Validation, ValidationCase } from "../api/client";
 
 export const ACTIVE_VALIDATION = new Set(["queued", "running"]);
 
-export const VALIDATION_STATUS: Record<string, { label: string; style: string }> = {
+export const VALIDATION_STATUS: Record<
+  string,
+  { label: string; style: string }
+> = {
   queued: { label: "En cola", style: "bg-elevated text-muted" },
   running: { label: "Verificando", style: "bg-violet/20 text-[#c4a1ff]" },
   passed: { label: "Pasa", style: "bg-ok/15 text-ok" },
@@ -17,9 +20,26 @@ export const VALIDATION_STATUS: Record<string, { label: string; style: string }>
 const UNKNOWN = { label: "Error", style: "bg-warn/15 text-warn" };
 
 export const PHASES: { id: string; label: string; help: string }[] = [
-  { id: "isolated", label: "Por separado", help: "Cada módulo solo, sin conocer a los demás." },
-  { id: "connected", label: "Conectados", help: "Las API con la dirección de sus servicios internos." },
-  { id: "service_down", label: "Servicio caído", help: "Las API con sus servicios internos parados: deben responder con un error limpio." },
+  {
+    id: "isolated",
+    label: "Por separado",
+    help: "Cada módulo solo, sin conocer a los demás.",
+  },
+  {
+    id: "connected",
+    label: "Conectados",
+    help: "Las API con la dirección de sus servicios internos.",
+  },
+  {
+    id: "service_down",
+    label: "Servicio caído",
+    help: "Las API con sus servicios internos parados: deben responder con un error limpio.",
+  },
+  {
+    id: "stack",
+    label: "Con base de datos",
+    help: "Como en el compose de Ship: cada módulo con su Postgres y myfactory-logs, y los escenarios de rules/scenarios.json.",
+  },
 ];
 
 export const STAGE_LABEL: Record<string, string> = {
@@ -28,6 +48,7 @@ export const STAGE_LABEL: Record<string, string> = {
   isolated: "Probando cada módulo por separado",
   connected: "Probando las API con sus servicios",
   service_down: "Probando las API con sus servicios caídos",
+  stack: "Probando con sus bases de datos (compose de Ship)",
 };
 
 export const KIND_LABEL: Record<string, string> = {
@@ -37,6 +58,7 @@ export const KIND_LABEL: Record<string, string> = {
   not_found: "No encontrado",
   rule: "Regla",
   service_down: "Servicio caído",
+  scenario: "Escenario",
 };
 
 /** Módulos que se pueden verificar: los api y service. */
@@ -50,7 +72,10 @@ export function includes(v: Validation, moduleId: string): boolean {
 }
 
 /** La validación más reciente que incluye al módulo (las listas vienen de la más reciente a la más antigua). */
-export function latestFor(validations: Validation[], moduleId: string): Validation | undefined {
+export function latestFor(
+  validations: Validation[],
+  moduleId: string,
+): Validation | undefined {
   return validations.find((v) => includes(v, moduleId));
 }
 
@@ -61,8 +86,16 @@ export type ModuleState = {
 };
 
 /** Estado de un módulo según una validación (ya con sus módulos). */
-export function moduleState(v: Validation | undefined, moduleName: string): ModuleState {
-  if (!v) return { label: "Sin verificar", style: "bg-elevated text-muted", detail: "" };
+export function moduleState(
+  v: Validation | undefined,
+  moduleName: string,
+): ModuleState {
+  if (!v)
+    return {
+      label: "Sin verificar",
+      style: "bg-elevated text-muted",
+      detail: "",
+    };
   if (ACTIVE_VALIDATION.has(v.status)) {
     const s = VALIDATION_STATUS[v.status] ?? UNKNOWN;
     return { ...s, detail: STAGE_LABEL[v.stage] ?? "" };
@@ -73,9 +106,17 @@ export function moduleState(v: Validation | undefined, moduleName: string): Modu
     return { ...s, detail: v.error };
   }
   if (!m.built)
-    return { label: "No compila", style: "bg-danger/15 text-danger", detail: firstLine(m.build_output) };
+    return {
+      label: "No compila",
+      style: "bg-danger/15 text-danger",
+      detail: firstLine(m.build_output),
+    };
   if (!m.started)
-    return { label: "No arranca", style: "bg-danger/15 text-danger", detail: firstLine(m.start_output) };
+    return {
+      label: "No arranca",
+      style: "bg-danger/15 text-danger",
+      detail: firstLine(m.start_output),
+    };
   if (m.failed > 0)
     return {
       label: `${m.failed} fallan`,

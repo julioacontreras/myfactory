@@ -339,6 +339,12 @@ export function CodePlanPanel({
 
   return (
     <div>
+      {plan.request && (
+        <div className="mb-3 rounded-lg border border-line bg-elevated px-3 py-2 text-sm">
+          <span className="mb-1 block text-xs text-muted">Cambio pedido</span>
+          <p className="whitespace-pre-wrap">{plan.request}</p>
+        </div>
+      )}
       <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
         <Badge map={PLAN_STATUS} value={plan.status} />
         <span className="text-muted">

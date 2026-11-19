@@ -357,11 +357,28 @@ async fn plan_approve_program_verify_integrate() {
     sandbox.results.lock().unwrap().extend([false, true]);
 
     // --- Flujo ---------------------------------------------------------------
+    // Un cambio pedido necesita código: el módulo aún no tiene ningún plan terminado.
+    let early = code
+        .create_plan(CreatePlanRequest {
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+            module_id: module.id.clone(),
+            request: "Arregla la suma".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(early.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        early.message().contains("aún no tiene código"),
+        "{}",
+        early.message()
+    );
     let plan = code
         .create_plan(CreatePlanRequest {
             project_id: p.id.clone(),
             requested_by: "test".into(),
             module_id: module.id.clone(),
+            request: String::new(),
         })
         .await
         .unwrap()
@@ -374,6 +391,7 @@ async fn plan_approve_program_verify_integrate() {
             project_id: p.id.clone(),
             requested_by: "test".into(),
             module_id: String::new(),
+            request: String::new(),
         })
         .await;
     assert_eq!(no_module.unwrap_err().code(), tonic::Code::InvalidArgument);
@@ -583,6 +601,7 @@ async fn plan_approve_program_verify_integrate() {
             project_id: p.id.clone(),
             requested_by: "test".into(),
             module_id: module.id.clone(),
+            request: String::new(),
         })
         .await
         .unwrap()
@@ -640,6 +659,55 @@ async fn plan_approve_program_verify_integrate() {
             .any(|s| s.action == "plan.stopped" && s.job_id == plan2.id)
     );
 
+    // Un cambio pedido con un prompt, ya con código: el planificador propone
+    // sus tareas y el plan guarda el cambio.
+    llm.push(scripted::text(
+        OPUS,
+        &json!({"tasks": [{"title": "Notas en la suma", "description": "Cambio pedido: añade notas",
+        "files": ["tienda/src/suma.ts"], "acceptance_criteria": ["test de notas"],
+        "complexity": "low", "depends_on": []}]})
+        .to_string(),
+        1_000,
+    ));
+    let change = code
+        .create_plan(CreatePlanRequest {
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+            module_id: module.id.clone(),
+            request: "  Añade notas a la suma  ".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(change.request, "Añade notas a la suma");
+    let change = wait(&mut code, &change.id, |pl| {
+        pl.status() == PlanStatus::Proposed
+    })
+    .await;
+    assert_eq!(change.tasks.len(), 1);
+    assert_eq!(change.tasks[0].title, "Notas en la suma");
+    assert!(
+        tracker
+            .steps
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.action == "plan.queued"
+                && s.job_id == change.id
+                && s.message.contains("Cambio en"))
+    );
+    // Demasiado largo: no se encola.
+    let long = code
+        .create_plan(CreatePlanRequest {
+            project_id: p.id.clone(),
+            requested_by: "test".into(),
+            module_id: module.id.clone(),
+            request: "x".repeat(8001),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(long.code(), tonic::Code::InvalidArgument);
+
     // El presupuesto del proyecto es común: lo que gasta myfactory-ship con el
     // LLM también cuenta, y el planificador ya no llama al modelo.
     projects
@@ -671,6 +739,7 @@ async fn plan_approve_program_verify_integrate() {
             project_id: p.id.clone(),
             requested_by: "test".into(),
             module_id: module.id.clone(),
+            request: String::new(),
         })
         .await
         .unwrap()

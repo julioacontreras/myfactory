@@ -15,6 +15,7 @@ name = "myfactory-analyzer"
 path = "src/main.rs"
 
 [dependencies]
+myfactory-dbschema.workspace = true
 myfactory-proto.workspace = true
 myfactory-rpc.workspace = true
 myfactory-llm.workspace = true

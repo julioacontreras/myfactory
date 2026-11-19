@@ -1088,7 +1088,7 @@ fn cargo_toml(ir: &Ir) -> String {
          chrono = {{ version = \"0.4\", default-features = false, features = [\"clock\", \"std\"] }}\n\
          prost = \"0.14\"\nprost-types = \"0.14\"\nrust_decimal = \"1\"\n\
          sqlx = {{ version = \"0.9\", default-features = false, features = [\"runtime-tokio\", \"postgres\", \"rust_decimal\", \"chrono\"] }}\n\
-         tokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\", \"net\", \"sync\"] }}\n\
+         tokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\", \"net\", \"sync\", \"time\"] }}\n\
          tonic = \"0.14\"\ntonic-prost = \"0.14\"\n\
          tracing = \"0.1\"\n\
          tracing-subscriber = {{ version = \"0.3\", features = [\"json\", \"env-filter\"] }}\n\
@@ -1242,7 +1242,9 @@ fn cargo_toml_api(ir: &Ir) -> String {
          rust_decimal = {{ version = \"1\", features = [\"serde\"] }}\n\
          serde = {{ version = \"1\", features = [\"derive\"] }}\nserde_json = \"1\"\n\
          sqlx = {{ version = \"0.9\", default-features = false, features = [\"runtime-tokio\", \"postgres\", \"rust_decimal\", \"chrono\"] }}\n\
-         tokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\", \"net\", \"sync\"] }}\n\
+         tokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\", \"net\", \"sync\", \"time\"] }}\n\
+         # Envío de los logs a myfactory-logs (generated/tracking.rs).\n\
+         prost = \"0.14\"\ntonic = \"0.14\"\ntonic-prost = \"0.14\"\n\
          tracing = \"0.1\"\n\
          tracing-subscriber = {{ version = \"0.3\", features = [\"json\", \"env-filter\"] }}\n\
          uuid = {{ version = \"1\", features = [\"v7\"] }}\n\n\

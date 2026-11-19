@@ -126,13 +126,16 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
         let mut rules_context = String::new();
         // Todo sale de las reglas: no hace falta el planificador.
         let mut nothing_left = false;
+        // Un cambio pedido con un prompt trabaja sobre el código ya integrado:
+        // no se regenera nada y siempre hace falta el planificador.
+        let change = !plan.request.trim().is_empty();
         if !plan.rules_commit.is_empty() {
             let (files, set) = rules::load(ctx, &project, &plan.base_commit, &plan.module_name)
                 .await
                 .map_err(CallError::Other)?;
             // Un service (gRPC) o una api (HTTP): su código sale de las reglas.
             let generated = matches!(plan.module_kind.as_str(), "service" | "api");
-            if generated {
+            if generated && !change {
                 let (commit, written) =
                     rules::write_generated(ctx, &project, &job, &plan.module_name, &set)
                         .await
@@ -159,7 +162,10 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                 rules::stack(&plan.module_kind, &plan.module_name),
                 rules::prompt(&files)
             );
-            if generated && let Some(p) = rules::pending(&plan.module_name, &set) {
+            if generated
+                && !change
+                && let Some(p) = rules::pending(&plan.module_name, &set)
+            {
                 rules_context.push_str(&format!("<generado>\n{}</generado>\n\n", p.text));
                 nothing_left = p.nothing;
             }
@@ -210,13 +216,23 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             spent_micros: 0,
             settings,
         };
-        let prompt = agents::planner_prompt(
-            &plan.module_name,
-            &plan.plan_markdown,
-            &analysis,
-            &files,
-            &rules_context,
-        );
+        let (system, prompt) = if change {
+            (
+                agents::CHANGE_SYSTEM,
+                agents::change_prompt(&plan.module_name, &plan.request, &files, &rules_context),
+            )
+        } else {
+            (
+                agents::PLANNER_SYSTEM,
+                agents::planner_prompt(
+                    &plan.module_name,
+                    &plan.plan_markdown,
+                    &analysis,
+                    &files,
+                    &rules_context,
+                ),
+            )
+        };
         if nothing_left {
             return Ok::<_, CallError>(Vec::new());
         }
@@ -227,14 +243,15 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             "plan.planner",
             StepStatus::Progress,
             format!(
-                "El planificador divide el plan en tareas con {} ({} ficheros del módulo)",
+                "El planificador divide {} en tareas con {} ({} ficheros del módulo)",
+                if change { "el cambio" } else { "el plan" },
                 choice.model,
                 files.len()
             ),
             "",
         )
         .await;
-        let tasks = agents::plan(&mut caller, &choice, prompt).await?;
+        let tasks = agents::plan(&mut caller, &choice, system, prompt).await?;
         agents::check_module_files(&tasks, &plan.module_name)
             .map_err(|e| CallError::Other(anyhow::anyhow!(e)))?;
         Ok::<_, CallError>(tasks)
@@ -632,14 +649,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         &stack,
     );
     // Los contratos de los servicios internos, tal como están en main.
-    let services = rules::services(
-        ctx,
-        &project,
-        "",
-        &plan.module_name,
-        &plan.module_kind,
-    )
-    .await;
+    let services = rules::services(ctx, &project, "", &plan.module_name, &plan.module_kind).await;
     let brief = if services.is_empty() {
         brief
     } else {

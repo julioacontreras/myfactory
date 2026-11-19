@@ -51,6 +51,15 @@ pub enum Request {
         /// El mensaje en JSON (nombres de campo del .proto).
         body: Value,
     },
+    /// Un escenario de `scenarios.json` (fase `stack`): pasos en orden.
+    Scenario {
+        scenario: String,
+        steps: Vec<PlanStep>,
+        /// Si no está vacío, el escenario falla sin ejecutarse (una tabla
+        /// que no existe, un módulo sin base de datos...).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        problem: String,
+    },
 }
 
 impl Request {
@@ -64,8 +73,48 @@ impl Request {
                 method,
                 body,
             } => format!("{service}/{method} {body}"),
+            Request::Scenario {
+                scenario, steps, ..
+            } => {
+                let names: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
+                format!("{scenario}: {}", names.join(" → "))
+            }
         }
     }
+}
+
+/// Un paso de un escenario, ya resuelto para la sonda (`{{...}}` se
+/// sustituye al ejecutarlo).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlanStep {
+    /// `POST /auth/register` o `SQL auth`.
+    pub label: String,
+    #[serde(flatten)]
+    pub action: StepAction,
+    #[serde(default)]
+    pub capture: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StepAction {
+    Call {
+        method: String,
+        path: String,
+        #[serde(default)]
+        headers: BTreeMap<String, String>,
+        #[serde(default)]
+        body: Option<Value>,
+        #[serde(default)]
+        expect: myfactory_rules::StepExpect,
+    },
+    Sql {
+        /// La `DATABASE_URL` del módulo en su compose.
+        url: String,
+        query: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
 }
 
 /// Lo que se espera.
@@ -85,6 +134,8 @@ pub enum Expect {
     /// Con sus servicios caídos: responde a tiempo y con un error con motivo
     /// (no se cuelga ni da un 500 sin cuerpo).
     CleanError,
+    /// Un escenario: que pase cada paso (lo que espera cada uno va en él).
+    Steps,
 }
 
 impl Expect {
@@ -99,6 +150,7 @@ impl Expect {
             Expect::Invalid => "entrada no válida (400 / INVALID_ARGUMENT)".into(),
             Expect::JsonEquals { .. } => "el OpenAPI generado".into(),
             Expect::CleanError => "un error limpio a tiempo".into(),
+            Expect::Steps => "que pase cada paso".into(),
         }
     }
 }

@@ -10,6 +10,7 @@ import { inputClass } from "./ui";
 
 const PAGES = [
   { to: "analyze", label: "Analyze" },
+  { to: "database", label: "Database" },
   { to: "code", label: "Code" },
   { to: "ship", label: "Ship" },
   { to: "verifier", label: "Verifier" },

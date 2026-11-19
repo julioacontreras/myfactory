@@ -475,31 +475,9 @@ fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
 
-/// Clave de una tabla o modelo: `App\Models\OrderItem`, `order_items` y
-/// `OrderItems` dan `orderitem`.
-fn entity_key(raw: &str) -> Option<String> {
-    let last = raw
-        .rsplit(['\\', '.', '/', ':'])
-        .find(|s| !s.trim().is_empty())?;
-    let mut s: String = last
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect::<String>()
-        .to_lowercase();
-    if s.len() > 4 && s.ends_with("ies") {
-        s.truncate(s.len() - 3);
-        s.push('y');
-    } else if s.len() > 4
-        && ["ches", "shes", "sses", "xes"]
-            .iter()
-            .any(|e| s.ends_with(e))
-    {
-        s.truncate(s.len() - 2);
-    } else if s.len() > 3 && s.ends_with('s') && !s.ends_with("ss") && !s.ends_with("us") {
-        s.pop();
-    }
-    (!s.is_empty() && !s.chars().all(|c| c.is_ascii_digit())).then_some(s)
-}
+/// Clave de una tabla o modelo (la misma con la que se cruza el código
+/// con el schema de la base de datos).
+use myfactory_dbschema::entity_key;
 
 /// Nombre de un fichero sin extensión, en minúsculas y sin separadores
 /// (`Http/OrderController.php` → `ordercontroller`).

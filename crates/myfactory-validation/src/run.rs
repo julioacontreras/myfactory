@@ -10,6 +10,8 @@
 //!    - `isolated`: cada módulo sin conocer a los demás.
 //!    - `connected`: las api con `<SERVICIO>_GRPC_ADDR` de sus service.
 //!    - `service_down`: las api con sus service parados.
+//!    - `stack`: como en el compose de Ship (cada módulo con su base de datos
+//!      y myfactory-logs), con los escenarios de `rules/scenarios.json`.
 //! 5. Envía los logs de cada contenedor a myfactory-logs y lo borra todo.
 
 use std::collections::BTreeMap;
@@ -26,6 +28,7 @@ use tonic::transport::Channel;
 
 use crate::cases::{self, Case, Transport};
 use crate::probe::{self, Plan, Target};
+use crate::stack;
 use crate::store::{CaseOut, Outcome};
 
 /// Puerto en el que se arranca cada tipo (los de las plantillas de Ship).
@@ -41,6 +44,9 @@ pub struct Sandbox {
     pub egress_network: String,
     /// Imagen de la sonda (la de este servicio).
     pub probe_image: String,
+    /// Imagen local de myfactory-logs (fase `stack`: la del compose es la del
+    /// registro, y el proxy no hace pulls).
+    pub logs_image: String,
     pub memory_bytes: i64,
     pub nano_cpus: i64,
     pub pids: i64,
@@ -57,6 +63,7 @@ impl Default for Sandbox {
             volume: "myfactory_workspaces".into(),
             egress_network: "myfactory_sandbox-egress".into(),
             probe_image: "myfactory/validation:dev".into(),
+            logs_image: "myfactory/logs:dev".into(),
             memory_bytes: 2 * 1024 * 1024 * 1024,
             nano_cpus: 2_000_000_000,
             pids: 512,
@@ -80,6 +87,8 @@ pub struct Module {
     pub proto_deps: Vec<String>,
     pub cases: Vec<Case>,
     pub ir: Option<myfactory_ir::Ir>,
+    /// `rules/scenarios.json` (fase `stack`).
+    pub scenarios: Option<myfactory_rules::Scenarios>,
 }
 
 /// Lo que se va sabiendo, para guardarlo y enseñarlo mientras corre.
@@ -188,6 +197,7 @@ pub fn prepare(scratch: &Path, id: &str, name: &str, kind_is_api: bool) -> Resul
         proto_deps: proto_deps(&dir),
         cases,
         ir: Some(ir),
+        scenarios: set.scenarios.clone(),
     })
 }
 
@@ -454,6 +464,346 @@ impl Runner {
         last_lines
     }
 
+    /// Envía unas líneas (`<ts> <texto>`) a myfactory-logs.
+    async fn ingest(
+        &self,
+        project_id: &str,
+        validation_id: &str,
+        module: &str,
+        module_id: &str,
+        container: &str,
+        lines: Vec<String>,
+    ) {
+        let Some(c) = &self.logs else { return };
+        for chunk in lines.chunks(5000) {
+            let batch = RawLogs {
+                project_id: project_id.to_owned(),
+                module_id: module_id.to_owned(),
+                module: module.to_owned(),
+                source: LogSource::Validation as i32,
+                source_id: validation_id.to_owned(),
+                container: container.to_owned(),
+                lines: chunk.to_vec(),
+            };
+            if let Err(e) = c
+                .clone()
+                .ingest(IngestRequest {
+                    batches: vec![batch],
+                })
+                .await
+            {
+                tracing::warn!(error = %e.message(), "no se pudieron enviar los logs a myfactory-logs");
+                return;
+            }
+        }
+    }
+
+    /// Un contenedor de la fase `stack` en la red, con el nombre de su
+    /// servicio como alias. `cmd` vacío: el de la imagen.
+    #[allow(clippy::too_many_arguments)]
+    fn stack_spec(
+        &self,
+        ctx: &Ctx<'_>,
+        image: &str,
+        workdir: &str,
+        alias: Option<&str>,
+        cmd: Vec<String>,
+        env: Vec<String>,
+    ) -> Value {
+        let empty = cmd.is_empty();
+        let mut spec =
+            self.validate_spec(image, ctx.subpath, workdir, ctx.network, alias, cmd, env);
+        if empty {
+            spec["Cmd"] = Value::Null;
+        }
+        spec
+    }
+
+    /// Espera (con la sonda) a que escuchen `addrs`.
+    async fn wait_for(&self, ctx: &Ctx<'_>, addrs: &[String]) -> Result<(), String> {
+        if addrs.is_empty() {
+            return Ok(());
+        }
+        let secs = self.sandbox.ready_timeout_secs.max(1);
+        let mut cmd = vec!["wait".to_owned(), secs.to_string()];
+        cmd.extend(addrs.iter().cloned());
+        let spec = self.stack_spec(
+            ctx,
+            &self.sandbox.probe_image,
+            WORKDIR,
+            None,
+            cmd,
+            vec!["HOME=/tmp".into()],
+        );
+        match self.docker.run(spec, Duration::from_secs(secs + 30)).await {
+            Ok((0, _)) => Ok(()),
+            Ok((_, o)) => Err(tail(&o)),
+            Err(e) => Err(format!("sandbox: {e:#}")),
+        }
+    }
+
+    /// La fase `stack`: los módulos como en el compose de Ship (cada uno con
+    /// su base de datos y myfactory-logs), sus escenarios y los casos que
+    /// tocan datos otra vez, ahora sobre Postgres.
+    async fn stack_phase(
+        &self,
+        ctx: &Ctx<'_>,
+        built: &[&Module],
+        out: &mut Outcome,
+    ) -> anyhow::Result<()> {
+        const PHASE: &str = "stack";
+        let names: Vec<&str> = built.iter().map(|m| m.name.as_str()).collect();
+        let st = match stack::load(ctx.scratch, &names) {
+            Ok(st) => st,
+            Err(e) => {
+                // Sin los ficheros de Ship: solo se avisa si hay escenarios.
+                for m in built {
+                    if let (Some(ir), Some(sc)) = (&m.ir, &m.scenarios) {
+                        for c in stack::scenario_cases(
+                            &m.name,
+                            ir,
+                            sc,
+                            &stack::Stack::default(),
+                            ctx.scratch,
+                        ) {
+                            out.cases.push(CaseOut {
+                                skipped: true,
+                                actual: e.clone(),
+                                phase: PHASE.into(),
+                                ..case_out(&c, &probe::Outcome::default())
+                            });
+                        }
+                    }
+                }
+                return Ok(());
+            }
+        };
+        let since = chrono::Utc::now() - chrono::Duration::seconds(5);
+        let data = ctx.scratch.join(".validation/stack");
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data)?;
+
+        let mut cases: Vec<Case> = Vec::new();
+        for m in built {
+            if let (Some(ir), Some(sc)) = (&m.ir, &m.scenarios) {
+                cases.extend(stack::scenario_cases(&m.name, ir, sc, &st, ctx.scratch));
+            }
+            // Con base de datos, lo que lee o escribe datos otra vez.
+            cases.extend(
+                m.cases
+                    .iter()
+                    .filter(|c| matches!(c.kind.as_str(), "minimal" | "not_found" | "rule"))
+                    .cloned(),
+            );
+        }
+
+        let mut running = Running::new();
+        let mut problem: Option<String> = None;
+        let start = async {
+            // 1. Bases de datos y demás servicios de apoyo.
+            let mut addrs = Vec::new();
+            for s in st.by_role(stack::Role::Backing) {
+                let mut extra = BTreeMap::new();
+                if s.image.starts_with("postgres") {
+                    extra.insert("PGDATA", format!("{WORKDIR}/.validation/stack/{}", s.name));
+                }
+                let spec = self.stack_spec(
+                    ctx,
+                    &s.image,
+                    WORKDIR,
+                    Some(&s.name),
+                    Vec::new(),
+                    stack::env_list(s, &extra),
+                );
+                let cid = self
+                    .docker
+                    .start(&container_name(ctx.id, &s.name, PHASE), spec)
+                    .await
+                    .map_err(|e| format!("{} ({}) no arrancó: {e:#}", s.name, s.image))?;
+                running.insert(s.name.clone(), cid);
+                if let Some(p) = s.port {
+                    addrs.push(format!("{}:{p}", s.name));
+                }
+            }
+            self.wait_for(ctx, &addrs).await?;
+            // 2. myfactory-logs del proyecto.
+            if let Some(s) = st.logs() {
+                let extra = BTreeMap::from([
+                    ("SOCKET_DIR", "/tmp".to_owned()),
+                    ("HOME", "/tmp".to_owned()),
+                ]);
+                let spec = self.stack_spec(
+                    ctx,
+                    &self.sandbox.logs_image,
+                    WORKDIR,
+                    Some(&s.name),
+                    Vec::new(),
+                    stack::env_list(s, &extra),
+                );
+                let cid = self
+                    .docker
+                    .start(&container_name(ctx.id, &s.name, PHASE), spec)
+                    .await
+                    .map_err(|e| format!("{} no arrancó: {e:#}", s.name))?;
+                running.insert(s.name.clone(), cid);
+                if let Some(p) = s.port {
+                    self.wait_for(ctx, &[format!("{}:{p}", s.name)]).await?;
+                }
+            }
+            Ok::<(), String>(())
+        }
+        .await;
+        if let Err(e) = start {
+            problem = Some(e);
+        }
+
+        // 3. Los módulos, con las variables de su compose.
+        let mut targets = Vec::new();
+        if problem.is_none() {
+            for m in built {
+                let Some(s) = st.service(&m.name) else {
+                    continue;
+                };
+                let extra = BTreeMap::from([
+                    ("HOME", "/tmp".to_owned()),
+                    ("RUST_LOG", "info".to_owned()),
+                    ("MYFACTORY_PROJECT_ID", ctx.project_id.to_owned()),
+                    ("MYFACTORY_MODULE_ID", m.id.clone()),
+                ]);
+                let spec = self.stack_spec(
+                    ctx,
+                    myfactory_sandbox::image(&Ecosystem::Rust),
+                    &format!("{WORKDIR}/{}", m.name),
+                    Some(&m.name),
+                    vec![m.binary.clone()],
+                    stack::env_list(s, &extra),
+                );
+                match self
+                    .docker
+                    .start(&container_name(ctx.id, &m.name, PHASE), spec)
+                    .await
+                {
+                    Ok(cid) => {
+                        running.insert(m.name.clone(), cid);
+                        let mut t = target(m, ctx.scratch);
+                        if let Some(p) = s.port {
+                            t.address = format!("{}:{p}", m.name);
+                        }
+                        targets.push(t);
+                    }
+                    Err(e) => tracing::warn!(module = %m.name, error = %e, "no arrancó en stack"),
+                }
+            }
+        }
+
+        // 4. La sonda.
+        match &problem {
+            Some(p) => {
+                for c in &cases {
+                    out.cases.push(CaseOut {
+                        skipped: true,
+                        actual: format!("el stack no arrancó: {p}"),
+                        phase: PHASE.into(),
+                        ..case_out(c, &probe::Outcome::default())
+                    });
+                }
+            }
+            None => {
+                let plan = Plan {
+                    phase: PHASE.to_owned(),
+                    tracking_prefix: ctx.id.to_owned(),
+                    targets,
+                    cases: cases.clone(),
+                    ready_timeout_secs: self.sandbox.ready_timeout_secs,
+                    request_timeout_secs: self.sandbox.request_timeout_secs,
+                };
+                match self
+                    .probe(ctx.scratch, ctx.subpath, ctx.network, &plan)
+                    .await
+                {
+                    Ok(results) => {
+                        for (c, r) in cases.iter().zip(results) {
+                            out.cases.push(case_out(c, &r));
+                        }
+                    }
+                    Err(e) => {
+                        for c in &cases {
+                            out.cases.push(CaseOut {
+                                skipped: true,
+                                actual: format!("la sonda falló: {e:#}"),
+                                phase: PHASE.into(),
+                                ..case_out(c, &probe::Outcome::default())
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Los logs, como los trae Ship: lo que recibió myfactory-logs
+        // (`export`); si un módulo no le envió nada, los de Docker.
+        let mut from_docker = Running::new();
+        for (name, cid) in &running {
+            let Some(m) = built.iter().find(|m| &m.name == name) else {
+                // Servicios de apoyo: sus logs, por si explican un fallo.
+                from_docker.insert(name.clone(), cid.clone());
+                continue;
+            };
+            let exported = match st.logs().filter(|l| running.contains_key(&l.name)) {
+                Some(l) => {
+                    let cmd = vec![
+                        "export".to_owned(),
+                        "--project-id".into(),
+                        ctx.project_id.to_owned(),
+                        "--module-id".into(),
+                        m.id.clone(),
+                        "--since".into(),
+                        since.to_rfc3339(),
+                        "--limit".into(),
+                        "20000".into(),
+                    ];
+                    let env: Vec<String> = ["DATABASE_URL"]
+                        .iter()
+                        .filter_map(|k| l.var(k).map(|v| format!("{k}={v}")))
+                        .chain(["HOME=/tmp".to_owned()])
+                        .collect();
+                    let spec =
+                        self.stack_spec(ctx, &self.sandbox.logs_image, WORKDIR, None, cmd, env);
+                    match self.docker.run(spec, Duration::from_secs(120)).await {
+                        Ok((0, text)) => Some(
+                            text.lines()
+                                .filter(|l| !l.trim().is_empty())
+                                .map(str::to_owned)
+                                .collect::<Vec<_>>(),
+                        ),
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+            match exported {
+                Some(lines) => {
+                    self.ingest(
+                        ctx.project_id,
+                        ctx.id,
+                        name,
+                        &m.id,
+                        &container_name(ctx.id, name, PHASE),
+                        lines,
+                    )
+                    .await
+                }
+                None => {
+                    from_docker.insert(name.clone(), cid.clone());
+                }
+            }
+        }
+        self.collect(ctx.project_id, ctx.id, &from_docker, &ctx.all, PHASE)
+            .await;
+        self.stop_all(&running).await;
+        Ok(())
+    }
+
     async fn stop_all(&self, running: &Running) {
         for cid in running.values() {
             let _ = self.docker.stop(cid, 2).await;
@@ -642,6 +992,7 @@ fn case_out(c: &Case, r: &probe::Outcome) -> CaseOut {
         skipped: r.skipped,
         ms: r.ms,
         tracking_id: r.tracking_id.clone(),
+        steps: r.steps.clone(),
     }
 }
 
@@ -740,6 +1091,21 @@ pub async fn phases(
         Ok(())
     }
     .await;
+    // 4. Como lo despliega Ship: con sus bases de datos y myfactory-logs.
+    let result = match result {
+        Ok(()) if !progress.cancelled().await => {
+            progress
+                .stage(
+                    "stack",
+                    "Con sus bases de datos, como en el compose de Ship",
+                )
+                .await;
+            let r = runner.stack_phase(ctx, &built, out).await;
+            progress.partial(out).await;
+            r
+        }
+        r => r,
+    };
     runner.docker.remove_network(ctx.network).await;
     result
 }
@@ -816,6 +1182,7 @@ mod tests {
             proto_deps: vec![],
             cases: vec![],
             ir: None,
+            scenarios: None,
         };
         let spec = runner.validate_spec(
             "rust:1-slim-bookworm",
@@ -860,5 +1227,59 @@ mod tests {
         policy
             .check_network_create(&json!({"Name": net, "Driver": "bridge", "Internal": true, "Labels": {LABEL: "true"}}))
             .unwrap();
+    }
+
+    #[test]
+    fn stack_specs_pass_the_proxy_policy() {
+        let runner = Runner {
+            docker: DockerClient::new("/nonexistent"),
+            sandbox: Sandbox::default(),
+            logs: None,
+        };
+        let policy = myfactory_sandbox_proxy::policy::Policy::default();
+        let id = "0193a4b2-7c1d-7e00-8000-123456789abc";
+        let net = network_name(id);
+        let scratch = PathBuf::from("/tmp/x");
+        let ctx = Ctx {
+            id,
+            project_id: "p",
+            scratch: &scratch,
+            subpath: "sandbox/p/validation",
+            network: &net,
+            all: Vec::new(),
+        };
+        // Postgres de un módulo, con el Cmd de su imagen.
+        let pg = runner.stack_spec(
+            &ctx,
+            "postgres:17-alpine",
+            WORKDIR,
+            Some("auth-db"),
+            Vec::new(),
+            vec!["PGDATA=/work/.validation/stack/auth-db".into()],
+        );
+        assert!(pg["Cmd"].is_null());
+        policy.check_create(&pg).unwrap();
+        // myfactory-logs y su export.
+        for cmd in [Vec::new(), vec!["export".to_owned()]] {
+            let logs = runner.stack_spec(
+                &ctx,
+                &runner.sandbox.logs_image,
+                WORKDIR,
+                Some("myfactory-logs"),
+                cmd,
+                vec![],
+            );
+            policy.check_create(&logs).unwrap();
+        }
+        // La espera, con la sonda.
+        let wait = runner.stack_spec(
+            &ctx,
+            &runner.sandbox.probe_image,
+            WORKDIR,
+            None,
+            vec!["wait".into(), "60".into(), "auth-db:5432".into()],
+            vec![],
+        );
+        policy.check_create(&wait).unwrap();
     }
 }

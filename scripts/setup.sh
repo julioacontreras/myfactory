@@ -60,7 +60,7 @@ if ! grep -q '^CLAUDE_KEY=.' .env 2>/dev/null; then
 fi
 
 # Imágenes del sandbox: myfactory-sandbox-proxy no permite descargarlas.
-for image in node:22-bookworm-slim python:3.12-slim-bookworm golang:1.25-bookworm rust:1-slim-bookworm; do
+for image in node:22-bookworm-slim python:3.12-slim-bookworm golang:1.25-bookworm rust:1-slim-bookworm postgres:17-alpine; do
   docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
 done
 

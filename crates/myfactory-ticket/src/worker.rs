@@ -175,12 +175,21 @@ async fn create_plan(ctx: &Arc<Ctx>, a: &Action, cfg: &Config) -> Result<Outcome
         if let Some(m) = &module {
             labels.push(jira::label(m));
         }
+        // Cambio pedido con un prompt: el ticket dice de dónde sale.
+        let request = plan.request.trim();
+        if !request.is_empty() {
+            labels.push("myfactory-cambio".to_owned());
+        }
         let issue = NewIssue {
             summary: match &module {
                 Some(m) => format!("[{m}] {}", task.title),
                 None => task.title.clone(),
             },
-            description: task.description.clone(),
+            description: if request.is_empty() {
+                task.description.clone()
+            } else {
+                format!("Cambio pedido: {request}\n\n{}", task.description)
+            },
             acceptance: task.acceptance_criteria.clone(),
             files: task.files.clone(),
             labels,

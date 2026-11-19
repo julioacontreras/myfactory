@@ -689,7 +689,11 @@ impl Workspace {
                     "Módulo {} ({}) importado de {}, sin migrar",
                     row.name,
                     row.kind,
-                    if meta.file_name.is_empty() { "un zip" } else { &meta.file_name }
+                    if meta.file_name.is_empty() {
+                        "un zip"
+                    } else {
+                        &meta.file_name
+                    }
                 ),
             );
             step.module_id = row.id.to_string();

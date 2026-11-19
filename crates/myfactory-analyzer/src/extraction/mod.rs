@@ -321,6 +321,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         }
     };
     let others = other_modules(ctx, &project, &module.id).await;
+    let tables = legacy_tables(ctx, &project, &module.name).await;
     let input = agent::Input {
         module: &module.name,
         kind,
@@ -328,6 +329,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         facts: &facts,
         plan: Some(&module.plan_markdown),
         others: &others,
+        tables: &tables,
     };
     // Su tamaño, para escalar la estimación (un módulo grande tarda más).
     let size = progress::Size {
@@ -361,6 +363,14 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
     drop(progress);
     let _ = recorder.await;
     let mut outcome = result?;
+    // Las tablas legacy del módulo: lo que no está en ellas se quita, y el
+    // informe dice cuáles quedaron sin término.
+    if !tables.is_empty() {
+        let check = agent::check_tables(&mut outcome.set, &tables);
+        if let Value::Object(map) = &mut outcome.report {
+            map.insert("legacy_tables".into(), check);
+        }
+    }
 
     let writing = std::time::Instant::now();
     let commit = write_rules(ctx, job, &module.name, &module.source_path, &outcome.set).await?;
@@ -396,6 +406,69 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         outcome.report["coverage"]["percent"],
     );
     Ok((commit, outcome.report, summary))
+}
+
+/// Las tablas de la base de datos legacy que son de `module` en los repartos
+/// aprobados del proyecto (si el schema cambia, se pierde la aprobación:
+/// el de main es el aprobado). Si no se pueden
+/// leer, ninguna: la extracción sigue como sin base de datos.
+async fn legacy_tables(
+    ctx: &Arc<Ctx>,
+    project: &str,
+    module: &str,
+) -> Vec<myfactory_dbschema::Table> {
+    use myfactory_proto::memory::v1::{GetDatabaseRequest, ListDatabasesRequest};
+    let Ok(list) = ctx
+        .memory
+        .databases
+        .clone()
+        .list_databases(ListDatabasesRequest {
+            project_id: project.to_owned(),
+        })
+        .await
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for d in list.into_inner().databases {
+        if d.split_commit.is_empty() {
+            continue;
+        }
+        let Ok(db) = ctx
+            .memory
+            .databases
+            .clone()
+            .get_database(GetDatabaseRequest {
+                project_id: project.to_owned(),
+                name: d.name.clone(),
+                with_schema: true,
+            })
+            .await
+        else {
+            continue;
+        };
+        let db = db.into_inner();
+        let Ok(split) = serde_json::from_str::<myfactory_dbschema::Split>(&db.split_json) else {
+            continue;
+        };
+        let mine: Vec<&str> = split
+            .tables
+            .iter()
+            .filter(|t| t.owner.as_deref() == Some(module))
+            .map(|t| t.table.as_str())
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let schema = myfactory_dbschema::parse(&db.schema_sql).schema;
+        out.extend(
+            schema
+                .tables
+                .into_iter()
+                .filter(|t| mine.contains(&t.id().as_str())),
+        );
+    }
+    out
 }
 
 /// Escribe `<módulo>/rules/` (sustituye los `.json` que hubiera) y lo
@@ -526,8 +599,7 @@ impl Caller {
                     {
                         let mut sh = self.shared();
                         sh.retries += 1;
-                        sh.lost_millis +=
-                            (began.elapsed() + *wait).as_millis() as u64;
+                        sh.lost_millis += (began.elapsed() + *wait).as_millis() as u64;
                     }
                     tracing::warn!(
                         extraction = %self.extraction_id,

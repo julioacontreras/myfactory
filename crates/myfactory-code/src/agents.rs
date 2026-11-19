@@ -63,6 +63,44 @@ tienen tests.
 - rules/, proto/ y src/generated/ del módulo no se tocan: no las pongas en `files`.
 - legacy/ solo sirve para entender un caso: no se copia ni se traduce línea a línea.";
 
+/// Planificador de un cambio pedido con un prompt sobre un módulo que ya
+/// tiene código.
+pub const CHANGE_SYSTEM: &str = "Eres el planificador de una fábrica de software. Una persona \
+pide un cambio (<cambio>) en un módulo de un proyecto que ya está escrito. Lo conviertes en \
+tareas que programarán agentes, cada una en su propia rama y sin ver el trabajo de las demás \
+hasta que se integren.
+
+El repositorio del proyecto tiene una carpeta por módulo y la carpeta legacy/ con el código \
+importado. Las tareas solo pueden crear o modificar ficheros dentro de la carpeta del módulo \
+que se indica. legacy/ y los otros módulos son de solo lectura: sirven de referencia y para \
+respetar sus contratos.
+
+Reglas para las tareas:
+- Planifica solo el cambio pedido, sobre el código que ya existe (<ficheros>). No rehagas el \
+módulo, no hay tarea de esqueleto y no toques lo que el cambio no necesita.
+- Usa el menor número de tareas: normalmente una; más solo si el cambio tiene partes \
+independientes o demasiado grandes para revisarse de una vez.
+- Cada tarea deja el código compilando y con los tests pasando, y añade o ajusta los tests \
+del comportamiento que cambia.
+- `files` lista los ficheros que la tarea creará o modificará, con rutas relativas a la raíz \
+del repositorio, y todas dentro de la carpeta del módulo. Dos tareas que tocan los mismos \
+ficheros no pueden ir en paralelo: si una necesita el resultado de otra, ponla en \
+`depends_on`.
+- `acceptance_criteria` son comprobaciones concretas que un revisor puede verificar leyendo \
+el diff o ejecutando los tests.
+- `complexity`: low (cambio local y mecánico), medium (varios ficheros o lógica nueva) o high \
+(diseño, concurrencia, seguridad o cambios transversales).
+- `depends_on` solo puede citar tareas anteriores de la lista (por su número).
+- La descripción de cada tarea explica qué hay que cambiar y por qué, citando el cambio \
+pedido, para que el programador no necesite más contexto.
+- Escribe títulos, descripciones y criterios en español.
+- Si el cambio necesita una decisión humana que no está tomada, no la inventes: dilo en la \
+descripción de la tarea.
+- Si el módulo se escribe desde reglas (<reglas>), respeta su stack (<stack>). rules/, \
+proto/ y src/generated/ del módulo no se tocan: no las pongas en `files`. Si el cambio pide \
+cambiar una regla o el contrato, explica en la descripción que hay que cambiar las reglas y \
+regenerar, y limita la tarea al código que sí se puede tocar.";
+
 #[derive(Deserialize, Debug)]
 struct PlannedTask {
     title: String,
@@ -215,12 +253,36 @@ pub fn planner_prompt(
     )
 }
 
+/// Contexto del planificador de un cambio pedido: módulo, reglas y stack
+/// (`rules`, ya con sus etiquetas; vacío si no), el cambio y los ficheros
+/// del módulo.
+pub fn change_prompt(module_dir: &str, request: &str, files: &[String], rules: &str) -> String {
+    let mut listing = files
+        .iter()
+        .take(1500)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if files.len() > 1500 {
+        listing.push_str(&format!("\n[{} ficheros más]", files.len() - 1500));
+    }
+    format!(
+        "<modulo>\nCarpeta del módulo: {module_dir}/\n</modulo>\n\n{rules}<ficheros>\n{listing}\n</ficheros>\n\n\
+         <cambio>\n{}\n</cambio>\n\n\
+         Divide el cambio en tareas siguiendo las reglas.",
+        request.trim()
+    )
+}
+
+/// Pide las tareas al planificador. `system` es `PLANNER_SYSTEM` (el plan
+/// completo del módulo) o `CHANGE_SYSTEM` (un cambio pedido).
 pub async fn plan(
     caller: &mut Caller,
     choice: &Choice,
+    system: &str,
     prompt: String,
 ) -> Result<Vec<NewTask>, CallError> {
-    let mut req = Request::new(&choice.model, PLANNER_SYSTEM);
+    let mut req = Request::new(&choice.model, system);
     req.messages.push(Message::user_text(prompt));
     req.max_tokens = 32_000;
     req.effort = Some(Effort::High);
@@ -590,6 +652,21 @@ pub async fn review(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn change_prompt_lleva_el_cambio_y_los_ficheros() {
+        let p = change_prompt(
+            "tienda",
+            "  Añade notas  ",
+            &["tienda/src/a.rs".into()],
+            "<stack>\nservice\n</stack>\n\n",
+        );
+        assert!(p.contains("Carpeta del módulo: tienda/"));
+        assert!(p.contains("<cambio>\nAñade notas\n</cambio>"));
+        assert!(p.contains("tienda/src/a.rs"));
+        assert!(p.contains("<stack>"));
+        assert!(!p.contains("<plan>"));
+    }
 
     #[test]
     fn tasks_stay_in_the_module() {

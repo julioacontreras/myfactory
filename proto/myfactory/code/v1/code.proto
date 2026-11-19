@@ -103,12 +103,17 @@ message Plan {
   int64 tokens_written = 14;
   int64 planning_ms = 15;                 // del inicio a las tareas propuestas; 0 si no ha terminado
   int32 default_cycles = 16;              // ciclos por tarea si no se eligen (cycles_per_task del plan)
+  // Cambio pedido con un prompt ('' = el plan completo del módulo).
+  string request = 17;
 }
 
 message CreatePlanRequest {
   string project_id = 1;
   string requested_by = 2;
   string module_id = 3;                   // obligatorio
+  // Cambio pedido con un prompt sobre el código que ya tiene el módulo.
+  // Vacío = planificar el plan completo del módulo.
+  string request = 4;
 }
 
 message GetPlanRequest {
