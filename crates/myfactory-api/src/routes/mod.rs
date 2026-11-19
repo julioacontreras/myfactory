@@ -3,10 +3,12 @@
 pub mod analysis;
 pub mod code;
 pub mod ir;
+pub mod logs;
 pub mod modules;
 pub mod projects;
 pub mod ship;
 pub mod tickets;
 pub mod tracking;
+pub mod validation;
 pub mod values;
 pub mod workspace;

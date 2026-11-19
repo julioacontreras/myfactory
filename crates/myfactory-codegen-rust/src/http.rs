@@ -70,7 +70,31 @@ pub fn http_rs(ir: &Ir) -> String {
             op.fn_name
         );
     }
-    s.push_str("        .with_state(state)\n}\n\n");
+    s.push_str(
+        "        .with_state(state)\n        .layer(axum::middleware::from_fn(tracked))\n}\n\n",
+    );
+    let _ = write!(
+        s,
+        "/// Módulo en los logs.\nconst MODULE: &str = {module:?};\n\n\
+         /// Cada petición con su trackingId (el de `x-tracking-id` o uno nuevo):\n\
+         /// todas las líneas de log de la petición lo llevan, se registra cómo\n\
+         /// acabó y vuelve en la cabecera `x-tracking-id` de la respuesta.\n\
+         async fn tracked(req: axum::extract::Request, next: axum::middleware::Next) -> Response {{\n\
+         \x20   use tracing::Instrument;\n\
+         \x20   use super::tracking;\n\
+         \x20   let id = tracking::accept(req.headers().get(tracking::HEADER).and_then(|v| v.to_str().ok()));\n\
+         \x20   let span = tracing::info_span!(\"http\", tracking_id = %id, module = MODULE, method = %req.method(), path = %req.uri().path());\n\
+         \x20   let start = std::time::Instant::now();\n\
+         \x20   let mut resp = tracking::scope(id.clone(), next.run(req).instrument(span.clone())).await;\n\
+         \x20   let ms = start.elapsed().as_millis() as u64;\n\
+         \x20   let status = resp.status().as_u16();\n\
+         \x20   {{\n\
+         \x20       let _enter = span.enter();\n\
+         \x20       if status >= 500 {{\n            tracing::error!(ms, status, \"http\");\n        }} else if status >= 400 {{\n            tracing::warn!(ms, status, \"http\");\n        }} else {{\n            tracing::info!(ms, status, \"http\");\n        }}\n    }}\n\
+         \x20   if let Ok(v) = axum::http::HeaderValue::from_str(&id) {{\n        resp.headers_mut().insert(tracking::HEADER, v);\n    }}\n\
+         \x20   resp\n}}\n\n",
+        module = ir.module
+    );
     s.push_str(
         "async fn openapi() -> impl IntoResponse {\n    ([(axum::http::header::CONTENT_TYPE, \"application/json\")], OPENAPI)\n}\n\n\
          /// Código HTTP de un error de negocio: el suyo (el del legacy) o, si no\n\
@@ -97,7 +121,9 @@ pub fn http_rs(ir: &Ir) -> String {
          \x20           OpError::NotImplemented(m) => (StatusCode::NOT_IMPLEMENTED, \"NOT_IMPLEMENTED\".to_owned(), m.clone()),\n\
          \x20           OpError::Internal(m) => (StatusCode::INTERNAL_SERVER_ERROR, \"INTERNAL\".to_owned(), m.clone()),\n\
          \x20       };\n\
-         \x20       (status, Json(json!({\"reason\": reason, \"description\": description}))).into_response()\n    }\n}\n\n\
+         \x20       tracing::warn!(reason = %reason, description = %description, \"error de la operación\");\n\
+         \x20       let tracking_id = super::tracking::current();\n\
+         \x20       (status, Json(json!({\"reason\": reason, \"description\": description, \"tracking_id\": tracking_id}))).into_response()\n    }\n}\n\n\
          #[derive(Clone, Copy)]\nenum Kind {\n    Text,\n    Int,\n    Bool,\n}\n\n\
          /// La entrada de una operación: el cuerpo (un objeto JSON, o nada) con los\n\
          /// parámetros de la ruta y de la query, cada uno con su tipo.\n\

@@ -1,0 +1,101 @@
+//! Binario de myfactory-validation.
+//!
+//! Subcomandos:
+//! - `healthcheck`: comprueba que el servicio responde (Docker Compose).
+//! - `probe <plan.json> <resultados.json>`: la sonda (en un contenedor de la
+//!   red interna de una validación).
+//!
+//! Variables de entorno:
+//! - `DATABASE_URL`: conexión con el rol `myfactory_validation`.
+//! - `SOCKET_DIR`: carpeta de los sockets (por defecto `/run/myfactory`).
+//! - `SANDBOX_ROOT`: carpeta `sandbox/` del volumen (por defecto `/workspaces/sandbox`).
+//! - `SANDBOX_VOLUME`: volumen de workspaces (por defecto `myfactory_workspaces`).
+//! - `SANDBOX_EGRESS_NETWORK`: red de salida para `cargo fetch`.
+//! - `VALIDATION_PROBE_IMAGE`: imagen de la sonda (por defecto `myfactory/validation:dev`).
+//! - `VALIDATION_READY_SECS` (60) y `VALIDATION_REQUEST_SECS` (15): espera a que
+//!   un módulo escuche y tiempo máximo de cada petición.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context as _;
+use myfactory_proto::logs::v1::logs_service_client::LogsServiceClient;
+use sqlx::postgres::PgPoolOptions;
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("probe") {
+        let (Some(plan), Some(out)) = (args.get(2), args.get(3)) else {
+            anyhow::bail!("uso: myfactory-validation probe <plan.json> <resultados.json>");
+        };
+        return myfactory_validation::probe::main(plan, out).await;
+    }
+    myfactory_rpc::uds::healthcheck_command("myfactory-validation").await;
+    myfactory_rpc::init_tracing();
+
+    let database_url = env("DATABASE_URL").context("falta DATABASE_URL")?;
+    let socket_dir = env("SOCKET_DIR").unwrap_or_else(|| "/run/myfactory".into());
+    let socket = |name| myfactory_rpc::uds::socket_path(&socket_dir, name);
+    let pool = PgPoolOptions::new()
+        .max_connections(5)
+        .connect(&database_url)
+        .await
+        .context("no se pudo conectar a Postgres")?;
+    myfactory_validation::MIGRATOR
+        .run(&pool)
+        .await
+        .context("fallaron las migraciones")?;
+
+    let mut sandbox = myfactory_validation::run::Sandbox::default();
+    if let Some(v) = env("SANDBOX_ROOT") {
+        sandbox.root = v.into();
+    }
+    if let Some(v) = env("SANDBOX_VOLUME") {
+        sandbox.volume = v;
+    }
+    if let Some(v) = env("SANDBOX_EGRESS_NETWORK") {
+        sandbox.egress_network = v;
+    }
+    if let Some(v) = env("VALIDATION_PROBE_IMAGE") {
+        sandbox.probe_image = v;
+    }
+    if let Some(v) = env("VALIDATION_READY_SECS").and_then(|v| v.parse().ok()) {
+        sandbox.ready_timeout_secs = v;
+    }
+    if let Some(v) = env("VALIDATION_REQUEST_SECS").and_then(|v| v.parse().ok()) {
+        sandbox.request_timeout_secs = v;
+    }
+    let memory =
+        myfactory_validation::Memory::new(myfactory_rpc::uds::channel(socket("myfactory-memory"))?);
+    let tracker = myfactory_validation::tracker::Tracker::new(
+        myfactory_rpc::uds::channel(socket("myfactory-tracking")).ok(),
+    );
+    let logs = myfactory_rpc::uds::channel(socket("myfactory-logs"))
+        .ok()
+        .map(LogsServiceClient::new);
+    let runner = myfactory_validation::run::Runner {
+        docker: myfactory_sandbox::DockerClient::new(socket("myfactory-sandbox-proxy")),
+        sandbox: sandbox.clone(),
+        logs,
+    };
+    let ctx = Arc::new(myfactory_validation::Context {
+        pool,
+        memory,
+        tracker,
+        runner,
+        sandbox,
+        poll_interval: Duration::from_secs(5),
+        wake: tokio::sync::Notify::new(),
+    });
+    myfactory_validation::serve(
+        ctx,
+        &socket("myfactory-validation"),
+        myfactory_rpc::uds::shutdown_signal(),
+    )
+    .await
+}

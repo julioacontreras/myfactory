@@ -10,7 +10,10 @@
 //! - usuario no root;
 //! - límites de CPU, memoria y procesos dentro de los máximos;
 //! - sin red (`none`); la única excepción es la fase de dependencias, que
-//!   usa la red de salida y solo con una orden de instalación de la lista.
+//!   usa la red de salida y solo con una orden de instalación de la lista;
+//! - en la fase `validate` (myfactory-validation), una red interna propia
+//!   de la validación (`mfv-*`, sin salida a internet), que solo se puede
+//!   crear con `Internal: true`.
 
 use std::collections::BTreeMap;
 
@@ -24,6 +27,8 @@ pub const PHASE_LABEL: &str = "myfactory.sandbox.phase";
 pub const SANDBOX_DIR: &str = "sandbox";
 /// Ruta del montaje dentro del contenedor.
 pub const WORKDIR: &str = "/work";
+/// Prefijo de las redes internas de las validaciones.
+pub const VALIDATION_NETWORK_PREFIX: &str = "mfv-";
 
 /// Órdenes de instalación permitidas con red (fase `deps`). Ninguna ejecuta
 /// scripts de los paquetes ni compila código fuente de terceros.
@@ -99,6 +104,8 @@ impl Default for Policy {
                 "python:3.12-slim-bookworm".into(),
                 "golang:1.25-bookworm".into(),
                 "rust:1-slim-bookworm".into(),
+                // Sonda de myfactory-validation.
+                "myfactory/validation:dev".into(),
             ],
             volume: "myfactory_workspaces".into(),
             egress_network: "myfactory_sandbox-egress".into(),
@@ -115,6 +122,11 @@ impl Default for Policy {
 pub enum Allowed {
     Ping,
     Create,
+    /// Red interna de una validación.
+    CreateNetwork,
+    DeleteNetwork {
+        name: String,
+    },
     /// Operación sobre un contenedor existente: hay que comprobar su etiqueta.
     OnContainer {
         id: String,
@@ -127,6 +139,7 @@ pub enum ContainerOp {
     Start,
     Wait,
     Logs,
+    Stop,
     Delete,
 }
 
@@ -151,6 +164,13 @@ fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
+/// Nombre de una red de validación (`mfv-<id>`).
+pub fn valid_validation_network(name: &str) -> bool {
+    name.len() > VALIDATION_NETWORK_PREFIX.len()
+        && name.starts_with(VALIDATION_NETWORK_PREFIX)
+        && valid_id(name)
+}
+
 /// Clasifica la petición por método y ruta (sin el cuerpo).
 pub fn route(method: &str, path: &str) -> Result<Allowed, String> {
     let p = strip_version(path);
@@ -158,11 +178,18 @@ pub fn route(method: &str, path: &str) -> Result<Allowed, String> {
     match (method, parts.as_slice()) {
         ("GET" | "HEAD", ["_ping"]) => Ok(Allowed::Ping),
         ("POST", ["containers", "create"]) => Ok(Allowed::Create),
+        ("POST", ["networks", "create"]) => Ok(Allowed::CreateNetwork),
+        ("DELETE", ["networks", name]) if valid_validation_network(name) => {
+            Ok(Allowed::DeleteNetwork {
+                name: (*name).to_owned(),
+            })
+        }
         (m, ["containers", id, rest @ ..]) if valid_id(id) => {
             let op = match (m, rest) {
                 ("POST", ["start"]) => ContainerOp::Start,
                 ("POST", ["wait"]) => ContainerOp::Wait,
                 ("GET", ["logs"]) => ContainerOp::Logs,
+                ("POST", ["stop"]) => ContainerOp::Stop,
                 ("DELETE", []) => ContainerOp::Delete,
                 _ => return Err(format!("operación no permitida: {m} {p}")),
             };
@@ -214,6 +241,7 @@ const TOP_FIELDS: &[&str] = &[
     "OpenStdin",
     "StdinOnce",
     "NetworkDisabled",
+    "NetworkingConfig",
 ];
 
 /// Campos de `HostConfig` que se aceptan (el resto debe venir vacío).
@@ -364,10 +392,103 @@ impl Policy {
                 }
                 Ok(())
             }
-            (Some("check" | "deps"), n) => Err(format!("red no permitida para esta fase: {n:?}")),
-            _ => Err(format!("falta la etiqueta {PHASE_LABEL} (deps o check)")),
+            (Some("validate"), n) if valid_validation_network(n) => {
+                check_networking_config(&body["NetworkingConfig"], n)
+            }
+            (Some("check" | "deps" | "validate"), n) => {
+                Err(format!("red no permitida para esta fase: {n:?}"))
+            }
+            _ => Err(format!(
+                "falta la etiqueta {PHASE_LABEL} (deps, check o validate)"
+            )),
+        }
+        .and_then(|()| {
+            // Solo la fase validate se une a una red con alias.
+            if phase != Some("validate") && !is_empty(&body["NetworkingConfig"]) {
+                return Err("NetworkingConfig solo en la fase validate".into());
+            }
+            Ok(())
+        })
+    }
+
+    /// Valida el cuerpo de `POST /networks/create`: solo redes internas (sin
+    /// salida) con nombre `mfv-*` y la etiqueta del sandbox.
+    pub fn check_network_create(&self, body: &Value) -> Result<(), String> {
+        let obj = body
+            .as_object()
+            .ok_or("el cuerpo debe ser un objeto JSON")?;
+        for (k, v) in obj {
+            if !["Name", "Driver", "Internal", "Labels", "CheckDuplicate"].contains(&k.as_str())
+                && !is_empty(v)
+            {
+                return Err(format!("campo no permitido en la red: {k}"));
+            }
+        }
+        let name = body["Name"].as_str().unwrap_or("");
+        if !valid_validation_network(name) {
+            return Err(format!(
+                "la red debe llamarse {VALIDATION_NETWORK_PREFIX}<id>"
+            ));
+        }
+        if body["Internal"] != true {
+            return Err("la red debe ser interna (Internal: true)".into());
+        }
+        match body["Driver"].as_str() {
+            None | Some("bridge") => {}
+            Some(d) => return Err(format!("driver de red no permitido: {d}")),
+        }
+        if body["Labels"][LABEL] != "true" {
+            return Err(format!("falta la etiqueta {LABEL}=true"));
+        }
+        Ok(())
+    }
+}
+
+/// `NetworkingConfig` de un contenedor de validación: solo alias en su red.
+fn check_networking_config(cfg: &Value, network: &str) -> Result<(), String> {
+    if is_empty(cfg) {
+        return Ok(());
+    }
+    let obj = cfg.as_object().ok_or("NetworkingConfig no válido")?;
+    for (k, v) in obj {
+        if k != "EndpointsConfig" && !is_empty(v) {
+            return Err(format!("NetworkingConfig.{k} no permitido"));
         }
     }
+    let Some(eps) = obj.get("EndpointsConfig").and_then(|e| e.as_object()) else {
+        return Ok(());
+    };
+    for (net, ep) in eps {
+        if net != network {
+            return Err(format!("solo se puede unir a su red ({network})"));
+        }
+        let ep = ep.as_object().ok_or("EndpointsConfig no válido")?;
+        for (k, v) in ep {
+            if k != "Aliases" && !is_empty(v) {
+                return Err(format!("EndpointsConfig.{k} no permitido"));
+            }
+        }
+        for a in ep
+            .get("Aliases")
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if !a.as_str().is_some_and(valid_id) {
+                return Err(format!("alias no válido: {a}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Comprueba que una red (respuesta de inspect) es una red interna del sandbox.
+pub fn is_validation_network(inspect: &Value) -> bool {
+    inspect["Labels"][LABEL] == "true"
+        && inspect["Internal"] == true
+        && inspect["Name"]
+            .as_str()
+            .is_some_and(valid_validation_network)
 }
 
 /// Comprueba que un contenedor (respuesta de inspect) es del sandbox.
@@ -506,6 +627,81 @@ mod tests {
         assert!(err(&b).contains("red no permitida"));
     }
 
+    fn validate(network: &str) -> Value {
+        let mut b = valid("validate", network, json!(["/work/m/target/release/app"]));
+        b["Image"] = json!("rust:1-slim-bookworm");
+        b["NetworkingConfig"] = json!({"EndpointsConfig": {network: {"Aliases": ["pedidos"]}}});
+        b
+    }
+
+    #[test]
+    fn validation_containers_only_on_their_internal_network() {
+        Policy::default()
+            .check_create(&validate("mfv-123"))
+            .unwrap();
+        assert!(err(&validate("myfactory_sandbox-egress")).contains("red no permitida"));
+        assert!(err(&validate("host")).contains("red no permitida"));
+        assert!(err(&validate("mfv-")).contains("red no permitida"));
+        let mut b = validate("mfv-1");
+        b["NetworkingConfig"] = json!({"EndpointsConfig": {"bridge": {}}});
+        assert!(err(&b).contains("su red"));
+        let mut b = validate("mfv-1");
+        b["NetworkingConfig"]["EndpointsConfig"]["mfv-1"]["IPAMConfig"] =
+            json!({"IPv4Address": "10.0.0.2"});
+        assert!(err(&b).contains("IPAMConfig"));
+        let mut b = validate("mfv-1");
+        b["HostConfig"]["PortBindings"] = json!({"8080/tcp": [{"HostPort": "8080"}]});
+        assert!(err(&b).contains("PortBindings"));
+        // Las demás fases no se unen a redes con alias.
+        let mut b = valid("check", "none", json!(["sh"]));
+        b["NetworkingConfig"] = json!({"EndpointsConfig": {"mfv-1": {}}});
+        assert!(err(&b).contains("validate"));
+    }
+
+    #[test]
+    fn only_internal_validation_networks() {
+        let p = Policy::default();
+        let net = |v: Value| p.check_network_create(&v);
+        net(
+            json!({"Name": "mfv-1", "Internal": true, "Driver": "bridge",
+                   "Labels": {"myfactory.sandbox": "true"}}),
+        )
+        .unwrap();
+        assert!(
+            net(json!({"Name": "mfv-1", "Labels": {"myfactory.sandbox": "true"}}))
+                .unwrap_err()
+                .contains("interna")
+        );
+        assert!(
+            net(json!({"Name": "otra", "Internal": true,
+                           "Labels": {"myfactory.sandbox": "true"}}))
+            .unwrap_err()
+            .contains("mfv-")
+        );
+        assert!(
+            net(json!({"Name": "mfv-1", "Internal": true, "Driver": "host",
+                           "Labels": {"myfactory.sandbox": "true"}}))
+            .unwrap_err()
+            .contains("driver")
+        );
+        assert!(
+            net(
+                json!({"Name": "mfv-1", "Internal": true, "Labels": {"myfactory.sandbox": "true"},
+                           "Options": {"com.docker.network.bridge.name": "docker0"}})
+            )
+            .unwrap_err()
+            .contains("Options")
+        );
+        assert!(is_validation_network(
+            &json!({"Name": "mfv-1", "Internal": true,
+                                               "Labels": {"myfactory.sandbox": "true"}})
+        ));
+        assert!(!is_validation_network(
+            &json!({"Name": "mfv-1", "Internal": false,
+                                                "Labels": {"myfactory.sandbox": "true"}})
+        ));
+    }
+
     #[test]
     fn routes() {
         assert_eq!(route("GET", "/_ping"), Ok(Allowed::Ping));
@@ -535,9 +731,21 @@ mod tests {
             ("GET", "/containers/abc/archive"),
             ("POST", "/containers/../exec"),
             ("POST", "/build"),
+            ("DELETE", "/networks/bridge"),
+            ("POST", "/networks/mfv-1/connect"),
         ] {
             assert!(route(m, p).is_err(), "{m} {p}");
         }
+        assert_eq!(
+            route("DELETE", "/v1.47/networks/mfv-9"),
+            Ok(Allowed::DeleteNetwork {
+                name: "mfv-9".into()
+            })
+        );
+        assert_eq!(
+            route("POST", "/networks/create"),
+            Ok(Allowed::CreateNetwork)
+        );
         check_create_query(Some("name=mf-sandbox-1")).unwrap();
         assert!(check_create_query(Some("platform=linux")).is_err());
     }

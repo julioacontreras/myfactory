@@ -443,6 +443,89 @@ pub mod script {
             keep = KEEP_RELEASES + 1,
         )
     }
+
+    /// Logs del proyecto de Compose del módulo desde `since` (RFC 3339), con
+    /// la marca de tiempo de Docker en cada línea y como mucho `tail` líneas
+    /// por contenedor. Sin ficheros de Compose: basta el nombre del proyecto.
+    pub fn logs(project: &str, since: &str, tail: u32) -> String {
+        format!(
+            "docker compose -p {project} logs --timestamps --no-color --since {since} --tail {tail} 2>&1",
+            project = sh_quote(project),
+            since = sh_quote(since),
+        )
+    }
+}
+
+/// Marca de tiempo válida para `--since` (solo dígitos, `-`, `:`, `.`, `T`, `Z`).
+fn valid_since(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 40
+        && s.chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '-' | ':' | '.' | 'T' | 'Z' | '+'))
+}
+
+/// Logs del módulo desplegado desde `since`, por SSH (para myfactory-logs).
+/// Devuelve el nombre del módulo y las líneas.
+pub async fn fetch_logs(
+    ctx: &Ctx,
+    project_id: &str,
+    module_id: &str,
+    since: &str,
+    max_lines: u32,
+) -> anyhow::Result<(String, Vec<String>)> {
+    if !valid_since(since) {
+        anyhow::bail!("since no es una fecha válida");
+    }
+    let p = ctx
+        .memory
+        .projects
+        .clone()
+        .get_project(GetProjectRequest {
+            project_id: project_id.to_owned(),
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
+        .into_inner();
+    let module = ctx
+        .memory
+        .modules
+        .clone()
+        .get_module(myfactory_proto::memory::v1::GetModuleRequest {
+            module_id: module_id.to_owned(),
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
+        .into_inner();
+    if module.project_id != project_id {
+        anyhow::bail!("el módulo es de otro proyecto");
+    }
+    let slug = worker::slug(&p.name);
+    let (deploy_values, _) = values(ctx, project_id, "").await?;
+    let cfg = config(&deploy_values, &slug).map_err(|e| anyhow::anyhow!(e))?;
+    drop(deploy_values);
+    let compose_project = format!("{slug}-{}", module.name);
+    let out = ctx
+        .remote
+        .run(
+            &cfg.target,
+            &script::logs(&compose_project, since, max_lines),
+            None,
+            Duration::from_secs(60),
+        )
+        .await?;
+    if out.ssh_error {
+        anyhow::bail!(remote::explain_ssh_error(&out.text, &cfg.target));
+    }
+    if !out.ok {
+        anyhow::bail!("docker compose logs falló: {}", out.text.trim());
+    }
+    let lines = out
+        .text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(str::to_owned)
+        .collect();
+    Ok((module.name, lines))
 }
 
 /// Estado de cada servicio según `docker compose ps --format json` (un

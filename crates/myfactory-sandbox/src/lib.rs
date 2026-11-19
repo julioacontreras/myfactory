@@ -1,0 +1,445 @@
+//! Cliente del sandbox de MyFactory, compartido por myfactory-code (build y
+//! tests de una tarea) y myfactory-validation (arrancar los módulos y
+//! probarlos):
+//! - Docker siempre a través de myfactory-sandbox-proxy, que valida cada
+//!   petición; quien usa este crate nunca ve el socket de Docker.
+//! - Copia del worktree a `sandbox/...` sin `.git` ni dependencias.
+//! - Imagen, variables y orden de instalación de cada ecosistema.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::{Method, Request};
+use hyper_util::rt::TokioIo;
+pub use myfactory_sandbox_proxy::policy::{
+    LABEL, PHASE_LABEL, SANDBOX_DIR, VALIDATION_NETWORK_PREFIX, WORKDIR,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::net::UnixStream;
+
+/// Salida que se guarda de cada paso (el final, que es donde está el error).
+pub const OUTPUT_TAIL: usize = 6000;
+/// Fichero con el hash de lo que determina las dependencias instaladas.
+pub const DEPS_MARKER: &str = ".myfactory-deps";
+/// Carpetas que no se copian al sandbox (las crea la instalación o el build).
+const NO_COPY: &[&str] = &[
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".deps",
+    ".gomodcache",
+    ".cargo-home",
+    "target",
+    ".pytest_cache",
+    DEPS_MARKER,
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ecosystem {
+    Node,
+    Python,
+    Go,
+    Rust,
+}
+
+/// Ecosistema de una carpeta según su manifiesto.
+pub fn manifest_of(dir: &Path) -> Option<Ecosystem> {
+    if dir.join("package.json").is_file() {
+        Some(Ecosystem::Node)
+    } else if dir.join("go.mod").is_file() {
+        Some(Ecosystem::Go)
+    } else if dir.join("Cargo.toml").is_file() {
+        Some(Ecosystem::Rust)
+    } else if dir.join("requirements.txt").is_file() || dir.join("pyproject.toml").is_file() {
+        Some(Ecosystem::Python)
+    } else {
+        None
+    }
+}
+
+// --- Copia del worktree -------------------------------------------------------
+
+/// Copia `src` en `dst` sin `.git` ni dependencias: escribe solo lo que
+/// cambió y borra lo que ya no está (dejando las dependencias instaladas).
+pub fn mirror(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    let mut keep = BTreeSet::new();
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if NO_COPY.contains(&name.as_str()) {
+            continue;
+        }
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
+        let to = dst.join(&name);
+        if ft.is_dir() {
+            mirror(&entry.path(), &to)?;
+        } else {
+            let data = std::fs::read(entry.path())?;
+            if std::fs::read(&to).ok().as_deref() != Some(&data[..]) {
+                if to.is_dir() {
+                    std::fs::remove_dir_all(&to)?;
+                }
+                std::fs::write(&to, &data)?;
+            }
+        }
+        keep.insert(name);
+    }
+    for entry in std::fs::read_dir(dst)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if keep.contains(&name) || NO_COPY.contains(&name.as_str()) {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+// --- Órdenes de cada ecosistema -------------------------------------------------
+
+/// Orden de instalación (debe estar en la lista del proxy) y ficheros que la
+/// determinan (si no cambian, no se reinstala).
+pub fn install_command(
+    eco: &Ecosystem,
+    dir: &Path,
+) -> Option<(Vec<&'static str>, Vec<&'static str>)> {
+    let has = |f: &str| dir.join(f).is_file();
+    let cmd: &[&str] = match eco {
+        Ecosystem::Node if has("pnpm-lock.yaml") => &[
+            "corepack",
+            "pnpm",
+            "install",
+            "--frozen-lockfile",
+            "--ignore-scripts",
+        ],
+        Ecosystem::Node if has("yarn.lock") => &[
+            "corepack",
+            "yarn",
+            "install",
+            "--frozen-lockfile",
+            "--ignore-scripts",
+        ],
+        Ecosystem::Node if has("package-lock.json") => {
+            &["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]
+        }
+        Ecosystem::Node => &[
+            "npm",
+            "install",
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+        ],
+        Ecosystem::Python if has("requirements.txt") => &[
+            "pip",
+            "install",
+            "--no-cache-dir",
+            "--only-binary=:all:",
+            "--target",
+            ".deps",
+            "-r",
+            "requirements.txt",
+        ],
+        Ecosystem::Python => return None,
+        Ecosystem::Go => &["go", "mod", "download"],
+        Ecosystem::Rust => &["cargo", "fetch"],
+    };
+    let inputs: &[&str] = match eco {
+        Ecosystem::Node => &[
+            "package.json",
+            "package-lock.json",
+            "yarn.lock",
+            "pnpm-lock.yaml",
+        ],
+        Ecosystem::Python => &["requirements.txt"],
+        Ecosystem::Go => &["go.mod", "go.sum"],
+        Ecosystem::Rust => &["Cargo.toml", "Cargo.lock"],
+    };
+    Some((cmd.to_vec(), inputs.to_vec()))
+}
+
+/// Imagen de cada ecosistema (debe estar en la lista del proxy).
+pub fn image(eco: &Ecosystem) -> &'static str {
+    match eco {
+        Ecosystem::Node => "node:22-bookworm-slim",
+        Ecosystem::Python => "python:3.12-slim-bookworm",
+        Ecosystem::Go => "golang:1.25-bookworm",
+        Ecosystem::Rust => "rust:1-slim-bookworm",
+    }
+}
+
+/// Variables de entorno de cada ecosistema (dentro de la copia del módulo).
+pub fn env(eco: &Ecosystem, module_dir: &str, deps: bool) -> Vec<String> {
+    let base = format!("{WORKDIR}/{module_dir}");
+    let base = base.trim_end_matches('/');
+    let mut env = vec!["HOME=/tmp".to_owned(), "CI=true".to_owned()];
+    match eco {
+        Ecosystem::Go => {
+            env.push(format!("GOMODCACHE={base}/.gomodcache"));
+            env.push("GOCACHE=/tmp/gocache".to_owned());
+            if !deps {
+                env.push("GOFLAGS=-mod=mod".to_owned());
+                env.push("GOPROXY=off".to_owned());
+            }
+        }
+        Ecosystem::Rust => {
+            env.push(format!("CARGO_HOME={base}/.cargo-home"));
+            if !deps {
+                env.push(format!("CARGO_TARGET_DIR={base}/target"));
+            }
+        }
+        Ecosystem::Python => env.push("PIP_DISABLE_PIP_VERSION_CHECK=1".to_owned()),
+        Ecosystem::Node => {}
+    }
+    env
+}
+
+// --- Cliente de Docker (a través del proxy) ---------------------------------------
+
+pub struct DockerClient {
+    socket: PathBuf,
+}
+
+impl DockerClient {
+    pub fn new(socket: impl Into<PathBuf>) -> Self {
+        Self {
+            socket: socket.into(),
+        }
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> anyhow::Result<(u16, Bytes)> {
+        let stream = UnixStream::connect(&self.socket).await?;
+        let (mut sender, conn) =
+            hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+        tokio::spawn(async move {
+            let _ = conn.await;
+        });
+        let mut b = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "docker");
+        let data = match body {
+            Some(v) => {
+                b = b.header("content-type", "application/json");
+                Bytes::from(v.to_string())
+            }
+            None => Bytes::new(),
+        };
+        let resp = sender.send_request(b.body(Full::new(data))?).await?;
+        let status = resp.status().as_u16();
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        Ok((status, bytes))
+    }
+
+    fn error(status: u16, body: &Bytes) -> anyhow::Error {
+        let msg = serde_json::from_slice::<Value>(body)
+            .ok()
+            .and_then(|v| v["message"].as_str().map(String::from))
+            .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
+        anyhow::anyhow!("Docker ({status}): {msg}")
+    }
+
+    /// Crea, arranca y espera un contenedor; devuelve el código de salida y
+    /// la salida combinada. Siempre lo borra al terminar.
+    pub async fn run(&self, spec: Value, timeout: Duration) -> anyhow::Result<(i64, String)> {
+        let (s, b) = self
+            .request(Method::POST, "/containers/create", Some(spec))
+            .await?;
+        if s != 201 {
+            return Err(Self::error(s, &b));
+        }
+        let id = serde_json::from_slice::<Value>(&b)?["Id"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("Docker no devolvió el id"))?
+            .to_owned();
+        let result = async {
+            let (s, b) = self
+                .request(Method::POST, &format!("/containers/{id}/start"), None)
+                .await?;
+            if s != 204 && s != 304 {
+                return Err(Self::error(s, &b));
+            }
+            let waited = tokio::time::timeout(
+                timeout,
+                self.request(Method::POST, &format!("/containers/{id}/wait"), None),
+            )
+            .await;
+            let code = match waited {
+                Err(_) => -1,
+                Ok(r) => {
+                    let (s, b) = r?;
+                    if s != 200 {
+                        return Err(Self::error(s, &b));
+                    }
+                    serde_json::from_slice::<Value>(&b)?["StatusCode"]
+                        .as_i64()
+                        .unwrap_or(-1)
+                }
+            };
+            let (_, logs) = self
+                .request(
+                    Method::GET,
+                    &format!("/containers/{id}/logs?stdout=1&stderr=1"),
+                    None,
+                )
+                .await?;
+            let mut out = demux(&logs);
+            if code == -1 {
+                out.push_str(&format!("\n[parado: superó {} s]", timeout.as_secs()));
+            }
+            Ok((code, out))
+        }
+        .await;
+        let _ = self
+            .request(Method::DELETE, &format!("/containers/{id}?force=1"), None)
+            .await;
+        result
+    }
+}
+
+impl DockerClient {
+    /// Crea un contenedor y lo arranca sin esperar a que termine (los módulos
+    /// que se validan). Devuelve su id; si no arranca, lo borra.
+    pub async fn start(&self, name: &str, spec: Value) -> anyhow::Result<String> {
+        let (s, b) = self
+            .request(
+                Method::POST,
+                &format!("/containers/create?name={name}"),
+                Some(spec),
+            )
+            .await?;
+        if s != 201 {
+            return Err(Self::error(s, &b));
+        }
+        let id = serde_json::from_slice::<Value>(&b)?["Id"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("Docker no devolvió el id"))?
+            .to_owned();
+        let (s, b) = self
+            .request(Method::POST, &format!("/containers/{id}/start"), None)
+            .await?;
+        if s != 204 && s != 304 {
+            self.remove(&id).await;
+            return Err(Self::error(s, &b));
+        }
+        Ok(id)
+    }
+
+    /// Para un contenedor (SIGTERM y, a los `grace` segundos, SIGKILL).
+    pub async fn stop(&self, id: &str, grace: u32) -> anyhow::Result<()> {
+        let (s, b) = self
+            .request(
+                Method::POST,
+                &format!("/containers/{id}/stop?t={grace}"),
+                None,
+            )
+            .await?;
+        if s != 204 && s != 304 && s != 404 {
+            return Err(Self::error(s, &b));
+        }
+        Ok(())
+    }
+
+    /// Borra un contenedor (aunque siga en marcha). No falla si no existe.
+    pub async fn remove(&self, id: &str) {
+        let _ = self
+            .request(Method::DELETE, &format!("/containers/{id}?force=1"), None)
+            .await;
+    }
+
+    /// Salida (stdout y stderr) de un contenedor, con la marca de tiempo de
+    /// Docker al principio de cada línea si `timestamps`.
+    pub async fn logs(&self, id: &str, timestamps: bool) -> anyhow::Result<String> {
+        let (s, b) = self
+            .request(
+                Method::GET,
+                &format!(
+                    "/containers/{id}/logs?stdout=1&stderr=1&timestamps={}",
+                    u8::from(timestamps)
+                ),
+                None,
+            )
+            .await?;
+        if s != 200 {
+            return Err(Self::error(s, &b));
+        }
+        Ok(demux(&b))
+    }
+
+    /// Crea una red interna (sin salida a internet) para una validación.
+    pub async fn create_internal_network(&self, name: &str) -> anyhow::Result<()> {
+        let body = json!({"Name": name, "Driver": "bridge", "Internal": true,
+                          "Labels": {LABEL: "true"}});
+        let (s, b) = self
+            .request(Method::POST, "/networks/create", Some(body))
+            .await?;
+        if s != 201 && s != 200 {
+            return Err(Self::error(s, &b));
+        }
+        Ok(())
+    }
+
+    /// Borra una red de validación. No falla si no existe.
+    pub async fn remove_network(&self, name: &str) {
+        let _ = self
+            .request(Method::DELETE, &format!("/networks/{name}"), None)
+            .await;
+    }
+}
+
+/// Salida de `logs` sin terminal: tramas con cabecera de 8 bytes.
+pub fn demux(raw: &[u8]) -> String {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 8 <= raw.len() {
+        let len = u32::from_be_bytes([raw[i + 4], raw[i + 5], raw[i + 6], raw[i + 7]]) as usize;
+        let end = (i + 8 + len).min(raw.len());
+        out.extend_from_slice(&raw[i + 8..end]);
+        i = end;
+    }
+    if i < raw.len() && out.is_empty() {
+        out.extend_from_slice(raw);
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// El final de una salida larga.
+pub fn tail(s: &str) -> String {
+    if s.len() <= OUTPUT_TAIL {
+        return s.trim().to_owned();
+    }
+    let mut start = s.len() - OUTPUT_TAIL;
+    while !s.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("[…]\n{}", s[start..].trim())
+}
+
+pub fn hash_inputs(dir: &Path, files: &[&str]) -> String {
+    let mut h = Sha256::new();
+    for f in files {
+        if let Ok(b) = std::fs::read(dir.join(f)) {
+            h.update(f.as_bytes());
+            h.update(&b);
+        }
+    }
+    format!("{:x}", h.finalize())
+}

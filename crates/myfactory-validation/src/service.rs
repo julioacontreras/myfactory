@@ -1,0 +1,130 @@
+//! Servicio gRPC `ValidationService`.
+
+use std::sync::Arc;
+
+use myfactory_proto::memory::v1::GetProjectRequest;
+use myfactory_proto::tracking::v1::StepStatus;
+use myfactory_proto::validation::v1::{
+    CancelValidationRequest, GetValidationRequest, ListValidationsRequest, ListValidationsResponse,
+    StartValidationRequest, Validation, validation_service_server::ValidationService,
+};
+use tonic::{Code, Request, Response, Status};
+use uuid::Uuid;
+
+use crate::{Context, store};
+
+pub struct Validator {
+    pub ctx: Arc<Context>,
+}
+
+fn uuid(v: &str, field: &str) -> Result<Uuid, Status> {
+    Uuid::parse_str(v)
+        .map_err(|_| Status::invalid_argument(format!("{field} no es un UUID válido")))
+}
+
+fn db(e: sqlx::Error) -> Status {
+    tracing::error!(error = %e, "error de Postgres");
+    Status::internal("error de base de datos")
+}
+
+#[tonic::async_trait]
+impl ValidationService for Validator {
+    async fn start_validation(
+        &self,
+        request: Request<StartValidationRequest>,
+    ) -> Result<Response<Validation>, Status> {
+        let req = request.into_inner();
+        let project_id = uuid(&req.project_id, "project_id")?;
+        self.ctx
+            .memory
+            .projects
+            .clone()
+            .get_project(GetProjectRequest {
+                project_id: req.project_id.clone(),
+            })
+            .await
+            .map_err(|s| match s.code() {
+                Code::NotFound | Code::InvalidArgument => s,
+                _ => Status::unavailable("myfactory-memory no responde"),
+            })?;
+        let module_ids = req
+            .module_ids
+            .iter()
+            .map(|m| uuid(m, "module_ids"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let who = if req.requested_by.trim().is_empty() {
+            "usuario".to_owned()
+        } else {
+            req.requested_by.chars().take(100).collect()
+        };
+        let (row, created) = store::enqueue(&self.ctx.pool, project_id, &module_ids, &who)
+            .await
+            .map_err(db)?;
+        if created {
+            self.ctx
+                .tracker
+                .step(
+                    &req.project_id,
+                    &row.id.to_string(),
+                    if module_ids.len() == 1 {
+                        &req.module_ids[0]
+                    } else {
+                        ""
+                    },
+                    "validation.queued",
+                    StepStatus::Started,
+                    format!("Validación en cola (pedida por {who})"),
+                )
+                .await;
+            self.ctx.wake.notify_one();
+        }
+        Ok(Response::new(row.to_proto(true)))
+    }
+
+    async fn get_validation(
+        &self,
+        request: Request<GetValidationRequest>,
+    ) -> Result<Response<Validation>, Status> {
+        let id = uuid(&request.into_inner().validation_id, "validation_id")?;
+        let row = store::get(&self.ctx.pool, id)
+            .await
+            .map_err(db)?
+            .ok_or_else(|| Status::not_found("la validación no existe"))?;
+        Ok(Response::new(row.to_proto(true)))
+    }
+
+    async fn list_validations(
+        &self,
+        request: Request<ListValidationsRequest>,
+    ) -> Result<Response<ListValidationsResponse>, Status> {
+        let req = request.into_inner();
+        let project_id = uuid(&req.project_id, "project_id")?;
+        let module_id = if req.module_id.is_empty() {
+            None
+        } else {
+            Some(uuid(&req.module_id, "module_id")?)
+        };
+        let limit = match req.limit {
+            n if n <= 0 => 20,
+            n => i64::from(n).min(200),
+        };
+        let rows = store::list(&self.ctx.pool, project_id, module_id, limit)
+            .await
+            .map_err(db)?;
+        Ok(Response::new(ListValidationsResponse {
+            validations: rows.iter().map(|r| r.to_proto(false)).collect(),
+        }))
+    }
+
+    async fn cancel_validation(
+        &self,
+        request: Request<CancelValidationRequest>,
+    ) -> Result<Response<Validation>, Status> {
+        let id = uuid(&request.into_inner().validation_id, "validation_id")?;
+        let row = store::cancel(&self.ctx.pool, id)
+            .await
+            .map_err(db)?
+            .ok_or_else(|| Status::not_found("la validación no existe"))?;
+        Ok(Response::new(row.to_proto(true)))
+    }
+}

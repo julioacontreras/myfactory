@@ -1,0 +1,22 @@
+[package]
+name = "myfactory-sandbox"
+description = "Cliente del sandbox de MyFactory: Docker a través de myfactory-sandbox-proxy, copia del worktree y órdenes por ecosistema"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+myfactory-sandbox-proxy = { path = "../myfactory-sandbox-proxy" }
+tokio = { workspace = true, features = ["time", "net"] }
+serde_json.workspace = true
+anyhow.workspace = true
+sha2 = "0.10"
+hyper = { version = "1", features = ["http1", "client"] }
+hyper-util.workspace = true
+http-body-util = "0.1"
+bytes = "1"
+
+[dev-dependencies]
+tempfile.workspace = true

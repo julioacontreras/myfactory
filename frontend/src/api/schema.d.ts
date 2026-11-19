@@ -188,6 +188,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/modules/{module_id}/logs/collection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Si se traen los logs del módulo desplegado (por Ship, cada 30 s). */
+        get: operations["get_log_collection"];
+        /** Activa o para la recogida de los logs del módulo desplegado. */
+        put: operations["set_log_collection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/modules/{module_id}/plans": {
         parameters: {
             query?: never;
@@ -556,6 +574,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/flows/{tracking_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** El recorrido de un trackingId por todos los módulos del proyecto. */
+        get: operations["get_flow"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/graph": {
         parameters: {
             query?: never;
@@ -590,6 +625,40 @@ export interface paths {
          *     guardarlo entero en memoria; myfactory-memory lo valida.
          */
         post: operations["import_zip"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Líneas de log del proyecto, de la más reciente a la más antigua. */
+        get: operations["list_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/logs/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Líneas nuevas en vivo (eventos `log`). */
+        get: operations["log_events"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -799,6 +868,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/validations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Validaciones del proyecto, de la más reciente a la más antigua (sin los casos). */
+        get: operations["list_validations"];
+        put?: never;
+        /**
+         * Encola una validación de los módulos pedidos (vacío = todos los api y
+         *     service). Si el proyecto ya tiene una en cola o en marcha, devuelve esa.
+         *     El progreso llega por los pasos del proyecto (job_id = id de la validación).
+         */
+        post: operations["start_validation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/values": {
         parameters: {
             query?: never;
@@ -915,6 +1006,40 @@ export interface paths {
          *     cola). Sus dependencias tienen que estar integradas o en marcha.
          */
         post: operations["start_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/validations/{validation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Una validación con sus módulos y casos. */
+        get: operations["get_validation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/validations/{validation_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Para una validación en cola o en marcha. */
+        post: operations["cancel_validation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1129,6 +1254,24 @@ export interface components {
             commit: string;
             entries: components["schemas"]["FileEntry"][];
         };
+        /** @description El recorrido de un trackingId por los módulos. */
+        Flow: {
+            hops: components["schemas"]["FlowHop"][];
+            lines: components["schemas"]["LogLine"][];
+            tracking_id: string;
+        };
+        /** @description Lo que hizo un módulo con una petición. */
+        FlowHop: {
+            failed: boolean;
+            module: string;
+            /** Format: int64 */
+            ms: number;
+            operation: string;
+            /** @description OK, NotFound ORDER_NOT_FOUND, 404... */
+            outcome: string;
+            /** Format: date-time */
+            started?: string | null;
+        };
         Graph: {
             /** @description Commit del último análisis de código (vacío si no hay). */
             analyzed_commit: string;
@@ -1227,6 +1370,41 @@ export interface components {
              * @description Tokens que escribió el modelo.
              */
             tokens_written: number;
+        };
+        /** @description Recogida de los logs de un módulo desplegado. */
+        LogCollection: {
+            enabled: boolean;
+            last_error: string;
+            /** Format: date-time */
+            last_fetch?: string | null;
+            /** Format: date-time */
+            last_ts?: string | null;
+            module_id: string;
+        };
+        LogLine: {
+            container: string;
+            /** @description El resto de campos de la línea. */
+            fields: Record<string, never>;
+            /** Format: int64 */
+            id: number;
+            /** @description error, warn, info, debug o trace. */
+            level: string;
+            message: string;
+            module: string;
+            module_id: string;
+            operation: string;
+            /** @description validation o deploy. */
+            source: string;
+            /** @description Id de la validación (vacío en lo desplegado). */
+            source_id: string;
+            tracking_id: string;
+            /** Format: date-time */
+            ts?: string | null;
+        };
+        LogPage: {
+            lines: components["schemas"]["LogLine"][];
+            /** Format: int64 */
+            next_before_id?: number | null;
         };
         Module: {
             /** @description Parte del informe del análisis que le corresponde. */
@@ -1465,6 +1643,9 @@ export interface components {
              */
             tokens_written: number;
         };
+        SetLogCollection: {
+            enabled: boolean;
+        };
         ShipModule: {
             /** @description Servicios de apoyo en su compose (postgres, mysql, redis, mongodb). */
             backing: string[];
@@ -1526,6 +1707,10 @@ export interface components {
         ShipRunList: {
             runs: components["schemas"]["ShipRun"][];
         };
+        StartValidation: {
+            /** @description Módulos a validar; vacío = todos los api y service. */
+            module_ids?: string[];
+        };
         Step: {
             action: string;
             commit?: string | null;
@@ -1578,6 +1763,75 @@ export interface components {
              */
             pending_actions: number;
             tickets: components["schemas"]["Ticket"][];
+        };
+        Validation: {
+            /** @description Vacío en los listados. */
+            cases: components["schemas"]["ValidationCase"][];
+            commit: string;
+            /** Format: date-time */
+            created_at?: string | null;
+            error: string;
+            /** Format: int32 */
+            failed: number;
+            /** Format: date-time */
+            finished_at?: string | null;
+            id: string;
+            /** @description Vacío = todos los api y service del proyecto. */
+            module_ids: string[];
+            modules: components["schemas"]["ValidationModule"][];
+            /** Format: int32 */
+            passed: number;
+            project_id: string;
+            requested_by: string;
+            /** Format: int32 */
+            skipped: number;
+            /** @description En qué va: copy, build, isolated, connected, service_down. */
+            stage: string;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** @description queued, running, passed, failed, error o cancelled. */
+            status: string;
+        };
+        /** @description Un caso de la validación: una petición a un módulo y lo que se esperaba. */
+        ValidationCase: {
+            actual: string;
+            description: string;
+            expected: string;
+            id: string;
+            /** @description contract, minimal, invalid, not_found, rule o service_down. */
+            kind: string;
+            module: string;
+            /** Format: int64 */
+            ms: number;
+            operation: string;
+            passed: boolean;
+            /** @description isolated, connected o service_down. */
+            phase: string;
+            request: string;
+            skipped: boolean;
+            /** @description Para ver su recorrido en los logs. */
+            tracking_id: string;
+            /** @description http o grpc. */
+            transport: string;
+        };
+        ValidationList: {
+            validations: components["schemas"]["Validation"][];
+        };
+        ValidationModule: {
+            build_output: string;
+            built: boolean;
+            /** Format: int32 */
+            failed: number;
+            /** @description api o service. */
+            kind: string;
+            module: string;
+            module_id: string;
+            /** Format: int32 */
+            passed: number;
+            /** Format: int32 */
+            skipped: number;
+            start_output: string;
+            started: boolean;
         };
         ValueIn: {
             destination?: string;
@@ -1966,6 +2220,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModuleIr"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_log_collection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogCollection"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_log_collection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetLogCollection"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogCollection"];
                 };
             };
             404: {
@@ -2807,6 +3123,36 @@ export interface operations {
             };
         };
     };
+    get_flow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                tracking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Flow"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_graph: {
         parameters: {
             query?: {
@@ -2878,6 +3224,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_logs: {
+        parameters: {
+            query?: {
+                module_id?: string;
+                /** @description validation o deploy. */
+                source?: string;
+                /** @description Id de la validación. */
+                source_id?: string;
+                tracking_id?: string;
+                /** @description error, warn, info, debug o trace (y los más graves). */
+                min_level?: string;
+                /** @description En el mensaje o en los campos. */
+                text?: string;
+                before_id?: number;
+                page_size?: number | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPage"];
+                };
+            };
+        };
+    };
+    log_events: {
+        parameters: {
+            query?: {
+                module_id?: string;
+                tracking_id?: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Eventos log */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
                 };
             };
         };
@@ -3261,6 +3666,65 @@ export interface operations {
             };
         };
     };
+    list_validations: {
+        parameters: {
+            query?: {
+                /** @description Solo las que incluyen este módulo. */
+                module_id?: string;
+                /** @description Por defecto 20. */
+                limit?: number | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationList"];
+                };
+            };
+        };
+    };
+    start_validation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartValidation"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Validation"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_values: {
         parameters: {
             query?: never;
@@ -3485,6 +3949,64 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_validation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                validation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Validation"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    cancel_validation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                validation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Validation"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

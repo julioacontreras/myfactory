@@ -507,6 +507,92 @@
         }
       }
     },
+    "/api/modules/{module_id}/logs/collection": {
+      "get": {
+        "tags": [
+          "logs"
+        ],
+        "summary": "Si se traen los logs del módulo desplegado (por Ship, cada 30 s).",
+        "operationId": "get_log_collection",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogCollection"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "logs"
+        ],
+        "summary": "Activa o para la recogida de los logs del módulo desplegado.",
+        "operationId": "set_log_collection",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetLogCollection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogCollection"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/modules/{module_id}/plans": {
       "get": {
         "tags": [
@@ -1675,6 +1761,53 @@
         }
       }
     },
+    "/api/projects/{project_id}/flows/{tracking_id}": {
+      "get": {
+        "tags": [
+          "logs"
+        ],
+        "summary": "El recorrido de un trackingId por todos los módulos del proyecto.",
+        "operationId": "get_flow",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tracking_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Flow"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/graph": {
       "get": {
         "tags": [
@@ -1798,6 +1931,152 @@
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/logs": {
+      "get": {
+        "tags": [
+          "logs"
+        ],
+        "summary": "Líneas de log del proyecto, de la más reciente a la más antigua.",
+        "operationId": "list_logs",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "description": "validation o deploy.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source_id",
+            "in": "query",
+            "description": "Id de la validación.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tracking_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "min_level",
+            "in": "query",
+            "description": "error, warn, info, debug o trace (y los más graves).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "text",
+            "in": "query",
+            "description": "En el mensaje o en los campos.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/logs/events": {
+      "get": {
+        "tags": [
+          "logs"
+        ],
+        "summary": "Líneas nuevas en vivo (eventos `log`).",
+        "operationId": "log_events",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tracking_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Eventos log",
+            "content": {
+              "text/event-stream": {}
             }
           }
         }
@@ -2364,6 +2643,105 @@
         }
       }
     },
+    "/api/projects/{project_id}/validations": {
+      "get": {
+        "tags": [
+          "validation"
+        ],
+        "summary": "Validaciones del proyecto, de la más reciente a la más antigua (sin los casos).",
+        "operationId": "list_validations",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "query",
+            "description": "Solo las que incluyen este módulo.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Por defecto 20.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "validation"
+        ],
+        "summary": "Encola una validación de los módulos pedidos (vacío = todos los api y\nservice). Si el proyecto ya tiene una en cola o en marcha, devuelve esa.\nEl progreso llega por los pasos del proyecto (job_id = id de la validación).",
+        "operationId": "start_validation",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartValidation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Validation"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/values": {
       "get": {
         "tags": [
@@ -2695,6 +3073,84 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/validations/{validation_id}": {
+      "get": {
+        "tags": [
+          "validation"
+        ],
+        "summary": "Una validación con sus módulos y casos.",
+        "operationId": "get_validation",
+        "parameters": [
+          {
+            "name": "validation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Validation"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/validations/{validation_id}/cancel": {
+      "post": {
+        "tags": [
+          "validation"
+        ],
+        "summary": "Para una validación en cola o en marcha.",
+        "operationId": "cancel_validation",
+        "parameters": [
+          {
+            "name": "validation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Validation"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -3290,6 +3746,69 @@
           }
         }
       },
+      "Flow": {
+        "type": "object",
+        "description": "El recorrido de un trackingId por los módulos.",
+        "required": [
+          "tracking_id",
+          "hops",
+          "lines"
+        ],
+        "properties": {
+          "hops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FlowHop"
+            }
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogLine"
+            }
+          },
+          "tracking_id": {
+            "type": "string"
+          }
+        }
+      },
+      "FlowHop": {
+        "type": "object",
+        "description": "Lo que hizo un módulo con una petición.",
+        "required": [
+          "module",
+          "operation",
+          "ms",
+          "outcome",
+          "failed"
+        ],
+        "properties": {
+          "failed": {
+            "type": "boolean"
+          },
+          "module": {
+            "type": "string"
+          },
+          "ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "OK, NotFound ORDER_NOT_FOUND, 404..."
+          },
+          "started": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "Graph": {
         "type": "object",
         "required": [
@@ -3573,6 +4092,124 @@
             "type": "integer",
             "format": "int64",
             "description": "Tokens que escribió el modelo."
+          }
+        }
+      },
+      "LogCollection": {
+        "type": "object",
+        "description": "Recogida de los logs de un módulo desplegado.",
+        "required": [
+          "module_id",
+          "enabled",
+          "last_error"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_fetch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_ts": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "module_id": {
+            "type": "string"
+          }
+        }
+      },
+      "LogLine": {
+        "type": "object",
+        "required": [
+          "id",
+          "module_id",
+          "module",
+          "source",
+          "source_id",
+          "container",
+          "level",
+          "tracking_id",
+          "operation",
+          "message",
+          "fields"
+        ],
+        "properties": {
+          "container": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object",
+            "description": "El resto de campos de la línea."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "level": {
+            "type": "string",
+            "description": "error, warn, info, debug o trace."
+          },
+          "message": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "module_id": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "validation o deploy."
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Id de la validación (vacío en lo desplegado)."
+          },
+          "tracking_id": {
+            "type": "string"
+          },
+          "ts": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "LogPage": {
+        "type": "object",
+        "required": [
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogLine"
+            }
+          },
+          "next_before_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         }
       },
@@ -4243,6 +4880,17 @@
           }
         }
       },
+      "SetLogCollection": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
       "ShipModule": {
         "type": "object",
         "required": [
@@ -4431,6 +5079,18 @@
           }
         }
       },
+      "StartValidation": {
+        "type": "object",
+        "properties": {
+          "module_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Módulos a validar; vacío = todos los api y service."
+          }
+        }
+      },
       "Step": {
         "type": "object",
         "required": [
@@ -4612,6 +5272,236 @@
             "items": {
               "$ref": "#/components/schemas/Ticket"
             }
+          }
+        }
+      },
+      "Validation": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "module_ids",
+          "status",
+          "requested_by",
+          "commit",
+          "error",
+          "stage",
+          "modules",
+          "cases",
+          "passed",
+          "failed",
+          "skipped"
+        ],
+        "properties": {
+          "cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationCase"
+            },
+            "description": "Vacío en los listados."
+          },
+          "commit": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "error": {
+            "type": "string"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "module_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Vacío = todos los api y service del proyecto."
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationModule"
+            }
+          },
+          "passed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "stage": {
+            "type": "string",
+            "description": "En qué va: copy, build, isolated, connected, service_down."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "queued, running, passed, failed, error o cancelled."
+          }
+        }
+      },
+      "ValidationCase": {
+        "type": "object",
+        "description": "Un caso de la validación: una petición a un módulo y lo que se esperaba.",
+        "required": [
+          "id",
+          "module",
+          "phase",
+          "transport",
+          "operation",
+          "kind",
+          "description",
+          "request",
+          "expected",
+          "actual",
+          "passed",
+          "skipped",
+          "ms",
+          "tracking_id"
+        ],
+        "properties": {
+          "actual": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "contract, minimal, invalid, not_found, rule o service_down."
+          },
+          "module": {
+            "type": "string"
+          },
+          "ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "phase": {
+            "type": "string",
+            "description": "isolated, connected o service_down."
+          },
+          "request": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "boolean"
+          },
+          "tracking_id": {
+            "type": "string",
+            "description": "Para ver su recorrido en los logs."
+          },
+          "transport": {
+            "type": "string",
+            "description": "http o grpc."
+          }
+        }
+      },
+      "ValidationList": {
+        "type": "object",
+        "required": [
+          "validations"
+        ],
+        "properties": {
+          "validations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Validation"
+            }
+          }
+        }
+      },
+      "ValidationModule": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "module",
+          "kind",
+          "built",
+          "build_output",
+          "started",
+          "start_output",
+          "passed",
+          "failed",
+          "skipped"
+        ],
+        "properties": {
+          "build_output": {
+            "type": "string"
+          },
+          "built": {
+            "type": "boolean"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "kind": {
+            "type": "string",
+            "description": "api o service."
+          },
+          "module": {
+            "type": "string"
+          },
+          "module_id": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "start_output": {
+            "type": "string"
+          },
+          "started": {
+            "type": "boolean"
           }
         }
       },

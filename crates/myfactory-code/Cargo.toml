@@ -23,6 +23,7 @@ myfactory-rules.workspace = true
 myfactory-codegen-rust.workspace = true
 myfactory-ir.workspace = true
 myfactory-sandbox-proxy = { path = "../myfactory-sandbox-proxy" }
+myfactory-sandbox = { path = "../myfactory-sandbox" }
 tonic.workspace = true
 tonic-health.workspace = true
 prost-types.workspace = true
@@ -38,10 +39,6 @@ tracing.workspace = true
 regex.workspace = true
 similar = "2"
 sha2 = "0.10"
-hyper = { version = "1", features = ["http1", "client"] }
-hyper-util.workspace = true
-http-body-util = "0.1"
-bytes = "1"
 
 [dev-dependencies]
 myfactory-memory = { path = "../myfactory-memory" }

@@ -20,11 +20,11 @@ pub fn service(state: Arc<AppState>) -> OrderServiceServer<Server> {
 #[tonic::async_trait]
 impl OrderService for Server {
     async fn confirm_order(&self, request: Request<pb::ConfirmOrderRequest>) -> Result<Response<pb::ConfirmOrderResponse>, Status> {
-        crate::generated::grpc::confirm_order(&self.state, request.into_inner()).await.map(Response::new)
+        crate::generated::grpc::traced("ConfirmOrder", request, |r| crate::generated::grpc::confirm_order(&self.state, r)).await
     }
 
     async fn get_order(&self, request: Request<pb::GetOrderRequest>) -> Result<Response<pb::GetOrderResponse>, Status> {
-        crate::generated::grpc::get_order(&self.state, request.into_inner()).await.map(Response::new)
+        crate::generated::grpc::traced("GetOrder", request, |r| crate::generated::grpc::get_order(&self.state, r)).await
     }
 
 }

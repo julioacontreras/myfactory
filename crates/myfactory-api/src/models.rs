@@ -1114,3 +1114,267 @@ pub struct JiraCheck {
     pub ok: bool,
     pub message: String,
 }
+
+// --- Validación (myfactory-validation) -----------------------------------------
+
+/// Un caso de la validación: una petición a un módulo y lo que se esperaba.
+#[derive(Serialize, ToSchema)]
+pub struct ValidationCase {
+    pub id: String,
+    pub module: String,
+    /// isolated, connected o service_down.
+    pub phase: String,
+    /// http o grpc.
+    pub transport: String,
+    pub operation: String,
+    /// contract, minimal, invalid, not_found, rule o service_down.
+    pub kind: String,
+    pub description: String,
+    pub request: String,
+    pub expected: String,
+    pub actual: String,
+    pub passed: bool,
+    pub skipped: bool,
+    pub ms: i64,
+    /// Para ver su recorrido en los logs.
+    pub tracking_id: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ValidationModule {
+    pub module_id: String,
+    pub module: String,
+    /// api o service.
+    pub kind: String,
+    pub built: bool,
+    pub build_output: String,
+    pub started: bool,
+    pub start_output: String,
+    pub passed: i32,
+    pub failed: i32,
+    pub skipped: i32,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Validation {
+    pub id: String,
+    pub project_id: String,
+    /// Vacío = todos los api y service del proyecto.
+    pub module_ids: Vec<String>,
+    /// queued, running, passed, failed, error o cancelled.
+    pub status: String,
+    pub requested_by: String,
+    pub commit: String,
+    pub error: String,
+    /// En qué va: copy, build, isolated, connected, service_down.
+    pub stage: String,
+    pub created_at: Option<DateTime<Utc>>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub modules: Vec<ValidationModule>,
+    /// Vacío en los listados.
+    pub cases: Vec<ValidationCase>,
+    pub passed: i32,
+    pub failed: i32,
+    pub skipped: i32,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ValidationList {
+    pub validations: Vec<Validation>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct StartValidation {
+    /// Módulos a validar; vacío = todos los api y service.
+    #[serde(default)]
+    pub module_ids: Vec<String>,
+}
+
+impl From<myfactory_proto::validation::v1::Validation> for Validation {
+    fn from(v: myfactory_proto::validation::v1::Validation) -> Self {
+        use myfactory_proto::validation::v1::ValidationStatus as S;
+        let status = match v.status() {
+            S::Queued => "queued",
+            S::Running => "running",
+            S::Passed => "passed",
+            S::Failed => "failed",
+            S::Error => "error",
+            S::Cancelled => "cancelled",
+            S::Unspecified => "unknown",
+        };
+        Self {
+            id: v.id,
+            project_id: v.project_id,
+            module_ids: v.module_ids,
+            status: status.into(),
+            requested_by: v.requested_by,
+            commit: v.commit,
+            error: v.error,
+            stage: v.stage,
+            created_at: ts(v.created_at),
+            started_at: ts(v.started_at),
+            finished_at: ts(v.finished_at),
+            modules: v
+                .modules
+                .into_iter()
+                .map(|m| ValidationModule {
+                    module_id: m.module_id,
+                    module: m.module,
+                    kind: m.kind,
+                    built: m.built,
+                    build_output: m.build_output,
+                    started: m.started,
+                    start_output: m.start_output,
+                    passed: m.passed,
+                    failed: m.failed,
+                    skipped: m.skipped,
+                })
+                .collect(),
+            cases: v
+                .cases
+                .into_iter()
+                .map(|c| ValidationCase {
+                    id: c.id,
+                    module: c.module,
+                    phase: c.phase,
+                    transport: c.transport,
+                    operation: c.operation,
+                    kind: c.kind,
+                    description: c.description,
+                    request: c.request,
+                    expected: c.expected,
+                    actual: c.actual,
+                    passed: c.passed,
+                    skipped: c.skipped,
+                    ms: c.ms,
+                    tracking_id: c.tracking_id,
+                })
+                .collect(),
+            passed: v.passed,
+            failed: v.failed,
+            skipped: v.skipped,
+        }
+    }
+}
+
+// --- Logs (myfactory-logs) -------------------------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct LogLine {
+    pub id: i64,
+    pub module_id: String,
+    pub module: String,
+    /// validation o deploy.
+    pub source: String,
+    /// Id de la validación (vacío en lo desplegado).
+    pub source_id: String,
+    pub container: String,
+    pub ts: Option<DateTime<Utc>>,
+    /// error, warn, info, debug o trace.
+    pub level: String,
+    pub tracking_id: String,
+    pub operation: String,
+    pub message: String,
+    /// El resto de campos de la línea.
+    #[schema(value_type = Object)]
+    pub fields: Json,
+}
+
+impl From<myfactory_proto::logs::v1::LogLine> for LogLine {
+    fn from(l: myfactory_proto::logs::v1::LogLine) -> Self {
+        use myfactory_proto::logs::v1::LogSource as S;
+        Self {
+            id: l.id,
+            source: match l.source() {
+                S::Deploy => "deploy",
+                _ => "validation",
+            }
+            .into(),
+            module_id: l.module_id,
+            module: l.module,
+            source_id: l.source_id,
+            container: l.container,
+            ts: ts(l.ts),
+            level: l.level,
+            tracking_id: l.tracking_id,
+            operation: l.operation,
+            message: l.message,
+            fields: serde_json::from_str(&l.fields_json).unwrap_or(Json::Null),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LogPage {
+    pub lines: Vec<LogLine>,
+    pub next_before_id: Option<i64>,
+}
+
+/// Lo que hizo un módulo con una petición.
+#[derive(Serialize, ToSchema)]
+pub struct FlowHop {
+    pub module: String,
+    pub operation: String,
+    pub started: Option<DateTime<Utc>>,
+    pub ms: i64,
+    /// OK, NotFound ORDER_NOT_FOUND, 404...
+    pub outcome: String,
+    pub failed: bool,
+}
+
+/// El recorrido de un trackingId por los módulos.
+#[derive(Serialize, ToSchema)]
+pub struct Flow {
+    pub tracking_id: String,
+    pub hops: Vec<FlowHop>,
+    pub lines: Vec<LogLine>,
+}
+
+impl From<myfactory_proto::logs::v1::Flow> for Flow {
+    fn from(f: myfactory_proto::logs::v1::Flow) -> Self {
+        Self {
+            tracking_id: f.tracking_id,
+            hops: f
+                .hops
+                .into_iter()
+                .map(|h| FlowHop {
+                    module: h.module,
+                    operation: h.operation,
+                    started: ts(h.started),
+                    ms: h.ms,
+                    outcome: h.outcome,
+                    failed: h.failed,
+                })
+                .collect(),
+            lines: f.lines.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Recogida de los logs de un módulo desplegado.
+#[derive(Serialize, ToSchema)]
+pub struct LogCollection {
+    pub module_id: String,
+    pub enabled: bool,
+    pub last_ts: Option<DateTime<Utc>>,
+    pub last_fetch: Option<DateTime<Utc>>,
+    pub last_error: String,
+}
+
+impl From<myfactory_proto::logs::v1::Collection> for LogCollection {
+    fn from(c: myfactory_proto::logs::v1::Collection) -> Self {
+        Self {
+            module_id: c.module_id,
+            enabled: c.enabled,
+            last_ts: ts(c.last_ts),
+            last_fetch: ts(c.last_fetch),
+            last_error: c.last_error,
+        }
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct SetLogCollection {
+    pub enabled: bool,
+}

@@ -37,6 +37,14 @@ export type JiraCheck = S["JiraCheck"];
 export type ModuleRules = S["ModuleRules"];
 export type RulesExtraction = S["RulesExtraction"];
 export type ModuleRulesSaved = S["ModuleRulesSaved"];
+export type Validation = S["Validation"];
+export type ValidationCase = S["ValidationCase"];
+export type ValidationModule = S["ValidationModule"];
+export type LogLine = S["LogLine"];
+export type LogPage = S["LogPage"];
+export type Flow = S["Flow"];
+export type FlowHop = S["FlowHop"];
+export type LogCollection = S["LogCollection"];
 
 /** Error de la API, con el mensaje de `detail`. */
 export class ApiError extends Error {
@@ -248,4 +256,39 @@ export const api = {
       `${p(id)}/steps${qs({ before_id: before_id || undefined })}`,
     ),
   eventsUrl: (id: string) => `${p(id)}/events`,
+
+  /** Valida los módulos api y service (vacío = todos) en el sandbox. */
+  startValidation: (id: string, moduleIds: string[] = []) =>
+    request<Validation>("POST", `${p(id)}/validations`, { module_ids: moduleIds }),
+  listValidations: (id: string, moduleId = "", limit = 20) =>
+    request<{ validations: Validation[] }>(
+      "GET",
+      `${p(id)}/validations${qs({ module_id: moduleId, limit })}`,
+    ),
+  getValidation: (validationId: string) =>
+    request<Validation>("GET", `/api/validations/${enc(validationId)}`),
+  cancelValidation: (validationId: string) =>
+    request<Validation>("POST", `/api/validations/${enc(validationId)}/cancel`),
+
+  listLogs: (
+    id: string,
+    f: {
+      module_id?: string;
+      source?: string;
+      source_id?: string;
+      tracking_id?: string;
+      min_level?: string;
+      text?: string;
+      before_id?: number;
+    } = {},
+  ) => request<LogPage>("GET", `${p(id)}/logs${qs(f)}`),
+  /** Recorrido de un trackingId por todos los módulos. */
+  getFlow: (id: string, trackingId: string) =>
+    request<Flow>("GET", `${p(id)}/flows/${enc(trackingId)}`),
+  logEventsUrl: (id: string, f: { module_id?: string; tracking_id?: string } = {}) =>
+    `${p(id)}/logs/events${qs(f)}`,
+  getLogCollection: (moduleId: string) =>
+    request<LogCollection>("GET", `${m(moduleId)}/logs/collection`),
+  setLogCollection: (moduleId: string, enabled: boolean) =>
+    request<LogCollection>("PUT", `${m(moduleId)}/logs/collection`, { enabled }),
 };

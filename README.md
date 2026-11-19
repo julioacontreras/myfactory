@@ -20,10 +20,19 @@ Variables de entorno de los módulos: valores del proyecto con destino `deploy`.
 
 `myfactory-ship` descifra la clave SSH con `secrets/age.key`. En Linux, el contenedor (UID 10001) debe poder leerla: `sudo chown 10001 secrets/age.key`.
 Fase 6 terminada: `myfactory-ticket` lleva las tareas de `myfactory-code` a Jira: un ticket por tarea aprobada, que se mueve y se comenta según avanza la tarea.
+Fase 14 terminada: `myfactory-validation` prueba los módulos `api` (REST) y `service` (gRPC) arrancándolos en el sandbox, cada uno por separado y conectados, y `myfactory-logs` guarda sus logs con el `trackingId` de cada petición.
 
 ## Jira
 
 En Settings → Valores del proyecto: `JIRA_URL` (`https://<empresa>.atlassian.net`), `JIRA_EMAIL`, `JIRA_API_TOKEN` (marcado como secreto; se crea en id.atlassian.com → Seguridad → API tokens) y `JIRA_PROJECT_KEY`. El botón «Probar conexión» de Settings comprueba las credenciales y el proyecto. Instalaciones existentes: ejecuta `scripts/setup.sh` (añade `TICKET_DB_PASSWORD`) y crea el rol con `docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh`.
+
+## Verifier y logs
+
+Página Verifier (debajo de Ship): «Verificar todo» o «Verificar» en un módulo. `myfactory-validation` copia main al sandbox, compila cada `api` y `service`, los arranca en una red interna propia de la validación (sin salida a internet) y una sonda les hace peticiones de verdad con casos que salen de sus reglas, sin IA: petición mínima, entrada no válida, clave que no existe, reglas comprobadas sobre la petición y el OpenAPI de cada `api`. Fases: cada módulo por separado, las `api` con `<SERVICIO>_GRPC_ADDR` de sus `service` y las `api` con sus `service` parados (deben dar un error limpio).
+
+El código generado escribe logs en JSON con un `trackingId` por petición (cabecera y metadato gRPC `x-tracking-id`): la `api` lo crea si no llega, lo pasa a sus `service` y lo devuelve en la respuesta y en el cuerpo de error. `myfactory-logs` guarda los de la validación y, si se marca «Logs del despliegue» en el módulo, los de lo desplegado (los trae `myfactory-ship` por SSH cada `LOGS_POLL_SECS`, 30 s). En Verifier, «recorrido» enseña por qué módulos pasó un caso, cuánto tardó cada uno y dónde falló. Se guardan `LOGS_RETENTION_DAYS` días (7).
+
+Instalaciones existentes: ejecuta `scripts/setup.sh` (añade `VALIDATION_DB_PASSWORD` y `LOGS_DB_PASSWORD`) y crea los roles con `docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh`. Los módulos generados antes de esta fase no escriben el `trackingId` hasta que se vuelvan a generar.
 
 ## Proyectos y módulos
 
@@ -46,7 +55,10 @@ Un módulo se crea desde Analyze (el análisis lo propone y la persona pone el n
 | `crates/myfactory-llm` | Trait `LlmProvider` con tipos neutrales y el adaptador de Claude (API HTTP de Messages): precios, coste por llamada y elección del modelo por propósito |
 | `crates/myfactory-ship` | Despliegue por SSH en una EC2 (releases, `docker compose up`, comprobación de los contenedores) y cola de generación de los ficheros de despliegue: Dockerfile por módulo según su tipo y su ecosistema (plantillas fijas; el LLM solo completa los datos que no se deducen), Docker Compose con una pasarela de NGINX y un workflow de GitHub Actions que construye las imágenes; no toca los ficheros que una persona editó |
 | `crates/myfactory-ticket` | Tickets de Jira de las tareas: escucha Tracking, crea un ticket por tarea aprobada con su módulo como etiqueta, y lo mueve y comenta según avanza; cola con reintentos y en orden por proyecto |
-| `crates/myfactory-sandbox-proxy` | Único servicio con el socket de Docker: solo deja crear contenedores de sandbox sin privilegios, sin red (salvo la instalación de dependencias con órdenes fijas) y con límites |
+| `crates/myfactory-validation` | Cola de validaciones: casos desde la IR de cada módulo (sin LLM), build en el sandbox, módulos en una red interna `mfv-*` y la sonda (`probe`, la misma imagen) con un cliente gRPC dinámico (`protox` + `prost-reflect`) y uno REST; fases por separado, conectados y con los `service` caídos; envía los logs de cada contenedor a `myfactory-logs` |
+| `crates/myfactory-logs` | Logs de los módulos de los proyectos (validación y despliegue), parseados del JSON de `tracing`, con su `trackingId`; consulta, recorrido de un `trackingId` (`GetFlow`), en vivo y retención |
+| `crates/myfactory-sandbox` | Cliente del sandbox compartido por `myfactory-code` y `myfactory-validation`: Docker a través del proxy, copia del worktree y órdenes por ecosistema |
+| `crates/myfactory-sandbox-proxy` | Único servicio con el socket de Docker: solo deja crear contenedores de sandbox sin privilegios, sin red (salvo la instalación de dependencias con órdenes fijas, y las redes internas `mfv-*` de las validaciones, sin salida) y con límites |
 | `crates/myfactory-api` | API REST (axum) para el frontend, con OpenAPI en `/api/openapi.json` y progreso por SSE |
 | `crates/myfactory-proto`, `crates/myfactory-rpc` | Contratos gRPC (`proto/`) y utilidades comunes de gRPC sobre UDS |
 | `frontend` | Vite, React y Tailwind, con el estilo de la familia MyGraph |
@@ -75,6 +87,8 @@ export TEST_DATABASE_URL=postgres://postgres:admin@127.0.0.1:55432/myfactory
 export TEST_MYGRAPH_ADDR=127.0.0.1:56660
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+# Compilan y arrancan módulos generados (tarda): el generador y la sonda de la validación
+TEST_CARGO_BUILD=1 cargo test -p myfactory-codegen-rust -p myfactory-validation
 
 # Frontend (con la API en 127.0.0.1:8000)
 cd frontend && npm install && npm run dev
