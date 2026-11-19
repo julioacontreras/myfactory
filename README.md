@@ -1,4 +1,4 @@
-<p align="center"><img src="branding/logo.png" alt="MyFactory" width="360"></p>
+<p align="center"><img src="branding/logo.png" alt="MyFactory" width="520"></p>
 
 Fábrica de software: analiza código existente, planifica, genera código con agentes y lo publica.
 
@@ -98,4 +98,4 @@ npm test
 
 ## Branding
 
-Logotipo en [branding/](branding/): una fábrica dibujada como un grafo, con los colores y la tipografía de [MyGraph](https://julioacontreras.github.io/my-graph/).
+Logotipo en [branding/](branding/): `logo.png` (silueta y nombre) y `logo-mark.png` (solo la silueta), con el degradado azul → violeta. Los iconos de la app (favicon, apple-touch-icon y la marca de la cabecera) están en [frontend/public/](frontend/public/) y salen de `logo-mark.png`.
