@@ -129,6 +129,70 @@ function Upload({
   );
 }
 
+/** Leer el schema de una base de datos en marcha. La URL no se guarda. */
+function ConnectCard({
+  projectId,
+  onDone,
+}: {
+  projectId: string;
+  onDone: (name: string, a: Analysis) => void;
+}) {
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ok =
+    DB_NAME.test(name) &&
+    name !== "connect" &&
+    /^postgres(ql)?:\/\//.test(url.trim());
+  const connect = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.connectDatabase(projectId, name, url.trim());
+      setUrl("");
+      onDone(r.database.name, r.analysis);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card title="Conectar a la base de datos">
+      <p className="mb-3 text-sm text-muted">
+        Lee el schema de una base de datos PostgreSQL en marcha, en una
+        transacción de solo lectura (mejor con un usuario de solo lectura). La
+        URL no se guarda. Desde los contenedores, el equipo local es{" "}
+        <span className="font-mono">host.docker.internal</span>.
+      </p>
+      <div className="grid items-start gap-3 sm:grid-cols-[1fr_14rem_auto]">
+        <input
+          type="password"
+          autoComplete="off"
+          aria-label="URL de la base de datos"
+          className={`${inputClass} font-mono`}
+          placeholder="postgres://usuario:clave@host:5432/bd"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+        />
+        <input
+          aria-label="Nombre de la base de datos"
+          className={`${inputClass} font-mono`}
+          placeholder="nombre"
+          value={name}
+          maxLength={40}
+          onChange={(e) => setName(e.target.value.toLowerCase())}
+        />
+        <Button onClick={connect} disabled={!ok || busy}>
+          {busy ? "Leyendo…" : "Leer y analizar"}
+        </Button>
+      </div>
+      <ErrorText error={error} />
+    </Card>
+  );
+}
+
 const KIND_LABEL: Record<string, string> = {
   prisma: "schema.prisma",
   migrations: "migraciones SQL",
@@ -629,6 +693,14 @@ export function Databases() {
       />
       <div className="space-y-6">
         <Upload
+          projectId={project.id}
+          onDone={(name, a) => {
+            setSelected(name);
+            setLatest(a);
+            loadList().catch((e: Error) => setError(e.message));
+          }}
+        />
+        <ConnectCard
           projectId={project.id}
           onDone={(name, a) => {
             setSelected(name);

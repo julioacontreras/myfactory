@@ -529,6 +529,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/databases/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lee el schema de una base de datos PostgreSQL en marcha (en una
+         *     transacción de solo lectura), lo guarda como `databases/<nombre>/schema.sql`
+         *     y encola su análisis. La URL no se guarda.
+         */
+        post: operations["connect_database"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/databases/{name}": {
         parameters: {
             query?: never;
@@ -1326,6 +1347,11 @@ export interface components {
              * @description Tokens que escribió el modelo.
              */
             tokens_written: number;
+        };
+        ConnectIn: {
+            name: string;
+            /** @description `postgres://usuario:clave@host:5432/bd`. No se guarda ni se registra. */
+            url: string;
         };
         CreatePlanIn: {
             /**
@@ -3286,6 +3312,47 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    connect_database: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseImported"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

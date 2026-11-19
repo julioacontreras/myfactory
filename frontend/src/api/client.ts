@@ -194,6 +194,8 @@ export const api = {
     request<Database>("PUT", `${p(id)}/databases/${enc(name)}/split`, { split }),
   approveDatabaseSplit: (id: string, name: string) =>
     request<Database>("POST", `${p(id)}/databases/${enc(name)}/approve`),
+  connectDatabase: (id: string, name: string, url: string) =>
+    request<DatabaseImported>("POST", `${p(id)}/databases/connect`, { name, url }),
   detectLegacyDatabases: (id: string) =>
     request<{ databases: LegacyDatabase[] }>("GET", `${p(id)}/legacy-databases`),
   importLegacyDatabase: (id: string, body: { name: string; kind: string; path: string }) =>
