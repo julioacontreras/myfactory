@@ -16,7 +16,7 @@ use serde::Serialize;
 use crate::feel::{self, Expr, UnaryTests};
 use crate::model::*;
 use crate::table::{self, Kind};
-use crate::{DECISIONS, OPERATIONS, RULES, RuleSet, SCREENS, VERSION, VOCABULARY};
+use crate::{DECISIONS, OPERATIONS, RULES, RuleSet, SCENARIOS, SCREENS, VERSION, VOCABULARY};
 
 /// Comienzo del aviso de una regla que usa términos que no lista en
 /// `terms`; tras él van los términos, separados por `, `.
@@ -122,6 +122,19 @@ static FACT_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z_]+:[0-9]+$
 /// Operación de otro módulo en una pantalla: `<módulo>/<Operación>`.
 static QUALIFIED_OP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]*/[A-Z][A-Za-z0-9]*$").unwrap());
+/// Llamada de un escenario por su ruta: `POST /auth/login`.
+static SCENARIO_CALL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(GET|POST|PUT|PATCH|DELETE) /\S*$").unwrap());
+/// Columna de una tabla legacy (sin comillas).
+static SQL_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_$]*$").unwrap());
+/// Tabla legacy con su esquema: `public.auth_users`.
+static SQL_TABLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[A-Za-z_][A-Za-z0-9_$]*\.[A-Za-z_][A-Za-z0-9_$]*$").unwrap()
+});
+/// Valor de un escenario: `{{uniq}}`, `{{token}}`.
+static PLACEHOLDER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{\{([a-z_][a-z0-9_]*)\}\}").unwrap());
 /// Señales de código en un texto para personas.
 static CODE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -186,6 +199,9 @@ pub fn validate(set: &RuleSet, opts: &Options) -> Report {
     if let Some(s) = &set.screens {
         v.screens(s);
     }
+    if let Some(s) = &set.scenarios {
+        v.scenarios(s);
+    }
     v.cross_references();
     v.issues
         .sort_by(|a, b| (a.severity, &a.file, &a.path).cmp(&(b.severity, &b.file, &b.path)));
@@ -220,6 +236,7 @@ impl<'a> V<'a> {
             (DECISIONS, self.set.decisions.as_ref().map(|x| &x.version)),
             (OPERATIONS, self.set.operations.as_ref().map(|x| &x.version)),
             (SCREENS, self.set.screens.as_ref().map(|x| &x.version)),
+            (SCENARIOS, self.set.scenarios.as_ref().map(|x| &x.version)),
         ];
         for (file, version) in versions {
             if let Some(ver) = version
@@ -478,8 +495,39 @@ impl<'a> V<'a> {
             );
             for (j, a) in t.attributes.iter().enumerate() {
                 self.attribute(f, &format!("{p}.attributes[{j}]"), a);
+                if let Some(c) = &a.column {
+                    let ap = format!("{p}.attributes[{j}].column");
+                    if t.table.is_none() {
+                        self.err(f, &ap, "`column` va con la `table` de su término");
+                    }
+                    if !SQL_NAME.is_match(c) {
+                        self.err(f, &ap, format!("`{c}` no es un nombre de columna"));
+                    }
+                }
+            }
+            if let Some(table) = &t.table
+                && !SQL_TABLE.is_match(table)
+            {
+                self.err(
+                    f,
+                    &format!("{p}.table"),
+                    format!("`{table}` no es una tabla: se espera `esquema.tabla` (`public.orders`)"),
+                );
             }
             self.provenance(f, &p, &t.trace, t.confidence, t.status);
+        }
+        // Una tabla legacy, un término.
+        let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+        for (i, t) in voc.terms.iter().enumerate() {
+            if let Some(table) = &t.table
+                && let Some(other) = seen.insert(table.as_str(), t.id.as_str())
+            {
+                self.err(
+                    f,
+                    &format!("terms[{i}].table"),
+                    format!("la tabla `{table}` ya es del término `{other}`"),
+                );
+            }
         }
     }
 
@@ -814,6 +862,13 @@ impl<'a> V<'a> {
                 );
                 for (j, a) in fields.iter().enumerate() {
                     self.attribute(f, &format!("{p}.{name}[{j}]"), a);
+                    if a.column.is_some() {
+                        self.err(
+                            f,
+                            &format!("{p}.{name}[{j}].column"),
+                            "`column` solo va en el vocabulario",
+                        );
+                    }
                 }
             }
             if o.kind == OperationKind::Event && !o.output.is_empty() {
@@ -1302,6 +1357,116 @@ impl<'a> V<'a> {
         }
         if !matches!(o.flow.last(), Some(FlowStep::Return { .. })) {
             self.err(f, &format!("{p}.flow"), "el flujo termina con `return`");
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Escenarios
+
+    fn scenarios(&mut self, s: &'a Scenarios) {
+        let f = SCENARIOS;
+        self.unique(
+            f,
+            s.scenarios
+                .iter()
+                .enumerate()
+                .map(|(i, x)| (format!("scenarios[{i}]"), x.id.as_str())),
+        );
+        let ops: BTreeSet<&str> = self
+            .set
+            .operations
+            .iter()
+            .flat_map(|o| &o.operations)
+            .map(|o| o.id.as_str())
+            .collect();
+        for (i, sc) in s.scenarios.iter().enumerate() {
+            let p = format!("scenarios[{i}]");
+            self.id_format(f, &format!("{p}.id"), &sc.id, &SNAKE, "snake_case");
+            if sc.steps.is_empty() {
+                self.err(
+                    f,
+                    &format!("{p}.steps"),
+                    "un escenario tiene al menos un paso",
+                );
+            }
+            // `uniq` siempre está; lo demás, si lo capturó un paso anterior.
+            let mut known: BTreeSet<String> = BTreeSet::from(["uniq".to_owned()]);
+            for (j, st) in sc.steps.iter().enumerate() {
+                let sp = format!("{p}.steps[{j}]");
+                let mut texts: Vec<String> = st.headers.values().cloned().collect();
+                if let Some(b) = &st.body {
+                    texts.push(b.to_string());
+                }
+                match (&st.call, &st.sql) {
+                    (Some(_), Some(_)) | (None, None) => {
+                        self.err(f, &sp, "cada paso es o `call` o `sql`");
+                    }
+                    (Some(call), None) => {
+                        texts.push(call.clone());
+                        if PASCAL.is_match(call) {
+                            if !ops.contains(call.as_str()) {
+                                self.err(
+                                    f,
+                                    &format!("{sp}.call"),
+                                    format!("la operación `{call}` no está en operations.json"),
+                                );
+                            }
+                        } else if !SCENARIO_CALL.is_match(call) {
+                            self.err(
+                                f,
+                                &format!("{sp}.call"),
+                                format!(
+                                    "`{call}`: se espera `MÉTODO /ruta` o el id de una operación"
+                                ),
+                            );
+                        }
+                    }
+                    (None, Some(sql)) => {
+                        texts.extend(sql.args.iter().cloned());
+                        if sql.module.trim().is_empty() {
+                            self.err(f, &format!("{sp}.sql.module"), "falta el módulo");
+                        }
+                        if sql.query.trim().is_empty() {
+                            self.err(f, &format!("{sp}.sql.query"), "falta la sentencia");
+                        }
+                        if st.expect.is_some() || st.body.is_some() || !st.headers.is_empty() {
+                            self.err(
+                                f,
+                                &sp,
+                                "un paso `sql` no lleva `expect`, `body` ni `headers`",
+                            );
+                        }
+                    }
+                }
+                for t in &texts {
+                    for c in PLACEHOLDER.captures_iter(t) {
+                        if !known.contains(&c[1]) {
+                            self.err(
+                                f,
+                                &sp,
+                                format!("`{{{{{}}}}}` no lo captura ningún paso anterior", &c[1]),
+                            );
+                        }
+                    }
+                }
+                for (name, path) in &st.capture {
+                    if !SNAKE.is_match(name) {
+                        self.err(
+                            f,
+                            &format!("{sp}.capture.{name}"),
+                            "el nombre de una captura va en snake_case",
+                        );
+                    }
+                    if !path.starts_with('$') {
+                        self.err(
+                            f,
+                            &format!("{sp}.capture.{name}"),
+                            format!("`{path}`: la ruta empieza por `$` (`$.session.access_token`)"),
+                        );
+                    }
+                    known.insert(name.clone());
+                }
+            }
         }
     }
 

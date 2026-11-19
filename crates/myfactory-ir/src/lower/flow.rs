@@ -46,6 +46,7 @@ fn synthetic(id: &str, attributes: Vec<Attribute>) -> Term {
         name: id.to_owned(),
         description: None,
         attributes,
+        table: None,
         trace: Vec::new(),
         confidence: Confidence::High,
         status: Status::Edited,
@@ -275,6 +276,7 @@ impl Lower<'_> {
                                 values: Vec::new(),
                                 reference: None,
                                 description: None,
+                                column: None,
                             })
                             .collect(),
                     )

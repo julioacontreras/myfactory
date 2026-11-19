@@ -21,7 +21,7 @@ use crate::emit::header;
 use crate::names::{crate_name, ident};
 
 /// Identificador de SQL entre comillas.
-fn q(s: &str) -> String {
+pub(crate) fn q(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
@@ -30,7 +30,7 @@ fn lit(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-fn sql_type(ty: &IrType) -> &'static str {
+pub(crate) fn sql_type(ty: &IrType) -> &'static str {
     match ty {
         IrType::Integer => "bigint",
         IrType::Decimal => "numeric",
@@ -44,7 +44,7 @@ fn sql_type(ty: &IrType) -> &'static str {
 
 /// Valor por defecto de una columna obligatoria (para añadirla a una tabla
 /// con filas).
-fn sql_default(ir: &Ir, ty: &IrType) -> String {
+pub(crate) fn sql_default(ir: &Ir, ty: &IrType) -> String {
     match ty {
         IrType::Integer | IrType::Decimal => "0".into(),
         IrType::Boolean => "false".into(),

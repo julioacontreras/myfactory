@@ -86,6 +86,10 @@ pub struct Attribute {
     pub reference: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Columna de la que sale en la base de datos del legacy (la tabla es la
+    /// de su término). Solo en el vocabulario.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<String>,
 }
 
 /// Término del dominio (SBVR): una entidad con sus atributos. Las relaciones
@@ -100,6 +104,10 @@ pub struct Term {
     pub description: Option<String>,
     #[serde(default)]
     pub attributes: Vec<Attribute>,
+    /// Tabla de la que sale en la base de datos del legacy
+    /// (`public.auth_users`), si el módulo tiene tablas en un reparto aprobado.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
     /// Origen en `legacy/`. Vacío solo si `status` es `edited`.
     #[serde(default)]
     pub trace: Vec<Trace>,
@@ -582,4 +590,82 @@ pub struct Screen {
 pub struct Screens {
     pub version: String,
     pub screens: Vec<Screen>,
+}
+
+/// `scenarios.json`: recorridos de prueba con estado de un módulo `api`, que
+/// el Verifier ejecuta en la fase `stack` (cada módulo con su base de datos,
+/// como en el compose de Ship). Los escribe la persona; no los usa el
+/// generador.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Scenarios {
+    pub version: String,
+    pub scenarios: Vec<Scenario>,
+}
+
+/// Un recorrido: pasos en orden; el primero que falla corta el resto.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario {
+    /// snake_case (`registro_y_login`).
+    pub id: String,
+    pub description: String,
+    pub steps: Vec<ScenarioStep>,
+}
+
+/// Un paso: una llamada a una operación del módulo o una sentencia SQL en la
+/// base de datos de un módulo del proyecto (para preparar datos que no se
+/// pueden crear por la API, como activar una cuenta sin su correo).
+///
+/// En los textos, `{{uniq}}` es un valor único de la validación y
+/// `{{<captura>}}` lo que capturó un paso anterior.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioStep {
+    /// `POST /auth/login` (método y ruta, con los parámetros ya puestos) o el
+    /// id de la operación (`Login`), que va a su ruta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    /// Cuerpo JSON de la llamada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<StepExpect>,
+    /// Valores de la respuesta para los pasos siguientes: nombre → ruta
+    /// (`$.session.access_token`). En un paso `sql`, de la primera fila
+    /// (`$.<columna>`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub capture: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sql: Option<SqlStep>,
+}
+
+/// Lo que se espera de una llamada. Sin `expect`: un código 2xx.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct StepExpect {
+    /// Código HTTP exacto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// El `reason` del error de negocio (`INVALID_CREDENTIALS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Rutas que tienen que venir en la respuesta y no ser nulas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub has: Vec<String>,
+}
+
+/// SQL en la base de datos de un módulo (la de su compose de Ship).
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SqlStep {
+    /// El módulo dueño de la base de datos (`auth`).
+    pub module: String,
+    /// Con parámetros `$1`, `$2`... (`UPDATE auth."user" SET is_active = true WHERE email = $1`).
+    pub query: String,
+    /// Valores de los parámetros, como texto.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
 }

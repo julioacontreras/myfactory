@@ -810,6 +810,8 @@ pub struct CodePlan {
     pub planning_seconds: f64,
     /// Ciclos por tarea si no se eligen al aprobar.
     pub default_cycles: i32,
+    /// Cambio pedido con un prompt ('' = el plan completo del módulo).
+    pub request: String,
     /// Vacío en los listados.
     pub tasks: Vec<CodeTask>,
     pub created_at: Option<DateTime<Utc>>,
@@ -834,6 +836,7 @@ impl From<myfactory_proto::code::v1::Plan> for CodePlan {
             tokens_written: p.tokens_written,
             planning_seconds: p.planning_ms as f64 / 1000.0,
             default_cycles: p.default_cycles,
+            request: p.request,
             created_at: ts(p.created_at),
             updated_at: ts(p.updated_at),
             tasks: p.tasks.into_iter().map(Into::into).collect(),
@@ -851,6 +854,14 @@ impl From<myfactory_proto::code::v1::Plan> for CodePlan {
 #[derive(Serialize, ToSchema)]
 pub struct CodePlanList {
     pub plans: Vec<CodePlan>,
+}
+
+#[derive(Deserialize, ToSchema, Default)]
+pub struct CreatePlanIn {
+    /// Cambio pedido con un prompt sobre el código que ya tiene el módulo.
+    /// Vacío o sin cuerpo = el plan completo del módulo.
+    #[serde(default)]
+    pub request: String,
 }
 
 #[derive(Deserialize, ToSchema, Default)]
@@ -1122,12 +1133,12 @@ pub struct JiraCheck {
 pub struct ValidationCase {
     pub id: String,
     pub module: String,
-    /// isolated, connected o service_down.
+    /// isolated, connected, service_down o stack.
     pub phase: String,
     /// http o grpc.
     pub transport: String,
     pub operation: String,
-    /// contract, minimal, invalid, not_found, rule o service_down.
+    /// contract, minimal, invalid, not_found, rule, service_down o scenario.
     pub kind: String,
     pub description: String,
     pub request: String,
@@ -1138,6 +1149,23 @@ pub struct ValidationCase {
     pub ms: i64,
     /// Para ver su recorrido en los logs.
     pub tracking_id: String,
+    /// Los pasos de un escenario (`scenario`, fase `stack`).
+    pub steps: Vec<ScenarioStep>,
+}
+
+/// Un paso de un escenario de `rules/scenarios.json`.
+#[derive(Serialize, ToSchema)]
+pub struct ScenarioStep {
+    /// `POST /auth/login` o `SQL auth`.
+    pub label: String,
+    /// La petición o la sentencia, con los valores ya puestos.
+    pub request: String,
+    pub expected: String,
+    pub actual: String,
+    pub passed: bool,
+    /// No se ejecutó: falló un paso anterior.
+    pub skipped: bool,
+    pub ms: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1249,6 +1277,19 @@ impl From<myfactory_proto::validation::v1::Validation> for Validation {
                     skipped: c.skipped,
                     ms: c.ms,
                     tracking_id: c.tracking_id,
+                    steps: c
+                        .steps
+                        .into_iter()
+                        .map(|s| ScenarioStep {
+                            label: s.label,
+                            request: s.request,
+                            expected: s.expected,
+                            actual: s.actual,
+                            passed: s.passed,
+                            skipped: s.skipped,
+                            ms: s.ms,
+                        })
+                        .collect(),
                 })
                 .collect(),
             passed: v.passed,

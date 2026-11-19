@@ -22,6 +22,7 @@ pub use config::Config;
 pub use state::AppState;
 
 use routes::{
+    databases,
     analysis, code, ir, logs, modules, projects, ship, tickets, tracking, validation, values,
     workspace,
 };
@@ -81,6 +82,13 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(analysis::get_analysis))
         .routes(routes!(analysis::get_analysis_pdf))
         .routes(routes!(analysis::get_graph))
+        .routes(routes!(databases::import_database, databases::list_databases))
+        .routes(routes!(databases::get_database))
+        .routes(routes!(databases::save_database_split))
+        .routes(routes!(databases::approve_database_split))
+        .routes(routes!(databases::write_database_migration))
+        .routes(routes!(databases::connect_database))
+        .routes(routes!(databases::detect_legacy_databases, databases::import_legacy_database))
         .routes(routes!(code::list_plans))
         .routes(routes!(code::create_plan, code::list_module_plans))
         .routes(routes!(code::get_plan))

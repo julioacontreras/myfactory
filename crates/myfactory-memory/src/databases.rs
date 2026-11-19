@@ -1,0 +1,1015 @@
+//! Bases de datos del legacy: `databases/<nombre>/` en el workspace.
+//!
+//! - `schema.sql`: el DDL de la base de datos grande, tal cual llegó.
+//! - `split.json`: el reparto de sus tablas por módulo (`dbschema/v1`), que
+//!   propone myfactory-analyzer y revisa una persona.
+//! - `split/<módulo>.sql`: el DDL de cada servicio, escrito al aprobar el
+//!   reparto (en el mismo commit que la aprobación).
+//!
+//! En la tabla `databases` solo va lo que no es contenido: de dónde salió el
+//! DDL, cuántas tablas tiene y la aprobación del reparto.
+
+use chrono::{DateTime, Utc};
+use myfactory_proto::memory::v1::{
+    ApproveDatabaseSplitRequest, ConnectDatabaseRequest, Database, DetectLegacyDatabasesRequest,
+    DetectLegacyDatabasesResponse, GetDatabaseRequest, ImportDatabaseSchemaRequest,
+    ImportLegacyDatabaseRequest, LegacyDatabase, ListDatabasesRequest, ListDatabasesResponse,
+    SaveDatabaseSplitRequest, WriteDatabaseMigrationRequest,
+    database_service_server::DatabaseService,
+};
+use myfactory_proto::tracking::v1::StepStatus;
+use sqlx::{Row, postgres::PgRow};
+use tonic::{Request, Response, Status};
+use uuid::Uuid;
+
+use crate::error::{Error, Result, invalid, not_found, parse_uuid};
+use crate::projects::{load, timestamp};
+use crate::workspace::{SLUG, sync_graph};
+use crate::{Ctx, git, lock, modules, tracker};
+
+/// Carpeta de las bases de datos en el workspace (reservada, como `legacy/`).
+pub const DATABASES_DIR: &str = "databases";
+pub const SCHEMA_FILE: &str = "schema.sql";
+pub const SPLIT_FILE: &str = "split.json";
+/// Tamaño máximo del DDL.
+pub const MAX_SCHEMA_BYTES: usize = 32 * 1024 * 1024;
+const MAX_SPLIT_BYTES: u64 = 16 * 1024 * 1024;
+
+const COLUMNS: &str = "project_id, name, source, tables, schema_commit, split_commit, \
+    approved_by, approved_at, updated_at";
+
+pub struct Databases {
+    pub ctx: std::sync::Arc<Ctx>,
+}
+
+struct Row_ {
+    project_id: Uuid,
+    name: String,
+    source: String,
+    tables: i32,
+    schema_commit: String,
+    split_commit: String,
+    approved_by: String,
+    approved_at: Option<DateTime<Utc>>,
+    updated_at: DateTime<Utc>,
+}
+
+impl Row_ {
+    fn from_row(r: &PgRow) -> sqlx::Result<Self> {
+        Ok(Self {
+            project_id: r.try_get("project_id")?,
+            name: r.try_get("name")?,
+            source: r.try_get("source")?,
+            tables: r.try_get("tables")?,
+            schema_commit: r.try_get("schema_commit")?,
+            split_commit: r.try_get("split_commit")?,
+            approved_by: r.try_get("approved_by")?,
+            approved_at: r.try_get("approved_at")?,
+            updated_at: r.try_get("updated_at")?,
+        })
+    }
+
+    fn to_proto(&self, split_json: String, ddl_files: Vec<String>) -> Database {
+        Database {
+            project_id: self.project_id.to_string(),
+            name: self.name.clone(),
+            path: dir(&self.name),
+            source: self.source.clone(),
+            tables: self.tables,
+            schema_commit: self.schema_commit.clone(),
+            split_json,
+            split_commit: self.split_commit.clone(),
+            approved_by: self.approved_by.clone(),
+            approved_at: self.approved_at.map(timestamp),
+            updated_at: Some(timestamp(self.updated_at)),
+            ddl_files,
+            schema_sql: String::new(),
+            migration_files: Vec::new(),
+        }
+    }
+}
+
+pub fn dir(name: &str) -> String {
+    format!("{DATABASES_DIR}/{name}")
+}
+
+fn validate_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if !SLUG.is_match(name) {
+        return Err(invalid(format!(
+            "el nombre de la base de datos '{name}' no es válido: usa minúsculas, números y guiones y empieza por una letra"
+        )));
+    }
+    // `connect` es una ruta de la API (POST .../databases/connect).
+    if name == "connect" {
+        return Err(invalid("'connect' está reservado: elige otro nombre"));
+    }
+    Ok(name.to_owned())
+}
+
+fn who(s: &str) -> String {
+    if s.trim().is_empty() {
+        "usuario".to_owned()
+    } else {
+        s.trim().chars().take(100).collect()
+    }
+}
+
+async fn load_db<'e, E>(executor: E, project_id: Uuid, name: &str) -> Result<Row_>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM databases WHERE project_id = $1 AND name = $2"
+    )))
+    .bind(project_id)
+    .bind(name)
+    .fetch_optional(executor)
+    .await?
+    .ok_or_else(|| not_found(format!("la base de datos {name} no existe")))?;
+    Ok(Row_::from_row(&row)?)
+}
+
+/// Un fichero de `databases/<nombre>/` en `commit`, como texto.
+async fn read(repo: &std::path::Path, commit: &str, path: &str) -> Result<Option<String>> {
+    match git::read_blob(
+        repo,
+        commit,
+        path,
+        MAX_SPLIT_BYTES.max(MAX_SCHEMA_BYTES as u64),
+    )
+    .await?
+    {
+        Some((_, true)) => Err(Error::FailedPrecondition(format!(
+            "{path} es demasiado grande"
+        ))),
+        Some((bytes, false)) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        None => Ok(None),
+    }
+}
+
+/// Los ficheros de `databases/<nombre>/<sub>/` que hay en `commit`.
+async fn files_in(repo: &std::path::Path, commit: &str, name: &str, sub: &str) -> Vec<String> {
+    git::ls_tree(repo, commit, &format!("{}/{sub}", dir(name)), false)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| !e.is_dir)
+        .map(|e| e.path)
+        .collect()
+}
+
+impl Databases {
+    fn modules(&self) -> modules::Modules {
+        modules::Modules {
+            ctx: self.ctx.clone(),
+        }
+    }
+
+    async fn proto(&self, row: &Row_) -> Result<Database> {
+        let project = load(&self.ctx.pool, row.project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let split = read(&repo, &main, &format!("{}/{SPLIT_FILE}", dir(&row.name)))
+            .await?
+            .unwrap_or_default();
+        let files = files_in(&repo, &main, &row.name, "split").await;
+        let mut db = row.to_proto(split, files);
+        db.migration_files = files_in(&repo, &main, &row.name, "migration").await;
+        Ok(db)
+    }
+
+    pub async fn import(&self, req: ImportDatabaseSchemaRequest) -> Result<Database> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let name = validate_name(&req.name)?;
+        let source = match req.source.trim() {
+            "" | "upload" => "upload",
+            "legacy" => "legacy",
+            "connection" => "connection",
+            other => return Err(invalid(format!("source no válido: {other}"))),
+        };
+        if req.sql.len() > MAX_SCHEMA_BYTES {
+            return Err(invalid(format!(
+                "el DDL supera {} MiB",
+                MAX_SCHEMA_BYTES / 1024 / 1024
+            )));
+        }
+        let sql = String::from_utf8(req.sql).map_err(|_| invalid("el DDL debe ser texto UTF-8"))?;
+        let parsed = myfactory_dbschema::parse(&sql);
+        if parsed.schema.tables.is_empty() {
+            return Err(invalid(format!(
+                "no hay ninguna tabla en el DDL ({} sentencias leídas): sube un `pg_dump --schema-only`",
+                parsed.statements
+            )));
+        }
+        let tables = parsed.schema.tables.len() as i32;
+        let who = who(&req.requested_by);
+
+        let mut tx = lock::project(&self.ctx.pool, project_id).await?;
+        let project = load(&mut *tx, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let ops = vec![git::TreeOp::WriteFile {
+            path: format!("{}/{SCHEMA_FILE}", dir(&name)),
+            content: sql.into_bytes(),
+        }];
+        let commit = self
+            .modules()
+            .commit_ops(
+                &repo,
+                &main,
+                &ops,
+                &format!("databases: schema de {name} ({tables} tablas, {source}) por {who}"),
+            )
+            .await?;
+        let changed = commit != main;
+        // Si el schema cambia, el reparto aprobado ya no vale.
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO databases (project_id, name, source, tables, schema_commit) \
+             VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (project_id, name) DO UPDATE SET source = EXCLUDED.source, \
+               tables = EXCLUDED.tables, schema_commit = EXCLUDED.schema_commit, \
+               split_commit = CASE WHEN $6 THEN '' ELSE databases.split_commit END, \
+               approved_by = CASE WHEN $6 THEN '' ELSE databases.approved_by END, \
+               approved_at = CASE WHEN $6 THEN NULL ELSE databases.approved_at END, \
+               updated_at = now() \
+             RETURNING {COLUMNS}"
+        )))
+        .bind(project_id)
+        .bind(&name)
+        .bind(source)
+        .bind(tables)
+        .bind(&commit)
+        .bind(changed)
+        .fetch_one(&mut *tx)
+        .await?;
+        let row = Row_::from_row(&row)?;
+        tx.commit().await?;
+
+        let mut step = tracker::step(
+            &project_id.to_string(),
+            "database.schema_imported",
+            StepStatus::Succeeded,
+            format!("Schema de la base de datos {name}: {tables} tablas ({source}), por {who}"),
+        );
+        step.commit = commit.clone();
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+        if changed {
+            sync_graph(
+                &self.ctx,
+                &project,
+                &main,
+                &commit,
+                &[format!("{}/{SCHEMA_FILE}", dir(&name))],
+            )
+            .await;
+        }
+        self.proto(&row).await
+    }
+
+    pub async fn list(&self, req: ListDatabasesRequest) -> Result<ListDatabasesResponse> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        load(&self.ctx.pool, project_id).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM databases WHERE project_id = $1 ORDER BY name"
+        )))
+        .bind(project_id)
+        .fetch_all(&self.ctx.pool)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in &rows {
+            // En el listado, sin el contenido del reparto.
+            out.push(Row_::from_row(r)?.to_proto(String::new(), Vec::new()));
+        }
+        Ok(ListDatabasesResponse { databases: out })
+    }
+
+    pub async fn get(&self, req: GetDatabaseRequest) -> Result<Database> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let row = load_db(&self.ctx.pool, project_id, req.name.trim()).await?;
+        let mut db = self.proto(&row).await?;
+        if req.with_schema {
+            let project = load(&self.ctx.pool, project_id).await?;
+            let repo = project.repo();
+            let main = git::head(&repo).await?;
+            db.schema_sql = read(&repo, &main, &format!("{}/{SCHEMA_FILE}", dir(&row.name)))
+                .await?
+                .unwrap_or_default();
+        }
+        Ok(db)
+    }
+
+    /// El schema y los módulos con los que se valida un reparto.
+    async fn schema_and_modules(
+        &self,
+        repo: &std::path::Path,
+        commit: &str,
+        project_id: Uuid,
+        name: &str,
+    ) -> Result<(myfactory_dbschema::Schema, Vec<String>)> {
+        let sql = read(repo, commit, &format!("{}/{SCHEMA_FILE}", dir(name)))
+            .await?
+            .ok_or_else(|| {
+                Error::FailedPrecondition(format!("{}/{SCHEMA_FILE} no está en main", dir(name)))
+            })?;
+        let schema = myfactory_dbschema::parse(&sql).schema;
+        let modules: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM modules WHERE project_id = $1 ORDER BY name")
+                .bind(project_id)
+                .fetch_all(&self.ctx.pool)
+                .await?;
+        Ok((schema, modules))
+    }
+
+    pub async fn save_split(&self, req: SaveDatabaseSplitRequest) -> Result<Database> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let name = validate_name(&req.name)?;
+        if req.split_json.len() as u64 > MAX_SPLIT_BYTES {
+            return Err(invalid("el reparto supera 16 MiB"));
+        }
+        let mut split: myfactory_dbschema::Split = serde_json::from_str(&req.split_json)
+            .map_err(|e| invalid(format!("el reparto no es válido: {e}")))?;
+        let who = who(&req.requested_by);
+        let mut tx = lock::project(&self.ctx.pool, project_id).await?;
+        load_db(&mut *tx, project_id, &name).await?;
+        let project = load(&mut *tx, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let (schema, modules) = self
+            .schema_and_modules(&repo, &main, project_id, &name)
+            .await?;
+        let problems = myfactory_dbschema::check(&schema, &split, &modules);
+        if !problems.is_empty() {
+            return Err(invalid(format!(
+                "el reparto no es válido; no se ha guardado nada:\n{}",
+                problems.into_iter().take(30).collect::<Vec<_>>().join("\n")
+            )));
+        }
+        // Las FKs que cruzan, con lo que decidió la persona.
+        split.cross_fks = myfactory_dbschema::cross_fks(&schema, &split);
+        split.version = myfactory_dbschema::VERSION.into();
+        let mut text =
+            serde_json::to_string_pretty(&split).map_err(|e| Error::Internal(e.into()))?;
+        text.push('\n');
+        let ops = vec![git::TreeOp::WriteFile {
+            path: format!("{}/{SPLIT_FILE}", dir(&name)),
+            content: text.into_bytes(),
+        }];
+        let commit = self
+            .modules()
+            .commit_ops(
+                &repo,
+                &main,
+                &ops,
+                &format!("databases: reparto de {name} por {who}"),
+            )
+            .await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE databases SET split_commit = '', approved_by = '', approved_at = NULL, updated_at = now() \
+             WHERE project_id = $1 AND name = $2 RETURNING {COLUMNS}"
+        )))
+        .bind(project_id)
+        .bind(&name)
+        .fetch_one(&mut *tx)
+        .await?;
+        let row = Row_::from_row(&row)?;
+        tx.commit().await?;
+        let mut step = tracker::step(
+            &project_id.to_string(),
+            "database.split_saved",
+            StepStatus::Succeeded,
+            format!("Reparto de {name} guardado por {who}: hay que aprobarlo"),
+        );
+        step.commit = commit;
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+        self.proto(&row).await
+    }
+
+    pub async fn approve_split(&self, req: ApproveDatabaseSplitRequest) -> Result<Database> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let name = validate_name(&req.name)?;
+        let who = who(&req.approved_by);
+        let mut tx = lock::project(&self.ctx.pool, project_id).await?;
+        load_db(&mut *tx, project_id, &name).await?;
+        let project = load(&mut *tx, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let text = read(&repo, &main, &format!("{}/{SPLIT_FILE}", dir(&name)))
+            .await?
+            .ok_or_else(|| {
+                Error::FailedPrecondition(
+                    "no hay reparto guardado: guárdalo antes de aprobarlo".into(),
+                )
+            })?;
+        let split: myfactory_dbschema::Split = serde_json::from_str(&text)
+            .map_err(|e| Error::FailedPrecondition(format!("split.json no es válido: {e}")))?;
+        let (schema, modules) = self
+            .schema_and_modules(&repo, &main, project_id, &name)
+            .await?;
+        let problems = myfactory_dbschema::check(&schema, &split, &modules);
+        if !problems.is_empty() {
+            return Err(Error::FailedPrecondition(format!(
+                "el reparto ya no encaja con el schema o los módulos:\n{}",
+                problems.into_iter().take(30).collect::<Vec<_>>().join("\n")
+            )));
+        }
+        let pending: Vec<&str> = split
+            .tables
+            .iter()
+            .filter(|t| t.owner.is_none())
+            .map(|t| t.table.as_str())
+            .collect();
+        if !pending.is_empty() {
+            return Err(Error::FailedPrecondition(format!(
+                "hay {} tablas sin dueño: asígnalas antes de aprobar ({})",
+                pending.len(),
+                pending
+                    .iter()
+                    .take(10)
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        // El DDL de cada servicio, en el mismo commit. Se quitan los de
+        // módulos que ya no tienen tablas.
+        let mut ops = vec![git::TreeOp::Remove {
+            path: format!("{}/split", dir(&name)),
+        }];
+        for m in split.modules() {
+            ops.push(git::TreeOp::WriteFile {
+                path: format!("{}/split/{m}.sql", dir(&name)),
+                content: myfactory_dbschema::ddl_for(&schema, &split, &m).into_bytes(),
+            });
+        }
+        let commit = self
+            .modules()
+            .commit_ops(
+                &repo,
+                &main,
+                &ops,
+                &format!("databases: reparto de {name} aprobado por {who} (DDL por servicio)"),
+            )
+            .await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE databases SET split_commit = $3, approved_by = $4, approved_at = now(), updated_at = now() \
+             WHERE project_id = $1 AND name = $2 RETURNING {COLUMNS}"
+        )))
+        .bind(project_id)
+        .bind(&name)
+        .bind(&commit)
+        .bind(&who)
+        .fetch_one(&mut *tx)
+        .await?;
+        let row = Row_::from_row(&row)?;
+        tx.commit().await?;
+        let mut step = tracker::step(
+            &project_id.to_string(),
+            "database.split_approved",
+            StepStatus::Succeeded,
+            format!(
+                "Reparto de {name} aprobado por {who}: DDL de {} servicios",
+                split.modules().len()
+            ),
+        );
+        step.commit = commit;
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+        self.proto(&row).await
+    }
+}
+
+impl Databases {
+    pub async fn write_migration(&self, req: WriteDatabaseMigrationRequest) -> Result<Database> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let name = validate_name(&req.name)?;
+        let who = who(&req.requested_by);
+        let mut tx = lock::project(&self.ctx.pool, project_id).await?;
+        let row = load_db(&mut *tx, project_id, &name).await?;
+        if row.split_commit.is_empty() {
+            return Err(Error::FailedPrecondition(
+                "el reparto no está aprobado: apruébalo antes de preparar la migración".into(),
+            ));
+        }
+        let project = load(&mut *tx, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let text = read(&repo, &main, &format!("{}/{SPLIT_FILE}", dir(&name)))
+            .await?
+            .ok_or_else(|| Error::FailedPrecondition("no hay split.json".into()))?;
+        let split: myfactory_dbschema::Split = serde_json::from_str(&text)
+            .map_err(|e| Error::FailedPrecondition(format!("split.json no es válido: {e}")))?;
+        let sql = read(&repo, &main, &format!("{}/{SCHEMA_FILE}", dir(&name)))
+            .await?
+            .unwrap_or_default();
+        let legacy = myfactory_dbschema::parse(&sql).schema;
+
+        let mut ops = vec![git::TreeOp::Remove {
+            path: format!("{}/migration", dir(&name)),
+        }];
+        let mut readme = format!(
+            "# Migración de datos de {name}\n\n\
+             Generado por myfactory desde el reparto aprobado (commit {split_commit}) y el vocabulario de cada módulo \
+             (`table` y `column`). Cada `<módulo>.sql` copia sus tablas legacy a las del servicio, en orden de \
+             dependencias, y se puede repetir.\n\n\
+             1. Arranca el servicio con su base de datos vacía: crea sus tablas (`src/generated/schema.sql`).\n\
+             2. Monta la BD legacy en esa base de datos como el esquema `legacy` (instrucciones al principio de cada fichero).\n\
+             3. `psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f <módulo>.sql`.\n",
+            split_commit = &row.split_commit[..row.split_commit.len().min(12)],
+        );
+        let mut written = 0;
+        for m in split.modules() {
+            let tables = split
+                .tables
+                .iter()
+                .filter(|t| t.owner.as_deref() == Some(m.as_str()))
+                .count();
+            let _ = std::fmt::Write::write_fmt(
+                &mut readme,
+                format_args!("\n## {m} ({tables} tablas)\n\n"),
+            );
+            let rules = modules::Modules::read_rules(&repo, &main, &m)
+                .await
+                .unwrap_or_default();
+            let (set, issues) = myfactory_rules::RuleSet::parse(&rules);
+            let vocabulary =
+                set.vocabulary
+                    .clone()
+                    .unwrap_or_else(|| myfactory_rules::Vocabulary {
+                        version: myfactory_rules::VERSION.into(),
+                        terms: Vec::new(),
+                    });
+            if !vocabulary.terms.iter().any(|t| t.table.is_some()) {
+                readme.push_str(
+                    "Pendiente: su vocabulario no dice de qué tablas sale. Vuelve a extraer sus reglas con el reparto aprobado.\n",
+                );
+                continue;
+            }
+            let ir = if issues.is_empty() {
+                myfactory_ir::lower(&m, &set).ok()
+            } else {
+                None
+            };
+            let Some(ir) = ir else {
+                readme.push_str("Pendiente: sus reglas tienen problemas; corrígelas y vuelve a generar la migración.\n");
+                continue;
+            };
+            let mig = myfactory_codegen_rust::migration::migration_sql(&ir, &vocabulary, &legacy);
+            for l in &mig.mapped {
+                let _ = std::fmt::Write::write_fmt(&mut readme, format_args!("- {l}\n"));
+            }
+            if !mig.pending.is_empty() {
+                readme.push_str("\nA mano:\n\n");
+                for p in &mig.pending {
+                    let _ = std::fmt::Write::write_fmt(&mut readme, format_args!("- {p}\n"));
+                }
+            }
+            if !mig.mapped.is_empty() {
+                written += 1;
+                ops.push(git::TreeOp::WriteFile {
+                    path: format!("{}/migration/{m}.sql", dir(&name)),
+                    content: mig.sql.into_bytes(),
+                });
+            }
+        }
+        ops.push(git::TreeOp::WriteFile {
+            path: format!("{}/migration/README.md", dir(&name)),
+            content: readme.into_bytes(),
+        });
+        let commit = self
+            .modules()
+            .commit_ops(
+                &repo,
+                &main,
+                &ops,
+                &format!("databases: plan de migración de {name} ({written} servicios) por {who}"),
+            )
+            .await?;
+        tx.commit().await?;
+        let mut step = tracker::step(
+            &project_id.to_string(),
+            "database.migration_written",
+            StepStatus::Succeeded,
+            format!("Plan de migración de {name}: {written} servicios, por {who}"),
+        );
+        step.commit = commit;
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+        self.proto(&row).await
+    }
+}
+
+/// Una base de datos que se puede leer del legacy, antes de leerla.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    /// prisma, migrations o sql.
+    pub kind: &'static str,
+    /// Fichero o carpeta.
+    pub path: String,
+    /// En el orden en que se leen.
+    pub files: Vec<String>,
+}
+
+/// Orden natural: `V2__x.sql` antes que `V10__x.sql`.
+fn natural_key(s: &str) -> Vec<(u8, u64, String)> {
+    let mut out = Vec::new();
+    let mut num = String::new();
+    let mut text = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            if !text.is_empty() {
+                out.push((1, 0, std::mem::take(&mut text)));
+            }
+            num.push(c);
+        } else {
+            if !num.is_empty() {
+                out.push((0, num.parse().unwrap_or(u64::MAX), std::mem::take(&mut num)));
+            }
+            text.push(c);
+        }
+    }
+    if !num.is_empty() {
+        out.push((0, num.parse().unwrap_or(u64::MAX), num));
+    }
+    if !text.is_empty() {
+        out.push((1, 0, text));
+    }
+    out
+}
+
+/// Agrupa los ficheros de `legacy/` en posibles bases de datos.
+pub fn candidates(paths: &[String]) -> Vec<Candidate> {
+    const SKIP: &[&str] = &[
+        "/node_modules/",
+        "/vendor/",
+        "/dist/",
+        "/build/",
+        "/.git/",
+        "/test/",
+        "/tests/",
+        "/__tests__/",
+    ];
+    let paths: Vec<&String> = paths
+        .iter()
+        .filter(|p| p.starts_with(&format!("{}/", crate::workspace::LEGACY_DIR)))
+        .filter(|p| !SKIP.iter().any(|s| format!("/{p}").contains(s)))
+        .collect();
+    let mut out = Vec::new();
+    // schema.prisma (o varios .prisma en una carpeta `schema/`).
+    let mut prisma: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for p in paths.iter().filter(|p| p.ends_with(".prisma")) {
+        let (dir, _) = p.rsplit_once('/').unwrap_or(("", p));
+        let key = if dir.ends_with("/schema") {
+            dir.to_owned()
+        } else {
+            (*p).clone()
+        };
+        prisma.entry(key).or_default().push((*p).clone());
+    }
+    for (path, mut files) in prisma {
+        files.sort();
+        out.push(Candidate {
+            kind: "prisma",
+            path,
+            files,
+        });
+    }
+    // Carpetas de migraciones: todo .sql por debajo, en orden natural.
+    let mut migrations: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    let mut in_migrations: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for p in paths.iter().filter(|p| p.ends_with(".sql")) {
+        if let Some(i) = p.rfind("/migrations/") {
+            let dir = p[..i + "/migrations".len()].to_owned();
+            migrations.entry(dir).or_default().push((*p).clone());
+            in_migrations.insert((*p).clone());
+        }
+    }
+    for (path, mut files) in migrations {
+        // Sin las de deshacer (`down.sql`, `*.down.sql`, `U1__x.sql`).
+        files.retain(|f| {
+            let name = f.rsplit('/').next().unwrap_or(f).to_ascii_lowercase();
+            !(name == "down.sql"
+                || name.ends_with(".down.sql")
+                || name.starts_with('u') && name.contains("__"))
+        });
+        files.sort_by_key(|f| natural_key(f));
+        if !files.is_empty() {
+            out.push(Candidate {
+                kind: "migrations",
+                path,
+                files,
+            });
+        }
+    }
+    // Otros .sql sueltos (volcados).
+    for p in paths
+        .iter()
+        .filter(|p| p.ends_with(".sql") && !in_migrations.contains(p.as_str()))
+    {
+        out.push(Candidate {
+            kind: "sql",
+            path: (*p).clone(),
+            files: vec![(*p).clone()],
+        });
+    }
+    out
+}
+
+/// Nombre propuesto: el de la importación (`legacy/<importación>/...`).
+fn suggested(path: &str) -> String {
+    let import = path.split('/').nth(1).unwrap_or("legacy");
+    let slug: String = import
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let slug = slug.trim_matches('-').to_owned();
+    if slug.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
+        slug
+    } else {
+        format!("db-{slug}")
+    }
+}
+
+impl Databases {
+    /// El schema de un candidato (y su DDL para guardar como schema.sql).
+    async fn read_candidate(
+        &self,
+        repo: &std::path::Path,
+        commit: &str,
+        c: &Candidate,
+    ) -> Result<(myfactory_dbschema::Parsed, String)> {
+        let mut text = String::new();
+        for f in &c.files {
+            let content = read(repo, commit, f).await?.unwrap_or_default();
+            text.push_str(&content);
+            text.push('\n');
+            if text.len() > MAX_SCHEMA_BYTES {
+                return Err(invalid(format!(
+                    "{} supera {} MiB",
+                    c.path,
+                    MAX_SCHEMA_BYTES / 1024 / 1024
+                )));
+            }
+        }
+        Ok(match c.kind {
+            "prisma" => {
+                let p = myfactory_dbschema::from_prisma(&text);
+                let ddl = myfactory_dbschema::schema_ddl(&p.schema, &c.path);
+                (p, ddl)
+            }
+            "migrations" => {
+                let p = myfactory_dbschema::parse(&text);
+                let ddl = myfactory_dbschema::schema_ddl(
+                    &p.schema,
+                    &format!("{} ({} migraciones)", c.path, c.files.len()),
+                );
+                (p, ddl)
+            }
+            _ => {
+                let p = myfactory_dbschema::parse(&text);
+                (p, text)
+            }
+        })
+    }
+
+    async fn legacy_candidates(
+        &self,
+        repo: &std::path::Path,
+        commit: &str,
+    ) -> Result<Vec<Candidate>> {
+        let entries = git::ls_tree(repo, commit, crate::workspace::LEGACY_DIR, true)
+            .await?
+            .unwrap_or_default();
+        let paths: Vec<String> = entries
+            .into_iter()
+            .filter(|e| !e.is_dir)
+            .map(|e| e.path)
+            .collect();
+        Ok(candidates(&paths))
+    }
+
+    pub async fn detect_legacy(
+        &self,
+        req: DetectLegacyDatabasesRequest,
+    ) -> Result<DetectLegacyDatabasesResponse> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let project = load(&self.ctx.pool, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let mut out = Vec::new();
+        // Como mucho 100: un legacy grande puede tener muchos .sql sueltos.
+        for c in self
+            .legacy_candidates(&repo, &main)
+            .await?
+            .into_iter()
+            .take(100)
+        {
+            let Ok((p, _)) = self.read_candidate(&repo, &main, &c).await else {
+                continue;
+            };
+            if p.schema.tables.is_empty() {
+                continue;
+            }
+            let mut warnings = p.warnings.clone();
+            for i in p.ignored.iter().filter(|i| i.unparsed) {
+                warnings.push(format!(
+                    "{} × {} sin entender ({})",
+                    i.kind, i.count, i.sample
+                ));
+            }
+            out.push(LegacyDatabase {
+                kind: c.kind.to_owned(),
+                suggested_name: suggested(&c.path),
+                path: c.path,
+                tables: p.schema.tables.len() as i32,
+                files: c.files.len() as i32,
+                warnings,
+            });
+        }
+        Ok(DetectLegacyDatabasesResponse { databases: out })
+    }
+
+    pub async fn import_legacy(&self, req: ImportLegacyDatabaseRequest) -> Result<Database> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let project = load(&self.ctx.pool, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let c = self
+            .legacy_candidates(&repo, &main)
+            .await?
+            .into_iter()
+            .find(|c| c.kind == req.kind && c.path == req.path)
+            .ok_or_else(|| {
+                not_found(format!(
+                    "no hay una base de datos {} en {}",
+                    req.kind, req.path
+                ))
+            })?;
+        let (_, ddl) = self.read_candidate(&repo, &main, &c).await?;
+        self.import(ImportDatabaseSchemaRequest {
+            project_id: req.project_id,
+            name: req.name,
+            sql: ddl.into_bytes(),
+            source: "legacy".into(),
+            requested_by: req.requested_by,
+        })
+        .await
+    }
+}
+
+impl Databases {
+    pub async fn connect(&self, req: ConnectDatabaseRequest) -> Result<Database> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        load(&self.ctx.pool, project_id).await?;
+        let name = validate_name(&req.name)?;
+        let url = req.url.trim();
+        if !(url.starts_with("postgres://") || url.starts_with("postgresql://")) {
+            return Err(invalid(
+                "la URL debe ser de PostgreSQL: postgres://usuario:clave@host:5432/bd",
+            ));
+        }
+        let ddl = myfactory_dbschema::introspect::introspect(url)
+            .await
+            .map_err(|e| {
+                Error::FailedPrecondition(format!("no se pudo leer la base de datos: {e}"))
+            })?;
+        self.import(ImportDatabaseSchemaRequest {
+            project_id: req.project_id,
+            name,
+            sql: ddl.into_bytes(),
+            source: "connection".into(),
+            requested_by: req.requested_by,
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_legacy_files() {
+        let paths: Vec<String> = [
+            "legacy/maia-db/prisma/schema.prisma",
+            "legacy/maia-db/prisma/migrations/20260101_init/migration.sql",
+            "legacy/maia-db/prisma/migrations/20260102_more/migration.sql",
+            "legacy/shop/db/migrations/V10__c.sql",
+            "legacy/shop/db/migrations/V2__b.sql",
+            "legacy/shop/db/migrations/V1__a.sql",
+            "legacy/shop/db/migrations/U1__a.sql",
+            "legacy/shop/dump.sql",
+            "legacy/web/node_modules/x/schema.prisma",
+            "legacy/multi/prisma/schema/a.prisma",
+            "legacy/multi/prisma/schema/b.prisma",
+            "otro/schema.sql",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let c = candidates(&paths);
+        let find =
+            |kind: &str, path: &str| c.iter().find(|x| x.kind == kind && x.path == path).cloned();
+        assert_eq!(
+            find("prisma", "legacy/maia-db/prisma/schema.prisma")
+                .unwrap()
+                .files
+                .len(),
+            1
+        );
+        assert_eq!(
+            find("prisma", "legacy/multi/prisma/schema")
+                .unwrap()
+                .files
+                .len(),
+            2
+        );
+        assert_eq!(
+            find("migrations", "legacy/maia-db/prisma/migrations")
+                .unwrap()
+                .files
+                .len(),
+            2
+        );
+        let flyway = find("migrations", "legacy/shop/db/migrations").unwrap();
+        assert_eq!(
+            flyway.files,
+            [
+                "legacy/shop/db/migrations/V1__a.sql",
+                "legacy/shop/db/migrations/V2__b.sql",
+                "legacy/shop/db/migrations/V10__c.sql"
+            ]
+        );
+        assert!(find("sql", "legacy/shop/dump.sql").is_some());
+        assert_eq!(c.len(), 5, "{c:#?}");
+        assert_eq!(suggested("legacy/maia-db/prisma/schema.prisma"), "maia-db");
+        assert_eq!(suggested("legacy/2024_app/x.sql"), "db-2024-app");
+    }
+}
+
+#[tonic::async_trait]
+impl DatabaseService for Databases {
+    async fn import_database_schema(
+        &self,
+        r: Request<ImportDatabaseSchemaRequest>,
+    ) -> std::result::Result<Response<Database>, Status> {
+        Ok(Response::new(self.import(r.into_inner()).await?))
+    }
+
+    async fn list_databases(
+        &self,
+        r: Request<ListDatabasesRequest>,
+    ) -> std::result::Result<Response<ListDatabasesResponse>, Status> {
+        Ok(Response::new(self.list(r.into_inner()).await?))
+    }
+
+    async fn get_database(
+        &self,
+        r: Request<GetDatabaseRequest>,
+    ) -> std::result::Result<Response<Database>, Status> {
+        Ok(Response::new(self.get(r.into_inner()).await?))
+    }
+
+    async fn save_database_split(
+        &self,
+        r: Request<SaveDatabaseSplitRequest>,
+    ) -> std::result::Result<Response<Database>, Status> {
+        Ok(Response::new(self.save_split(r.into_inner()).await?))
+    }
+
+    async fn write_database_migration(
+        &self,
+        r: Request<WriteDatabaseMigrationRequest>,
+    ) -> std::result::Result<Response<Database>, Status> {
+        Ok(Response::new(self.write_migration(r.into_inner()).await?))
+    }
+
+    async fn detect_legacy_databases(
+        &self,
+        r: Request<DetectLegacyDatabasesRequest>,
+    ) -> std::result::Result<Response<DetectLegacyDatabasesResponse>, Status> {
+        Ok(Response::new(self.detect_legacy(r.into_inner()).await?))
+    }
+
+    async fn import_legacy_database(
+        &self,
+        r: Request<ImportLegacyDatabaseRequest>,
+    ) -> std::result::Result<Response<Database>, Status> {
+        Ok(Response::new(self.import_legacy(r.into_inner()).await?))
+    }
+
+    async fn connect_database(
+        &self,
+        r: Request<ConnectDatabaseRequest>,
+    ) -> std::result::Result<Response<Database>, Status> {
+        Ok(Response::new(self.connect(r.into_inner()).await?))
+    }
+
+    async fn approve_database_split(
+        &self,
+        r: Request<ApproveDatabaseSplitRequest>,
+    ) -> std::result::Result<Response<Database>, Status> {
+        Ok(Response::new(self.approve_split(r.into_inner()).await?))
+    }
+}

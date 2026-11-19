@@ -17,6 +17,7 @@ mod emit;
 mod expr;
 mod flow;
 mod http;
+pub mod migration;
 pub mod names;
 mod pg;
 
@@ -70,6 +71,11 @@ pub enum GenError {
 }
 
 /// Ficheros del módulo `module` (un `service`) a partir de sus reglas.
+/// El `schema.sql` de un servicio (sus tablas en Postgres, desde la IR).
+pub fn pg_schema_sql(ir: &myfactory_ir::Ir) -> String {
+    pg::schema_sql(ir)
+}
+
 pub fn generate(module: &str, set: &RuleSet) -> Result<Vec<File>, GenError> {
     let ir = myfactory_ir::lower(module, set).map_err(GenError::Types)?;
     // Una api no tiene .proto: sus operaciones son públicas (HTTP).

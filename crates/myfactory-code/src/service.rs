@@ -17,6 +17,19 @@ use uuid::Uuid;
 
 use crate::{Ctx, store, tracker};
 
+/// Tamaño máximo del cambio pedido con un prompt.
+pub const MAX_REQUEST_CHARS: usize = 8000;
+
+/// Comienzo del cambio pedido, para los mensajes.
+pub fn preview(request: &str) -> String {
+    let line = request.lines().next().unwrap_or_default();
+    if line.chars().count() > 80 || request.lines().count() > 1 {
+        format!("{}…", line.chars().take(80).collect::<String>())
+    } else {
+        line.to_owned()
+    }
+}
+
 pub struct Coder {
     pub ctx: Arc<Ctx>,
 }
@@ -97,6 +110,14 @@ impl CodeService for Coder {
             ));
         }
         let module_id = uuid(&req.module_id, "module_id")?;
+        // Cambio pedido con un prompt: se planifica sobre el código que ya
+        // tiene el módulo.
+        let request = req.request.trim().to_owned();
+        if request.chars().count() > MAX_REQUEST_CHARS {
+            return Err(Status::invalid_argument(format!(
+                "el cambio pedido es demasiado largo (máximo {MAX_REQUEST_CHARS} caracteres)"
+            )));
+        }
         let module = self
             .ctx
             .memory
@@ -151,6 +172,26 @@ impl CodeService for Coder {
                 module.name
             )));
         }
+        if !request.is_empty()
+            && !store::module_has_done_plan(&self.ctx.pool, module_id)
+                .await
+                .map_err(db)?
+        {
+            let why = match store::module_unfinished_plan(&self.ctx.pool, module_id)
+                .await
+                .map_err(db)?
+            {
+                Some((status, left)) if status == "running" => format!(
+                    "su plan aún no ha terminado ({left} tareas sin integrar): termínalo en Modules (reintenta las bloqueadas) y luego pide cambios"
+                ),
+                Some(_) => "su plan está esperando aprobación: apruébalo en Modules y, cuando termine, pide cambios".to_owned(),
+                None => "genera primero el módulo y luego pide cambios".to_owned(),
+            };
+            return Err(Status::failed_precondition(format!(
+                "el módulo {} aún no tiene código: {why}",
+                module.name
+            )));
+        }
         let kind = match ModuleKind::try_from(module.kind) {
             Ok(ModuleKind::Frontend) => "frontend",
             Ok(ModuleKind::Api) => "api",
@@ -190,12 +231,21 @@ impl CodeService for Coder {
                 rules_commit: &rules_commit,
             },
             &who(&req.requested_by),
-            &module.plan_markdown,
+            &store::PlanSource {
+                plan_markdown: &module.plan_markdown,
+                request: &request,
+            },
             &project.head_commit,
             &effective,
         )
         .await
         .map_err(db)?;
+        if !created && plan.request != request {
+            return Err(Status::failed_precondition(format!(
+                "el módulo {} ya tiene un plan planificándose: espera a que termine",
+                module.name
+            )));
+        }
         if created {
             // El primer paso del trabajo lleva el módulo: los demás lo heredan.
             let mut step = tracker::step(
@@ -203,11 +253,20 @@ impl CodeService for Coder {
                 &plan.id.to_string(),
                 "plan.queued",
                 StepStatus::Started,
-                format!(
-                    "Plan del módulo {} en cola (pedido por {})",
-                    module.name,
-                    who(&req.requested_by)
-                ),
+                if request.is_empty() {
+                    format!(
+                        "Plan del módulo {} en cola (pedido por {})",
+                        module.name,
+                        who(&req.requested_by)
+                    )
+                } else {
+                    format!(
+                        "Cambio en {} en cola (pedido por {}): {}",
+                        module.name,
+                        who(&req.requested_by),
+                        preview(&request)
+                    )
+                },
             );
             step.module_id = req.module_id.clone();
             tracker::record_best_effort(&self.ctx.tracker, step).await;

@@ -1,0 +1,423 @@
+//! Bases de datos del legacy: subir su DDL (que se analiza enseguida), ver
+//! el reparto propuesto, guardarlo revisado y aprobarlo (myfactory-memory
+//! escribe entonces el DDL de cada servicio).
+
+use axum::Json;
+use axum::extract::{Multipart, Path, Query, State};
+use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
+use myfactory_proto::analyzer::v1 as an;
+use myfactory_proto::memory::v1 as mem;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::{IntoParams, ToSchema};
+
+use crate::error::{ApiError, ApiResult, ErrorBody};
+use crate::models::Analysis;
+use crate::state::AppState;
+
+const TAG: &str = "databases";
+const USER: &str = "usuario";
+/// Lo mismo que admite myfactory-memory.
+const MAX_SCHEMA_BYTES: usize = 32 * 1024 * 1024;
+
+/// Una base de datos del legacy (`databases/<nombre>/`).
+#[derive(Serialize, ToSchema)]
+pub struct Database {
+    pub name: String,
+    /// `databases/<nombre>`: la carpeta que se analiza.
+    pub path: String,
+    /// upload, legacy o connection.
+    pub source: String,
+    pub tables: i32,
+    pub schema_commit: String,
+    /// `split.json` (dbschema/v1); nulo si aún no se ha guardado.
+    pub split: Option<Value>,
+    /// Commit aprobado del reparto; vacío = sin aprobar.
+    pub split_commit: String,
+    pub approved_by: String,
+    pub approved_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<DateTime<Utc>>,
+    /// `split/<módulo>.sql` escritos al aprobar.
+    pub ddl_files: Vec<String>,
+    /// `migration/<módulo>.sql` y `migration/README.md` (plan de migración).
+    pub migration_files: Vec<String>,
+}
+
+fn ts(t: Option<prost_types::Timestamp>) -> Option<DateTime<Utc>> {
+    t.and_then(|t| DateTime::from_timestamp(t.seconds, t.nanos.max(0) as u32))
+}
+
+impl From<mem::Database> for Database {
+    fn from(d: mem::Database) -> Self {
+        Self {
+            split: (!d.split_json.is_empty())
+                .then(|| serde_json::from_str(&d.split_json).ok())
+                .flatten(),
+            name: d.name,
+            path: d.path,
+            source: d.source,
+            tables: d.tables,
+            schema_commit: d.schema_commit,
+            split_commit: d.split_commit,
+            approved_by: d.approved_by,
+            approved_at: ts(d.approved_at),
+            updated_at: ts(d.updated_at),
+            ddl_files: d.ddl_files,
+            migration_files: d.migration_files,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DatabaseList {
+    pub databases: Vec<Database>,
+}
+
+/// Lo que devuelve la subida: la base de datos y su análisis (ya en cola).
+#[derive(Serialize, ToSchema)]
+pub struct DatabaseImported {
+    pub database: Database,
+    pub analysis: Analysis,
+}
+
+/// Formulario de subida (multipart/form-data): el DDL en `file`.
+#[derive(ToSchema)]
+#[allow(dead_code)]
+pub struct SchemaForm {
+    #[schema(format = Binary, content_media_type = "application/sql")]
+    file: Vec<u8>,
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct ImportQuery {
+    /// Nombre de la base de datos (minúsculas, números y guiones).
+    name: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct SplitIn {
+    /// El reparto revisado (`split.json`, dbschema/v1).
+    pub split: Value,
+}
+
+/// El campo `file` del formulario, entero (un DDL cabe en memoria).
+async fn read_file(mut form: Multipart) -> ApiResult<Vec<u8>> {
+    let bad = |e: axum::extract::multipart::MultipartError| ApiError::bad_request(e.body_text());
+    let mut field = loop {
+        match form.next_field().await.map_err(bad)? {
+            Some(f) if f.name() == Some("file") => break f,
+            Some(_) => continue,
+            None => return Err(ApiError::bad_request("falta el campo file")),
+        }
+    };
+    let mut buf = Vec::new();
+    while let Some(bytes) = field.chunk().await.map_err(bad)? {
+        buf.extend_from_slice(&bytes);
+        if buf.len() > MAX_SCHEMA_BYTES {
+            return Err(ApiError::bad_request(format!(
+                "el DDL supera {} MiB",
+                MAX_SCHEMA_BYTES / 1024 / 1024
+            )));
+        }
+    }
+    Ok(buf)
+}
+
+/// Sube el DDL de una base de datos (`pg_dump --schema-only`) a
+/// `databases/<nombre>/schema.sql` y encola su análisis (tablas y reparto
+/// propuesto por servicio).
+#[utoipa::path(post, path = "/api/projects/{project_id}/databases", tag = TAG, params(ImportQuery),
+    request_body(content = SchemaForm, content_type = "multipart/form-data"),
+    responses((status = 201, body = DatabaseImported), (status = 400, body = ErrorBody)))]
+pub async fn import_database(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+    Query(q): Query<ImportQuery>,
+    form: Multipart,
+) -> ApiResult<(StatusCode, Json<DatabaseImported>)> {
+    let sql = read_file(form).await?;
+    let db = s
+        .databases
+        .clone()
+        .import_database_schema(mem::ImportDatabaseSchemaRequest {
+            project_id: project_id.clone(),
+            name: q.name,
+            sql,
+            source: "upload".into(),
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    let analysis = s
+        .analyzer
+        .clone()
+        .start_analysis(an::StartAnalysisRequest {
+            project_id,
+            requested_by: USER.into(),
+            path: db.path.clone(),
+        })
+        .await?
+        .into_inner();
+    Ok((
+        StatusCode::CREATED,
+        Json(DatabaseImported {
+            database: db.into(),
+            analysis: analysis.into(),
+        }),
+    ))
+}
+
+#[utoipa::path(get, path = "/api/projects/{project_id}/databases", tag = TAG,
+    responses((status = 200, body = DatabaseList), (status = 404, body = ErrorBody)))]
+pub async fn list_databases(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+) -> ApiResult<Json<DatabaseList>> {
+    let r = s
+        .databases
+        .clone()
+        .list_databases(mem::ListDatabasesRequest { project_id })
+        .await?
+        .into_inner();
+    Ok(Json(DatabaseList {
+        databases: r.databases.into_iter().map(Into::into).collect(),
+    }))
+}
+
+/// Una base de datos con su reparto guardado.
+#[utoipa::path(get, path = "/api/projects/{project_id}/databases/{name}", tag = TAG,
+    responses((status = 200, body = Database), (status = 404, body = ErrorBody)))]
+pub async fn get_database(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+) -> ApiResult<Json<Database>> {
+    let d = s
+        .databases
+        .clone()
+        .get_database(mem::GetDatabaseRequest {
+            project_id,
+            name,
+            with_schema: false,
+        })
+        .await?
+        .into_inner();
+    Ok(Json(d.into()))
+}
+
+/// Guarda el reparto revisado. Se valida contra el schema y los módulos del
+/// proyecto (400 con los problemas). Quita la aprobación.
+#[utoipa::path(put, path = "/api/projects/{project_id}/databases/{name}/split", tag = TAG,
+    request_body = SplitIn,
+    responses((status = 200, body = Database), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody)))]
+pub async fn save_database_split(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+    Json(body): Json<SplitIn>,
+) -> ApiResult<Json<Database>> {
+    let d = s
+        .databases
+        .clone()
+        .save_database_split(mem::SaveDatabaseSplitRequest {
+            project_id,
+            name,
+            split_json: body.split.to_string(),
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(d.into()))
+}
+
+/// Aprueba el reparto guardado y escribe el DDL de cada servicio
+/// (`databases/<nombre>/split/<módulo>.sql`). Falla si queda alguna tabla
+/// sin dueño.
+#[utoipa::path(post, path = "/api/projects/{project_id}/databases/{name}/approve", tag = TAG,
+    responses((status = 200, body = Database), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn approve_database_split(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+) -> ApiResult<Json<Database>> {
+    let d = s
+        .databases
+        .clone()
+        .approve_database_split(mem::ApproveDatabaseSplitRequest {
+            project_id,
+            name,
+            approved_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(d.into()))
+}
+
+/// Con el reparto aprobado, escribe el plan de migración de datos
+/// (`databases/<nombre>/migration/`) desde el vocabulario de cada módulo
+/// (`table` y `column`) y el schema legacy.
+#[utoipa::path(post, path = "/api/projects/{project_id}/databases/{name}/migration", tag = TAG,
+    responses((status = 200, body = Database), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn write_database_migration(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+) -> ApiResult<Json<Database>> {
+    let d = s
+        .databases
+        .clone()
+        .write_database_migration(mem::WriteDatabaseMigrationRequest {
+            project_id,
+            name,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(d.into()))
+}
+
+/// Una base de datos que se puede leer del legacy.
+#[derive(Serialize, ToSchema)]
+pub struct LegacyDatabase {
+    /// prisma, migrations o sql.
+    pub kind: String,
+    /// Fichero o carpeta en legacy/.
+    pub path: String,
+    pub tables: i32,
+    pub files: i32,
+    pub suggested_name: String,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LegacyDatabaseList {
+    pub databases: Vec<LegacyDatabase>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct LegacyDatabaseIn {
+    pub name: String,
+    pub kind: String,
+    pub path: String,
+}
+
+/// Bases de datos que se pueden leer del código importado: `schema.prisma`,
+/// carpetas de migraciones SQL (en orden) y ficheros `.sql` con tablas.
+#[utoipa::path(get, path = "/api/projects/{project_id}/legacy-databases", tag = TAG,
+    responses((status = 200, body = LegacyDatabaseList), (status = 404, body = ErrorBody)))]
+pub async fn detect_legacy_databases(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+) -> ApiResult<Json<LegacyDatabaseList>> {
+    let r = s
+        .databases
+        .clone()
+        .detect_legacy_databases(mem::DetectLegacyDatabasesRequest { project_id })
+        .await?
+        .into_inner();
+    Ok(Json(LegacyDatabaseList {
+        databases: r
+            .databases
+            .into_iter()
+            .map(|d| LegacyDatabase {
+                kind: d.kind,
+                path: d.path,
+                tables: d.tables,
+                files: d.files,
+                suggested_name: d.suggested_name,
+                warnings: d.warnings,
+            })
+            .collect(),
+    }))
+}
+
+/// Guarda el DDL de una base de datos del legacy en
+/// `databases/<nombre>/schema.sql` y encola su análisis.
+#[utoipa::path(post, path = "/api/projects/{project_id}/legacy-databases", tag = TAG,
+    request_body = LegacyDatabaseIn,
+    responses((status = 201, body = DatabaseImported), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody)))]
+pub async fn import_legacy_database(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<LegacyDatabaseIn>,
+) -> ApiResult<(StatusCode, Json<DatabaseImported>)> {
+    let db = s
+        .databases
+        .clone()
+        .import_legacy_database(mem::ImportLegacyDatabaseRequest {
+            project_id: project_id.clone(),
+            name: body.name,
+            kind: body.kind,
+            path: body.path,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    let analysis = s
+        .analyzer
+        .clone()
+        .start_analysis(an::StartAnalysisRequest {
+            project_id,
+            requested_by: USER.into(),
+            path: db.path.clone(),
+        })
+        .await?
+        .into_inner();
+    Ok((
+        StatusCode::CREATED,
+        Json(DatabaseImported {
+            database: db.into(),
+            analysis: analysis.into(),
+        }),
+    ))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ConnectIn {
+    pub name: String,
+    /// `postgres://usuario:clave@host:5432/bd`. No se guarda ni se registra.
+    pub url: String,
+}
+
+/// Lee el schema de una base de datos PostgreSQL en marcha (en una
+/// transacción de solo lectura), lo guarda como `databases/<nombre>/schema.sql`
+/// y encola su análisis. La URL no se guarda.
+#[utoipa::path(post, path = "/api/projects/{project_id}/databases/connect", tag = TAG,
+    request_body = ConnectIn,
+    responses((status = 201, body = DatabaseImported), (status = 400, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn connect_database(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<ConnectIn>,
+) -> ApiResult<(StatusCode, Json<DatabaseImported>)> {
+    let db = s
+        .databases
+        .clone()
+        .connect_database(mem::ConnectDatabaseRequest {
+            project_id: project_id.clone(),
+            name: body.name,
+            url: body.url,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    let analysis = s
+        .analyzer
+        .clone()
+        .start_analysis(an::StartAnalysisRequest {
+            project_id,
+            requested_by: USER.into(),
+            path: db.path.clone(),
+        })
+        .await?
+        .into_inner();
+    Ok((
+        StatusCode::CREATED,
+        Json(DatabaseImported {
+            database: db.into(),
+            analysis: analysis.into(),
+        }),
+    ))
+}

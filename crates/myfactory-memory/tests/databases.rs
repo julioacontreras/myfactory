@@ -1,0 +1,566 @@
+//! Bases de datos del legacy: subir el DDL, guardar el reparto revisado y
+//! aprobarlo (que escribe el DDL de cada servicio).
+
+mod common;
+
+use myfactory_proto::memory::v1::{
+    ApproveDatabaseSplitRequest, CreateModulesRequest, CreateProjectRequest, GetDatabaseRequest,
+    ImportDatabaseSchemaRequest, ListDatabasesRequest, ListFilesRequest, ModuleKind, NewModule,
+    ReadFilesRequest, SaveDatabaseSplitRequest, SaveRulesRequest, WriteDatabaseMigrationRequest,
+    database_service_client::DatabaseServiceClient, module_service_client::ModuleServiceClient,
+    project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
+};
+use tonic::Code;
+
+const DDL: &str = "
+CREATE TABLE public.customers (id bigint PRIMARY KEY, email text NOT NULL);
+CREATE TABLE public.orders (id bigint PRIMARY KEY, customer_id bigint NOT NULL REFERENCES public.customers(id));
+CREATE TABLE public.audit_log (id bigint PRIMARY KEY);
+CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1; $$;
+";
+
+#[tokio::test]
+async fn import_save_and_approve_split() {
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Tienda".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut modules = ModuleServiceClient::new(h.channel.clone());
+    let mut ids = std::collections::BTreeMap::new();
+    for name in ["pedidos", "clientes"] {
+        let created = modules
+            .create_modules(CreateModulesRequest {
+                project_id: p.id.clone(),
+                modules: vec![NewModule {
+                    name: name.into(),
+                    kind: ModuleKind::Service as i32,
+                    ..Default::default()
+                }],
+                requested_by: "test".into(),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        ids.insert(name, created.modules[0].id.clone());
+    }
+    // "databases" no puede ser un módulo.
+    let err = modules
+        .create_modules(CreateModulesRequest {
+            project_id: p.id.clone(),
+            modules: vec![NewModule {
+                name: "databases".into(),
+                kind: ModuleKind::Service as i32,
+                ..Default::default()
+            }],
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+
+    let mut dbs = DatabaseServiceClient::new(h.channel.clone());
+    // Sin tablas, no.
+    let err = dbs
+        .import_database_schema(ImportDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            sql: b"SET x = 1;".to_vec(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+
+    let db = dbs
+        .import_database_schema(ImportDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            sql: DDL.as_bytes().to_vec(),
+            source: "upload".into(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(db.tables, 3);
+    assert_eq!(db.path, "databases/tienda");
+    assert!(db.split_json.is_empty());
+    let list = dbs
+        .list_databases(ListDatabasesRequest {
+            project_id: p.id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(list.databases.len(), 1);
+
+    // Un reparto con un módulo que no existe: no se guarda.
+    let schema = myfactory_dbschema::parse(DDL).schema;
+    let usage = vec![
+        myfactory_dbschema::ModuleUsage {
+            module: "pedidos".into(),
+            accesses: vec![myfactory_dbschema::Access {
+                entity: "orders".into(),
+                operation: "write".into(),
+                count: 1,
+                example: String::new(),
+            }],
+        },
+        myfactory_dbschema::ModuleUsage {
+            module: "clientes".into(),
+            accesses: vec![myfactory_dbschema::Access {
+                entity: "customers".into(),
+                operation: "write".into(),
+                count: 1,
+                example: String::new(),
+            }],
+        },
+    ];
+    let mut split = myfactory_dbschema::split(&schema, &usage);
+    let mut bad = split.clone();
+    bad.tables[0].owner = Some("facturas".into());
+    let err = dbs
+        .save_database_split(SaveDatabaseSplitRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            split_json: serde_json::to_string(&bad).unwrap(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    assert!(err.message().contains("facturas"), "{}", err.message());
+
+    // audit_log sin dueño: se guarda, pero no se puede aprobar.
+    dbs.save_database_split(SaveDatabaseSplitRequest {
+        project_id: p.id.clone(),
+        name: "tienda".into(),
+        split_json: serde_json::to_string(&split).unwrap(),
+        requested_by: "ana".into(),
+    })
+    .await
+    .unwrap();
+    let err = dbs
+        .approve_database_split(ApproveDatabaseSplitRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            approved_by: "ana".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::FailedPrecondition);
+    assert!(
+        err.message().contains("public.audit_log"),
+        "{}",
+        err.message()
+    );
+
+    // La persona lo asigna y aprueba.
+    for t in &mut split.tables {
+        if t.table == "public.audit_log" {
+            t.owner = Some("pedidos".into());
+            t.status = myfactory_dbschema::Status::Manual;
+        }
+    }
+    dbs.save_database_split(SaveDatabaseSplitRequest {
+        project_id: p.id.clone(),
+        name: "tienda".into(),
+        split_json: serde_json::to_string(&split).unwrap(),
+        requested_by: "ana".into(),
+    })
+    .await
+    .unwrap();
+    let db = dbs
+        .approve_database_split(ApproveDatabaseSplitRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            approved_by: "ana".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!db.split_commit.is_empty());
+    assert_eq!(db.approved_by, "ana");
+    assert_eq!(
+        db.ddl_files,
+        [
+            "databases/tienda/split/clientes.sql",
+            "databases/tienda/split/pedidos.sql"
+        ]
+    );
+    // Guardado con las FKs que cruzan, según lo que decidió la persona.
+    let saved: myfactory_dbschema::Split = serde_json::from_str(&db.split_json).unwrap();
+    assert_eq!(saved.cross_fks.len(), 1);
+
+    let mut ws = WorkspaceServiceClient::new(h.channel.clone());
+    let files = ws
+        .read_files(ReadFilesRequest {
+            project_id: p.id.clone(),
+            paths: vec!["databases/tienda/split/pedidos.sql".into()],
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let pedidos = String::from_utf8_lossy(&files.files[0].content).into_owned();
+    assert!(pedidos.contains("CREATE TABLE public.orders"), "{pedidos}");
+    assert!(
+        pedidos.contains("antes FK a public.customers (servicio clientes)"),
+        "{pedidos}"
+    );
+    let all = ws
+        .list_files(ListFilesRequest {
+            project_id: p.id.clone(),
+            prefix: "databases/tienda".into(),
+            recursive: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(
+        all.entries
+            .iter()
+            .any(|e| e.path == "databases/tienda/schema.sql")
+    );
+
+    // Un schema nuevo quita la aprobación.
+    let db = dbs
+        .import_database_schema(ImportDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            sql: format!("{DDL}\nCREATE TABLE public.extra (id int PRIMARY KEY);").into_bytes(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(db.split_commit.is_empty());
+    assert_eq!(db.tables, 4);
+    let got = dbs
+        .get_database(GetDatabaseRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            with_schema: true,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(got.tables, 4);
+    assert!(got.schema_sql.contains("CREATE TABLE public.extra"));
+    assert!(h.actions().contains(&"database.split_approved".to_owned()));
+
+    // Migración de datos: el schema nuevo quitó la aprobación.
+    let err = dbs
+        .write_database_migration(WriteDatabaseMigrationRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::FailedPrecondition);
+    for t in &mut split.tables {
+        if t.table == "public.orders" || t.table == "public.audit_log" {
+            t.owner = Some("pedidos".into());
+        }
+    }
+    split.tables.push(myfactory_dbschema::TableSplit {
+        table: "public.extra".into(),
+        owner: Some("clientes".into()),
+        status: myfactory_dbschema::Status::Manual,
+        confidence: myfactory_dbschema::Confidence::High,
+        reason: String::new(),
+        usage: Default::default(),
+    });
+    dbs.save_database_split(SaveDatabaseSplitRequest {
+        project_id: p.id.clone(),
+        name: "tienda".into(),
+        split_json: serde_json::to_string(&split).unwrap(),
+        requested_by: "ana".into(),
+    })
+    .await
+    .unwrap();
+    dbs.approve_database_split(ApproveDatabaseSplitRequest {
+        project_id: p.id.clone(),
+        name: "tienda".into(),
+        approved_by: "ana".into(),
+    })
+    .await
+    .unwrap();
+    // pedidos con su vocabulario guiado; clientes sin él.
+    let voc = serde_json::json!({"version": "rules/v1", "terms": [
+        {"id": "order", "name": "Pedido", "table": "public.orders", "attributes": [
+            {"id": "customer_id", "type": "string", "required": true, "column": "customer_id"}
+        ], "trace": [], "confidence": "high", "status": "edited"}
+    ]});
+    modules
+        .save_rules(SaveRulesRequest {
+            module_id: ids["pedidos"].clone(),
+            files: [("vocabulary.json".to_owned(), voc.to_string())].into(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap();
+    let db = dbs
+        .write_database_migration(WriteDatabaseMigrationRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        db.migration_files,
+        [
+            "databases/tienda/migration/README.md",
+            "databases/tienda/migration/pedidos.sql"
+        ]
+    );
+    let files = ws
+        .read_files(ReadFilesRequest {
+            project_id: p.id.clone(),
+            paths: db.migration_files.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let readme = String::from_utf8_lossy(&files.files[0].content).into_owned();
+    let sql = String::from_utf8_lossy(&files.files[1].content).into_owned();
+    assert!(readme.contains("## clientes"), "{readme}");
+    assert!(readme.contains("Vuelve a extraer sus reglas"), "{readme}");
+    assert!(
+        readme.contains("order ← public.orders (1 columnas)"),
+        "{readme}"
+    );
+    assert!(sql.contains("INSERT INTO \"pedidos\".\"order\""), "{sql}");
+    assert!(sql.contains("FROM \"legacy\".\"orders\" AS l"), "{sql}");
+    h.stop().await;
+}
+
+fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut w = zip::ZipWriter::new(&mut buf);
+        for (name, data) in entries {
+            w.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(data).unwrap();
+        }
+        w.finish().unwrap();
+    }
+    buf.into_inner()
+}
+
+#[tokio::test]
+async fn databases_detected_in_the_legacy() {
+    use myfactory_proto::memory::v1::{
+        DetectLegacyDatabasesRequest, ImportLegacyDatabaseRequest, ImportZipChunk,
+        ImportZipMetadata, import_zip_chunk::Payload,
+    };
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Legacy".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let prisma = br#"
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+model User {
+  id    String @id
+  email String @unique
+  posts Post[]
+  @@map("users")
+}
+model Post {
+  id     Int    @id @default(autoincrement())
+  userId String
+  user   User   @relation(fields: [userId], references: [id])
+}
+"#;
+    let zip = zip_bytes(&[
+        ("prisma/schema.prisma", prisma),
+        (
+            "prisma/migrations/1_init/migration.sql",
+            b"CREATE TABLE \"users\" (\"id\" TEXT PRIMARY KEY, \"old\" INT);",
+        ),
+        (
+            "prisma/migrations/2_drop/migration.sql",
+            b"ALTER TABLE \"users\" DROP COLUMN \"old\";",
+        ),
+        ("README.md", b"# app"),
+    ]);
+    WorkspaceServiceClient::new(h.channel.clone())
+        .import_zip(tokio_stream::iter(vec![
+            ImportZipChunk {
+                payload: Some(Payload::Metadata(ImportZipMetadata {
+                    project_id: p.id.clone(),
+                    file_name: "app.zip".into(),
+                    size_bytes: zip.len() as i64,
+                    import_name: "app".into(),
+                    ..Default::default()
+                })),
+            },
+            ImportZipChunk {
+                payload: Some(Payload::Data(zip)),
+            },
+        ]))
+        .await
+        .unwrap();
+    let mut dbs = DatabaseServiceClient::new(h.channel.clone());
+    let found = dbs
+        .detect_legacy_databases(DetectLegacyDatabasesRequest {
+            project_id: p.id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .databases;
+    let kinds: Vec<(String, String, i32)> = found
+        .iter()
+        .map(|d| (d.kind.clone(), d.path.clone(), d.tables))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (
+                "prisma".to_owned(),
+                "legacy/app/prisma/schema.prisma".to_owned(),
+                2
+            ),
+            (
+                "migrations".to_owned(),
+                "legacy/app/prisma/migrations".to_owned(),
+                1
+            ),
+        ]
+    );
+    assert_eq!(found[0].suggested_name, "app");
+    let db = dbs
+        .import_legacy_database(ImportLegacyDatabaseRequest {
+            project_id: p.id.clone(),
+            name: "app".into(),
+            kind: "prisma".into(),
+            path: "legacy/app/prisma/schema.prisma".into(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!((db.tables, db.source.as_str()), (2, "legacy"));
+    let full = dbs
+        .get_database(GetDatabaseRequest {
+            project_id: p.id.clone(),
+            name: "app".into(),
+            with_schema: true,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let s = myfactory_dbschema::parse(&full.schema_sql).schema;
+    assert_eq!(
+        s.table("public.Post").unwrap().foreign_keys[0].ref_table,
+        "public.users"
+    );
+    assert!(
+        full.schema_sql
+            .starts_with("-- Generado por myfactory desde legacy/app/prisma/schema.prisma.")
+    );
+    h.stop().await;
+}
+
+/// Leer el schema de una base de datos en marcha (la de las pruebas): sale
+/// el DDL de su catálogo y la URL no queda en ningún sitio.
+#[tokio::test]
+async fn schema_read_from_a_running_database() {
+    use myfactory_proto::memory::v1::ConnectDatabaseRequest;
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Conexión".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut dbs = DatabaseServiceClient::new(h.channel.clone());
+    let err = dbs
+        .connect_database(ConnectDatabaseRequest {
+            project_id: p.id.clone(),
+            name: "viva".into(),
+            url: "mysql://x@y/z".into(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    let db = dbs
+        .connect_database(ConnectDatabaseRequest {
+            project_id: p.id.clone(),
+            name: "viva".into(),
+            url: url.clone(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(db.source, "connection");
+    assert!(db.tables > 0);
+    let full = dbs
+        .get_database(GetDatabaseRequest {
+            project_id: p.id.clone(),
+            name: "viva".into(),
+            with_schema: true,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let pass = url
+        .split_once("://")
+        .unwrap()
+        .1
+        .split_once('@')
+        .unwrap()
+        .0
+        .split_once(':')
+        .map(|x| x.1)
+        .unwrap_or("");
+    assert!(!full.schema_sql.contains(&url));
+    if !pass.is_empty() {
+        assert!(!full.schema_sql.contains(pass));
+        let steps = h.tracker.steps.lock().unwrap().clone();
+        assert!(steps.iter().all(|s| !s.message.contains(pass)));
+    }
+    // Una URL que no responde: error sin la clave.
+    let err = dbs
+        .connect_database(ConnectDatabaseRequest {
+            project_id: p.id.clone(),
+            name: "viva".into(),
+            url: "postgres://ana:clave-secreta@127.0.0.1:1/nada".into(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::FailedPrecondition);
+    assert!(
+        !err.message().contains("clave-secreta"),
+        "{}",
+        err.message()
+    );
+    h.stop().await;
+}

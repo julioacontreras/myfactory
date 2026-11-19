@@ -256,6 +256,7 @@ async fn service_module_is_written_from_its_rules_in_rust() {
         project_id: p.id.clone(),
         requested_by: "test".into(),
         module_id: module.id.clone(),
+        request: String::new(),
     };
 
     // Vacío y sin reglas: no hay nada desde lo que escribir.

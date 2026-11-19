@@ -4,6 +4,13 @@
       "additionalProperties": false,
       "description": "Atributo de un término, o campo de la entrada o la salida de una operación.",
       "properties": {
+        "column": {
+          "description": "Columna de la que sale en la base de datos del legacy (la tabla es la\nde su término). Solo en el vocabulario.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "description": {
           "type": [
             "string",

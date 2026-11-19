@@ -106,6 +106,10 @@ impl Default for Policy {
                 "rust:1-slim-bookworm".into(),
                 // Sonda de myfactory-validation.
                 "myfactory/validation:dev".into(),
+                // Fase `stack` del Verifier: la base de datos de cada módulo y
+                // myfactory-logs, como en el compose de Ship.
+                "postgres:17-alpine".into(),
+                "myfactory/logs:dev".into(),
             ],
             volume: "myfactory_workspaces".into(),
             egress_network: "myfactory_sandbox-egress".into(),

@@ -6,6 +6,7 @@
 
 pub mod codegraph;
 pub mod config;
+pub mod databases;
 pub mod error;
 pub mod git;
 pub mod graph;
@@ -24,7 +25,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use myfactory_proto::memory::v1::{
-    graph_service_server::GraphServiceServer, module_service_server::ModuleServiceServer,
+    database_service_server::DatabaseServiceServer, graph_service_server::GraphServiceServer,
+    module_service_server::ModuleServiceServer,
     project_service_server::ProjectServiceServer, value_service_server::ValueServiceServer,
     workspace_service_server::WorkspaceServiceServer,
 };
@@ -92,6 +94,12 @@ pub async fn serve(
             ctx: ctx.clone(),
         }))
         .add_service(ValueServiceServer::new(values::Values { ctx: ctx.clone() }))
+        // Un DDL de una base de datos grande puede pasar de los 4 MiB.
+        .add_service(
+            DatabaseServiceServer::new(databases::Databases { ctx: ctx.clone() })
+                .max_decoding_message_size(40 * 1024 * 1024)
+                .max_encoding_message_size(40 * 1024 * 1024),
+        )
         .add_service(WorkspaceServiceServer::new(workspace::Workspace {
             ctx: ctx.clone(),
         }))

@@ -553,3 +553,122 @@ fn screens_reference_vocabulary_rules_and_operations() {
     );
     assert_eq!(r.errors().count(), 2, "{r}");
 }
+
+#[test]
+fn scenarios_are_checked() {
+    let check = |scenarios: Value| {
+        let mut files = fixture_files();
+        files.insert("scenarios.json".into(), scenarios.to_string());
+        let (set, mut issues) = RuleSet::parse(&files);
+        let mut report = validate(&set, &Options::default());
+        issues.append(&mut report.issues);
+        Report { issues }
+    };
+    let good = serde_json::json!({
+        "version": "rules/v1",
+        "scenarios": [{
+            "id": "confirmar",
+            "description": "Se confirma un pedido y se lee.",
+            "steps": [
+                {"sql": {"module": "shop", "query": "INSERT INTO shop.\"order\" (\"_key\") VALUES ($1)", "args": ["{{uniq}}"]}},
+                {"call": "ConfirmOrder", "body": {"order_id": "{{uniq}}"}, "capture": {"status": "$.status"}},
+                {"call": "GET /orders/{{uniq}}", "expect": {"status": 200, "has": ["$.id"]}, "headers": {"x-status": "{{status}}"}}
+            ]
+        }]
+    });
+    let r = check(good.clone());
+    assert!(r.is_valid(), "{r}");
+    let (set, _) = RuleSet::parse(&BTreeMap::from([
+        (
+            "vocabulary.json".to_owned(),
+            fixture_files()["vocabulary.json"].clone(),
+        ),
+        ("scenarios.json".to_owned(), good.to_string()),
+    ]));
+    let (again, issues) = RuleSet::parse(&set.to_files());
+    assert!(issues.is_empty());
+    assert_eq!(set, again);
+
+    let bad = serde_json::json!({
+        "version": "rules/v1",
+        "scenarios": [{
+            "id": "Mal",
+            "description": "x",
+            "steps": [
+                {"call": "Missing"},
+                {"call": "login"},
+                {"call": "GET /x", "sql": {"module": "a", "query": "SELECT 1"}},
+                {"call": "POST /x", "body": {"t": "{{token}}"}},
+                {"sql": {"module": "a", "query": "SELECT 1"}, "expect": {"status": 200}},
+                {"call": "GET /y", "capture": {"Token": "session"}}
+            ]
+        }]
+    });
+    let r = check(bad);
+    let f = "scenarios.json";
+    assert!(has_error(&r, f, "scenarios[0].id", "snake_case"), "{r}");
+    assert!(
+        has_error(
+            &r,
+            f,
+            "scenarios[0].steps[0].call",
+            "no está en operations.json"
+        ),
+        "{r}"
+    );
+    assert!(
+        has_error(&r, f, "scenarios[0].steps[1].call", "MÉTODO /ruta"),
+        "{r}"
+    );
+    assert!(
+        has_error(&r, f, "scenarios[0].steps[2]", "o `call` o `sql`"),
+        "{r}"
+    );
+    assert!(
+        has_error(&r, f, "scenarios[0].steps[3]", "{{token}}"),
+        "{r}"
+    );
+    assert!(
+        has_error(&r, f, "scenarios[0].steps[4]", "no lleva `expect`"),
+        "{r}"
+    );
+    assert!(
+        has_error(&r, f, "scenarios[0].steps[5].capture.Token", "snake_case"),
+        "{r}"
+    );
+    assert!(
+        has_error(
+            &r,
+            f,
+            "scenarios[0].steps[5].capture.Token",
+            "empieza por `$`"
+        ),
+        "{r}"
+    );
+}
+
+#[test]
+fn legacy_table_and_column() {
+    let f = "vocabulary.json";
+    // Bien: el término con su tabla y una columna.
+    let ok = check_with(f, |v| {
+        v["terms"][0]["table"] = "public.orders".into();
+        v["terms"][0]["attributes"][0]["column"] = "id".into();
+    });
+    assert!(ok.is_valid(), "{ok}");
+    let r = check_with(f, |v| {
+        v["terms"][0]["table"] = "orders".into();
+        v["terms"][1]["attributes"][0]["column"] = "x".into();
+    });
+    assert!(has_error(&r, f, "terms[0].table", "esquema.tabla"), "{r}");
+    assert!(has_error(&r, f, "terms[1].attributes[0].column", "la `table` de su término"), "{r}");
+    let r = check_with(f, |v| {
+        v["terms"][0]["table"] = "public.orders".into();
+        v["terms"][1]["table"] = "public.orders".into();
+    });
+    assert!(has_error(&r, f, "terms[1].table", "ya es del término"), "{r}");
+    let r = check_with("operations.json", |v| {
+        v["operations"][0]["input"][0]["column"] = "id".into();
+    });
+    assert!(has_error(&r, "operations.json", "operations[0].input[0].column", "solo va en el vocabulario"), "{r}");
+}

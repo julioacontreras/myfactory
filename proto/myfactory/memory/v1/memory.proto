@@ -584,3 +584,138 @@ message DeleteValueRequest {
 }
 
 message DeleteValueResponse {}
+
+// ---------------------------------------------------------------------------
+// Bases de datos del legacy (carpeta databases/<nombre>/ del workspace)
+// ---------------------------------------------------------------------------
+
+// El schema de una base de datos grande y su reparto por servicio:
+// - schema.sql: el DDL tal cual llegó (subido, del legacy o leído de la BD).
+// - split.json: qué tablas van a cada módulo (lo aprueba una persona).
+// - split/<módulo>.sql: el DDL de cada servicio, que se escribe al aprobar.
+service DatabaseService {
+  // Guarda el DDL en databases/<nombre>/schema.sql (un commit). Falla si no
+  // tiene ninguna tabla. Si cambia, el reparto pierde la aprobación.
+  rpc ImportDatabaseSchema(ImportDatabaseSchemaRequest) returns (Database);
+  rpc ListDatabases(ListDatabasesRequest) returns (ListDatabasesResponse);
+  rpc GetDatabase(GetDatabaseRequest) returns (Database);
+  // Guarda el reparto revisado (se valida contra el schema y los módulos).
+  // Quita la aprobación.
+  rpc SaveDatabaseSplit(SaveDatabaseSplitRequest) returns (Database);
+  // Aprueba el reparto guardado y escribe el DDL de cada servicio en el
+  // mismo commit.
+  rpc ApproveDatabaseSplit(ApproveDatabaseSplitRequest) returns (Database);
+  // Con el reparto aprobado, escribe el plan de migración de datos
+  // (databases/<nombre>/migration/<módulo>.sql y README.md) desde el
+  // vocabulario de cada módulo (table y column) y el schema legacy.
+  rpc WriteDatabaseMigration(WriteDatabaseMigrationRequest) returns (Database);
+  // Bases de datos que se pueden leer del legacy: schema.prisma, carpetas
+  // de migraciones SQL (en orden) y ficheros .sql con CREATE TABLE.
+  rpc DetectLegacyDatabases(DetectLegacyDatabasesRequest) returns (DetectLegacyDatabasesResponse);
+  // Guarda como schema.sql el DDL de una de ellas (source = legacy).
+  rpc ImportLegacyDatabase(ImportLegacyDatabaseRequest) returns (Database);
+  // Lee el schema de una base de datos PostgreSQL en marcha (solo lectura)
+  // y lo guarda como schema.sql (source = connection). La URL no se guarda
+  // ni se registra.
+  rpc ConnectDatabase(ConnectDatabaseRequest) returns (Database);
+}
+
+message Database {
+  string project_id = 1;
+  string name = 2;
+  string path = 3;                        // databases/<nombre>
+  // De dónde salió el DDL: upload, legacy o connection.
+  string source = 4;
+  int32 tables = 5;
+  string schema_commit = 6;               // commit que guardó schema.sql
+  // split.json (vacío si aún no hay reparto guardado).
+  string split_json = 7;
+  // Commit aprobado del reparto; vacío = sin aprobar.
+  string split_commit = 8;
+  string approved_by = 9;
+  google.protobuf.Timestamp approved_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+  // Ficheros split/<módulo>.sql escritos al aprobar.
+  repeated string ddl_files = 12;
+  // schema.sql entero, solo si se pidió (with_schema).
+  string schema_sql = 13;
+  // Ficheros de migration/ (el plan de migración de datos).
+  repeated string migration_files = 14;
+}
+
+message ImportDatabaseSchemaRequest {
+  string project_id = 1;
+  // Minúsculas, números y guiones; empieza por una letra.
+  string name = 2;
+  bytes sql = 3;                          // hasta 32 MiB
+  string source = 4;                      // upload (por defecto), legacy o connection
+  string requested_by = 5;
+}
+
+message ListDatabasesRequest {
+  string project_id = 1;
+}
+
+message ListDatabasesResponse {
+  repeated Database databases = 1;
+}
+
+message GetDatabaseRequest {
+  string project_id = 1;
+  string name = 2;
+  // Con el schema.sql entero (hasta 32 MiB).
+  bool with_schema = 3;
+}
+
+message SaveDatabaseSplitRequest {
+  string project_id = 1;
+  string name = 2;
+  string split_json = 3;
+  string requested_by = 4;
+}
+
+message DetectLegacyDatabasesRequest {
+  string project_id = 1;
+}
+
+message LegacyDatabase {
+  string kind = 1;                        // prisma, migrations o sql
+  string path = 2;                        // fichero o carpeta en legacy/
+  int32 tables = 3;
+  int32 files = 4;                        // ficheros que la forman
+  string suggested_name = 5;
+  // Avisos al leerla (sentencias que no se entendieron...).
+  repeated string warnings = 6;
+}
+
+message DetectLegacyDatabasesResponse {
+  repeated LegacyDatabase databases = 1;
+}
+
+message ConnectDatabaseRequest {
+  string project_id = 1;
+  string name = 2;
+  // postgres://usuario:clave@host:5432/bd (mejor con un usuario de solo lectura).
+  string url = 3;
+  string requested_by = 4;
+}
+
+message ImportLegacyDatabaseRequest {
+  string project_id = 1;
+  string name = 2;
+  string kind = 3;
+  string path = 4;
+  string requested_by = 5;
+}
+
+message WriteDatabaseMigrationRequest {
+  string project_id = 1;
+  string name = 2;
+  string requested_by = 3;
+}
+
+message ApproveDatabaseSplitRequest {
+  string project_id = 1;
+  string name = 2;
+  string approved_by = 3;
+}

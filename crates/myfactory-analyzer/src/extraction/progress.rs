@@ -242,10 +242,22 @@ mod tests {
     fn without_pass_times_uses_the_whole_run() {
         // Informes de antes de medir cada pasada: solo la duración total.
         let h = History::new(vec![(500.0, json!({})), (700.0, json!({}))]);
-        let d = details(Kind::Service, "Reglas: operaciones", 100.0, &h, Size::default());
+        let d = details(
+            Kind::Service,
+            "Reglas: operaciones",
+            100.0,
+            &h,
+            Size::default(),
+        );
         assert_eq!(d["remaining_seconds"], 500.0);
         // Pasada la duración típica, no se dice un tiempo negativo.
-        let d = details(Kind::Service, "Reglas: validación", 900.0, &h, Size::default());
+        let d = details(
+            Kind::Service,
+            "Reglas: validación",
+            900.0,
+            &h,
+            Size::default(),
+        );
         assert_eq!(d["remaining_seconds"], 0.0);
     }
 
@@ -294,7 +306,13 @@ mod tests {
         assert_eq!(d["remaining_seconds"], (505.0 * 233.0 / 40.0_f64).round());
         // Si después va más rápido de lo esperado, la estimación baja, pero
         // nunca por debajo de 3/4 de lo típico.
-        let d = details(Kind::Api, "Reglas: flujos de las operaciones", 10.0, &h, big);
+        let d = details(
+            Kind::Api,
+            "Reglas: flujos de las operaciones",
+            10.0,
+            &h,
+            big,
+        );
         assert_eq!(d["remaining_seconds"], (370.0 * MIN_FACTOR).round());
     }
 

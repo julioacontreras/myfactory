@@ -2,7 +2,7 @@
 // cada uno por separado y conectados entre sí, con casos que salen de sus
 // reglas. Cada caso lleva un trackingId: con él se ve su recorrido por los
 // logs de todos los módulos.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useOutletContext } from "react-router";
 
 import {
@@ -14,7 +14,13 @@ import {
   type Validation,
 } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
-import { Button, Card, ErrorText, PageHeader, inputClass } from "../components/ui";
+import {
+  Button,
+  Card,
+  ErrorText,
+  PageHeader,
+  inputClass,
+} from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
 import { formatDate, shortCommit } from "../lib/format";
 import { MODULE_KIND_LABEL } from "../lib/report";
@@ -31,7 +37,11 @@ import {
 } from "../lib/validation";
 
 function Badge({ label, style }: { label: string; style: string }) {
-  return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${style}`}>{label}</span>;
+  return (
+    <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${style}`}>
+      {label}
+    </span>
+  );
 }
 
 function time(ts?: string | null): string {
@@ -59,9 +69,16 @@ function FlowPanel({
       .then(setFlow)
       .catch((e: Error) => setError(e.message));
   }, [projectId, trackingId]);
-  const start = flow?.hops[0]?.started ? new Date(flow.hops[0].started).getTime() : 0;
+  const start = flow?.hops[0]?.started
+    ? new Date(flow.hops[0].started).getTime()
+    : 0;
   const end = flow
-    ? Math.max(...flow.hops.map((h) => (h.started ? new Date(h.started).getTime() + h.ms : 0)), start + 1)
+    ? Math.max(
+        ...flow.hops.map((h) =>
+          h.started ? new Date(h.started).getTime() + h.ms : 0,
+        ),
+        start + 1,
+      )
     : 1;
   return (
     <Card
@@ -79,7 +96,8 @@ function FlowPanel({
       {!flow && !error && <p className="text-sm text-muted">Cargando…</p>}
       {flow && flow.lines.length === 0 && (
         <p className="text-sm text-muted">
-          No hay logs con este trackingId (los módulos generados antes de los logs con trackingId no los escriben).
+          No hay logs con este trackingId (los módulos generados antes de los
+          logs con trackingId no los escriben).
         </p>
       )}
       {flow && flow.hops.length > 0 && (
@@ -89,7 +107,10 @@ function FlowPanel({
             const left = ((t0 - start) / (end - start)) * 100;
             const width = Math.max((h.ms / (end - start)) * 100, 1);
             return (
-              <li key={i} className="grid grid-cols-[12rem_1fr_9rem] items-center gap-3 text-sm">
+              <li
+                key={i}
+                className="grid grid-cols-[12rem_1fr_9rem] items-center gap-3 text-sm"
+              >
                 <span className="truncate">
                   <span className="font-mono">{h.module}</span>{" "}
                   <span className="text-muted">{h.operation}</span>
@@ -100,7 +121,9 @@ function FlowPanel({
                     style={{ left: `${left}%`, width: `${width}%` }}
                   />
                 </span>
-                <span className={`text-xs ${h.failed ? "text-danger" : "text-ok"}`}>
+                <span
+                  className={`text-xs ${h.failed ? "text-danger" : "text-ok"}`}
+                >
                   {h.outcome} · {h.ms} ms
                 </span>
               </li>
@@ -113,24 +136,44 @@ function FlowPanel({
   );
 }
 
-function LogTable({ lines, onTrack }: { lines: LogLine[]; onTrack?: (id: string) => void }) {
+function LogTable({
+  lines,
+  onTrack,
+}: {
+  lines: LogLine[];
+  onTrack?: (id: string) => void;
+}) {
   return (
     <div className="mt-3 max-h-[28rem] overflow-auto rounded-lg border border-line bg-bg/50">
       <table className="w-full text-left font-mono text-xs">
         <tbody className="divide-y divide-line/40">
           {lines.map((l) => (
             <tr key={l.id} className="align-top">
-              <td className="whitespace-nowrap px-2 py-1 text-muted">{time(l.ts)}</td>
+              <td className="whitespace-nowrap px-2 py-1 text-muted">
+                {time(l.ts)}
+              </td>
               <td className="whitespace-nowrap px-2 py-1">{l.module}</td>
-              <td className={`px-2 py-1 uppercase ${LEVEL_STYLE[l.level] ?? ""}`}>{l.level}</td>
+              <td
+                className={`px-2 py-1 uppercase ${LEVEL_STYLE[l.level] ?? ""}`}
+              >
+                {l.level}
+              </td>
               <td className="px-2 py-1 text-muted">{l.operation}</td>
               <td className="px-2 py-1">
                 <span className={LEVEL_STYLE[l.level] ?? ""}>{l.message}</span>{" "}
                 <span className="text-muted">
                   {l.fields && typeof l.fields === "object"
                     ? Object.entries(l.fields as Record<string, unknown>)
-                        .filter(([k]) => !["module", "operation", "method", "path"].includes(k))
-                        .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`)
+                        .filter(
+                          ([k]) =>
+                            !["module", "operation", "method", "path"].includes(
+                              k,
+                            ),
+                        )
+                        .map(
+                          ([k, v]) =>
+                            `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`,
+                        )
                         .join(" ")
                     : ""}
                 </span>
@@ -138,11 +181,16 @@ function LogTable({ lines, onTrack }: { lines: LogLine[]; onTrack?: (id: string)
               <td className="whitespace-nowrap px-2 py-1">
                 {l.tracking_id &&
                   (onTrack ? (
-                    <button className="text-link hover:underline" onClick={() => onTrack(l.tracking_id)}>
+                    <button
+                      className="text-link hover:underline"
+                      onClick={() => onTrack(l.tracking_id)}
+                    >
                       {l.tracking_id.slice(-18)}
                     </button>
                   ) : (
-                    <span className="text-muted">{l.tracking_id.slice(-18)}</span>
+                    <span className="text-muted">
+                      {l.tracking_id.slice(-18)}
+                    </span>
                   ))}
               </td>
             </tr>
@@ -187,11 +235,14 @@ function ModuleCases({
           {m.start_output}
         </pre>
       )}
-      {groups.length === 0 && m?.built && <p className="text-sm text-muted">Sin casos.</p>}
+      {groups.length === 0 && m?.built && (
+        <p className="text-sm text-muted">Sin casos.</p>
+      )}
       {groups.map((g) => (
         <div key={g.phase.id}>
           <h4 className="text-sm font-semibold">
-            {g.phase.label} <span className="font-normal text-muted">· {g.phase.help}</span>
+            {g.phase.label}{" "}
+            <span className="font-normal text-muted">· {g.phase.help}</span>
           </h4>
           <table className="mt-1 w-full text-left text-xs">
             <thead className="text-muted">
@@ -206,29 +257,87 @@ function ModuleCases({
             </thead>
             <tbody className="divide-y divide-line/50">
               {g.cases.map((c) => (
-                <tr key={`${c.phase}-${c.id}`} className="align-top">
-                  <td className="py-1 pr-2">
-                    <span
-                      className={`mr-1.5 inline-block h-2 w-2 rounded-full ${c.passed ? "bg-ok" : c.skipped ? "bg-muted" : "bg-danger"}`}
-                    />
-                    <span className="font-medium">{KIND_LABEL[c.kind] ?? c.kind}</span>{" "}
-                    <span className="text-muted">{c.operation}</span>
-                    {c.description && <div className="text-muted">{c.description}</div>}
-                  </td>
-                  <td className="max-w-xs break-all pr-2 font-mono">{c.request}</td>
-                  <td className="pr-2">{c.expected}</td>
-                  <td className={`max-w-xs break-all pr-2 ${c.passed ? "" : c.skipped ? "text-muted" : "text-danger"}`}>
-                    {c.actual}
-                  </td>
-                  <td className="pr-2 text-right text-muted">{c.ms}</td>
-                  <td>
-                    {c.tracking_id && !c.skipped && (
-                      <button className="text-link hover:underline" onClick={() => onTrack(c.tracking_id)}>
-                        recorrido
-                      </button>
-                    )}
-                  </td>
-                </tr>
+                <Fragment key={`${c.phase}-${c.id}`}>
+                  <tr className="align-top">
+                    <td className="py-1 pr-2">
+                      <span
+                        className={`mr-1.5 inline-block h-2 w-2 rounded-full ${c.passed ? "bg-ok" : c.skipped ? "bg-muted" : "bg-danger"}`}
+                      />
+                      <span className="font-medium">
+                        {KIND_LABEL[c.kind] ?? c.kind}
+                      </span>{" "}
+                      <span className="text-muted">{c.operation}</span>
+                      {c.description && (
+                        <div className="text-muted">{c.description}</div>
+                      )}
+                    </td>
+                    <td className="max-w-xs break-all pr-2 font-mono">
+                      {c.request}
+                    </td>
+                    <td className="pr-2">{c.expected}</td>
+                    <td
+                      className={`max-w-xs break-all pr-2 ${c.passed ? "" : c.skipped ? "text-muted" : "text-danger"}`}
+                    >
+                      {c.actual}
+                    </td>
+                    <td className="pr-2 text-right text-muted">{c.ms}</td>
+                    <td>
+                      {c.tracking_id && !c.skipped && (
+                        <button
+                          className="text-link hover:underline"
+                          onClick={() => onTrack(c.tracking_id)}
+                        >
+                          recorrido
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                  {c.steps.length > 0 && (
+                    <tr>
+                      <td colSpan={6} className="pb-2 pl-4">
+                        <ol className="space-y-1 border-l border-line pl-3">
+                          {c.steps.map((s, i) => (
+                            <li
+                              key={i}
+                              className="grid grid-cols-[auto_1fr_auto] gap-x-2"
+                            >
+                              <span
+                                className={`mt-1 inline-block h-2 w-2 rounded-full ${s.passed ? "bg-ok" : s.skipped ? "bg-muted" : "bg-danger"}`}
+                              />
+                              <div className="min-w-0">
+                                <span className="font-mono font-medium">
+                                  {s.label}
+                                </span>
+                                <div className="break-all font-mono text-muted">
+                                  {s.request}
+                                </div>
+                                <div
+                                  className={
+                                    s.passed
+                                      ? ""
+                                      : s.skipped
+                                        ? "text-muted"
+                                        : "text-danger"
+                                  }
+                                >
+                                  {s.expected && (
+                                    <span className="text-muted">
+                                      se espera {s.expected} ·{" "}
+                                    </span>
+                                  )}
+                                  {s.actual}
+                                </div>
+                              </div>
+                              <span className="text-right text-muted">
+                                {s.ms}
+                              </span>
+                            </li>
+                          ))}
+                        </ol>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -270,20 +379,35 @@ function ModuleRow({
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono font-medium">{m.name}/</span>
         <span className="rounded bg-elevated px-1.5 py-0.5 text-xs">
-          {MODULE_KIND_LABEL[m.kind] ?? m.kind} · {m.kind === "api" ? "REST" : "gRPC"}
+          {MODULE_KIND_LABEL[m.kind] ?? m.kind} ·{" "}
+          {m.kind === "api" ? "REST" : "gRPC"}
         </span>
         <Badge label={state.label} style={state.style} />
-        {state.detail && <span className="text-xs text-muted">{state.detail}</span>}
+        {state.detail && (
+          <span className="text-xs text-muted">{state.detail}</span>
+        )}
         <div className="ml-auto flex items-center gap-3">
           {collection && (
-            <label className="flex items-center gap-1.5 text-xs text-muted" title={collection.last_error || undefined}>
-              <input type="checkbox" checked={collection.enabled} onChange={toggleCollection} />
+            <label
+              className="flex items-center gap-1.5 text-xs text-muted"
+              title={collection.last_error || undefined}
+            >
+              <input
+                type="checkbox"
+                checked={collection.enabled}
+                onChange={toggleCollection}
+              />
               Logs del despliegue
-              {collection.enabled && collection.last_error && <span className="text-warn">(no se pudieron traer)</span>}
+              {collection.enabled && collection.last_error && (
+                <span className="text-warn">(no se pudieron traer)</span>
+              )}
             </label>
           )}
           {finished && (
-            <button className="text-xs text-link hover:underline" onClick={() => setOpen((o) => !o)}>
+            <button
+              className="text-xs text-link hover:underline"
+              onClick={() => setOpen((o) => !o)}
+            >
               {open ? "Ocultar casos" : "Ver casos"}
             </button>
           )}
@@ -292,7 +416,13 @@ function ModuleRow({
           </Button>
         </div>
       </div>
-      {open && validation && <ModuleCases validationId={validation.id} module={m.name} onTrack={onTrack} />}
+      {open && validation && (
+        <ModuleCases
+          validationId={validation.id}
+          module={m.name}
+          onTrack={onTrack}
+        />
+      )}
     </li>
   );
 }
@@ -307,7 +437,13 @@ function LogsCard({
   modules: Module[];
   onTrack: (id: string) => void;
 }) {
-  const [filters, setFilters] = useState({ module_id: "", min_level: "", text: "", tracking_id: "", source: "" });
+  const [filters, setFilters] = useState({
+    module_id: "",
+    min_level: "",
+    text: "",
+    tracking_id: "",
+    source: "",
+  });
   const [lines, setLines] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [live, setLive] = useState(false);
@@ -326,11 +462,16 @@ function LogsCard({
   useEffect(() => {
     if (!live) return;
     const source = new EventSource(
-      api.logEventsUrl(projectId, { module_id: filters.module_id, tracking_id: filters.tracking_id }),
+      api.logEventsUrl(projectId, {
+        module_id: filters.module_id,
+        tracking_id: filters.tracking_id,
+      }),
     );
     source.addEventListener("log", (e) => {
       const l = JSON.parse((e as MessageEvent).data) as LogLine;
-      setLines((cur) => (cur.some((x) => x.id === l.id) ? cur : [l, ...cur].slice(0, 1000)));
+      setLines((cur) =>
+        cur.some((x) => x.id === l.id) ? cur : [l, ...cur].slice(0, 1000),
+      );
     });
     return () => source.close();
   }, [live, projectId, filters.module_id, filters.tracking_id]);
@@ -341,13 +482,21 @@ function LogsCard({
       title="Logs"
       actions={
         <label className="flex items-center gap-1.5 text-xs text-muted">
-          <input type="checkbox" checked={live} onChange={() => setLive((l) => !l)} />
+          <input
+            type="checkbox"
+            checked={live}
+            onChange={() => setLive((l) => !l)}
+          />
           En vivo
         </label>
       }
     >
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-        <select className={inputClass} value={filters.module_id} onChange={set("module_id")}>
+        <select
+          className={inputClass}
+          value={filters.module_id}
+          onChange={set("module_id")}
+        >
           <option value="">Todos los módulos</option>
           {modules.map((m) => (
             <option key={m.id} value={m.id}>
@@ -355,18 +504,31 @@ function LogsCard({
             </option>
           ))}
         </select>
-        <select className={inputClass} value={filters.source} onChange={set("source")}>
+        <select
+          className={inputClass}
+          value={filters.source}
+          onChange={set("source")}
+        >
           <option value="">Validación y despliegue</option>
           <option value="validation">Validación</option>
           <option value="deploy">Despliegue</option>
         </select>
-        <select className={inputClass} value={filters.min_level} onChange={set("min_level")}>
+        <select
+          className={inputClass}
+          value={filters.min_level}
+          onChange={set("min_level")}
+        >
           <option value="">Todos los niveles</option>
           <option value="error">Errores</option>
           <option value="warn">Avisos y errores</option>
           <option value="info">Info y más</option>
         </select>
-        <input className={inputClass} placeholder="Texto" value={filters.text} onChange={set("text")} />
+        <input
+          className={inputClass}
+          placeholder="Texto"
+          value={filters.text}
+          onChange={set("text")}
+        />
         <input
           className={`${inputClass} font-mono`}
           placeholder="trackingId"
@@ -410,7 +572,12 @@ export function Verifier() {
   }, [active, load]);
 
   const progress = useMemo(
-    () => (active ? steps.filter((s) => s.job_id === active.id).sort((a, b) => a.id - b.id) : []),
+    () =>
+      active
+        ? steps
+            .filter((s) => s.job_id === active.id)
+            .sort((a, b) => a.id - b.id)
+        : [],
     [steps, active],
   );
 
@@ -454,16 +621,20 @@ export function Verifier() {
                   Parar
                 </Button>
               ) : null}
-              <Button onClick={() => verify([])} disabled={!!active || targets.length === 0}>
+              <Button
+                onClick={() => verify([])}
+                disabled={!!active || targets.length === 0}
+              >
                 {active ? "Verificando…" : "Verificar todo"}
               </Button>
             </div>
           }
         >
           <p className="text-sm text-muted">
-            Por cada operación: una petición mínima válida, una entrada no válida, una clave que no existe y los casos
-            de sus reglas. Los módulos corren en una red interna sin salida a internet. Las API se prueban también con
-            sus servicios internos y con ellos caídos.
+            Por cada operación: una petición mínima válida, una entrada no
+            válida, una clave que no existe y los casos de sus reglas. Los
+            módulos corren en una red interna sin salida a internet. Las API se
+            prueban también con sus servicios internos y con ellos caídos.
           </p>
           {last && !active && (
             <p className="mt-2 text-xs text-muted">
@@ -471,7 +642,8 @@ export function Verifier() {
               {last.commit && (
                 <>
                   {" "}
-                  · commit <span className="font-mono">{shortCommit(last.commit)}</span>
+                  · commit{" "}
+                  <span className="font-mono">{shortCommit(last.commit)}</span>
                 </>
               )}{" "}
               · {last.passed} pasan, {last.failed} fallan
@@ -479,13 +651,17 @@ export function Verifier() {
             </p>
           )}
           {last?.status === "error" && (
-            <p className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">{last.error}</p>
+            <p className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
+              {last.error}
+            </p>
           )}
           <ErrorText error={error} />
           {active && (
             <ol className="mt-4 space-y-1 text-sm">
               {progress.length === 0 && (
-                <li className="text-muted">{STAGE_LABEL[active.stage] ?? "En cola…"}</li>
+                <li className="text-muted">
+                  {STAGE_LABEL[active.stage] ?? "En cola…"}
+                </li>
               )}
               {progress.map((s, i) => {
                 const current = i === progress.length - 1;
@@ -501,7 +677,9 @@ export function Verifier() {
             </ol>
           )}
           {targets.length === 0 ? (
-            <p className="mt-4 text-sm">El proyecto no tiene módulos API ni servicios internos.</p>
+            <p className="mt-4 text-sm">
+              El proyecto no tiene módulos API ni servicios internos.
+            </p>
           ) : (
             <ul className="mt-4 divide-y divide-line/60">
               {targets.map((m) => (
@@ -517,8 +695,18 @@ export function Verifier() {
             </ul>
           )}
         </Card>
-        {tracking && <FlowPanel projectId={project.id} trackingId={tracking} onClose={() => setTracking(null)} />}
-        <LogsCard projectId={project.id} modules={targets} onTrack={setTracking} />
+        {tracking && (
+          <FlowPanel
+            projectId={project.id}
+            trackingId={tracking}
+            onClose={() => setTracking(null)}
+          />
+        )}
+        <LogsCard
+          projectId={project.id}
+          modules={targets}
+          onTrack={setTracking}
+        />
       </div>
     </>
   );

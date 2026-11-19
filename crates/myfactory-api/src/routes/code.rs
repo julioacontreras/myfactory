@@ -7,21 +7,26 @@ use myfactory_proto::code::v1 as code;
 use myfactory_proto::memory::v1 as mem;
 
 use crate::error::{ApiResult, ErrorBody};
-use crate::models::{ApproveIn, CodePlan, CodePlanList, CodeTask};
+use crate::models::{ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn};
 use crate::state::AppState;
 
 const TAG: &str = "code";
 const USER: &str = "usuario";
 
-/// Encola el planificador sobre el plan actual del módulo. Las tareas
-/// quedan propuestas hasta que se aprueban, y solo escriben en su carpeta.
+/// Encola el planificador sobre el plan actual del módulo o, si el cuerpo
+/// trae `request`, sobre ese cambio pedido en el código que ya tiene. Las
+/// tareas quedan propuestas hasta que se aprueban, y solo escriben en su
+/// carpeta.
 #[utoipa::path(post, path = "/api/modules/{module_id}/plans", tag = TAG,
+    request_body(content = Option<CreatePlanIn>),
     responses((status = 202, body = CodePlan), (status = 404, body = ErrorBody),
               (status = 409, body = ErrorBody)))]
 pub async fn create_plan(
     State(s): State<AppState>,
     Path(module_id): Path<String>,
+    body: Option<Json<CreatePlanIn>>,
 ) -> ApiResult<(StatusCode, Json<CodePlan>)> {
+    let body = body.map(|b| b.0).unwrap_or_default();
     let module = s
         .modules
         .clone()
@@ -37,6 +42,7 @@ pub async fn create_plan(
             project_id: module.project_id,
             requested_by: USER.into(),
             module_id,
+            request: body.request,
         })
         .await?
         .into_inner();

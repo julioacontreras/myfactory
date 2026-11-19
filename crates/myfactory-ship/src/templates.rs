@@ -350,6 +350,13 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
             for (var, url) in backing_env(&m.name, &m.spec.backing) {
                 c.push_str(&format!("      {var}: {}\n", q(&url)));
             }
+            // Dónde envía sus logs (myfactory-logs del proyecto).
+            if sends_logs(m) {
+                c.push_str(&format!(
+                    "      {LOGS_ADDR_VAR}: {}\n",
+                    q(&format!("http://{LOGS_HOST}:{LOGS_GRPC_PORT}"))
+                ));
+            }
             // Dónde está cada servicio gRPC cuyo contrato usa:
             // <SERVICIO>_GRPC_ADDR, en la red común del proyecto.
             for dep in &m.spec.proto_deps {
@@ -445,6 +452,15 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
         });
     }
 
+    // --- Logs: myfactory-logs con su Postgres, aparte, en la red común ---
+    let with_logs = deployable.iter().any(|m| sends_logs(m));
+    if with_logs {
+        files.push(File {
+            path: LOGS_COMPOSE.into(),
+            content: logs_compose(project_slug),
+        });
+    }
+
     // --- Todo junto, en local ---
     let mut all = format!(
         "{MARK}\n# Todo el proyecto en local: cada módulo con su base de datos y la pasarela.\n\
@@ -462,6 +478,9 @@ pub fn project_files(project_slug: &str, modules: &[ModuleInfo]) -> Vec<File> {
     }
     if !routed.is_empty() {
         all.push_str("  - \"gateway/compose.yaml\"\n");
+    }
+    if with_logs {
+        all.push_str("  - \"logs/compose.yaml\"\n");
     }
     files.insert(
         0,
@@ -554,6 +573,63 @@ pub fn module_compose(module: &str) -> String {
     format!("{module}/compose.yaml")
 }
 pub const GATEWAY_COMPOSE: &str = "deploy/gateway/compose.yaml";
+pub const LOGS_COMPOSE: &str = "deploy/logs/compose.yaml";
+
+/// Imagen de myfactory-logs que se despliega con el proyecto: la de esta
+/// versión de MyFactory, publicada por `.github/workflows/logs-image.yml`.
+pub const LOGS_IMAGE: &str = concat!(
+    "ghcr.io/julioacontreras/myfactory-logs:",
+    env!("CARGO_PKG_VERSION")
+);
+/// Nombre de myfactory-logs en la red común y su puerto gRPC.
+pub const LOGS_HOST: &str = "myfactory-logs";
+pub const LOGS_GRPC_PORT: u16 = 50051;
+/// Variable con la que un módulo sabe dónde enviar sus logs.
+pub const LOGS_ADDR_VAR: &str = "LOGS_GRPC_ADDR";
+/// Clave del Postgres de los logs. En el servidor la crea Ship la primera
+/// vez (`<ruta>/logs/.env`, 0600); en local, la de por defecto.
+pub const LOGS_DB_PASSWORD: &str = "${LOGS_DB_PASSWORD:-cambia-esta-clave}";
+
+/// Envía sus logs a myfactory-logs: las api y los services con servidor (el
+/// código generado lo hace si tiene `LOGS_GRPC_ADDR`).
+pub fn sends_logs(m: &ModuleInfo) -> bool {
+    m.spec.serve == Serve::Server && matches!(m.kind.as_str(), "api" | "service")
+}
+
+/// Compose de los logs del proyecto: myfactory-logs y su Postgres. Solo
+/// myfactory-logs está en la red común (los módulos le envían por gRPC); su
+/// Postgres queda en la red de este compose. Nada se publica.
+pub fn logs_compose(project_slug: &str) -> String {
+    let db = "myfactory-logs-db";
+    format!(
+        "{MARK}\n# Logs del proyecto: las api y los services envían los suyos a myfactory-logs\n\
+         # ({LOGS_ADDR_VAR}), que los guarda en su Postgres con el trackingId de cada petición.\n\
+         # MyFactory se los lleva por SSH. Va aparte de los módulos, como la pasarela.\n\
+         # La clave del Postgres va en .env (LOGS_DB_PASSWORD); Ship la crea en el servidor.\n\
+         name: {name}\n\nservices:\n  {LOGS_HOST}:\n    image: {image}\n    restart: unless-stopped\n    \
+         environment:\n      DATABASE_URL: {url}\n      GRPC_LISTEN: {listen}\n      \
+         LOGS_RETENTION_DAYS: \"${{LOGS_RETENTION_DAYS:-7}}\"\n    expose:\n      - {port}\n    \
+         depends_on:\n      {db}:\n        condition: service_healthy\n    \
+         healthcheck:\n      test: [\"CMD\", \"/usr/local/bin/app\", \"healthcheck\"]\n      interval: 5s\n      retries: 20\n    \
+         networks:\n      default: {{}}\n      project:\n        aliases:\n          - {LOGS_HOST}\n  \
+         {db}:\n    image: {pg}\n    restart: unless-stopped\n    environment:\n      \
+         POSTGRES_USER: \"myfactory_logs\"\n      POSTGRES_PASSWORD: {pass}\n      POSTGRES_DB: \"myfactory_logs\"\n    \
+         volumes:\n      - {vol}\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U myfactory_logs -d myfactory_logs\"]\n      \
+         interval: 5s\n      retries: 20\n\n\
+         networks:\n  project:\n    name: {net}\n    external: true\n\nvolumes:\n  {db}: {{}}\n",
+        name = q(&format!("{project_slug}-logs")),
+        image = q(LOGS_IMAGE),
+        url = q(&format!(
+            "postgres://myfactory_logs:{LOGS_DB_PASSWORD}@{db}:5432/myfactory_logs"
+        )),
+        listen = q(&format!("0.0.0.0:{LOGS_GRPC_PORT}")),
+        port = q(&LOGS_GRPC_PORT.to_string()),
+        pg = q(POSTGRES_IMAGE),
+        pass = q(LOGS_DB_PASSWORD),
+        vol = q(&format!("{db}:/var/lib/postgresql/data")),
+        net = q(&network(project_slug)),
+    )
+}
 pub const GATEWAY_NGINX: &str = "deploy/gateway/nginx.conf";
 
 /// Red común del proyecto: la usan los módulos para verse y la pasarela.
@@ -886,11 +962,12 @@ mod tests {
                 "worker/compose.yaml",
                 "deploy/gateway/compose.yaml",
                 "deploy/gateway/nginx.conf",
+                "deploy/logs/compose.yaml",
                 ".github/workflows/images.yml"
             ]
         );
 
-        // En local, todo junto: cada módulo y la pasarela.
+        // En local, todo junto: cada módulo, la pasarela y los logs.
         let all = yaml(&files, "deploy/compose.yaml");
         let include: Vec<_> = all["include"]
             .as_sequence()
@@ -904,7 +981,8 @@ mod tests {
                 "../web/compose.yaml",
                 "../pagos/compose.yaml",
                 "../worker/compose.yaml",
-                "gateway/compose.yaml"
+                "gateway/compose.yaml",
+                "logs/compose.yaml"
             ]
         );
 
@@ -919,6 +997,33 @@ mod tests {
         );
         assert_eq!(pagos["networks"]["project"]["name"], "tienda-net");
         assert_eq!(pagos["networks"]["project"]["external"], true);
+        // Envía sus logs al myfactory-logs del proyecto; el frontend no.
+        assert_eq!(
+            pagos["services"]["pagos"]["environment"]["LOGS_GRPC_ADDR"],
+            "http://myfactory-logs:50051"
+        );
+        let web_c = yaml(&files, "web/compose.yaml");
+        assert!(web_c["services"]["web"]["environment"]["LOGS_GRPC_ADDR"].is_null());
+
+        // Los logs, aparte: myfactory-logs en la red común; su Postgres, no.
+        let lg = yaml(&files, LOGS_COMPOSE);
+        assert_eq!(lg["name"], "tienda-logs");
+        let svc = &lg["services"]["myfactory-logs"];
+        assert_eq!(svc["image"], LOGS_IMAGE);
+        assert_eq!(svc["environment"]["GRPC_LISTEN"], "0.0.0.0:50051");
+        assert_eq!(
+            svc["environment"]["DATABASE_URL"],
+            "postgres://myfactory_logs:${LOGS_DB_PASSWORD:-cambia-esta-clave}@myfactory-logs-db:5432/myfactory_logs"
+        );
+        assert_eq!(svc["networks"]["project"]["aliases"][0], "myfactory-logs");
+        assert!(svc["ports"].is_null(), "no se publica");
+        let db = &lg["services"]["myfactory-logs-db"];
+        assert!(
+            db["networks"].is_null(),
+            "su Postgres no está en la red común"
+        );
+        assert!(db["ports"].is_null());
+        assert_eq!(lg["networks"]["project"]["name"], "tienda-net");
 
         // La pasarela, aparte, en la misma red.
         let gw = yaml(&files, GATEWAY_COMPOSE);
@@ -1158,6 +1263,7 @@ mod tests {
             [
                 "deploy/compose.yaml",
                 "worker/compose.yaml",
+                "deploy/logs/compose.yaml",
                 ".github/workflows/images.yml"
             ]
         );

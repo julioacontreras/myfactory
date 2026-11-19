@@ -217,8 +217,10 @@ export interface paths {
         get: operations["list_module_plans"];
         put?: never;
         /**
-         * Encola el planificador sobre el plan actual del módulo. Las tareas
-         *     quedan propuestas hasta que se aprueban, y solo escriben en su carpeta.
+         * Encola el planificador sobre el plan actual del módulo o, si el cuerpo
+         *     trae `request`, sobre ese cambio pedido en el código que ya tiene. Las
+         *     tareas quedan propuestas hasta que se aprueban, y solo escriben en su
+         *     carpeta.
          */
         post: operations["create_plan"];
         delete?: never;
@@ -263,7 +265,8 @@ export interface paths {
         /**
          * Guarda reglas editadas por una persona, en un commit. Se validan junto
          *     con las que no cambian; si no pasan, no se guarda nada (400 con los
-         *     problemas). Quita la aprobación: hay que volver a aprobarlas.
+         *     problemas). Quita la aprobación: hay que volver a aprobarlas (salvo si solo
+         *     cambia `scenarios.json`, que no cambia lo que se genera).
          */
         put: operations["save_module_rules"];
         post?: never;
@@ -505,6 +508,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/databases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_databases"];
+        put?: never;
+        /**
+         * Sube el DDL de una base de datos (`pg_dump --schema-only`) a
+         *     `databases/<nombre>/schema.sql` y encola su análisis (tablas y reparto
+         *     propuesto por servicio).
+         */
+        post: operations["import_database"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/databases/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Una base de datos con su reparto guardado. */
+        get: operations["get_database"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/databases/{name}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Aprueba el reparto guardado y escribe el DDL de cada servicio
+         *     (`databases/<nombre>/split/<módulo>.sql`). Falla si queda alguna tabla
+         *     sin dueño.
+         */
+        post: operations["approve_database_split"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/databases/{name}/migration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Con el reparto aprobado, escribe el plan de migración de datos
+         *     (`databases/<nombre>/migration/`) desde el vocabulario de cada módulo
+         *     (`table` y `column`) y el schema legacy.
+         */
+        post: operations["write_database_migration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/databases/{name}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Guarda el reparto revisado. Se valida contra el schema y los módulos del
+         *     proyecto (400 con los problemas). Quita la aprobación.
+         */
+        put: operations["save_database_split"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/deploys": {
         parameters: {
             query?: never;
@@ -625,6 +728,30 @@ export interface paths {
          *     guardarlo entero en memoria; myfactory-memory lo valida.
          */
         post: operations["import_zip"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/legacy-databases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Bases de datos que se pueden leer del código importado: `schema.prisma`,
+         *     carpetas de migraciones SQL (en orden) y ficheros `.sql` con tablas.
+         */
+        get: operations["detect_legacy_databases"];
+        put?: never;
+        /**
+         * Guarda el DDL de una base de datos del legacy en
+         *     `databases/<nombre>/schema.sql` y encola su análisis.
+         */
+        post: operations["import_legacy_database"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1122,6 +1249,8 @@ export interface components {
              */
             planning_seconds: number;
             project_id: string;
+            /** @description Cambio pedido con un prompt ('' = el plan completo del módulo). */
+            request: string;
             requested_by: string;
             /** @description planning, proposed, running, done o failed. */
             status: string;
@@ -1197,6 +1326,45 @@ export interface components {
              * @description Tokens que escribió el modelo.
              */
             tokens_written: number;
+        };
+        CreatePlanIn: {
+            /**
+             * @description Cambio pedido con un prompt sobre el código que ya tiene el módulo.
+             *     Vacío o sin cuerpo = el plan completo del módulo.
+             */
+            request?: string;
+        };
+        /** @description Una base de datos del legacy (`databases/<nombre>/`). */
+        Database: {
+            /** Format: date-time */
+            approved_at?: string | null;
+            approved_by: string;
+            /** @description `split/<módulo>.sql` escritos al aprobar. */
+            ddl_files: string[];
+            /** @description `migration/<módulo>.sql` y `migration/README.md` (plan de migración). */
+            migration_files: string[];
+            name: string;
+            /** @description `databases/<nombre>`: la carpeta que se analiza. */
+            path: string;
+            schema_commit: string;
+            /** @description upload, legacy o connection. */
+            source: string;
+            /** @description `split.json` (dbschema/v1); nulo si aún no se ha guardado. */
+            split?: unknown;
+            /** @description Commit aprobado del reparto; vacío = sin aprobar. */
+            split_commit: string;
+            /** Format: int32 */
+            tables: number;
+            /** Format: date-time */
+            updated_at?: string | null;
+        };
+        /** @description Lo que devuelve la subida: la base de datos y su análisis (ya en cola). */
+        DatabaseImported: {
+            analysis: components["schemas"]["Analysis"];
+            database: components["schemas"]["Database"];
+        };
+        DatabaseList: {
+            databases: components["schemas"]["Database"][];
         };
         Deploy: {
             /** @description Commit desplegado. */
@@ -1322,6 +1490,27 @@ export interface components {
         JiraCheck: {
             message: string;
             ok: boolean;
+        };
+        /** @description Una base de datos que se puede leer del legacy. */
+        LegacyDatabase: {
+            /** Format: int32 */
+            files: number;
+            /** @description prisma, migrations o sql. */
+            kind: string;
+            /** @description Fichero o carpeta en legacy/. */
+            path: string;
+            suggested_name: string;
+            /** Format: int32 */
+            tables: number;
+            warnings: string[];
+        };
+        LegacyDatabaseIn: {
+            kind: string;
+            name: string;
+            path: string;
+        };
+        LegacyDatabaseList: {
+            databases: components["schemas"]["LegacyDatabase"][];
         };
         LlmSettings: {
             effective: {
@@ -1626,6 +1815,24 @@ export interface components {
              */
             tokens_written: number;
         };
+        /** @description Un paso de un escenario de `rules/scenarios.json`. */
+        ScenarioStep: {
+            actual: string;
+            expected: string;
+            /** @description `POST /auth/login` o `SQL auth`. */
+            label: string;
+            /** Format: int64 */
+            ms: number;
+            passed: boolean;
+            /** @description La petición o la sentencia, con los valores ya puestos. */
+            request: string;
+            /** @description No se ejecutó: falló un paso anterior. */
+            skipped: boolean;
+        };
+        /** @description Formulario de subida (multipart/form-data): el DDL en `file`. */
+        SchemaForm: {
+            file: number[];
+        };
         ServiceUsage: {
             /** Format: int64 */
             calls: number;
@@ -1706,6 +1913,10 @@ export interface components {
         };
         ShipRunList: {
             runs: components["schemas"]["ShipRun"][];
+        };
+        SplitIn: {
+            /** @description El reparto revisado (`split.json`, dbschema/v1). */
+            split: unknown;
         };
         StartValidation: {
             /** @description Módulos a validar; vacío = todos los api y service. */
@@ -1798,17 +2009,19 @@ export interface components {
             description: string;
             expected: string;
             id: string;
-            /** @description contract, minimal, invalid, not_found, rule o service_down. */
+            /** @description contract, minimal, invalid, not_found, rule, service_down o scenario. */
             kind: string;
             module: string;
             /** Format: int64 */
             ms: number;
             operation: string;
             passed: boolean;
-            /** @description isolated, connected o service_down. */
+            /** @description isolated, connected, service_down o stack. */
             phase: string;
             request: string;
             skipped: boolean;
+            /** @description Los pasos de un escenario (`scenario`, fase `stack`). */
+            steps: components["schemas"]["ScenarioStep"][];
             /** @description Para ver su recorrido en los logs. */
             tracking_id: string;
             /** @description http o grpc. */
@@ -2332,7 +2545,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreatePlanIn"] | null;
+            };
+        };
         responses: {
             202: {
                 headers: {
@@ -3013,6 +3230,219 @@ export interface operations {
             };
         };
     };
+    list_databases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    import_database: {
+        parameters: {
+            query: {
+                /** @description Nombre de la base de datos (minúsculas, números y guiones). */
+                name: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["SchemaForm"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseImported"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_database: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Database"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve_database_split: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Database"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    write_database_migration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Database"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    save_database_split: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Database"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_deploys: {
         parameters: {
             query?: never;
@@ -3219,6 +3649,76 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    detect_legacy_databases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyDatabaseList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    import_legacy_database: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegacyDatabaseIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseImported"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

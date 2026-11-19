@@ -635,7 +635,7 @@
         "tags": [
           "code"
         ],
-        "summary": "Encola el planificador sobre el plan actual del módulo. Las tareas\nquedan propuestas hasta que se aprueban, y solo escriben en su carpeta.",
+        "summary": "Encola el planificador sobre el plan actual del módulo o, si el cuerpo\ntrae `request`, sobre ese cambio pedido en el código que ya tiene. Las\ntareas quedan propuestas hasta que se aprueban, y solo escriben en su\ncarpeta.",
         "operationId": "create_plan",
         "parameters": [
           {
@@ -647,6 +647,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CreatePlanIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "content": {
@@ -778,7 +794,7 @@
         "tags": [
           "modules"
         ],
-        "summary": "Guarda reglas editadas por una persona, en un commit. Se validan junto\ncon las que no cambian; si no pasan, no se guarda nada (400 con los\nproblemas). Quita la aprobación: hay que volver a aprobarlas.",
+        "summary": "Guarda reglas editadas por una persona, en un commit. Se validan junto\ncon las que no cambian; si no pasan, no se guarda nada (400 con los\nproblemas). Quita la aprobación: hay que volver a aprobarlas (salvo si solo\ncambia `scenarios.json`, que no cambia lo que se genera).",
         "operationId": "save_module_rules",
         "parameters": [
           {
@@ -1586,6 +1602,325 @@
         }
       }
     },
+    "/api/projects/{project_id}/databases": {
+      "get": {
+        "tags": [
+          "databases"
+        ],
+        "operationId": "list_databases",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Sube el DDL de una base de datos (`pg_dump --schema-only`) a\n`databases/<nombre>/schema.sql` y encola su análisis (tablas y reparto\npropuesto por servicio).",
+        "operationId": "import_database",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Nombre de la base de datos (minúsculas, números y guiones).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SchemaForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseImported"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/databases/{name}": {
+      "get": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Una base de datos con su reparto guardado.",
+        "operationId": "get_database",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Database"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/databases/{name}/approve": {
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Aprueba el reparto guardado y escribe el DDL de cada servicio\n(`databases/<nombre>/split/<módulo>.sql`). Falla si queda alguna tabla\nsin dueño.",
+        "operationId": "approve_database_split",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Database"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/databases/{name}/migration": {
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Con el reparto aprobado, escribe el plan de migración de datos\n(`databases/<nombre>/migration/`) desde el vocabulario de cada módulo\n(`table` y `column`) y el schema legacy.",
+        "operationId": "write_database_migration",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Database"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/databases/{name}/split": {
+      "put": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Guarda el reparto revisado. Se valida contra el schema y los módulos del\nproyecto (400 con los problemas). Quita la aprobación.",
+        "operationId": "save_database_split",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Database"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/deploys": {
       "get": {
         "tags": [
@@ -1925,6 +2260,101 @@
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/legacy-databases": {
+      "get": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Bases de datos que se pueden leer del código importado: `schema.prisma`,\ncarpetas de migraciones SQL (en orden) y ficheros `.sql` con tablas.",
+        "operationId": "detect_legacy_databases",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyDatabaseList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Guarda el DDL de una base de datos del legacy en\n`databases/<nombre>/schema.sql` y encola su análisis.",
+        "operationId": "import_legacy_database",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegacyDatabaseIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseImported"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -3307,6 +3737,7 @@
           "tokens_written",
           "planning_seconds",
           "default_cycles",
+          "request",
           "tasks"
         ],
         "properties": {
@@ -3353,6 +3784,10 @@
           },
           "project_id": {
             "type": "string"
+          },
+          "request": {
+            "type": "string",
+            "description": "Cambio pedido con un prompt ('' = el plan completo del módulo)."
           },
           "requested_by": {
             "type": "string"
@@ -3544,6 +3979,118 @@
             "type": "integer",
             "format": "int64",
             "description": "Tokens que escribió el modelo."
+          }
+        }
+      },
+      "CreatePlanIn": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "string",
+            "description": "Cambio pedido con un prompt sobre el código que ya tiene el módulo.\nVacío o sin cuerpo = el plan completo del módulo."
+          }
+        }
+      },
+      "Database": {
+        "type": "object",
+        "description": "Una base de datos del legacy (`databases/<nombre>/`).",
+        "required": [
+          "name",
+          "path",
+          "source",
+          "tables",
+          "schema_commit",
+          "split_commit",
+          "approved_by",
+          "ddl_files",
+          "migration_files"
+        ],
+        "properties": {
+          "approved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "approved_by": {
+            "type": "string"
+          },
+          "ddl_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`split/<módulo>.sql` escritos al aprobar."
+          },
+          "migration_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`migration/<módulo>.sql` y `migration/README.md` (plan de migración)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "`databases/<nombre>`: la carpeta que se analiza."
+          },
+          "schema_commit": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "upload, legacy o connection."
+          },
+          "split": {
+            "description": "`split.json` (dbschema/v1); nulo si aún no se ha guardado."
+          },
+          "split_commit": {
+            "type": "string",
+            "description": "Commit aprobado del reparto; vacío = sin aprobar."
+          },
+          "tables": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "DatabaseImported": {
+        "type": "object",
+        "description": "Lo que devuelve la subida: la base de datos y su análisis (ya en cola).",
+        "required": [
+          "database",
+          "analysis"
+        ],
+        "properties": {
+          "analysis": {
+            "$ref": "#/components/schemas/Analysis"
+          },
+          "database": {
+            "$ref": "#/components/schemas/Database"
+          }
+        }
+      },
+      "DatabaseList": {
+        "type": "object",
+        "required": [
+          "databases"
+        ],
+        "properties": {
+          "databases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Database"
+            }
           }
         }
       },
@@ -3968,6 +4515,78 @@
           },
           "ok": {
             "type": "boolean"
+          }
+        }
+      },
+      "LegacyDatabase": {
+        "type": "object",
+        "description": "Una base de datos que se puede leer del legacy.",
+        "required": [
+          "kind",
+          "path",
+          "tables",
+          "files",
+          "suggested_name",
+          "warnings"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "kind": {
+            "type": "string",
+            "description": "prisma, migrations o sql."
+          },
+          "path": {
+            "type": "string",
+            "description": "Fichero o carpeta en legacy/."
+          },
+          "suggested_name": {
+            "type": "string"
+          },
+          "tables": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "LegacyDatabaseIn": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "path"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "LegacyDatabaseList": {
+        "type": "object",
+        "required": [
+          "databases"
+        ],
+        "properties": {
+          "databases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyDatabase"
+            }
           }
         }
       },
@@ -4847,6 +5466,64 @@
           }
         }
       },
+      "ScenarioStep": {
+        "type": "object",
+        "description": "Un paso de un escenario de `rules/scenarios.json`.",
+        "required": [
+          "label",
+          "request",
+          "expected",
+          "actual",
+          "passed",
+          "skipped",
+          "ms"
+        ],
+        "properties": {
+          "actual": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "`POST /auth/login` o `SQL auth`."
+          },
+          "ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "request": {
+            "type": "string",
+            "description": "La petición o la sentencia, con los valores ya puestos."
+          },
+          "skipped": {
+            "type": "boolean",
+            "description": "No se ejecutó: falló un paso anterior."
+          }
+        }
+      },
+      "SchemaForm": {
+        "type": "object",
+        "description": "Formulario de subida (multipart/form-data): el DDL en `file`.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "binary",
+              "minimum": 0
+            },
+            "contentMediaType": "application/sql"
+          }
+        }
+      },
       "ServiceUsage": {
         "type": "object",
         "required": [
@@ -5076,6 +5753,17 @@
             "items": {
               "$ref": "#/components/schemas/ShipRun"
             }
+          }
+        }
+      },
+      "SplitIn": {
+        "type": "object",
+        "required": [
+          "split"
+        ],
+        "properties": {
+          "split": {
+            "description": "El reparto revisado (`split.json`, dbschema/v1)."
           }
         }
       },
@@ -5388,7 +6076,8 @@
           "passed",
           "skipped",
           "ms",
-          "tracking_id"
+          "tracking_id",
+          "steps"
         ],
         "properties": {
           "actual": {
@@ -5405,7 +6094,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "contract, minimal, invalid, not_found, rule o service_down."
+            "description": "contract, minimal, invalid, not_found, rule, service_down o scenario."
           },
           "module": {
             "type": "string"
@@ -5422,13 +6111,20 @@
           },
           "phase": {
             "type": "string",
-            "description": "isolated, connected o service_down."
+            "description": "isolated, connected, service_down o stack."
           },
           "request": {
             "type": "string"
           },
           "skipped": {
             "type": "boolean"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScenarioStep"
+            },
+            "description": "Los pasos de un escenario (`scenario`, fase `stack`)."
           },
           "tracking_id": {
             "type": "string",

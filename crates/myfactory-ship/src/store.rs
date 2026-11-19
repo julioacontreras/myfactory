@@ -226,12 +226,12 @@ pub async fn add_cost(
         "UPDATE runs SET cost_micros = cost_micros + $2, tokens_read = tokens_read + $3, \
          tokens_written = tokens_written + $4 WHERE id = $1",
     )
-        .bind(id)
-        .bind(micros)
-        .bind(tokens_read)
-        .bind(tokens_written)
-        .execute(pool)
-        .await?;
+    .bind(id)
+    .bind(micros)
+    .bind(tokens_read)
+    .bind(tokens_written)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

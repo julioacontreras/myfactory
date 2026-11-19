@@ -11,7 +11,7 @@ prost = "0.14"
 prost-types = "0.14"
 rust_decimal = "1"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "rust_decimal", "chrono"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 tonic = "0.14"
 tonic-prost = "0.14"
 tracing = "0.1"

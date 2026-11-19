@@ -1,0 +1,157 @@
+{
+  "$defs": {
+    "Scenario": {
+      "additionalProperties": false,
+      "description": "Un recorrido: pasos en orden; el primero que falla corta el resto.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "description": "snake_case (`registro_y_login`).",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/ScenarioStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "ScenarioStep": {
+      "additionalProperties": false,
+      "description": "Un paso: una llamada a una operación del módulo o una sentencia SQL en la\nbase de datos de un módulo del proyecto (para preparar datos que no se\npueden crear por la API, como activar una cuenta sin su correo).\n\nEn los textos, `{{uniq}}` es un valor único de la validación y\n`{{<captura>}}` lo que capturó un paso anterior.",
+      "properties": {
+        "body": {
+          "description": "Cuerpo JSON de la llamada."
+        },
+        "call": {
+          "description": "`POST /auth/login` (método y ruta, con los parámetros ya puestos) o el\nid de la operación (`Login`), que va a su ruta.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "capture": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Valores de la respuesta para los pasos siguientes: nombre → ruta\n(`$.session.access_token`). En un paso `sql`, de la primera fila\n(`$.<columna>`).",
+          "type": "object"
+        },
+        "expect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepExpect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "sql": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SqlStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SqlStep": {
+      "additionalProperties": false,
+      "description": "SQL en la base de datos de un módulo (la de su compose de Ship).",
+      "properties": {
+        "args": {
+          "description": "Valores de los parámetros, como texto.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "module": {
+          "description": "El módulo dueño de la base de datos (`auth`).",
+          "type": "string"
+        },
+        "query": {
+          "description": "Con parámetros `$1`, `$2`... (`UPDATE auth.\"user\" SET is_active = true WHERE email = $1`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module",
+        "query"
+      ],
+      "type": "object"
+    },
+    "StepExpect": {
+      "additionalProperties": false,
+      "description": "Lo que se espera de una llamada. Sin `expect`: un código 2xx.",
+      "properties": {
+        "has": {
+          "description": "Rutas que tienen que venir en la respuesta y no ser nulas.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "El `reason` del error de negocio (`INVALID_CREDENTIALS`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "Código HTTP exacto.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://myfactory.local/schemas/rules/v1/scenarios.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`scenarios.json`: recorridos de prueba con estado de un módulo `api`, que\nel Verifier ejecuta en la fase `stack` (cada módulo con su base de datos,\ncomo en el compose de Ship). Los escribe la persona; no los usa el\ngenerador.",
+  "properties": {
+    "scenarios": {
+      "items": {
+        "$ref": "#/$defs/Scenario"
+      },
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "scenarios"
+  ],
+  "title": "Scenarios",
+  "type": "object"
+}

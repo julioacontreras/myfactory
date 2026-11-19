@@ -200,7 +200,11 @@ async fn module_imported_from_zip_without_legacy() {
         ..Default::default()
     };
     let r = ws
-        .import_zip(tokio_stream::iter(zip_chunks(&p.id, meta.clone(), zip.clone())))
+        .import_zip(tokio_stream::iter(zip_chunks(
+            &p.id,
+            meta.clone(),
+            zip.clone(),
+        )))
         .await
         .unwrap()
         .into_inner();
@@ -234,7 +238,11 @@ async fn module_imported_from_zip_without_legacy() {
 
     // Otra vez con el mismo nombre: no pisa la carpeta ni crea otro módulo.
     let err = ws
-        .import_zip(tokio_stream::iter(zip_chunks(&p.id, meta.clone(), zip.clone())))
+        .import_zip(tokio_stream::iter(zip_chunks(
+            &p.id,
+            meta.clone(),
+            zip.clone(),
+        )))
         .await
         .unwrap_err();
     assert_eq!(err.code(), Code::AlreadyExists);

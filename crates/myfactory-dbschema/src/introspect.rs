@@ -1,0 +1,304 @@
+//! Leer el schema de una base de datos PostgreSQL en marcha (feature
+//! `connect`): un DDL como el de `pg_dump --schema-only`, desde su catálogo,
+//! en una transacción de solo lectura. El texto pasa por el mismo [`parse`]
+//! que una subida.
+//!
+//! La URL no se guarda ni se escribe en ningún sitio: se usa para esta
+//! conexión y se olvida. Los errores no la incluyen.
+//!
+//! [`parse`]: crate::parse()
+
+use std::fmt::Write;
+use std::time::Duration;
+
+use sqlx::{Connection, Row};
+
+/// Esquemas del sistema, que no son de la aplicación.
+const SYSTEM: &str = "('pg_catalog', 'information_schema', 'pg_toast')";
+
+/// Un error sin la URL (ni su clave).
+fn clean(e: impl std::fmt::Display, url: &str) -> String {
+    let mut s = e.to_string();
+    if !url.is_empty() {
+        s = s.replace(url, "<url>");
+    }
+    if let Some(pass) = url
+        .split_once("://")
+        .and_then(|(_, r)| r.split_once('@'))
+        .and_then(|(auth, _)| auth.split_once(':'))
+        .map(|(_, p)| p)
+        .filter(|p| !p.is_empty())
+    {
+        s = s.replace(pass, "***");
+    }
+    s
+}
+
+fn q(s: &str) -> String {
+    format!("\"{}\"", s.replace('"', "\"\""))
+}
+
+/// El DDL de la base de datos de `url`.
+pub async fn introspect(url: &str) -> Result<String, String> {
+    let opts: sqlx::postgres::PgConnectOptions = url
+        .parse()
+        .map_err(|e| format!("la URL no es válida: {}", clean(e, url)))?;
+    let conn = tokio::time::timeout(
+        Duration::from_secs(15),
+        sqlx::PgConnection::connect_with(&opts),
+    )
+    .await
+    .map_err(|_| "no responde en 15 s".to_owned())?
+    .map_err(|e| format!("no se pudo conectar: {}", clean(e, url)))?;
+    let mut conn = conn;
+    let r = read(&mut conn).await.map_err(|e| clean(e, url));
+    let _ = conn.close().await;
+    r
+}
+
+async fn read(conn: &mut sqlx::PgConnection) -> Result<String, sqlx::Error> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET TRANSACTION READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SET LOCAL statement_timeout = '60s'")
+        .execute(&mut *tx)
+        .await?;
+    let mut out = String::from("-- Leído del catálogo de la base de datos por myfactory.\n\n");
+
+    // Enums.
+    let enums = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT n.nspname, t.typname, \
+                array_to_string(array_agg(quote_literal(e.enumlabel) ORDER BY e.enumsortorder), ', ') \
+         FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
+         JOIN pg_enum e ON e.enumtypid = t.oid \
+         WHERE n.nspname NOT IN {SYSTEM} GROUP BY 1, 2 ORDER BY 1, 2"
+    )))
+    .fetch_all(&mut *tx)
+    .await?;
+    for r in enums {
+        let (s, n, v): (String, String, String) = (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?);
+        let _ = writeln!(out, "CREATE TYPE {}.{} AS ENUM ({v});", q(&s), q(&n));
+    }
+
+    // Tablas y columnas.
+    let cols = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT n.nspname, c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, \
+                coalesce(pg_get_expr(d.adbin, d.adrelid), ''), a.attidentity::text, a.attgenerated::text \
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+         JOIN pg_attribute a ON a.attrelid = c.oid \
+         LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum \
+         WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND n.nspname NOT IN {SYSTEM} \
+           AND a.attnum > 0 AND NOT a.attisdropped \
+         ORDER BY 1, 2, a.attnum"
+    )))
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut current: Option<(String, String)> = None;
+    let mut lines: Vec<String> = Vec::new();
+    let flush = |out: &mut String, cur: &Option<(String, String)>, lines: &mut Vec<String>| {
+        if let Some((s, t)) = cur {
+            let _ = writeln!(
+                out,
+                "\nCREATE TABLE {}.{} (\n{}\n);",
+                q(s),
+                q(t),
+                lines.join(",\n")
+            );
+        }
+        lines.clear();
+    };
+    for r in cols {
+        let s: String = r.try_get(0)?;
+        let t: String = r.try_get(1)?;
+        if current.as_ref() != Some(&(s.clone(), t.clone())) {
+            flush(&mut out, &current, &mut lines);
+            current = Some((s, t));
+        }
+        let (name, ty, notnull, default, identity, generated): (
+            String,
+            String,
+            bool,
+            String,
+            String,
+            String,
+        ) = (
+            r.try_get(2)?,
+            r.try_get(3)?,
+            r.try_get(4)?,
+            r.try_get(5)?,
+            r.try_get(6)?,
+            r.try_get(7)?,
+        );
+        let mut l = format!("    {} {ty}", q(&name));
+        match (identity.as_str(), generated.as_str()) {
+            ("a", _) => l.push_str(" GENERATED ALWAYS AS IDENTITY"),
+            ("d", _) => l.push_str(" GENERATED BY DEFAULT AS IDENTITY"),
+            (_, "s") => {
+                let _ = write!(l, " GENERATED ALWAYS AS ({default}) STORED");
+            }
+            _ if !default.is_empty() => {
+                let _ = write!(l, " DEFAULT {default}");
+            }
+            _ => {}
+        }
+        if notnull {
+            l.push_str(" NOT NULL");
+        }
+        lines.push(l);
+    }
+    flush(&mut out, &current, &mut lines);
+
+    // Restricciones (PK, UNIQUE, FK, CHECK), como las escribe pg_dump.
+    out.push('\n');
+    let cons = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT n.nspname, c.relname, con.conname, pg_get_constraintdef(con.oid) \
+         FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE con.contype IN ('p', 'u', 'f', 'c') AND n.nspname NOT IN {SYSTEM} AND NOT c.relispartition \
+         ORDER BY CASE con.contype WHEN 'p' THEN 0 WHEN 'u' THEN 1 WHEN 'c' THEN 2 ELSE 3 END, 1, 2, 3"
+    )))
+    .fetch_all(&mut *tx)
+    .await?;
+    for r in cons {
+        let (s, t, name, def): (String, String, String, String) =
+            (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?, r.try_get(3)?);
+        let _ = writeln!(
+            out,
+            "ALTER TABLE ONLY {}.{} ADD CONSTRAINT {} {def};",
+            q(&s),
+            q(&t),
+            q(&name)
+        );
+    }
+
+    // Índices que no son de una restricción.
+    let idx = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT pg_get_indexdef(i.indexrelid) FROM pg_index i \
+         JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname NOT IN {SYSTEM} AND NOT c.relispartition \
+           AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = i.indexrelid) \
+         ORDER BY 1"
+    )))
+    .fetch_all(&mut *tx)
+    .await?;
+    out.push('\n');
+    for r in idx {
+        let def: String = r.try_get(0)?;
+        let _ = writeln!(out, "{def};");
+    }
+
+    // Comentarios de tablas y columnas.
+    let comments = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT n.nspname, c.relname, coalesce(a.attname, ''), quote_literal(d.description) \
+         FROM pg_description d JOIN pg_class c ON c.oid = d.objoid AND d.classoid = 'pg_class'::regclass \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.objsubid AND d.objsubid > 0 \
+         WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN {SYSTEM} ORDER BY 1, 2, 3"
+    )))
+    .fetch_all(&mut *tx)
+    .await?;
+    out.push('\n');
+    for r in comments {
+        let (s, t, col, text): (String, String, String, String) =
+            (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?, r.try_get(3)?);
+        if col.is_empty() {
+            let _ = writeln!(out, "COMMENT ON TABLE {}.{} IS {text};", q(&s), q(&t));
+        } else {
+            let _ = writeln!(
+                out,
+                "COMMENT ON COLUMN {}.{}.{} IS {text};",
+                q(&s),
+                q(&t),
+                q(&col)
+            );
+        }
+    }
+    tx.rollback().await?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_hide_the_password() {
+        let url = "postgres://ana:s3cr3t@db:5432/app";
+        assert_eq!(clean(format!("fallo en {url}"), url), "fallo en <url>");
+        assert_eq!(clean("password s3cr3t mal", url), "password *** mal");
+    }
+
+    /// Contra un Postgres de verdad: lo que se lee coincide con el DDL que se
+    /// creó (`TEST_DATABASE_URL`).
+    #[tokio::test]
+    async fn reads_what_was_created() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            eprintln!("sin TEST_DATABASE_URL: no se ejecuta");
+            return;
+        };
+        let mut c = sqlx::PgConnection::connect(&url).await.unwrap();
+        let ddl = std::fs::read_to_string(format!(
+            "{}/tests/fixtures/shop.sql",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+        .replace("\\connect shop\n", "")
+        .replace("public.", "mfdb_intro.")
+        .replace("GRANT SELECT ON mfdb_intro.orders TO reporting;", "")
+        .replace("ALTER TABLE mfdb_intro.orders OWNER TO shop;", "");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "DROP SCHEMA IF EXISTS mfdb_intro CASCADE; CREATE SCHEMA mfdb_intro; {ddl}"
+        )))
+        .execute(&mut c)
+        .await
+        .unwrap();
+        let text = introspect(&url).await.unwrap();
+        sqlx::raw_sql("DROP SCHEMA mfdb_intro CASCADE")
+            .execute(&mut c)
+            .await
+            .unwrap();
+        let read = crate::parse(&text);
+        let mine: Vec<&crate::Table> = read
+            .schema
+            .tables
+            .iter()
+            .filter(|t| t.schema == "mfdb_intro")
+            .collect();
+        let created = crate::parse(&ddl).schema;
+        assert_eq!(mine.len(), created.tables.len(), "{text}");
+        for t in &created.tables {
+            let r = read
+                .schema
+                .table(&t.id())
+                .unwrap_or_else(|| panic!("{} no está:\n{text}", t.id()));
+            assert_eq!(r.primary_key, t.primary_key, "{}", t.id());
+            assert_eq!(r.foreign_keys.len(), t.foreign_keys.len(), "{}", t.id());
+            let cols = |x: &crate::Table| {
+                x.columns
+                    .iter()
+                    .map(|c| (c.name.clone(), c.nullable))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(cols(r), cols(t), "{}", t.id());
+        }
+        assert_eq!(
+            read.schema
+                .table("mfdb_intro.orders")
+                .unwrap()
+                .comment
+                .as_deref(),
+            Some("Pedidos de los clientes")
+        );
+        assert!(
+            read.schema.enums.iter().any(
+                |e| e.name == "order_status" && e.values == ["draft", "confirmed", "cancelled"]
+            )
+        );
+        assert!(
+            read.ignored.iter().all(|i| !i.unparsed),
+            "{:?}",
+            read.ignored
+        );
+    }
+}

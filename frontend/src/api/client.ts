@@ -42,6 +42,9 @@ export type ValidationCase = S["ValidationCase"];
 export type ValidationModule = S["ValidationModule"];
 export type LogLine = S["LogLine"];
 export type LogPage = S["LogPage"];
+export type Database = S["Database"];
+export type DatabaseImported = S["DatabaseImported"];
+export type LegacyDatabase = S["LegacyDatabase"];
 export type Flow = S["Flow"];
 export type FlowHop = S["FlowHop"];
 export type LogCollection = S["LogCollection"];
@@ -179,6 +182,25 @@ export const api = {
   rollback: (id: string, target_commit: string, reason: string) =>
     request<Rollback>("POST", `${p(id)}/rollback`, { target_commit, reason }),
 
+  /** Sube el DDL de una base de datos a databases/<name>/ y encola su análisis. */
+  importDatabase: (id: string, name: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<DatabaseImported>("POST", `${p(id)}/databases${qs({ name })}`, form);
+  },
+  listDatabases: (id: string) => request<{ databases: Database[] }>("GET", `${p(id)}/databases`),
+  getDatabase: (id: string, name: string) => request<Database>("GET", `${p(id)}/databases/${enc(name)}`),
+  saveDatabaseSplit: (id: string, name: string, split: unknown) =>
+    request<Database>("PUT", `${p(id)}/databases/${enc(name)}/split`, { split }),
+  approveDatabaseSplit: (id: string, name: string) =>
+    request<Database>("POST", `${p(id)}/databases/${enc(name)}/approve`),
+  detectLegacyDatabases: (id: string) =>
+    request<{ databases: LegacyDatabase[] }>("GET", `${p(id)}/legacy-databases`),
+  importLegacyDatabase: (id: string, body: { name: string; kind: string; path: string }) =>
+    request<DatabaseImported>("POST", `${p(id)}/legacy-databases`, body),
+  writeDatabaseMigration: (id: string, name: string) =>
+    request<Database>("POST", `${p(id)}/databases/${enc(name)}/migration`),
+
   /** Analiza una carpeta: legacy/<importación> o la de un módulo. */
   startAnalysis: (id: string, path = "") =>
     request<Analysis>("POST", `${p(id)}/analyses`, { path }),
@@ -200,8 +222,13 @@ export const api = {
       `${p(id)}/graph${qs({ prefix: opts.prefix, symbols: opts.symbols || undefined, max_nodes: opts.maxNodes })}`,
     ),
 
-  createCodePlan: (moduleId: string) =>
-    request<CodePlan>("POST", `${m(moduleId)}/plans`),
+  /** Planifica el plan completo del módulo o, con `request`, un cambio sobre su código. */
+  createCodePlan: (moduleId: string, change?: string) =>
+    change
+      ? request<CodePlan>("POST", `${m(moduleId)}/plans`, { request: change })
+      : request<CodePlan>("POST", `${m(moduleId)}/plans`),
+  /** Planes de todos los módulos del proyecto, sin tareas. */
+  listProjectCodePlans: (id: string) => request<{ plans: CodePlan[] }>("GET", `${p(id)}/plans`),
   listCodePlans: (moduleId: string) =>
     request<{ plans: CodePlan[] }>("GET", `${m(moduleId)}/plans`),
   getCodePlan: (planId: string) =>

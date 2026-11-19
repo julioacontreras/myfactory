@@ -104,6 +104,13 @@ describe("rules", () => {
       "3 términos, 2 operaciones, 5 reglas, 1 decisiones. 2 para revisar. Cobertura de la lógica: 87.5 %. Uso: 1,2 M tokens (43 k escritos).",
     );
     expect(uncovered(done)).toEqual([{ id: "branch:9", file: "legacy/a.php", line: 3, kind: "branch", summary: "if x" }]);
+    const withTables = extraction("succeeded", {
+      counts: { terms: 1, operations: 0, rules: 0, decisions: 0 },
+      needs_review: 0,
+      coverage: { percent: 100 },
+      legacy_tables: { total: 3, with_term: 2, missing: ["public.audit"], dropped: [] },
+    });
+    expect(extractionSummary(withTables)).toContain("Tablas legacy: 2 de 3 con término (faltan public.audit).");
   });
 
   it("sabe si hay que aprobar o si sigue extrayendo", () => {

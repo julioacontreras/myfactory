@@ -11,6 +11,7 @@
 //! (`<módulo>/rules/`, en su propio worktree).
 
 pub mod analysis;
+pub mod database;
 pub mod extraction;
 pub mod pdf;
 pub mod plan;
@@ -26,8 +27,9 @@ use std::time::Duration;
 
 use myfactory_proto::analyzer::v1::analyzer_service_server::AnalyzerServiceServer;
 use myfactory_proto::memory::v1::{
-    graph_service_client::GraphServiceClient, module_service_client::ModuleServiceClient,
-    project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
+    database_service_client::DatabaseServiceClient, graph_service_client::GraphServiceClient,
+    module_service_client::ModuleServiceClient, project_service_client::ProjectServiceClient,
+    workspace_service_client::WorkspaceServiceClient,
 };
 use tonic::transport::{Channel, Server};
 
@@ -119,6 +121,7 @@ pub struct Memory {
     pub modules: ModuleServiceClient<Channel>,
     pub workspace: WorkspaceServiceClient<Channel>,
     pub graph: GraphServiceClient<Channel>,
+    pub databases: DatabaseServiceClient<Channel>,
 }
 
 impl Memory {
@@ -126,7 +129,10 @@ impl Memory {
         Self {
             projects: ProjectServiceClient::new(channel.clone()),
             modules: ModuleServiceClient::new(channel.clone()),
-            workspace: WorkspaceServiceClient::new(channel.clone()),
+            workspace: WorkspaceServiceClient::new(channel.clone())
+                .max_decoding_message_size(MAX_MESSAGE),
+            databases: DatabaseServiceClient::new(channel.clone())
+                .max_decoding_message_size(MAX_MESSAGE),
             graph: GraphServiceClient::new(channel)
                 .max_encoding_message_size(MAX_MESSAGE)
                 .max_decoding_message_size(MAX_MESSAGE),

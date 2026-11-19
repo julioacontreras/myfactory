@@ -15,6 +15,7 @@ pub mod grpc;
 pub mod probe;
 pub mod run;
 pub mod service;
+pub mod stack;
 pub mod store;
 pub mod tracker;
 pub mod worker;
