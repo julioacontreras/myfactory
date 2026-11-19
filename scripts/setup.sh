@@ -20,6 +20,8 @@ if [ ! -f .env ]; then
       echo "CODE_DB_PASSWORD=$(pw)"
       echo "SHIP_DB_PASSWORD=$(pw)"
       echo "TICKET_DB_PASSWORD=$(pw)"
+      echo "VALIDATION_DB_PASSWORD=$(pw)"
+      echo "LOGS_DB_PASSWORD=$(pw)"
       echo "MYFACTORY_PORT=8080"
     } > .env
   )
@@ -27,7 +29,7 @@ if [ ! -f .env ]; then
 else
   echo ".env ya existe: no se cambian sus valores"
   # Servicios añadidos después de crear el .env.
-  for var in ANALYZER_DB_PASSWORD CODE_DB_PASSWORD SHIP_DB_PASSWORD TICKET_DB_PASSWORD; do
+  for var in ANALYZER_DB_PASSWORD CODE_DB_PASSWORD SHIP_DB_PASSWORD TICKET_DB_PASSWORD VALIDATION_DB_PASSWORD LOGS_DB_PASSWORD; do
     if ! grep -q "^$var=" .env; then
       echo "$var=$(pw)" >> .env
       echo "  añadida $var. Si Postgres ya tenía datos, crea el rol con:"

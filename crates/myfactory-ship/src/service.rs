@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use myfactory_proto::memory::v1::GetProjectRequest;
 use myfactory_proto::ship::v1::{
-    Deploy, GetDeployRequest, GetShipRequest, ListDeploysRequest, ListDeploysResponse,
-    ListShipsRequest, ListShipsResponse, ShipRun, StartDeployRequest, StartShipRequest,
-    ship_service_server::ShipService,
+    Deploy, FetchLogsRequest, FetchLogsResponse, GetDeployRequest, GetShipRequest,
+    ListDeploysRequest, ListDeploysResponse, ListShipsRequest, ListShipsResponse, ShipRun,
+    StartDeployRequest, StartShipRequest, ship_service_server::ShipService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use tonic::{Code, Request, Response, Status};
@@ -288,5 +288,38 @@ impl ShipService for Shipper {
         Ok(Response::new(ListDeploysResponse {
             deploys: rows.iter().map(store::DeployRow::to_proto).collect(),
         }))
+    }
+
+    async fn fetch_logs(
+        &self,
+        request: Request<FetchLogsRequest>,
+    ) -> Result<Response<FetchLogsResponse>, Status> {
+        let req = request.into_inner();
+        uuid(&req.project_id, "project_id")?;
+        uuid(&req.module_id, "module_id")?;
+        if self.ctx.identity.is_none() {
+            return Err(Status::failed_precondition(
+                "myfactory-ship no tiene la clave privada age (AGE_PRIVATE_KEY_FILE): no puede descifrar la clave SSH",
+            ));
+        }
+        let since = match &req.since {
+            Some(t) => chrono::DateTime::from_timestamp(t.seconds, t.nanos.max(0) as u32)
+                .ok_or_else(|| Status::invalid_argument("since no válido"))?,
+            None => chrono::Utc::now() - chrono::TimeDelta::hours(1),
+        };
+        let max = match req.max_lines {
+            n if n <= 0 => 5000,
+            n => n.min(20_000) as u32,
+        };
+        let (module, lines) = crate::deploy::fetch_logs(
+            &self.ctx,
+            &req.project_id,
+            &req.module_id,
+            &since.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+            max,
+        )
+        .await
+        .map_err(|e| Status::failed_precondition(format!("{e:#}")))?;
+        Ok(Response::new(FetchLogsResponse { module, lines }))
     }
 }

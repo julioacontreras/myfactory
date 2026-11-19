@@ -15,11 +15,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked \
         -p myfactory-tracking -p myfactory-memory -p myfactory-api -p myfactory-analyzer \
         -p myfactory-code -p myfactory-sandbox-proxy -p myfactory-ship -p myfactory-ticket \
+        -p myfactory-validation -p myfactory-logs \
  && mkdir -p /out \
  && cp target/release/myfactory-tracking target/release/myfactory-memory \
        target/release/myfactory-api target/release/myfactory-analyzer \
        target/release/myfactory-code target/release/myfactory-sandbox-proxy \
-       target/release/myfactory-ship target/release/myfactory-ticket /out/
+       target/release/myfactory-ship target/release/myfactory-ticket \
+       target/release/myfactory-validation target/release/myfactory-logs /out/
 
 # --- Claude Code --------------------------------------------------------------
 # El binario oficial, para la IA con la suscripción (LLM_PROVIDER=claude-code):
@@ -133,6 +135,22 @@ ENTRYPOINT ["/usr/local/bin/app"]
 # del socket, sin capacidades y con el sistema de ficheros de solo lectura.
 FROM runtime AS myfactory-sandbox-proxy
 COPY --from=build /out/myfactory-sandbox-proxy /usr/local/bin/app
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/app"]
+
+# myfactory-validation: prepara la copia del sandbox y lanza los contenedores
+# por el proxy; no ejecuta nada del proyecto aquí. La misma imagen es la
+# sonda (`probe`) que corre dentro de la red interna de cada validación.
+FROM runtime AS myfactory-validation
+COPY --from=build /out/myfactory-validation /usr/local/bin/app
+USER 10001:10001
+ENV SANDBOX_ROOT=/workspaces/sandbox
+ENTRYPOINT ["/usr/local/bin/app"]
+
+# myfactory-logs: guarda los logs de los módulos de los proyectos. No toca
+# el workspace.
+FROM runtime AS myfactory-logs
+COPY --from=build /out/myfactory-logs /usr/local/bin/app
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/app"]
 

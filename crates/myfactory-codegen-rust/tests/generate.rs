@@ -378,6 +378,29 @@ async fn confirm_and_get_over_http() {
     assert!(v["paths"]["/orders/{order_id}/confirm"]["post"].is_object(), "{v}");
     assert_eq!(v["paths"]["/orders/{order_id}"]["get"]["parameters"][0]["in"], "path");
 }
+
+#[tokio::test]
+async fn tracking_id_goes_back_in_header_and_error_body() {
+    let app = http::router(Arc::new(AppState::default()));
+    // El que llega se conserva.
+    let res = app
+        .clone()
+        .oneshot(Request::builder().method("GET").uri("/orders/nope").header("x-tracking-id", "val-1:case-2").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(res.headers()["x-tracking-id"], "val-1:case-2");
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["tracking_id"], "val-1:case-2");
+    // Sin cabecera (o con una no válida), uno nuevo.
+    let res = app
+        .oneshot(Request::builder().method("GET").uri("/openapi.json").header("x-tracking-id", "no válido").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let id = res.headers()["x-tracking-id"].to_str().unwrap().to_owned();
+    assert_eq!(id.len(), 36, "{id}");
+}
 "#;
 
 /// El paso `call` escrito "a mano", como lo haría el programador.

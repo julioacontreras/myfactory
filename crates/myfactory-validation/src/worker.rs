@@ -1,0 +1,235 @@
+//! El trabajador: toma las validaciones de la cola y las ejecuta.
+
+use std::sync::Arc;
+
+use myfactory_proto::memory::v1::{
+    AcquireWorktreeRequest, ListModulesRequest, ModuleKind, ReleaseWorktreeRequest, WorktreeMode,
+};
+use myfactory_proto::tracking::v1::StepStatus;
+use uuid::Uuid;
+
+use crate::run::{self, Ctx, Progress};
+use crate::store::{self, ModuleOut, Outcome, ValidationRow};
+use crate::{Context, tracker};
+
+pub async fn run(ctx: Arc<Context>, mut shutdown: tokio::sync::watch::Receiver<bool>) {
+    loop {
+        match store::claim(&ctx.pool).await {
+            Ok(Some(job)) => {
+                process(&ctx, job).await;
+                continue;
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "no se pudo leer la cola"),
+        }
+        tokio::select! {
+            _ = ctx.wake.notified() => {}
+            _ = tokio::time::sleep(ctx.poll_interval) => {}
+            _ = shutdown.changed() => return,
+        }
+    }
+}
+
+struct JobProgress<'a> {
+    ctx: &'a Context,
+    job: &'a ValidationRow,
+}
+
+impl Progress for JobProgress<'_> {
+    async fn stage(&self, stage: &str, message: &str) {
+        let _ = store::set_stage(&self.ctx.pool, self.job.id, stage, None).await;
+        self.ctx
+            .tracker
+            .step(
+                &self.job.project_id.to_string(),
+                &self.job.id.to_string(),
+                "",
+                &format!("validation.{stage}"),
+                StepStatus::Progress,
+                message,
+            )
+            .await;
+    }
+
+    async fn partial(&self, out: &Outcome) {
+        let _ = store::save_partial(&self.ctx.pool, self.job.id, out).await;
+    }
+
+    async fn cancelled(&self) -> bool {
+        store::cancel_requested(&self.ctx.pool, self.job.id).await
+    }
+}
+
+async fn process(ctx: &Arc<Context>, job: ValidationRow) {
+    let (project, id) = (job.project_id.to_string(), job.id.to_string());
+    ctx.tracker
+        .step(
+            &project,
+            &id,
+            "",
+            "validation.start",
+            StepStatus::Started,
+            "Validación de los módulos en el sandbox",
+        )
+        .await;
+    let mut out = Outcome::default();
+    let result = execute(ctx, &job, &mut out).await;
+    let cancelled = store::cancel_requested(&ctx.pool, job.id).await;
+    let (p, f, s) = out.counts();
+    let not_built = out.modules.iter().filter(|m| !m.built).count();
+    let (status, error, step_status, message) = match result {
+        Err(e) => (
+            "error",
+            format!("{e:#}"),
+            StepStatus::Failed,
+            format!("No se pudo validar: {e:#}"),
+        ),
+        Ok(()) if cancelled => (
+            "cancelled",
+            String::new(),
+            StepStatus::Failed,
+            "Validación parada".to_owned(),
+        ),
+        Ok(()) if f > 0 || not_built > 0 => (
+            "failed",
+            String::new(),
+            StepStatus::Failed,
+            format!(
+                "{f} casos fallan, {p} pasan, {s} sin ejecutar; {not_built} módulos no compilan"
+            ),
+        ),
+        Ok(()) => (
+            "passed",
+            String::new(),
+            StepStatus::Succeeded,
+            format!("{p} casos pasan ({s} sin ejecutar)"),
+        ),
+    };
+    if let Err(e) = store::finish(&ctx.pool, job.id, status, &error, &out).await {
+        tracing::error!(error = %e, "no se pudo guardar el resultado de la validación");
+    }
+    ctx.tracker
+        .step(&project, &id, "", "validation.done", step_status, message)
+        .await;
+}
+
+async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> anyhow::Result<()> {
+    let (project, id) = (job.project_id.to_string(), job.id.to_string());
+    let progress = JobProgress { ctx, job };
+    let modules = ctx
+        .memory
+        .modules
+        .clone()
+        .list_modules(ListModulesRequest {
+            project_id: project.clone(),
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
+        .into_inner()
+        .modules;
+    let wanted: Vec<String> = job.module_ids.iter().map(Uuid::to_string).collect();
+    let chosen: Vec<_> = modules
+        .into_iter()
+        .filter(|m| {
+            let k = ModuleKind::try_from(m.kind).unwrap_or(ModuleKind::Unspecified);
+            matches!(k, ModuleKind::Api | ModuleKind::Service)
+        })
+        .filter(|m| wanted.is_empty() || wanted.contains(&m.id))
+        .collect();
+    if chosen.is_empty() {
+        anyhow::bail!("no hay módulos api ni service que validar");
+    }
+
+    // 1. La copia del commit actual de main.
+    progress
+        .stage("copy", "Copiando el repositorio al sandbox")
+        .await;
+    let wt = ctx
+        .memory
+        .workspace
+        .clone()
+        .acquire_worktree(AcquireWorktreeRequest {
+            project_id: project.clone(),
+            mode: WorktreeMode::Read as i32,
+            base_commit: String::new(),
+            holder: tracker::SERVICE.to_owned(),
+            job_id: id.clone(),
+            ttl_seconds: 1800,
+        })
+        .await
+        .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
+        .into_inner();
+    let scratch = ctx.sandbox.root.join(&project).join("validation");
+    let (src, dst) = (std::path::PathBuf::from(&wt.path), scratch.clone());
+    let copied = tokio::task::spawn_blocking(move || myfactory_sandbox::mirror(&src, &dst)).await;
+    if let Err(e) = ctx
+        .memory
+        .workspace
+        .clone()
+        .release_worktree(ReleaseWorktreeRequest {
+            worktree_id: wt.id.clone(),
+        })
+        .await
+    {
+        tracing::warn!(error = %e.message(), "no se pudo devolver el worktree");
+    }
+    copied??;
+    let _ = store::set_stage(&ctx.pool, job.id, "copy", Some(&wt.base_commit)).await;
+
+    // 2. Casos y build de cada módulo.
+    let subpath = run::subpath(&project);
+    let mut prepared = Vec::new();
+    for m in &chosen {
+        let is_api = ModuleKind::try_from(m.kind) == Ok(ModuleKind::Api);
+        let mut mo = ModuleOut {
+            module_id: m.id.clone(),
+            module: m.name.clone(),
+            kind: if is_api { "api" } else { "service" }.into(),
+            ..Default::default()
+        };
+        match run::prepare(&scratch, &m.id, &m.name, is_api) {
+            Err(e) => mo.build_output = e,
+            Ok(p) => {
+                progress
+                    .stage("build", &format!("Compilando {}", m.name))
+                    .await;
+                ctx.tracker
+                    .step(
+                        &project,
+                        &id,
+                        &m.id,
+                        "validation.build",
+                        StepStatus::Progress,
+                        format!("Compilando {}", m.name),
+                    )
+                    .await;
+                let (ok, output) = ctx
+                    .runner
+                    .build(&scratch, &subpath, &m.name, &p.binary)
+                    .await;
+                mo.built = ok;
+                if !ok {
+                    mo.build_output = output;
+                }
+                prepared.push(p);
+            }
+        }
+        out.modules.push(mo);
+        progress.partial(out).await;
+        if progress.cancelled().await {
+            return Ok(());
+        }
+    }
+
+    // 3. Fases en la red interna.
+    let network = run::network_name(&id);
+    let c = Ctx {
+        id: &id,
+        project_id: &project,
+        scratch: &scratch,
+        subpath: &subpath,
+        network: &network,
+        all: prepared,
+    };
+    run::phases(&ctx.runner, &c, &progress, out).await
+}

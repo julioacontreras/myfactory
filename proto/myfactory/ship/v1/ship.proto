@@ -27,6 +27,23 @@ service ShipService {
   rpc GetDeploy(GetDeployRequest) returns (Deploy);
   // Despliegues del proyecto, del más reciente al más antiguo, sin el registro.
   rpc ListDeploys(ListDeploysRequest) returns (ListDeploysResponse);
+
+  // Logs del módulo desplegado desde `since` (`docker compose logs
+  // --timestamps` por SSH). Lo usa myfactory-logs: la clave SSH no sale de
+  // myfactory-ship.
+  rpc FetchLogs(FetchLogsRequest) returns (FetchLogsResponse);
+}
+
+message FetchLogsRequest {
+  string project_id = 1;
+  string module_id = 2;
+  google.protobuf.Timestamp since = 3;    // vacío = la última hora
+  int32 max_lines = 4;                    // 5000 por defecto
+}
+
+message FetchLogsResponse {
+  string module = 1;
+  repeated string lines = 2;              // `servicio | <ts> <texto>`
 }
 
 enum ShipStatus {

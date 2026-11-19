@@ -1,0 +1,47 @@
+[package]
+name = "myfactory-validation"
+description = "Prueba los módulos api (REST) y service (gRPC) en el sandbox, por separado y conectados, con casos que salen de sus reglas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "myfactory-validation"
+path = "src/main.rs"
+
+[dependencies]
+myfactory-proto.workspace = true
+myfactory-rpc.workspace = true
+myfactory-rules.workspace = true
+myfactory-ir.workspace = true
+myfactory-codegen-rust.workspace = true
+myfactory-sandbox = { path = "../myfactory-sandbox" }
+tonic.workspace = true
+tonic-health.workspace = true
+prost.workspace = true
+prost-types.workspace = true
+prost-reflect = { version = "0.16", features = ["serde"] }
+protox = "0.10"
+tokio = { workspace = true, features = ["time", "sync", "fs", "net"] }
+reqwest.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+toml = "0.9"
+regex.workspace = true
+
+[dev-dependencies]
+myfactory-sandbox-proxy = { path = "../myfactory-sandbox-proxy" }
+tempfile.workspace = true
+myfactory-memory = { path = "../myfactory-memory" }
+zip.workspace = true
+tokio-stream.workspace = true

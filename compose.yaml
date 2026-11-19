@@ -29,6 +29,8 @@ services:
       CODE_DB_PASSWORD: ${CODE_DB_PASSWORD:?ejecuta scripts/setup.sh}
       SHIP_DB_PASSWORD: ${SHIP_DB_PASSWORD:?ejecuta scripts/setup.sh}
       TICKET_DB_PASSWORD: ${TICKET_DB_PASSWORD:?ejecuta scripts/setup.sh}
+      VALIDATION_DB_PASSWORD: ${VALIDATION_DB_PASSWORD:?ejecuta scripts/setup.sh}
+      LOGS_DB_PASSWORD: ${LOGS_DB_PASSWORD:?ejecuta scripts/setup.sh}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -252,6 +254,65 @@ services:
         condition: service_healthy
     healthcheck: *grpc-health
 
+  # Prueba los módulos api (REST) y service (gRPC) de los proyectos en el
+  # sandbox: los compila y los arranca en una red interna propia de cada
+  # validación (sin salida), y la sonda (esta misma imagen) les hace las
+  # peticiones. Lee los worktrees y escribe en sandbox/; nunca ve el socket
+  # de Docker.
+  myfactory-validation:
+    <<: *service
+    build:
+      <<: *rust-build
+      target: myfactory-validation
+    image: myfactory/validation:dev
+    environment:
+      DATABASE_URL: postgres://myfactory_validation:${VALIDATION_DB_PASSWORD}@postgres:5432/myfactory
+      SANDBOX_VOLUME: myfactory_workspaces
+      SANDBOX_EGRESS_NETWORK: myfactory_sandbox-egress
+      VALIDATION_PROBE_IMAGE: myfactory/validation:dev
+    volumes:
+      - sockets:/run/myfactory
+      - type: volume
+        source: workspaces
+        target: /workspaces/worktrees
+        volume:
+          subpath: worktrees
+      - type: volume
+        source: workspaces
+        target: /workspaces/sandbox
+        volume:
+          subpath: sandbox
+    depends_on:
+      postgres:
+        condition: service_healthy
+      myfactory-memory:
+        condition: service_healthy
+      myfactory-sandbox-proxy:
+        condition: service_healthy
+      myfactory-logs:
+        condition: service_healthy
+    healthcheck: *grpc-health
+
+  # Logs de los módulos de los proyectos: los de la validación (los envía
+  # myfactory-validation) y los de lo desplegado (los trae de myfactory-ship
+  # por SSH cada LOGS_POLL_SECS). Cada línea guarda su trackingId.
+  myfactory-logs:
+    <<: *service
+    build:
+      <<: *rust-build
+      target: myfactory-logs
+    image: myfactory/logs:dev
+    environment:
+      DATABASE_URL: postgres://myfactory_logs:${LOGS_DB_PASSWORD}@postgres:5432/myfactory
+      LOGS_POLL_SECS: ${LOGS_POLL_SECS:-30}
+      LOGS_RETENTION_DAYS: ${LOGS_RETENTION_DAYS:-7}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      myfactory-ship:
+        condition: service_healthy
+    healthcheck: *grpc-health
+
   myfactory-api:
     <<: *service
     build:
@@ -272,6 +333,10 @@ services:
       myfactory-ship:
         condition: service_healthy
       myfactory-ticket:
+        condition: service_healthy
+      myfactory-validation:
+        condition: service_healthy
+      myfactory-logs:
         condition: service_healthy
     healthcheck: *grpc-health
 

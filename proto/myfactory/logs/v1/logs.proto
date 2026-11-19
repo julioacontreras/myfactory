@@ -1,0 +1,142 @@
+// Contratos de myfactory-logs: los logs de los módulos api y service de los
+// proyectos, de la validación (myfactory-validation) y de lo desplegado
+// (traídos por myfactory-ship por SSH).
+//
+// Cada línea lleva el tracking_id de su petición: con él se recorre un flujo
+// por todos los módulos (api → service → ...).
+syntax = "proto3";
+
+package myfactory.logs.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service LogsService {
+  // Guarda la salida de los contenedores de un módulo (una línea por
+  // evento, en JSON o no). Las líneas repetidas se ignoran.
+  rpc Ingest(IngestRequest) returns (IngestResponse);
+  // Líneas que cumplen los filtros, de la más reciente a la más antigua.
+  rpc QueryLogs(QueryLogsRequest) returns (QueryLogsResponse);
+  // Todas las líneas de un trackingId, en orden: el flujo de una petición
+  // por todos los módulos.
+  rpc GetFlow(GetFlowRequest) returns (Flow);
+  // Las líneas nuevas según llegan.
+  rpc TailLogs(TailLogsRequest) returns (stream LogLine);
+  // Recoger (o dejar de recoger) los logs de un módulo desplegado.
+  rpc SetCollection(SetCollectionRequest) returns (Collection);
+  rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsResponse);
+}
+
+enum LogSource {
+  LOG_SOURCE_UNSPECIFIED = 0;
+  LOG_SOURCE_VALIDATION = 1;              // contenedores de myfactory-validation
+  LOG_SOURCE_DEPLOY = 2;                  // el módulo desplegado
+}
+
+message LogLine {
+  int64 id = 1;                           // creciente
+  string project_id = 2;
+  string module_id = 3;
+  string module = 4;                      // nombre del módulo
+  LogSource source = 5;
+  string source_id = 6;                   // id de la validación o del despliegue
+  string container = 7;                   // contenedor o servicio de Compose
+  google.protobuf.Timestamp ts = 8;
+  string level = 9;                       // error, warn, info, debug, trace
+  string tracking_id = 10;
+  string message = 11;
+  string fields_json = 12;                // el resto de campos, en JSON
+  string operation = 13;                  // operación o ruta, si la tiene
+}
+
+// Salida de un contenedor tal cual: `<ts RFC 3339> <texto>` por línea (la de
+// `docker logs --timestamps`), con o sin el prefijo `servicio | ` de Compose.
+message RawLogs {
+  string project_id = 1;
+  string module_id = 2;
+  string module = 3;
+  LogSource source = 4;
+  string source_id = 5;
+  string container = 6;
+  repeated string lines = 7;
+}
+
+message IngestRequest {
+  repeated RawLogs batches = 1;
+}
+
+message IngestResponse {
+  int64 stored = 1;
+  int64 duplicated = 2;
+  google.protobuf.Timestamp last_ts = 3;  // la marca más reciente recibida
+}
+
+message QueryLogsRequest {
+  string project_id = 1;                  // obligatorio
+  string module_id = 2;
+  LogSource source = 3;
+  string source_id = 4;
+  string tracking_id = 5;
+  string min_level = 6;                   // '' = todos
+  string text = 7;                        // en el mensaje o en los campos
+  google.protobuf.Timestamp since = 8;
+  google.protobuf.Timestamp until = 9;
+  int64 before_id = 10;                   // página siguiente
+  int32 page_size = 11;                   // 200 por defecto, 1000 como mucho
+}
+
+message QueryLogsResponse {
+  repeated LogLine lines = 1;
+  int64 next_before_id = 2;               // 0 = no hay más
+}
+
+message GetFlowRequest {
+  string project_id = 1;
+  string tracking_id = 2;
+}
+
+// Un paso del flujo: lo que hizo un módulo con la petición.
+message FlowHop {
+  string module = 1;
+  string operation = 2;                   // rpc u operación HTTP
+  google.protobuf.Timestamp started = 3;
+  int64 ms = 4;                           // duración, si se registró
+  string outcome = 5;                     // OK, NOT_FOUND, 404...
+  bool failed = 6;
+}
+
+message Flow {
+  string tracking_id = 1;
+  repeated FlowHop hops = 2;              // por orden de llegada
+  repeated LogLine lines = 3;             // en orden
+}
+
+message TailLogsRequest {
+  string project_id = 1;
+  string module_id = 2;
+  string tracking_id = 3;
+  int64 after_id = 4;                     // reanuda desde aquí
+}
+
+message SetCollectionRequest {
+  string project_id = 1;
+  string module_id = 2;
+  bool enabled = 3;
+}
+
+message Collection {
+  string project_id = 1;
+  string module_id = 2;
+  string module = 3;
+  bool enabled = 4;
+  google.protobuf.Timestamp last_ts = 5;  // hasta dónde se ha traído
+  google.protobuf.Timestamp last_fetch = 6;
+  string last_error = 7;
+}
+
+message ListCollectionsRequest {
+  string project_id = 1;
+}
+
+message ListCollectionsResponse {
+  repeated Collection collections = 1;
+}

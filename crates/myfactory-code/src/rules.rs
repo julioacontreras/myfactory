@@ -63,6 +63,10 @@ pub fn stack(kind: &str, module: &str) -> String {
              - Su base de datos es solo suya (su propio Postgres, `DATABASE_URL`): no lee ni \
              escribe las tablas de otro módulo. Lo que necesite de otro, se lo pide por su contrato \
              (gRPC), y lo que otro necesite de este, lo expone como operación.\n\
+             - Logs con `tracing` (`tracing::info!`, `warn!`, `error!`), nunca `println!`: salen en \
+             JSON con el `tracking_id` de la petición (`src/generated/tracking.rs`). Si llama a \
+             otro `service`, le pasa el mismo trackingId: `let (k, v) = \
+             crate::generated::tracking::header(); request.metadata_mut().insert(k, v.parse().unwrap());`.\n\
              - `cargo build` y `cargo test` deben pasar."
         ),
         "api" => "API pública en Rust (edición 2024) con `axum` sobre `tokio`. Casi todo sale de \
@@ -84,7 +88,11 @@ pub fn stack(kind: &str, module: &str) -> String {
              - Si llama a un módulo `service`, lo hace por gRPC con `tonic`, compilando su .proto \
              (`../<servicio>/proto/`) en `build.rs` con `tonic-prost-build` y `protoc-bin-vendored`. \
              Su dirección está en la variable `<SERVICIO>_GRPC_ADDR` (en mayúsculas y con `_`: \
-             `PEDIDOS_GRPC_ADDR=http://pedidos:50051`).\n\
+             `PEDIDOS_GRPC_ADDR=http://pedidos:50051`). En cada llamada le pasa el trackingId de la \
+             petición: `let (k, v) = crate::generated::tracking::header(); \
+             request.metadata_mut().insert(k, v.parse().unwrap());`.\n\
+             - Logs con `tracing` (`tracing::info!`, `warn!`, `error!`), nunca `println!`: salen en \
+             JSON con el `tracking_id` de la petición.\n\
              - `Cargo.toml` en la raíz del módulo; `cargo build` y `cargo test` deben pasar."
             .to_owned(),
         "frontend" => "Frontend con Vite, React, TypeScript y Tailwind CSS.\n\
@@ -206,7 +214,10 @@ pub async fn services(ctx: &Ctx, project: &str, commit: &str, own: &str, kind: &
             && let Some(f) = r.into_inner().files.into_iter().next()
             && !f.content.is_empty()
         {
-            found.push((m.path.clone(), String::from_utf8_lossy(&f.content).into_owned()));
+            found.push((
+                m.path.clone(),
+                String::from_utf8_lossy(&f.content).into_owned(),
+            ));
         }
     }
     services_text(&found)
@@ -573,10 +584,12 @@ mod tests {
         assert!(s.contains("`AUTH_CORE_GRPC_ADDR`"), "{s}");
         assert!(s.contains("http://auth-core:50051"), "{s}");
         // El contrato entero, sin la cabecera ni líneas vacías.
-        assert!(s.contains(
-            "  // Inicia sesión.\n  rpc Login(LoginRequest) returns (LoginResponse);"
-        ));
-        assert!(s.contains("message LoginRequest {\n  string email = 1;\n  string password = 2;\n}"));
+        assert!(
+            s.contains("  // Inicia sesión.\n  rpc Login(LoginRequest) returns (LoginResponse);")
+        );
+        assert!(
+            s.contains("message LoginRequest {\n  string email = 1;\n  string password = 2;\n}")
+        );
         assert!(!s.contains("Generado por"));
     }
 

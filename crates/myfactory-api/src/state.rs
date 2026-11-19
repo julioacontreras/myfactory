@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use myfactory_proto::analyzer::v1::analyzer_service_client::AnalyzerServiceClient;
 use myfactory_proto::code::v1::code_service_client::CodeServiceClient;
+use myfactory_proto::logs::v1::logs_service_client::LogsServiceClient;
 use myfactory_proto::memory::v1::{
     graph_service_client::GraphServiceClient, module_service_client::ModuleServiceClient,
     project_service_client::ProjectServiceClient, value_service_client::ValueServiceClient,
@@ -12,6 +13,7 @@ use myfactory_proto::memory::v1::{
 use myfactory_proto::ship::v1::ship_service_client::ShipServiceClient;
 use myfactory_proto::ticket::v1::ticket_service_client::TicketServiceClient;
 use myfactory_proto::tracking::v1::tracking_service_client::TrackingServiceClient;
+use myfactory_proto::validation::v1::validation_service_client::ValidationServiceClient;
 use tonic::transport::Channel;
 
 use crate::config::Config;
@@ -30,6 +32,8 @@ pub struct AppState {
     pub code: CodeServiceClient<Channel>,
     pub ship: ShipServiceClient<Channel>,
     pub tickets: TicketServiceClient<Channel>,
+    pub validation: ValidationServiceClient<Channel>,
+    pub logs: LogsServiceClient<Channel>,
 }
 
 /// Mensajes gRPC de hasta 64 MiB (la lectura directa de ficheros).
@@ -61,7 +65,17 @@ impl AppState {
             &config.socket_dir,
             "myfactory-ticket",
         ))?;
+        let validation = myfactory_rpc::uds::channel(myfactory_rpc::uds::socket_path(
+            &config.socket_dir,
+            "myfactory-validation",
+        ))?;
+        let logs = myfactory_rpc::uds::channel(myfactory_rpc::uds::socket_path(
+            &config.socket_dir,
+            "myfactory-logs",
+        ))?;
         Ok(Self {
+            validation: ValidationServiceClient::new(validation),
+            logs: LogsServiceClient::new(logs).max_decoding_message_size(MAX_MESSAGE),
             tickets: TicketServiceClient::new(tickets),
             ship: ShipServiceClient::new(ship),
             config: Arc::new(config),

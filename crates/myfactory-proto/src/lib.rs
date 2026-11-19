@@ -35,3 +35,15 @@ pub mod ticket {
         tonic::include_proto!("myfactory.ticket.v1");
     }
 }
+
+pub mod logs {
+    pub mod v1 {
+        tonic::include_proto!("myfactory.logs.v1");
+    }
+}
+
+pub mod validation {
+    pub mod v1 {
+        tonic::include_proto!("myfactory.validation.v1");
+    }
+}

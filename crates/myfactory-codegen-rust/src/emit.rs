@@ -62,6 +62,10 @@ pub fn files(ir: &Ir, proto: &str) -> Vec<File> {
         g("src/generated/pg.rs", crate::pg::pg_rs(ir)),
         g("src/generated/flows.rs", crate::flow::flows(ir)),
         g("src/generated/tests.rs", tests(ir)),
+        g(
+            "src/generated/tracking.rs",
+            include_str!("../runtime/tracking.rs").to_owned(),
+        ),
         s("src/state.rs", state_rs(ir)),
         s("src/ops/mod.rs", ops_mod(ir)),
     ];
@@ -211,6 +215,7 @@ fn generated_mod(api: bool) -> String {
         "pg",
         "rules",
         "store",
+        "tracking",
         "types",
     ];
     if api {
@@ -637,6 +642,43 @@ fn grpc(ir: &Ir) -> String {
         );
     }
     s.push_str("        }\n    }\n}\n");
+    let _ = write!(
+        s,
+        "\n/// Módulo en los logs.\nconst MODULE: &str = {module:?};\n\n\
+         /// El motivo de un error (`ORDER_NOT_FOUND: ...` → `ORDER_NOT_FOUND`).\n\
+         fn reason_of(s: &Status) -> &str {{\n    match s.code() {{\n\
+         \x20       tonic::Code::FailedPrecondition | tonic::Code::NotFound => s.message().split(':').next().unwrap_or(\"\"),\n\
+         \x20       _ => \"\",\n    }}\n}}\n\n\
+         /// Una llamada gRPC con su trackingId (el de los metadatos o uno nuevo):\n\
+         /// todas las líneas de log de la llamada lo llevan, se registra cómo acabó\n\
+         /// y vuelve en los metadatos de la respuesta.\n\
+         pub async fn traced<T, R, F>(\n    operation: &'static str,\n    request: tonic::Request<T>,\n    handler: impl FnOnce(T) -> F,\n) -> Result<tonic::Response<R>, Status>\n\
+         where\n    F: std::future::Future<Output = Result<R, Status>>,\n{{\n\
+         \x20   use tracing::Instrument;\n\
+         \x20   use super::tracking;\n\
+         \x20   let id = tracking::accept(request.metadata().get(tracking::HEADER).and_then(|v| v.to_str().ok()));\n\
+         \x20   let span = tracing::info_span!(\"rpc\", tracking_id = %id, module = MODULE, operation);\n\
+         \x20   let start = std::time::Instant::now();\n\
+         \x20   let result = tracking::scope(id.clone(), handler(request.into_inner()).instrument(span.clone())).await;\n\
+         \x20   let ms = start.elapsed().as_millis() as u64;\n\
+         \x20   let value: tonic::metadata::MetadataValue<_> = id.parse().unwrap_or_else(|_| tonic::metadata::MetadataValue::from_static(\"\"));\n\
+         \x20   let _enter = span.enter();\n\
+         \x20   match result {{\n\
+         \x20       Ok(r) => {{\n\
+         \x20           tracing::info!(ms, code = \"OK\", \"rpc\");\n\
+         \x20           let mut r = tonic::Response::new(r);\n\
+         \x20           r.metadata_mut().insert(tracking::HEADER, value);\n\
+         \x20           Ok(r)\n        }}\n\
+         \x20       Err(mut e) => {{\n\
+         \x20           let code = format!(\"{{:?}}\", e.code());\n\
+         \x20           match e.code() {{\n\
+         \x20               tonic::Code::Internal | tonic::Code::Unknown | tonic::Code::Unimplemented | tonic::Code::Unavailable => {{\n\
+         \x20                   tracing::error!(ms, code, detail = e.message(), \"rpc\")\n                }}\n\
+         \x20               _ => tracing::warn!(ms, code, reason = reason_of(&e), detail = e.message(), \"rpc\"),\n            }}\n\
+         \x20           e.metadata_mut().insert(tracking::HEADER, value);\n\
+         \x20           Err(e)\n        }}\n    }}\n}}\n",
+        module = ir.module
+    );
     for op in rpcs(ir) {
         let Some(flow) = &op.flow else { continue };
         let _ = write!(
@@ -1047,7 +1089,10 @@ fn cargo_toml(ir: &Ir) -> String {
          prost = \"0.14\"\nprost-types = \"0.14\"\nrust_decimal = \"1\"\n\
          sqlx = {{ version = \"0.9\", default-features = false, features = [\"runtime-tokio\", \"postgres\", \"rust_decimal\", \"chrono\"] }}\n\
          tokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\", \"net\", \"sync\"] }}\n\
-         tonic = \"0.14\"\ntonic-prost = \"0.14\"\n\n\
+         tonic = \"0.14\"\ntonic-prost = \"0.14\"\n\
+         tracing = \"0.1\"\n\
+         tracing-subscriber = {{ version = \"0.3\", features = [\"json\", \"env-filter\"] }}\n\
+         uuid = {{ version = \"1\", features = [\"v7\"] }}\n\n\
          [build-dependencies]\nprotoc-bin-vendored = \"3\"\ntonic-prost-build = \"0.14\"\n",
         name = quoted(&ir.module)
     )
@@ -1071,11 +1116,13 @@ fn main_rs(ir: &Ir) -> String {
     format!(
         "{}//! Servidor gRPC de {module}. Escucha en `PORT` (por defecto 50051).\n\n\
          #[tokio::main]\nasync fn main() -> Result<(), Box<dyn std::error::Error>> {{\n\
+         \x20   // Logs en JSON con el trackingId de cada petición.\n\
+         \x20   {krate}::generated::tracking::init_logs(\"{module}\");\n\
          \x20   let port: u16 = std::env::var(\"PORT\").ok().and_then(|p| p.parse().ok()).unwrap_or(50051);\n\
          \x20   let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));\n\
          \x20   // Con DATABASE_URL, en Postgres (crea o pone al día sus tablas); sin ella, en memoria.\n\
          \x20   let state = std::sync::Arc::new({krate}::state::AppState::from_env().await?);\n\
-         \x20   println!(\"{module} escuchando en {{addr}} ({{}})\", state.store_name());\n\
+         \x20   tracing::info!(%addr, store = state.store_name(), \"{module} escuchando\");\n\
          \x20   tonic::transport::Server::builder()\n        .add_service({krate}::server::service(state))\n        .serve(addr)\n        .await?;\n    Ok(())\n}}\n",
         scaffold_header(),
         module = ir.module,
@@ -1167,7 +1214,7 @@ fn server_rs(ir: &Ir) -> String {
         };
         let _ = write!(
             s,
-            "    async fn {f}(&self, request: Request<pb::{id}Request>) -> Result<Response<pb::{id}Response>, Status> {{\n        {call}(&self.state, request.into_inner()).await.map(Response::new)\n    }}\n\n",
+            "    async fn {f}(&self, request: Request<pb::{id}Request>) -> Result<Response<pb::{id}Response>, Status> {{\n        crate::generated::grpc::traced({id:?}, request, |r| {call}(&self.state, r)).await\n    }}\n\n",
             f = op.fn_name,
             id = op.id
         );
@@ -1195,7 +1242,10 @@ fn cargo_toml_api(ir: &Ir) -> String {
          rust_decimal = {{ version = \"1\", features = [\"serde\"] }}\n\
          serde = {{ version = \"1\", features = [\"derive\"] }}\nserde_json = \"1\"\n\
          sqlx = {{ version = \"0.9\", default-features = false, features = [\"runtime-tokio\", \"postgres\", \"rust_decimal\", \"chrono\"] }}\n\
-         tokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\", \"net\", \"sync\"] }}\n\n\
+         tokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\", \"net\", \"sync\"] }}\n\
+         tracing = \"0.1\"\n\
+         tracing-subscriber = {{ version = \"0.3\", features = [\"json\", \"env-filter\"] }}\n\
+         uuid = {{ version = \"1\", features = [\"v7\"] }}\n\n\
          [dev-dependencies]\ntower = {{ version = \"0.5\", features = [\"util\"] }}\n",
         name = quoted(&ir.module)
     )
@@ -1205,11 +1255,13 @@ fn main_rs_api(ir: &Ir) -> String {
     format!(
         "{}//! API HTTP de {module}. Escucha en `PORT` (por defecto 8080); el OpenAPI está en `/openapi.json`.\n\n\
          #[tokio::main]\nasync fn main() -> Result<(), Box<dyn std::error::Error>> {{\n\
+         \x20   // Logs en JSON con el trackingId de cada petición.\n\
+         \x20   {krate}::generated::tracking::init_logs(\"{module}\");\n\
          \x20   let port: u16 = std::env::var(\"PORT\").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);\n\
          \x20   // Con DATABASE_URL, en Postgres (crea o pone al día sus tablas); sin ella, en memoria.\n\
          \x20   let state = std::sync::Arc::new({krate}::state::AppState::from_env().await?);\n\
          \x20   let listener = tokio::net::TcpListener::bind((\"0.0.0.0\", port)).await?;\n\
-         \x20   println!(\"{module} escuchando en el puerto {{port}} ({{}})\", state.store_name());\n\
+         \x20   tracing::info!(port, store = state.store_name(), \"{module} escuchando\");\n\
          \x20   axum::serve(listener, {krate}::generated::http::router(state)).await?;\n    Ok(())\n}}\n",
         scaffold_header(),
         module = ir.module,

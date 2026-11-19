@@ -16,6 +16,7 @@ import { Projects } from "./pages/Projects";
 import { Settings } from "./pages/Settings";
 import { Ship } from "./pages/Ship";
 import { Tracking } from "./pages/Tracking";
+import { Verifier } from "./pages/Verifier";
 
 const router = createBrowserRouter([
   { path: "/", element: <Projects /> },
@@ -41,6 +42,7 @@ const router = createBrowserRouter([
       { path: "modules/:moduleId", element: <ModulesRedirect /> },
       { path: "plan", element: <PlanRedirect /> },
       { path: "ship", element: <Ship /> },
+      { path: "verifier", element: <Verifier /> },
       { path: "tracking", element: <Tracking /> },
       { path: "settings", element: <Settings /> },
     ],

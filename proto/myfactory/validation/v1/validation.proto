@@ -1,0 +1,111 @@
+// Contratos de myfactory-validation: prueba los módulos api (REST) y service
+// (gRPC) de un proyecto arrancándolos en el sandbox, cada uno por separado y
+// conectados entre sí, con casos que salen de sus reglas (sin IA).
+//
+// Una validación = un trabajo en la cola = un registro en myfactory-tracking
+// (con su id como job_id).
+syntax = "proto3";
+
+package myfactory.validation.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service ValidationService {
+  // Encola una validación de los módulos pedidos (vacío = todos los api y
+  // service del proyecto). Si ya hay una en cola o en marcha con los mismos
+  // módulos, devuelve esa.
+  rpc StartValidation(StartValidationRequest) returns (Validation);
+  rpc GetValidation(GetValidationRequest) returns (Validation);
+  // Validaciones del proyecto, de la más reciente a la más antigua (sin los
+  // casos).
+  rpc ListValidations(ListValidationsRequest) returns (ListValidationsResponse);
+  // Para una validación en cola o en marcha.
+  rpc CancelValidation(CancelValidationRequest) returns (Validation);
+}
+
+enum ValidationStatus {
+  VALIDATION_STATUS_UNSPECIFIED = 0;
+  VALIDATION_STATUS_QUEUED = 1;
+  VALIDATION_STATUS_RUNNING = 2;
+  VALIDATION_STATUS_PASSED = 3;           // todos los casos pasan
+  VALIDATION_STATUS_FAILED = 4;           // algún caso falla o un módulo no compila
+  VALIDATION_STATUS_ERROR = 5;            // no se pudo validar (sandbox, repositorio...)
+  VALIDATION_STATUS_CANCELLED = 6;
+}
+
+message StartValidationRequest {
+  string project_id = 1;
+  repeated string module_ids = 2;
+  string requested_by = 3;
+}
+
+message GetValidationRequest {
+  string validation_id = 1;
+}
+
+message ListValidationsRequest {
+  string project_id = 1;
+  string module_id = 2;                   // solo las que incluyen ese módulo
+  int32 limit = 3;                        // 20 por defecto
+}
+
+message ListValidationsResponse {
+  repeated Validation validations = 1;
+}
+
+message CancelValidationRequest {
+  string validation_id = 1;
+}
+
+// Un caso: una petición a un módulo y lo que se espera.
+message CaseResult {
+  string id = 1;                          // c-001
+  string module = 2;
+  // isolated: el módulo solo. connected: la api con sus service.
+  // service_down: la api con sus service parados.
+  string phase = 3;
+  string transport = 4;                   // grpc o http
+  string operation = 5;
+  // contract, minimal, invalid, not_found, rule, sequence
+  string kind = 6;
+  string description = 7;
+  string request = 8;                     // método y ruta, o rpc, y el cuerpo en JSON
+  string expected = 9;
+  string actual = 10;
+  bool passed = 11;
+  bool skipped = 12;                      // no se pudo ejecutar (motivo en actual)
+  int64 ms = 13;
+  string tracking_id = 14;                // para ver su flujo en myfactory-logs
+}
+
+message ModuleResult {
+  string module_id = 1;
+  string module = 2;
+  string kind = 3;                        // api o service
+  bool built = 4;
+  string build_output = 5;                // el final de la salida, si falló
+  bool started = 6;
+  string start_output = 7;                // sus últimos logs, si no arrancó
+  int32 passed = 8;
+  int32 failed = 9;
+  int32 skipped = 10;
+}
+
+message Validation {
+  string id = 1;
+  string project_id = 2;
+  repeated string module_ids = 3;
+  ValidationStatus status = 4;
+  string requested_by = 5;
+  string commit = 6;
+  string error = 7;
+  string stage = 8;                       // en qué va: build, isolated, connected...
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp started_at = 10;
+  google.protobuf.Timestamp finished_at = 11;
+  repeated ModuleResult modules = 12;
+  repeated CaseResult cases = 13;         // vacío en ListValidations
+  int32 passed = 14;
+  int32 failed = 15;
+  int32 skipped = 16;
+}

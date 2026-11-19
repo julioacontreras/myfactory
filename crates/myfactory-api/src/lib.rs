@@ -21,7 +21,10 @@ use utoipa_axum::routes;
 pub use config::Config;
 pub use state::AppState;
 
-use routes::{analysis, code, ir, modules, projects, ship, tickets, tracking, values, workspace};
+use routes::{
+    analysis, code, ir, logs, modules, projects, ship, tickets, tracking, validation, values,
+    workspace,
+};
 
 #[derive(OpenApi)]
 #[openapi(info(title = "MyFactory API", version = "0.1.0"))]
@@ -99,6 +102,16 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(tracking::list_project_steps))
         .routes(routes!(tracking::all_events))
         .routes(routes!(tracking::project_events))
+        .routes(routes!(
+            validation::start_validation,
+            validation::list_validations
+        ))
+        .routes(routes!(validation::get_validation))
+        .routes(routes!(validation::cancel_validation))
+        .routes(routes!(logs::list_logs))
+        .routes(routes!(logs::get_flow))
+        .routes(routes!(logs::log_events))
+        .routes(routes!(logs::get_log_collection, logs::set_log_collection))
 }
 
 /// Documento OpenAPI (lo usa el frontend para generar sus tipos).

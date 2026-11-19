@@ -13,7 +13,10 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::policy::{Allowed, ContainerOp, Policy, check_create_query, is_sandbox, route};
+use crate::policy::{
+    Allowed, ContainerOp, PHASE_LABEL, Policy, check_create_query, is_sandbox,
+    is_validation_network, route,
+};
 
 type Body = BoxBody<Bytes, hyper::Error>;
 
@@ -131,12 +134,68 @@ impl Proxy {
                 if let Err(e) = self.policy.check_create(&json) {
                     return denied(e);
                 }
+                // Fase validate: la red tiene que existir y ser una red
+                // interna creada por este proxy (no basta con el nombre).
+                if json["Labels"][PHASE_LABEL] == "validate" {
+                    let net = json["HostConfig"]["NetworkMode"].as_str().unwrap_or("");
+                    match self
+                        .docker_json(Method::GET, &format!("/networks/{net}"))
+                        .await
+                    {
+                        Ok((s, v)) if s.is_success() && is_validation_network(&v) => {}
+                        Ok(_) => return denied(format!("{net} no es una red interna del sandbox")),
+                        Err(e) => {
+                            return full(
+                                StatusCode::BAD_GATEWAY,
+                                json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                            );
+                        }
+                    }
+                }
                 tracing::info!(image = %json["Image"], "contenedor de sandbox permitido");
                 self.forward(
                     parts,
                     Full::new(bytes).map_err(|never| match never {}).boxed(),
                 )
                 .await
+            }
+            Allowed::CreateNetwork => {
+                let bytes = match Limited::new(body, MAX_CREATE_BODY).collect().await {
+                    Ok(b) => b.to_bytes(),
+                    Err(_) => return denied("cuerpo de la red demasiado grande o no válido"),
+                };
+                let json: Value = match serde_json::from_slice(&bytes) {
+                    Ok(v) => v,
+                    Err(_) => return denied("el cuerpo de la red no es JSON"),
+                };
+                if let Err(e) = self.policy.check_network_create(&json) {
+                    return denied(e);
+                }
+                tracing::info!(network = %json["Name"], "red interna de validación permitida");
+                self.forward(
+                    parts,
+                    Full::new(bytes).map_err(|never| match never {}).boxed(),
+                )
+                .await
+            }
+            Allowed::DeleteNetwork { name } => {
+                match self
+                    .docker_json(Method::GET, &format!("/networks/{name}"))
+                    .await
+                {
+                    Ok((s, v)) if s.is_success() && is_validation_network(&v) => {}
+                    Ok((StatusCode::NOT_FOUND, _)) => {
+                        return full(StatusCode::NOT_FOUND, json!({"message": "no existe"}));
+                    }
+                    Ok(_) => return denied("la red no es del sandbox"),
+                    Err(e) => {
+                        return full(
+                            StatusCode::BAD_GATEWAY,
+                            json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                        );
+                    }
+                }
+                self.forward(parts, body.boxed()).await
             }
             Allowed::OnContainer { id, op } => {
                 // Solo contenedores con la etiqueta del sandbox.
