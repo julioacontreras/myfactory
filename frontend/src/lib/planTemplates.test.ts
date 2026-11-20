@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isUntouchedTemplate, planIsBlank, planTemplate, withoutComments } from "./planTemplates";
+import { LOGS_LINE, isUntouchedTemplate, planIsBlank, planTemplate, withoutComments } from "./planTemplates";
 
 describe("plantillas del plan", () => {
   it("hay una por tipo, con el nombre del módulo", () => {
@@ -9,6 +9,12 @@ describe("plantillas del plan", () => {
     expect(planTemplate("api", "tienda")).toContain("## Recursos y endpoints");
     expect(planTemplate("service", "pagos")).toContain("## Qué hace cada operación");
     expect(planTemplate("service", " ")).toMatch(/^# Plan de el módulo/);
+  });
+
+  it("las api y los servicios internos traen la línea de logs; el frontend no", () => {
+    expect(planTemplate("api", "tienda")).toContain(`- ${LOGS_LINE}`);
+    expect(planTemplate("service", "pagos")).toContain(`- ${LOGS_LINE}`);
+    expect(planTemplate("frontend", "web")).not.toContain(LOGS_LINE);
   });
 
   it("una plantilla sin rellenar está en blanco", () => {
