@@ -7,6 +7,7 @@
 pub mod codegraph;
 pub mod config;
 pub mod databases;
+pub mod dbgraph;
 pub mod error;
 pub mod git;
 pub mod graph;

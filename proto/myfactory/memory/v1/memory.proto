@@ -434,7 +434,7 @@ message FindSymbolsRequest {
 }
 
 message SymbolHit {
-  string kind = 1;                        // function, class... o endpoint
+  string kind = 1;                        // function, class..., endpoint, rule... o table
   string name = 2;                        // nombre o "GET /ruta"
   string path = 3;                        // fichero
   int32 line = 4;

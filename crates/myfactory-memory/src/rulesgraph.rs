@@ -9,6 +9,8 @@
 //! - `(:Rule)-[:USES]->(:Term)`, `(:Operation)-[:APPLIES]->(:Rule|:Decision)`,
 //!   `(:Operation)-[:READS|WRITES]->(:Term)`, `(:Term)-[:REFERS]->(:Term)`.
 //! - `(x)-[:TRACES_TO]->(:File)` hacia el fichero de `legacy/` del que sale.
+//! - `Term.table`: la tabla del legacy de la que sale; el enlace
+//!   `(:Term)-[:STORED_IN]->(:Table)` lo pone [`crate::dbgraph::link_terms`].
 //!
 //! Se reescribe entero cada vez que cambia algo de `<módulo>/rules/`.
 
@@ -112,6 +114,15 @@ impl RulesPlan {
                     ("path", s(&dir)),
                     ("file", s(file(myfactory_rules::VOCABULARY))),
                     ("status", s(status(t.status))),
+                    // Tabla del legacy de la que sale (`public.orders`), para
+                    // enlazarlo con ella (ver crate::dbgraph::link_terms).
+                    (
+                        "table",
+                        s(t.table
+                            .as_deref()
+                            .map(crate::splitcheck::table_id)
+                            .unwrap_or_default()),
+                    ),
                 ]),
             );
             trace("Term", &nid, &t.trace);
@@ -282,7 +293,8 @@ impl RulesPlan {
             let q = format!(
                 "UNWIND $rows AS r MATCH (f:File {{path: r.file}}) MERGE (x:{label} {{id: r.id}}) \
                  SET x.key = r.key, x.name = r.name, x.module = r.module, x.path = r.path, \
-                     x.status = r.status, x.kind = r.kind, x.expression = r.expression \
+                     x.status = r.status, x.kind = r.kind, x.expression = r.expression, \
+                     x.table = r.table \
                  MERGE (f)-[:DEFINES]->(x)"
             );
             run_batches(c, &q, rows)?;

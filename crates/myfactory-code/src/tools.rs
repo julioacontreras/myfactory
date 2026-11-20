@@ -513,10 +513,13 @@ pub fn definitions() -> Vec<ToolDef> {
             description: "Busca funciones, clases, métodos y endpoints por nombre en el grafo \
                 del código analizado (el de tu módulo y el importado en legacy/), con los ficheros que importan cada uno. Úsala \
                 para saber dónde está algo y qué más puede romperse al cambiarlo. Refleja el \
-                último análisis, no tus cambios."
+                último análisis, no tus cambios. También encuentra las tablas de las bases de \
+                datos del legacy (por nombre de tabla o de servicio): de qué servicio es cada \
+                una y sus FKs, marcando las que apuntan a otro servicio (esas no se pueden \
+                seguir por SQL: pide el dato a ese servicio por su contrato)."
                 .into(),
             input_schema: schema(
-                json!({"query": {"type": "string", "description": "Parte del nombre o de la ruta del endpoint"}}),
+                json!({"query": {"type": "string", "description": "Parte del nombre, de la ruta del endpoint o de la tabla"}}),
                 &["query"],
             ),
         },

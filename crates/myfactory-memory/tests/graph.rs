@@ -540,3 +540,169 @@ async fn module_rules_are_in_the_graph() {
         );
     }
 }
+
+#[tokio::test]
+async fn legacy_databases_are_in_the_graph() {
+    let Ok(addr) = std::env::var("TEST_MYGRAPH_ADDR") else {
+        eprintln!("TEST_MYGRAPH_ADDR no definida: prueba saltada");
+        return;
+    };
+    let Some(h) = common::start_full(|_| {}, Arc::new(MyGraph::new(addr.clone()))).await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: format!("Tablas {}", uuid::Uuid::new_v4()),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let db = p.graph_database.clone();
+    let mut ws = WorkspaceServiceClient::new(h.channel.clone());
+
+    let schema = "
+        CREATE TABLE public.customers (id integer NOT NULL, email text NOT NULL, PRIMARY KEY (id));
+        CREATE TABLE public.orders (
+            id integer NOT NULL,
+            customer_id integer NOT NULL REFERENCES public.customers(id),
+            PRIMARY KEY (id)
+        );
+        CREATE TABLE public.order_lines (
+            id integer NOT NULL,
+            order_id integer NOT NULL REFERENCES public.orders(id),
+            PRIMARY KEY (id)
+        );
+    ";
+    let split = serde_json::json!({
+        "version": "dbschema/v1",
+        "tables": [
+            {"table": "public.customers", "owner": "clientes", "status": "owned", "confidence": "high",
+             "reason": "x", "usage": {"clientes": {"reads": 1, "writes": 1}, "pedidos": {"reads": 2, "writes": 0}}},
+            {"table": "public.orders", "owner": "pedidos", "status": "owned", "confidence": "high",
+             "reason": "x", "usage": {"pedidos": {"reads": 1, "writes": 3}}},
+            {"table": "public.order_lines", "owner": "pedidos", "status": "inherited", "confidence": "medium",
+             "reason": "x"}
+        ]
+    });
+    // Reglas de pedidos: el término `order` sale de la tabla orders.
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../myfactory-rules/tests/fixtures/shop/rules");
+    let mut rules: Vec<(String, Option<String>)> = Vec::new();
+    let mut rules_json = String::new();
+    for e in std::fs::read_dir(&fixture).unwrap() {
+        let e = e.unwrap();
+        let name = e.file_name().to_string_lossy().into_owned();
+        let mut content = std::fs::read_to_string(e.path()).unwrap();
+        if name == "vocabulary.json" {
+            let mut v: serde_json::Value = serde_json::from_str(&content).unwrap();
+            for t in v["terms"].as_array_mut().unwrap() {
+                if t["id"] == "order" {
+                    t["table"] = "orders".into();
+                }
+            }
+            content = v.to_string();
+        }
+        if name == "rules.json" {
+            rules_json = content.clone();
+        }
+        rules.push((format!("pedidos/rules/{name}"), Some(content)));
+    }
+    // Primero las reglas y después la base de datos: STORED_IN igual.
+    integrate_files(&mut ws, &p.id, &rules).await;
+    integrate_files(
+        &mut ws,
+        &p.id,
+        &[
+            ("databases/tienda/schema.sql".into(), Some(schema.into())),
+            (
+                "databases/tienda/split.json".into(),
+                Some(split.to_string()),
+            ),
+        ],
+    )
+    .await;
+
+    let q = |cypher: &str| query(&addr, &db, cypher);
+    assert_eq!(q("MATCH (x:Table) RETURN count(x) AS n"), ["3"]);
+    assert_eq!(
+        q("MATCH (d:Database {id: 'tienda'})-[:HAS]->(t:Table) RETURN count(t) AS n"),
+        ["3"]
+    );
+    assert_eq!(
+        q(
+            "MATCH (f:File {path: 'databases/tienda/schema.sql'})-[:DEFINES]->(t:Table) RETURN count(t) AS n"
+        ),
+        ["3"]
+    );
+    assert_eq!(
+        q("MATCH (m:Module {name: 'pedidos'})-[:OWNS]->(t:Table) RETURN t.key AS k ORDER BY k"),
+        ["public.order_lines", "public.orders"]
+    );
+    assert_eq!(
+        q("MATCH (m:Module {name: 'pedidos'})-[:READS]->(t:Table) RETURN t.key AS k ORDER BY k"),
+        ["public.customers", "public.orders"]
+    );
+    // La única FK que cruza servicios: orders → customers.
+    assert_eq!(
+        q(
+            "MATCH (a:Table)-[:REFERENCES {cross: true}]->(b:Table) RETURN a.key + ' → ' + b.key AS k"
+        ),
+        ["public.orders → public.customers"]
+    );
+    assert_eq!(
+        q("MATCH (t:Term)-[:STORED_IN]->(b:Table) RETURN t.id + ' → ' + b.key AS k"),
+        ["pedidos:order → public.orders"]
+    );
+
+    // Los agentes encuentran la tabla con su dueño y la FK que cruza.
+    let hits = GraphServiceClient::new(h.channel.clone())
+        .find_symbols(myfactory_proto::memory::v1::FindSymbolsRequest {
+            project_id: p.id.clone(),
+            query: "public.orders".into(),
+            limit: 10,
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .hits;
+    assert!(
+        hits.iter().any(|h| h.kind == "table"
+            && h.path == "databases/tienda"
+            && h.name
+                == "public.orders: de pedidos (owned); FK: customer_id → public.customers [clientes, otro servicio]"),
+        "{hits:?}"
+    );
+
+    // Se rehacen las reglas: el enlace con la tabla sigue.
+    let mut r: serde_json::Value = serde_json::from_str(&rules_json).unwrap();
+    r["rules"].as_array_mut().unwrap().truncate(1);
+    let mut changed = rules.clone();
+    for f in &mut changed {
+        if f.0.ends_with("rules.json") {
+            f.1 = Some(r.to_string());
+        }
+    }
+    integrate_files(&mut ws, &p.id, &changed).await;
+    assert_eq!(
+        q("MATCH (t:Term)-[:STORED_IN]->(b:Table) RETURN count(t) AS n"),
+        ["1"]
+    );
+
+    // Sin schema.sql no queda nada de la base de datos.
+    integrate_files(
+        &mut ws,
+        &p.id,
+        &[
+            ("databases/tienda/schema.sql".into(), None),
+            ("databases/tienda/split.json".into(), None),
+        ],
+    )
+    .await;
+    for label in ["Table", "Database", "Module"] {
+        assert_eq!(
+            q(&format!("MATCH (x:{label}) RETURN count(x) AS n")),
+            ["0"],
+            "{label}"
+        );
+    }
+}
