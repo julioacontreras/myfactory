@@ -4,6 +4,11 @@
 //! Las plantillas llevan sus instrucciones en comentarios HTML (`<!-- -->`),
 //! que no son parte del plan: no se mandan al agente.
 
+/// Lo que llevan por defecto los planes de las api y los servicios internos
+/// (la plantilla del frontend). No cuenta como texto escrito por la persona.
+pub const LOGS_LINE: &str =
+    "Añadir el servicio de logs de myfactory-logs para poder hacer el monitoreo de este servicio";
+
 /// El plan sin sus comentarios HTML.
 pub fn without_comments(md: &str) -> String {
     let mut out = String::with_capacity(md.len());
@@ -30,13 +35,15 @@ pub fn without_comments(md: &str) -> String {
     lines.join("\n").trim().to_owned()
 }
 
-/// El plan no dice nada: quitando comentarios, títulos, viñetas vacías y
-/// espacios, no queda texto. Una plantilla sin rellenar está en blanco.
+/// El plan no dice nada: quitando comentarios, títulos, viñetas vacías, la
+/// línea de logs por defecto y espacios, no queda texto. Una plantilla sin
+/// rellenar está en blanco.
 pub fn is_blank(md: &str) -> bool {
     without_comments(md).lines().all(|l| {
         let t = l.trim();
         t.is_empty()
             || t.starts_with('#')
+            || t.trim_start_matches(['-', '*', '+']).trim_start() == LOGS_LINE
             || matches!(t, "-" | "*" | "+" | "- [ ]" | "1." | "|")
             || t.chars().all(|c| matches!(c, '-' | '|' | ':' | ' '))
     })
@@ -56,6 +63,10 @@ mod tests {
             "{template}\nCobra pedidos con tarjeta."
         )));
         assert!(!is_blank("## Operaciones\n- Cobrar un pedido"));
+        // La línea de logs que trae la plantilla no es texto de la persona.
+        assert!(is_blank(&format!(
+            "{template}\n## Dependencias\n- {LOGS_LINE}\n-\n"
+        )));
         // Un comentario sin cerrar no deja texto.
         assert!(is_blank("# X\n<!-- sin cerrar\nnada"));
     }
