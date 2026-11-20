@@ -408,6 +408,21 @@ pub fn scenario_cases(
     out
 }
 
+/// El servicio con `defaults` en las variables que su compose no da o deja
+/// vacías (`${AUTH_JWT_SECRET:?...}` se queda vacío en el sandbox).
+pub fn with_defaults(s: &Service, defaults: &BTreeMap<String, String>) -> Service {
+    let mut env: BTreeMap<String, String> = defaults.clone();
+    for (k, v) in &s.env {
+        if !v.is_empty() || !env.contains_key(k) {
+            env.insert(k.clone(), v.clone());
+        }
+    }
+    Service {
+        env: env.into_iter().collect(),
+        ..s.clone()
+    }
+}
+
 /// Variables de un servicio con las que se arranca en el sandbox.
 pub fn env_list(s: &Service, extra: &BTreeMap<&str, String>) -> Vec<String> {
     let mut env: BTreeMap<String, String> = s.env.iter().cloned().collect();
@@ -420,6 +435,37 @@ pub fn env_list(s: &Service, extra: &BTreeMap<&str, String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_fill_missing_and_empty_variables() {
+        let s = Service {
+            name: "auth".into(),
+            role: Role::Module,
+            image: String::new(),
+            env: vec![
+                ("AUTH_JWT_SECRET".into(), String::new()),
+                ("MFA_ENCRYPTION_KEY".into(), "de-compose".into()),
+                ("PORT".into(), "8080".into()),
+            ],
+            port: Some(8080),
+            file: "auth/compose.yaml".into(),
+        };
+        let defaults = BTreeMap::from([
+            ("AUTH_JWT_SECRET".to_owned(), "a".to_owned()),
+            ("MFA_ENCRYPTION_KEY".to_owned(), "b".to_owned()),
+            ("OTHER_SECRET".to_owned(), "c".to_owned()),
+        ]);
+        let env = env_list(&with_defaults(&s, &defaults), &BTreeMap::new());
+        assert_eq!(
+            env,
+            [
+                "AUTH_JWT_SECRET=a",
+                "MFA_ENCRYPTION_KEY=de-compose",
+                "OTHER_SECRET=c",
+                "PORT=8080"
+            ]
+        );
+    }
 
     const AUTH: &str = r#"# Generado por myfactory-ship. Si lo editas, borra esta línea para que no se vuelva a generar.
 name: "maia4-auth"

@@ -12,6 +12,10 @@
 //!    - `service_down`: las api con sus service parados.
 //!    - `stack`: como en el compose de Ship (cada módulo con su base de datos
 //!      y myfactory-logs), con los escenarios de `rules/scenarios.json`.
+//!
+//!    En todas, los secretos que lee el código sin valor por defecto
+//!    (`AUTH_JWT_SECRET`...) valen un aleatorio de esta validación, el mismo
+//!    en todos los módulos ([`test_secrets`]).
 //! 5. Envía los logs de cada contenedor a myfactory-logs y lo borra todo.
 
 use std::collections::BTreeMap;
@@ -754,7 +758,7 @@ impl Runner {
                 &format!("{WORKDIR}/{}", m.name),
                 Some(&m.name),
                 vec![m.binary.clone()],
-                stack::env_list(s, &extra),
+                stack::env_list(&stack::with_defaults(s, &ctx.secrets), &extra),
             );
             match self
                 .docker
@@ -1096,7 +1100,14 @@ impl Runner {
         let mut result = Ok(());
         for m in modules {
             match self
-                .start(ctx.id, ctx.subpath, ctx.network, m, phase, &env(m))
+                .start(
+                    ctx.id,
+                    ctx.subpath,
+                    ctx.network,
+                    m,
+                    phase,
+                    &with_secrets(ctx, env(m)),
+                )
                 .await
             {
                 Ok(cid) => {
@@ -1179,6 +1190,30 @@ pub struct Ctx<'a> {
     pub subpath: &'a str,
     pub network: &'a str,
     pub all: Vec<Module>,
+    /// Secretos de prueba (nombre y valor), para todos los módulos.
+    pub secrets: BTreeMap<String, String>,
+}
+
+/// Un valor aleatorio para cada secreto que lee el código de los módulos
+/// sin valor por defecto: 32 bytes en hexadecimal (sirve como clave HMAC y
+/// como clave AES-256). Es el mismo en todos los módulos (una api comprueba
+/// los tokens que firma su service) y no sale de esta validación.
+pub fn test_secrets(scratch: &Path, modules: &[Module]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for m in modules {
+        for name in myfactory_sandbox::code_env::rust_secrets(&scratch.join(&m.name)) {
+            out.entry(name).or_insert_with(random_secret);
+        }
+    }
+    out
+}
+
+fn random_secret() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
 }
 
 fn container_name(validation_id: &str, module: &str, phase: &str) -> String {
@@ -1404,6 +1439,17 @@ pub async fn phases(
     result
 }
 
+/// Los secretos de prueba (`K=V`) y detrás `env`, que manda si repite uno.
+fn with_secrets(ctx: &Ctx<'_>, env: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = ctx
+        .secrets
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    out.extend(env);
+    out
+}
+
 /// Ruta del montaje de la copia (`sandbox/<proyecto>/validation`).
 pub fn subpath(project_id: &str) -> String {
     format!("{SANDBOX_DIR}/{project_id}/validation")
@@ -1412,6 +1458,41 @@ pub fn subpath(project_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_secrets_are_shared_random_and_hex() {
+        let d = tempfile::tempdir().unwrap();
+        for (m, code) in [
+            (
+                "auth",
+                "pub const ENV_SECRET: &str = \"AUTH_JWT_SECRET\";\nfn f() { std::env::var(name).ok(); }\n",
+            ),
+            (
+                "gateway",
+                "fn f() { std::env::var(\"AUTH_JWT_SECRET\").expect(\"x\"); std::env::var(\"PORT\").ok(); }\n",
+            ),
+        ] {
+            let p = d.path().join(m).join("src/lib.rs");
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, code).unwrap();
+        }
+        let module = |name: &str| Module {
+            id: name.into(),
+            name: name.into(),
+            transport: Transport::Http,
+            binary: String::new(),
+            proto_deps: Vec::new(),
+            cases: Vec::new(),
+            ir: None,
+            scenarios: None,
+        };
+        let modules = [module("auth"), module("gateway")];
+        let a = test_secrets(d.path(), &modules);
+        assert_eq!(a.keys().collect::<Vec<_>>(), ["AUTH_JWT_SECRET"]);
+        let v = &a["AUTH_JWT_SECRET"];
+        assert!(v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(test_secrets(d.path(), &modules)["AUTH_JWT_SECRET"], *v);
+    }
 
     #[test]
     fn missing_deploy_files_is_a_skipped_case_of_the_module() {
@@ -1555,6 +1636,7 @@ mod tests {
             subpath: "sandbox/p/validation",
             network: &net,
             all: Vec::new(),
+            secrets: BTreeMap::new(),
         };
         // Postgres de un módulo, con el Cmd de su imagen.
         let pg = runner.stack_spec(
