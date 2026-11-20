@@ -1855,7 +1855,10 @@ export interface components {
             /** @description No se ejecutó: falló un paso anterior. */
             skipped: boolean;
         };
-        /** @description Formulario de subida (multipart/form-data): el DDL en `file`. */
+        /**
+         * @description Formulario de subida (multipart/form-data): el DDL en `file` (SQL o una
+         *     copia `.dump` de `pg_dump -Fc`/`-Ft`).
+         */
         SchemaForm: {
             file: number[];
         };

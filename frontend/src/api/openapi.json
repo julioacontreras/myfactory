@@ -5582,7 +5582,7 @@
       },
       "SchemaForm": {
         "type": "object",
-        "description": "Formulario de subida (multipart/form-data): el DDL en `file`.",
+        "description": "Formulario de subida (multipart/form-data): el DDL en `file` (SQL o una\ncopia `.dump` de `pg_dump -Fc`/`-Ft`).",
         "required": [
           "file"
         ],

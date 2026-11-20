@@ -21,6 +21,8 @@ pub struct Config {
     pub read_max_bytes: u64,
     /// Valores por defecto de los ajustes de IA (JSON).
     pub llm_defaults: serde_json::Value,
+    /// `pg_restore`, para leer copias `.dump` de PostgreSQL.
+    pub pg_restore: crate::pgdump::PgRestoreConfig,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -63,6 +65,7 @@ impl Config {
             read_max_bytes: 1024 * 1024,
             llm_defaults: serde_json::from_str(BUILTIN_LLM_DEFAULTS)
                 .expect("llm-defaults.json es JSON válido"),
+            pg_restore: crate::pgdump::PgRestoreConfig::default(),
         }
     }
 
@@ -70,7 +73,8 @@ impl Config {
     /// `WORKSPACES_DIR` (por defecto `/workspaces`), `WORKTREE_TTL_SECONDS`,
     /// `WORKTREE_MAX_TTL_SECONDS`, `ZIP_MAX_BYTES`, `ZIP_MAX_TOTAL_BYTES`,
     /// `ZIP_MAX_FILE_BYTES`, `ZIP_MAX_FILES`, `READ_MAX_BYTES` y
-    /// `LLM_DEFAULTS_FILE` (si no, los incluidos en el binario).
+    /// `LLM_DEFAULTS_FILE` (si no, los incluidos en el binario),
+    /// `PG_RESTORE_BIN` y `PG_RESTORE_TIMEOUT_SECONDS`.
     pub fn from_env() -> anyhow::Result<Self> {
         let workspaces =
             std::env::var("WORKSPACES_DIR").unwrap_or_else(|_| "/workspaces".to_owned());
@@ -95,6 +99,12 @@ impl Config {
         }
         if let Some(v) = env_u64("READ_MAX_BYTES")? {
             c.read_max_bytes = v;
+        }
+        if let Ok(bin) = std::env::var("PG_RESTORE_BIN") {
+            c.pg_restore.bin = bin;
+        }
+        if let Some(v) = env_u64("PG_RESTORE_TIMEOUT_SECONDS")? {
+            c.pg_restore.timeout = Duration::from_secs(v);
         }
         if let Ok(path) = std::env::var("LLM_DEFAULTS_FILE") {
             let text = std::fs::read_to_string(&path)

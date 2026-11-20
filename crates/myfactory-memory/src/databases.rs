@@ -1,6 +1,7 @@
 //! Bases de datos del legacy: `databases/<nombre>/` en el workspace.
 //!
-//! - `schema.sql`: el DDL de la base de datos grande, tal cual llegó.
+//! - `schema.sql`: el DDL de la base de datos grande, tal cual llegó (si
+//!   llegó como copia `.dump` de pg_dump, el SQL que sale de `pg_restore`).
 //! - `split.json`: el reparto de sus tablas por módulo (`dbschema/v1`), que
 //!   propone myfactory-analyzer y revisa una persona.
 //! - `split/<módulo>.sql`: el DDL de cada servicio, escrito al aprobar el
@@ -196,7 +197,22 @@ impl Databases {
                 MAX_SCHEMA_BYTES / 1024 / 1024
             )));
         }
-        let sql = String::from_utf8(req.sql).map_err(|_| invalid("el DDL debe ser texto UTF-8"))?;
+        // Copia de pg_dump en formato propio o tar (`.dump`): a SQL.
+        let sql = if crate::pgdump::is_archive(&req.sql) {
+            let sql = crate::pgdump::to_sql(&req.sql, &self.ctx.config.pg_restore).await?;
+            if sql.len() > MAX_SCHEMA_BYTES {
+                return Err(invalid(format!(
+                    "el DDL de la copia supera {} MiB",
+                    MAX_SCHEMA_BYTES / 1024 / 1024
+                )));
+            }
+            sql
+        } else {
+            req.sql
+        };
+        let sql = String::from_utf8(sql).map_err(|_| {
+            invalid("el DDL debe ser SQL en texto UTF-8 o una copia de pg_dump (-Fc o -Ft)")
+        })?;
         let parsed = myfactory_dbschema::parse(&sql);
         if parsed.schema.tables.is_empty() {
             return Err(invalid(format!(

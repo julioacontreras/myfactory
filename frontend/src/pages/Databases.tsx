@@ -81,12 +81,16 @@ function Upload({
           pg_dump --schema-only --no-owner --no-privileges &lt;bd&gt; &gt;
           schema.sql
         </span>
-        . Se guarda en databases/&lt;nombre&gt;/schema.sql y se analiza.
+        , o una copia <span className="font-mono">.dump</span> de{" "}
+        <span className="font-mono">pg_dump -Fc</span> (o{" "}
+        <span className="font-mono">-Ft</span>), de la que solo se lee la
+        estructura. Se guarda en databases/&lt;nombre&gt;/schema.sql y se
+        analiza.
       </p>
       <div className="grid items-start gap-3 sm:grid-cols-[1fr_14rem_auto]">
         <input
           type="file"
-          accept=".sql,text/plain"
+          accept=".sql,.dump,.backup,.tar,text/plain"
           className={inputClass}
           onChange={(e) => {
             const f = e.target.files?.[0] ?? null;
@@ -94,7 +98,7 @@ function Upload({
             if (f && !name)
               setName(
                 f.name
-                  .replace(/\.sql$/i, "")
+                  .replace(/\.(sql|dump|backup|tar)$/i, "")
                   .toLowerCase()
                   .replace(/[^a-z0-9-]+/g, "-"),
               );
