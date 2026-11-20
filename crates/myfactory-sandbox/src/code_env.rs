@@ -146,14 +146,30 @@ pub fn is_secret_name(name: &str) -> bool {
     SECRET_SUFFIXES.contains(&last)
 }
 
-/// Secretos sin valor por defecto que lee el código Rust del módulo en
-/// `dir`: sin ellos, lo que firma o cifra falla.
+/// Secretos que lee el código Rust del módulo en `dir`: sin ellos, lo que
+/// firma o cifra falla (o usa una clave de desarrollo).
+///
+/// El código lee el entorno de muchas formas (`env::var("X")`, una
+/// constante, `key("X", DEV)`, `get("X")`...), así que no se mira cómo: en
+/// los ficheros que leen el entorno (fuera de los tests), cuenta cualquier
+/// texto `"MAYÚSCULAS_CON_GUIONES"` con nombre de secreto. Uno de más solo
+/// es una variable que nadie lee.
 pub fn rust_secrets(dir: &Path) -> Vec<String> {
-    rust_env(&sources(dir))
-        .into_iter()
-        .filter(|v| v.default.is_none() && is_secret_name(&v.name))
-        .map(|v| v.name)
-        .collect()
+    static NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#""([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[A-Z]{3,})""#).unwrap());
+    let mut out = std::collections::BTreeSet::new();
+    for (path, text) in sources(dir) {
+        if !path.ends_with(".rs") || path.starts_with("tests/") || !text.contains("env::var") {
+            continue;
+        }
+        let text = text.split("#[cfg(test)]").next().unwrap_or(&text);
+        for c in NAME.captures_iter(text) {
+            if is_secret_name(&c[1]) {
+                out.insert(c[1].to_owned());
+            }
+        }
+    }
+    out.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -243,11 +259,26 @@ mod tests {
             "src/security/tokens.rs",
             "pub const ENV_SECRET: &str = \"AUTH_JWT_SECRET\";\nfn f() { std::env::var(name).ok(); }\n",
         );
+        // Con una función propia y una clave de desarrollo.
+        w(
+            "src/security/config.rs",
+            r#"fn from_env() { from_lookup(&|k| std::env::var(k).ok()) }
+            fn from_lookup(get: Getter) { let jwt = key("JWT_SECRET", DEV_JWT)?;
+                let mfa = key("MFA_ENCRYPTION_KEY", DEV_MFA)?; let algo = get("PASSWORD_HASH_ALGO"); }
+            #[cfg(test)]
+            mod tests { const X: &str = "TEST_ONLY_SECRET"; }"#,
+        );
         w(
             "src/main.rs",
-            r#"fn main() { let s = std::env::var("SESSION_SECRET").unwrap_or("dev".into()); let p = std::env::var("PORT"); }"#,
+            r#"fn main() { let p = std::env::var("PORT"); }"#,
         );
+        // Sin leer el entorno, no cuenta.
+        w("src/errors.rs", r#"const C: &str = "INVALID_TOKEN";"#);
         w("target/x.rs", r#"std::env::var("BUILD_KEY").unwrap();"#);
-        assert_eq!(rust_secrets(d.path()), ["AUTH_JWT_SECRET"]);
+        w("tests/a.rs", r#"std::env::var("TESTS_SECRET").unwrap();"#);
+        assert_eq!(
+            rust_secrets(d.path()),
+            ["AUTH_JWT_SECRET", "JWT_SECRET", "MFA_ENCRYPTION_KEY"]
+        );
     }
 }
