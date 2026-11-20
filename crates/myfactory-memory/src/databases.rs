@@ -705,24 +705,9 @@ impl Databases {
                 problems.into_iter().take(30).collect::<Vec<_>>().join("\n")
             )));
         }
-        let pending: Vec<&str> = split
-            .tables
-            .iter()
-            .filter(|t| t.owner.is_none())
-            .map(|t| t.table.as_str())
-            .collect();
-        if !pending.is_empty() {
-            return Err(Error::FailedPrecondition(format!(
-                "hay {} tablas sin dueño: asígnalas antes de aprobar ({})",
-                pending.len(),
-                pending
-                    .iter()
-                    .take(10)
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
-        }
+        // Las tablas sin dueño no bloquean: se quedan fuera del DDL y de la
+        // migración hasta que se les asigne uno y se vuelva a aprobar. Así se
+        // migra un servicio cada vez.
         // El DDL de cada servicio, en el mismo commit. Se quitan los de
         // módulos que ya no tienen tablas.
         let mut ops = vec![git::TreeOp::Remove {

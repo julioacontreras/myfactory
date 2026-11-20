@@ -138,7 +138,7 @@ async fn import_save_and_approve_split() {
     assert_eq!(err.code(), Code::InvalidArgument);
     assert!(err.message().contains("facturas"), "{}", err.message());
 
-    // audit_log sin dueño: se guarda, pero no se puede aprobar.
+    // audit_log sin dueño: se aprueba igual y se queda fuera del DDL.
     dbs.save_database_split(SaveDatabaseSplitRequest {
         project_id: p.id.clone(),
         name: "tienda".into(),
@@ -147,22 +147,32 @@ async fn import_save_and_approve_split() {
     })
     .await
     .unwrap();
-    let err = dbs
+    let partial = dbs
         .approve_database_split(ApproveDatabaseSplitRequest {
             project_id: p.id.clone(),
             name: "tienda".into(),
             approved_by: "ana".into(),
         })
         .await
-        .unwrap_err();
-    assert_eq!(err.code(), Code::FailedPrecondition);
-    assert!(
-        err.message().contains("public.audit_log"),
-        "{}",
-        err.message()
-    );
+        .unwrap()
+        .into_inner();
+    assert!(!partial.split_commit.is_empty());
+    let mut ws = WorkspaceServiceClient::new(h.channel.clone());
+    let ddl = ws
+        .read_files(ReadFilesRequest {
+            project_id: p.id.clone(),
+            paths: partial.ddl_files.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    for f in &ddl.files {
+        let sql = String::from_utf8_lossy(&f.content);
+        assert!(!sql.contains("CREATE TABLE public.audit_log"), "{sql}");
+    }
 
-    // La persona lo asigna y aprueba.
+    // La persona lo asigna y vuelve a aprobar.
     for t in &mut split.tables {
         if t.table == "public.audit_log" {
             t.owner = Some("pedidos".into());
@@ -199,7 +209,6 @@ async fn import_save_and_approve_split() {
     let saved: myfactory_dbschema::Split = serde_json::from_str(&db.split_json).unwrap();
     assert_eq!(saved.cross_fks.len(), 1);
 
-    let mut ws = WorkspaceServiceClient::new(h.channel.clone());
     let files = ws
         .read_files(ReadFilesRequest {
             project_id: p.id.clone(),

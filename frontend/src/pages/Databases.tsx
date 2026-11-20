@@ -626,6 +626,8 @@ function SplitCard({
   const todo = pending(split);
   const aiPending = split.tables.filter(hasPendingSuggestion).length;
   const owners = byOwner(split);
+  // Sin ningún dueño no hay nada que aprobar.
+  const affectedNone = todo.unowned === split.tables.length;
   const dirty =
     JSON.stringify(split.tables) !==
     JSON.stringify(initialSplit(report, saved).tables);
@@ -697,10 +699,14 @@ function SplitCard({
   useEffect(() => setRequeued(null), [db.name]);
   const approve = async () => {
     const affected = Object.keys(owners).filter((m) => m);
+    const left =
+      todo.unowned > 0
+        ? ` ${todo.unowned} tablas sin dueño se quedan fuera del DDL y de la migración hasta que les asignes uno y vuelvas a aprobar.`
+        : "";
     if (
       affected.length > 0 &&
       !confirm(
-        `Al aprobar se volverán a extraer las reglas de ${affected.join(", ")} (los que tengan legacy o plan), para que la IA anote de qué tabla y columna sale cada término. Sus reglas se sustituyen y pierden su aprobación. ¿Aprobar el reparto?`,
+        `Al aprobar se volverán a extraer las reglas de ${affected.join(", ")} (los que tengan legacy o plan), para que la IA anote de qué tabla y columna sale cada término. Sus reglas se sustituyen y pierden su aprobación.${left} ¿Aprobar el reparto?`,
       )
     )
       return;
@@ -747,11 +753,14 @@ function SplitCard({
           </Button>
           <Button
             onClick={approve}
-            disabled={
-              busy || dirty || !saved || todo.unowned > 0 || !!db.split_commit
+            disabled={busy || dirty || !saved || affectedNone}
+            title={
+              db.split_commit
+                ? "Vuelve a escribir el DDL y a extraer las reglas de los dueños con el reparto"
+                : undefined
             }
           >
-            Aprobar
+            {db.split_commit ? "Aprobar otra vez" : "Aprobar"}
           </Button>
         </div>
       }
@@ -761,9 +770,11 @@ function SplitCard({
         con sus vecinas por FK. Las que escriben varios módulos son un
         conflicto: elige un dueño, y los demás la pedirán por su contrato. En
         las dudosas, la IA propone un dueño con su motivo («Aceptar»). Al
-        aprobar se escribe el DDL de cada servicio. «Verificar con la IR»
-        contrasta el reparto con lo que lee y escribe cada servicio según sus
-        reglas.
+        aprobar se escribe el DDL de cada servicio y se vuelven a extraer sus
+        reglas; las tablas sin dueño se quedan fuera hasta que se lo asignes.
+        Puedes aprobar otra vez cuando quieras para corregir lo que quede.
+        «Verificar con la IR» contrasta el reparto con lo que lee y escribe
+        cada servicio según sus reglas.
       </p>
       {requeued && (
         <p className="mb-3 rounded bg-elevated px-3 py-2 text-sm text-muted">
