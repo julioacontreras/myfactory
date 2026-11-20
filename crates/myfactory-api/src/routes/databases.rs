@@ -46,6 +46,10 @@ pub struct Database {
     /// 0 = solo la estructura. Con ella, la validación prueba los servicios
     /// con los datos reales.
     pub dump_bytes: i64,
+    /// Al aprobar el reparto: módulos cuyas reglas se han vuelto a extraer
+    /// (para que el vocabulario diga de qué tabla sale cada término). Vacío
+    /// en el resto de respuestas.
+    pub rules_requeued: Vec<String>,
 }
 
 fn ts(t: Option<prost_types::Timestamp>) -> Option<DateTime<Utc>> {
@@ -70,6 +74,7 @@ impl From<mem::Database> for Database {
             ddl_files: d.ddl_files,
             migration_files: d.migration_files,
             dump_bytes: d.dump_bytes,
+            rules_requeued: Vec::new(),
         }
     }
 }
@@ -438,13 +443,65 @@ pub async fn approve_database_split(
         .databases
         .clone()
         .approve_database_split(mem::ApproveDatabaseSplitRequest {
-            project_id,
+            project_id: project_id.clone(),
             name,
             approved_by: USER.into(),
         })
         .await?
         .into_inner();
-    Ok(Json(d.into()))
+    let mut out: Database = d.into();
+    out.rules_requeued = requeue_owners(&s, &project_id, out.split.as_ref()).await;
+    Ok(Json(out))
+}
+
+/// Dueños de un reparto (`tables[].owner`), sin repetir y en orden.
+fn split_owners(split: Option<&Value>) -> Vec<String> {
+    let mut owners: Vec<String> = split
+        .and_then(|v| v.get("tables"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.get("owner").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect();
+    owners.sort();
+    owners.dedup();
+    owners
+}
+
+/// Vuelve a extraer las reglas de los dueños del reparto que tienen de dónde
+/// sacarlas, para que la IA anote la tabla y la columna de cada término con
+/// el reparto ya aprobado. Sustituye sus reglas y les quita la aprobación.
+/// Si algo falla, se avisa en el registro: se puede pedir desde el módulo.
+async fn requeue_owners(s: &AppState, project_id: &str, split: Option<&Value>) -> Vec<String> {
+    let owners = split_owners(split);
+    if owners.is_empty() {
+        return Vec::new();
+    }
+    let modules = match s
+        .modules
+        .clone()
+        .list_modules(mem::ListModulesRequest {
+            project_id: project_id.to_owned(),
+        })
+        .await
+    {
+        Ok(r) => r.into_inner().modules,
+        Err(e) => {
+            tracing::warn!(error = %e.message(), "no se pudieron listar los módulos para volver a extraer sus reglas");
+            return Vec::new();
+        }
+    };
+    let mut queued = Vec::new();
+    for m in modules
+        .iter()
+        .filter(|m| owners.contains(&m.name) && super::modules::has_rules_source(m))
+    {
+        if super::modules::queue_rules(s, m).await {
+            queued.push(m.name.clone());
+        }
+    }
+    queued
 }
 
 /// Con el reparto aprobado, escribe el plan de migración de datos
@@ -614,4 +671,21 @@ pub async fn connect_database(
             analysis: analysis.into(),
         }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owners_of_a_split() {
+        let v = serde_json::json!({"tables": [
+            {"table": "a", "owner": "pedidos"},
+            {"table": "b", "owner": null},
+            {"table": "c", "owner": "clientes"},
+            {"table": "d", "owner": "pedidos"}
+        ]});
+        assert_eq!(split_owners(Some(&v)), ["clientes", "pedidos"]);
+        assert!(split_owners(None).is_empty());
+    }
 }

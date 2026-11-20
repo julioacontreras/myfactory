@@ -1422,6 +1422,12 @@ export interface components {
             name: string;
             /** @description `databases/<nombre>`: la carpeta que se analiza. */
             path: string;
+            /**
+             * @description Al aprobar el reparto: módulos cuyas reglas se han vuelto a extraer
+             *     (para que el vocabulario diga de qué tabla sale cada término). Vacío
+             *     en el resto de respuestas.
+             */
+            rules_requeued: string[];
             schema_commit: string;
             /** @description upload, legacy o connection. */
             source: string;

@@ -17,6 +17,7 @@ pub mod pdf;
 pub mod plan;
 pub mod security;
 pub mod service;
+pub mod split_ai;
 pub mod store;
 pub mod tracker;
 pub mod worker;
