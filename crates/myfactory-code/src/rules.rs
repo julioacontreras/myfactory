@@ -63,6 +63,9 @@ pub fn stack(kind: &str, module: &str) -> String {
              - Su base de datos es solo suya (su propio Postgres, `DATABASE_URL`): no lee ni \
              escribe las tablas de otro módulo. Lo que necesite de otro, se lo pide por su contrato \
              (gRPC), y lo que otro necesite de este, lo expone como operación.\n\
+             - Es un servicio interno: se comunica solo por gRPC (RG-002). No expone HTTP (nada \
+             de `axum` ni rutas REST) ni llama a otros módulos por HTTP, aunque el legacy lo \
+             hiciera: sus endpoints son operaciones del `.proto`.\n\
              - Logs con `tracing` (`tracing::info!`, `warn!`, `error!`), nunca `println!`: salen en \
              JSON con el `tracking_id` de la petición (`src/generated/tracking.rs`), que además \
              los envía a myfactory-logs al desplegar: no los envíes tú a ningún sitio. Si llama a \
@@ -86,6 +89,8 @@ pub fn stack(kind: &str, module: &str) -> String {
              XRequest) -> Result<XResponse, OpError>`), con sus tests.\n\
              - Su base de datos es solo suya (su propio Postgres, `DATABASE_URL`): no lee ni \
              escribe las tablas de otro módulo; los datos de otro se piden por su contrato.\n\
+             - Es la entrada de los clientes de fuera (frontend, apps, terceros). Con los demás \
+             módulos del proyecto habla solo por gRPC, nunca por HTTP (RG-002).\n\
              - Si llama a un módulo `service`, lo hace por gRPC con `tonic`, compilando su .proto \
              (`../<servicio>/proto/`) en `build.rs` con `tonic-prost-build` y `protoc-bin-vendored`. \
              Su dirección está en la variable `<SERVICIO>_GRPC_ADDR` (en mayúsculas y con `_`: \
@@ -732,6 +737,9 @@ mod tests {
     fn stacks() {
         assert!(stack("service", "pagos").contains("pagos/proto/pagos.proto"));
         assert!(stack("api", "x").contains("axum"));
+        // RG-002: los servicios internos solo por gRPC.
+        assert!(stack("service", "x").contains("RG-002"));
+        assert!(stack("api", "x").contains("RG-002"));
         assert!(stack("frontend", "x").contains("React"));
         assert_eq!(stack("", "x"), "");
     }
