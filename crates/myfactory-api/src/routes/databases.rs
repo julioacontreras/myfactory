@@ -430,8 +430,9 @@ pub async fn save_database_split(
 }
 
 /// Aprueba el reparto guardado y escribe el DDL de cada servicio
-/// (`databases/<nombre>/split/<módulo>.sql`). Falla si queda alguna tabla
-/// sin dueño.
+/// (`databases/<nombre>/split/<módulo>.sql`). Las tablas sin dueño se quedan
+/// fuera hasta que se les asigne uno. Se puede aprobar otra vez: vuelve a
+/// escribir el DDL y a extraer las reglas de los dueños.
 #[utoipa::path(post, path = "/api/projects/{project_id}/databases/{name}/approve", tag = TAG,
     responses((status = 200, body = Database), (status = 404, body = ErrorBody),
               (status = 409, body = ErrorBody)))]
