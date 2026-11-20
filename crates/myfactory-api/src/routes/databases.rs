@@ -81,7 +81,8 @@ pub struct DatabaseImported {
     pub analysis: Analysis,
 }
 
-/// Formulario de subida (multipart/form-data): el DDL en `file`.
+/// Formulario de subida (multipart/form-data): el DDL en `file` (SQL o una
+/// copia `.dump` de `pg_dump -Fc`/`-Ft`).
 #[derive(ToSchema)]
 #[allow(dead_code)]
 pub struct SchemaForm {

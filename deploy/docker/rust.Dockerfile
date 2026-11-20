@@ -56,9 +56,17 @@ USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/app"]
 
 # myfactory-memory necesita git >= 2.38 (merge-tree --write-tree); bookworm trae 2.39.
+# Y pg_restore, para leer copias `.dump` de pg_dump: del repositorio de
+# PostgreSQL (PGDG), en la versión más nueva, porque pg_restore solo lee
+# copias de su versión o anteriores (la de bookworm es la 15).
 FROM runtime AS myfactory-memory
+ARG PG_CLIENT_VERSION=18
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git \
+ && apt-get install -y --no-install-recommends git postgresql-common \
+ && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+ && apt-get install -y --no-install-recommends postgresql-client-${PG_CLIENT_VERSION} \
+ && ln -s /usr/lib/postgresql/${PG_CLIENT_VERSION}/bin/pg_restore /usr/local/bin/pg_restore \
+ && pg_restore --version \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/myfactory-memory /usr/local/bin/app
 USER 10001:10001

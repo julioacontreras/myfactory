@@ -14,6 +14,7 @@ pub mod graphsvc;
 pub mod llm;
 pub mod lock;
 pub mod modules;
+pub mod pgdump;
 pub mod projects;
 pub mod rulesgraph;
 pub mod tracker;
