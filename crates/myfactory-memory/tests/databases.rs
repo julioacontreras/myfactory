@@ -322,6 +322,7 @@ async fn import_save_and_approve_split() {
         db.migration_files,
         [
             "databases/tienda/migration/README.md",
+            "databases/tienda/migration/pedidos.checks.json",
             "databases/tienda/migration/pedidos.sql"
         ]
     );
@@ -335,7 +336,10 @@ async fn import_save_and_approve_split() {
         .unwrap()
         .into_inner();
     let readme = String::from_utf8_lossy(&files.files[0].content).into_owned();
-    let sql = String::from_utf8_lossy(&files.files[1].content).into_owned();
+    let checks: serde_json::Value = serde_json::from_slice(&files.files[1].content).unwrap();
+    let sql = String::from_utf8_lossy(&files.files[2].content).into_owned();
+    assert_eq!(checks["checks"][0]["term"], "order");
+    assert_eq!(checks["checks"][0]["legacy_table"], "public.orders");
     assert!(readme.contains("## clientes"), "{readme}");
     assert!(readme.contains("Vuelve a extraer sus reglas"), "{readme}");
     assert!(

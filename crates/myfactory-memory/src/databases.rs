@@ -858,6 +858,11 @@ impl Databases {
             }
             if !mig.mapped.is_empty() {
                 written += 1;
+                // Los recuentos que la validación comprueba tras migrar.
+                ops.push(git::TreeOp::WriteFile {
+                    path: format!("{}/migration/{m}.checks.json", dir(&name)),
+                    content: mig.checks_json().into_bytes(),
+                });
                 ops.push(git::TreeOp::WriteFile {
                     path: format!("{}/migration/{m}.sql", dir(&name)),
                     content: mig.sql.into_bytes(),
