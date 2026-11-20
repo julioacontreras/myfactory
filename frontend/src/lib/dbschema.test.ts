@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  acceptSuggestion,
   byOwner,
+  hasPendingSuggestion,
   crossFks,
   initialSplit,
   pending,
@@ -92,6 +94,43 @@ describe("reparto", () => {
     expect(byOwner(s)).toEqual({ pedidos: 3 });
     expect(setOwner(s, "public.orders", null).tables[2]?.status).toBe(
       "unowned",
+    );
+  });
+});
+
+describe("propuestas de la IA", () => {
+  const suggestion = {
+    owner: "pedidos",
+    reason: "la escribe al pagar",
+    by: "ia",
+  };
+  const withAi: Split = {
+    ...proposal,
+    tables: proposal.tables.map((t) =>
+      t.table === "public.audit_log" ? { ...t, suggestion } : t,
+    ),
+  };
+  const aiReport = { schema, proposal: withAi } as unknown as DbReport;
+
+  it("llegan también sobre un reparto ya guardado", () => {
+    const saved: Split = {
+      version: "dbschema/v1",
+      tables: [proposal.tables[0]!],
+    };
+    const s = initialSplit(aiReport, saved);
+    expect(s.tables[0]?.suggestion).toEqual(suggestion);
+    expect(hasPendingSuggestion(s.tables[0]!)).toBe(true);
+  });
+
+  it("no se aplican solas; al aceptarlas queda decidida", () => {
+    expect(withAi.tables[0]?.owner).toBeNull();
+    const one = acceptSuggestion(withAi, "public.audit_log");
+    expect(one.tables[0]).toMatchObject({ owner: "pedidos", status: "manual" });
+    expect(one.tables[0]?.reason).toContain("la escribe al pagar");
+    expect(hasPendingSuggestion(one.tables[0]!)).toBe(false);
+    // Las tablas sin propuesta no cambian.
+    expect(acceptSuggestion(withAi).tables.slice(1)).toEqual(
+      withAi.tables.slice(1),
     );
   });
 });

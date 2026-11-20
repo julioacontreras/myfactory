@@ -148,7 +148,23 @@ pub async fn analyze(
     let (usage, origin) = usage(ctx, job.project_id).await?;
 
     progress("Reparto por servicio").await;
-    let proposal = myfactory_dbschema::split(s, &usage);
+    let mut proposal = myfactory_dbschema::split(s, &usage);
+    // La IA, solo en las tablas en las que duda la regla fija. Si falla, el
+    // análisis sigue sin sus propuestas y lo avisa.
+    let mut warnings = parsed.warnings.clone();
+    if !crate::split_ai::doubtful(&proposal).is_empty() {
+        progress("Propuesta de la IA para las tablas dudosas").await;
+        if let Err(w) =
+            crate::split_ai::suggest(ctx, job.project_id, job.id, s, &mut proposal, &usage).await
+        {
+            warnings.push(format!("Propuesta de la IA: {w}"));
+        }
+    }
+    let ai_suggestions = proposal
+        .tables
+        .iter()
+        .filter(|t| t.suggestion.is_some())
+        .count();
     // El reparto que ya guardó la persona, si lo hay.
     let saved: Option<myfactory_dbschema::Split> = std::fs::read_to_string(dir.join("split.json"))
         .ok()
@@ -178,7 +194,7 @@ pub async fn analyze(
             "sequences": s.sequences.len(),
         },
         "ignored": parsed.ignored,
-        "warnings": parsed.warnings,
+        "warnings": warnings,
         "schema": s,
         "usage": origin,
         "proposal": proposal,
@@ -189,6 +205,7 @@ pub async fn analyze(
             "inherited": count(myfactory_dbschema::Status::Inherited),
             "unowned": count(myfactory_dbschema::Status::Unowned),
             "cross_fks": proposal.cross_fks.len(),
+            "ai_suggestions": ai_suggestions,
         },
         "saved_split": saved,
         "has_pdf": false,

@@ -78,7 +78,7 @@ pub struct Report {
 }
 
 /// `auth_users` o `"public"."auth_users"` → `public.auth_users`.
-fn table_id(raw: &str) -> String {
+pub(crate) fn table_id(raw: &str) -> String {
     let raw = raw.replace('"', "");
     if raw.contains('.') {
         raw

@@ -15,6 +15,10 @@
 //!
 //! Lo que no se puede sacar solo (un término sin tabla, un atributo sin
 //! columna, una lista de `ref`, una FK compuesta) va en `pending`.
+//!
+//! `checks`: por cada término migrado, una consulta que cuenta las filas de
+//! su tabla legacy y las del servicio, para comprobar después de migrar que
+//! no se ha perdido ninguna (las usa la validación con los datos reales).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -32,6 +36,39 @@ pub struct Migration {
     pub mapped: Vec<String>,
     /// Lo que hay que migrar a mano.
     pub pending: Vec<String>,
+    /// Recuentos que deben coincidir después de migrar.
+    pub checks: Vec<RowCheck>,
+}
+
+/// Las filas de una tabla legacy y las de su término en el servicio.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowCheck {
+    pub term: String,
+    /// `public.orders`.
+    pub legacy_table: String,
+    /// Devuelve una fila con `legacy` y `service` (bigint).
+    pub query: String,
+}
+
+impl Migration {
+    /// `migration/<módulo>.checks.json`: `{"checks": [{term, legacy_table, query}]}`.
+    pub fn checks_json(&self) -> String {
+        let checks: Vec<serde_json::Value> = self
+            .checks
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "term": c.term,
+                    "legacy_table": c.legacy_table,
+                    "query": c.query,
+                })
+            })
+            .collect();
+        let mut s = serde_json::to_string_pretty(&serde_json::json!({ "checks": checks }))
+            .expect("JSON válido");
+        s.push('\n');
+        s
+    }
 }
 
 /// Esquema en el que se lee la BD legacy.
@@ -217,6 +254,15 @@ pub fn migration_sql(
             lt.id(),
             cols.len() - 1
         ));
+        m.checks.push(RowCheck {
+            term: t.term.clone(),
+            legacy_table: lt.id(),
+            query: format!(
+                "SELECT (SELECT count(*) FROM {src}) AS legacy, \
+                 (SELECT count(*) FROM {schema}.{}) AS service",
+                q(&t.term)
+            ),
+        });
         let _ = writeln!(
             m.sql,
             "\n-- {} ← {}\nINSERT INTO {schema}.{} ({})\nSELECT {}\nFROM {src} AS l\nON CONFLICT ({}) DO NOTHING;",
@@ -299,6 +345,17 @@ mod tests {
         assert!(sql.contains("ON CONFLICT (\"_key\") DO NOTHING;"), "{sql}");
         assert!(sql.trim_end().ends_with("COMMIT;"));
         assert_eq!(m.mapped.len(), 3, "{:?}", m.mapped);
+        // Un recuento por término migrado, legacy contra servicio.
+        assert_eq!(m.checks.len(), 3);
+        let order = m.checks.iter().find(|c| c.term == "order").unwrap();
+        assert_eq!(order.legacy_table, "public.orders");
+        assert_eq!(
+            order.query,
+            "SELECT (SELECT count(*) FROM \"legacy\".\"orders\") AS legacy, \
+             (SELECT count(*) FROM \"tienda_pedidos\".\"order\") AS service"
+        );
+        let json: serde_json::Value = serde_json::from_str(&m.checks_json()).unwrap();
+        assert_eq!(json["checks"].as_array().unwrap().len(), 3);
         assert!(
             m.pending
                 .iter()

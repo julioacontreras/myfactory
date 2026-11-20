@@ -55,18 +55,24 @@ COPY --from=build /out/myfactory-tracking /usr/local/bin/app
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/app"]
 
-# myfactory-memory necesita git >= 2.38 (merge-tree --write-tree); bookworm trae 2.39.
-# Y pg_restore, para leer copias `.dump` de pg_dump: del repositorio de
-# PostgreSQL (PGDG), en la versión más nueva, porque pg_restore solo lee
-# copias de su versión o anteriores (la de bookworm es la 15).
-FROM runtime AS myfactory-memory
+# pg_restore, para leer copias `.dump` de pg_dump (memory) y restaurarlas en
+# la validación: del repositorio de PostgreSQL (PGDG), en la versión más
+# nueva, porque pg_restore solo lee copias de su versión o anteriores (la de
+# bookworm es la 15).
+FROM runtime AS runtime-pg
 ARG PG_CLIENT_VERSION=18
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git postgresql-common \
+ && apt-get install -y --no-install-recommends postgresql-common \
  && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
  && apt-get install -y --no-install-recommends postgresql-client-${PG_CLIENT_VERSION} \
  && ln -s /usr/lib/postgresql/${PG_CLIENT_VERSION}/bin/pg_restore /usr/local/bin/pg_restore \
  && pg_restore --version \
+ && rm -rf /var/lib/apt/lists/*
+
+# myfactory-memory necesita git >= 2.38 (merge-tree --write-tree); bookworm trae 2.39.
+FROM runtime-pg AS myfactory-memory
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/myfactory-memory /usr/local/bin/app
 USER 10001:10001
@@ -148,8 +154,9 @@ ENTRYPOINT ["/usr/local/bin/app"]
 
 # myfactory-validation: prepara la copia del sandbox y lanza los contenedores
 # por el proxy; no ejecuta nada del proyecto aquí. La misma imagen es la
-# sonda (`probe`) que corre dentro de la red interna de cada validación.
-FROM runtime AS myfactory-validation
+# sonda (`probe`) que corre dentro de la red interna de cada validación; con
+# pg_restore, para cargar la copia con datos del legacy (`legacy-restore`).
+FROM runtime-pg AS myfactory-validation
 COPY --from=build /out/myfactory-validation /usr/local/bin/app
 USER 10001:10001
 ENV SANDBOX_ROOT=/workspaces/sandbox

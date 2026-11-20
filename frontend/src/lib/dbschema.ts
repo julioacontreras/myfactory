@@ -49,6 +49,8 @@ export type TableSplit = {
   confidence: "high" | "medium" | "low";
   reason: string;
   usage?: Record<string, { reads: number; writes: number }>;
+  /** Propuesta de la IA para una tabla dudosa; no se aplica sola. */
+  suggestion?: { owner: string; reason: string; by: string } | null;
 };
 export type CrossFk = {
   table: string;
@@ -115,7 +117,42 @@ export function initialSplit(
   // Las tablas nuevas del schema (no estaban al guardar) entran con la propuesta.
   const have = new Set(base.tables.map((t) => t.table));
   const extra = report.proposal.tables.filter((t) => !have.has(t.table));
-  return { ...base, tables: [...base.tables, ...extra] };
+  // Las propuestas de la IA del último análisis, también sobre lo guardado.
+  const ai = new Map(
+    report.proposal.tables
+      .filter((t) => t.suggestion)
+      .map((t) => [t.table, t.suggestion]),
+  );
+  const tables = base.tables.map((t) =>
+    !t.suggestion && ai.has(t.table)
+      ? { ...t, suggestion: ai.get(t.table) }
+      : t,
+  );
+  return { ...base, tables: [...tables, ...extra] };
+}
+
+/** La IA propone un dueño distinto del que tiene la tabla. */
+export function hasPendingSuggestion(t: TableSplit): boolean {
+  return !!t.suggestion && t.suggestion.owner !== t.owner;
+}
+
+/** Acepta la propuesta de la IA de una tabla (o de todas, sin `table`). */
+export function acceptSuggestion(split: Split, table?: string): Split {
+  return {
+    ...split,
+    tables: split.tables.map((t) =>
+      (table === undefined || t.table === table) &&
+      t.suggestion &&
+      hasPendingSuggestion(t)
+        ? {
+            ...t,
+            owner: t.suggestion.owner,
+            status: "manual",
+            reason: `propuesta de la IA: ${t.suggestion.reason}`,
+          }
+        : t,
+    ),
+  };
 }
 
 /** Cambia el dueño de una tabla: queda como decidida por la persona. */

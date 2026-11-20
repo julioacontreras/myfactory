@@ -176,6 +176,36 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
     copied??;
     let _ = store::set_stage(&ctx.pool, job.id, "copy", Some(&wt.base_commit)).await;
 
+    // 1b. Las copias con datos de las bases de datos con plan de migración
+    // (fase legacy). Sin copia, esa fase lo dice en sus casos.
+    let dbs = crate::legacy::databases_with_migration(&scratch);
+    if !dbs.is_empty() {
+        progress
+            .stage("dumps", "Copiando los datos del legacy al sandbox")
+            .await;
+    }
+    for db in dbs {
+        let path = scratch
+            .join(crate::legacy::DUMPS_DIR)
+            .join(format!("{db}.dump"));
+        if let Err(e) = download_dump(&ctx.memory, &project, &db, &path).await {
+            let _ = tokio::fs::remove_file(&path).await;
+            tracing::warn!(database = %db, error = format!("{e:#}"), "no se pudo copiar la copia con datos");
+        }
+    }
+
+    // 1c. Fase `schema`: la IR de cada módulo contra el reparto aprobado de
+    // cada base de datos. No corta las fases siguientes.
+    let names: Vec<&str> = chosen.iter().map(|m| m.name.as_str()).collect();
+    let schema_cases = schema_phase(&ctx.memory, &project, &names).await;
+    if !schema_cases.is_empty() {
+        progress
+            .stage(crate::schema::PHASE, "Schema contra el reparto aprobado")
+            .await;
+        out.cases.extend(schema_cases);
+        progress.partial(out).await;
+    }
+
     // 2. Casos y build de cada módulo.
     let subpath = run::subpath(&project);
     let mut prepared = Vec::new();
@@ -223,6 +253,7 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
 
     // 3. Fases en la red interna.
     let network = run::network_name(&id);
+    let secrets = run::test_secrets(&scratch, &prepared);
     let c = Ctx {
         id: &id,
         project_id: &project,
@@ -230,6 +261,95 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
         subpath: &subpath,
         network: &network,
         all: prepared,
+        secrets,
     };
     run::phases(&ctx.runner, &c, &progress, out).await
+}
+
+/// Los casos de la fase `schema` de las bases de datos con reparto aprobado.
+/// Sin bases de datos o sin reparto aprobado, ninguno.
+async fn schema_phase(
+    memory: &crate::Memory,
+    project_id: &str,
+    modules: &[&str],
+) -> Vec<store::CaseOut> {
+    use myfactory_proto::memory::v1::{ListDatabasesRequest, VerifyDatabaseSplitRequest};
+    let dbs = match memory
+        .databases
+        .clone()
+        .list_databases(ListDatabasesRequest {
+            project_id: project_id.to_owned(),
+        })
+        .await
+    {
+        Ok(r) => r.into_inner().databases,
+        Err(s) => {
+            tracing::warn!(error = %s.message(), "no se pudieron listar las bases de datos");
+            return Vec::new();
+        }
+    };
+    let mut out = Vec::new();
+    for db in dbs.iter().filter(|d| !d.split_commit.is_empty()) {
+        let report = memory
+            .databases
+            .clone()
+            .verify_database_split(VerifyDatabaseSplitRequest {
+                project_id: project_id.to_owned(),
+                name: db.name.clone(),
+                split_json: String::new(),
+            })
+            .await;
+        match report {
+            Ok(r) => match crate::schema::cases(&db.name, &r.into_inner().report_json, modules) {
+                Ok(cs) => out.extend(cs),
+                Err(e) => out.extend(crate::schema::skipped(&db.name, &e, modules)),
+            },
+            Err(s) => out.extend(crate::schema::skipped(
+                &db.name,
+                &format!("myfactory-memory: {}", s.message()),
+                modules,
+            )),
+        }
+    }
+    out
+}
+
+/// Baja la copia con datos de `database` a `path`. Sin copia (NOT_FOUND), no
+/// escribe nada.
+async fn download_dump(
+    memory: &crate::Memory,
+    project_id: &str,
+    database: &str,
+    path: &std::path::Path,
+) -> anyhow::Result<()> {
+    use myfactory_proto::memory::v1::{GetDatabaseDumpRequest, database_dump_chunk::Payload};
+    use tokio::io::AsyncWriteExt;
+    let mut stream = match memory
+        .databases
+        .clone()
+        .get_database_dump(GetDatabaseDumpRequest {
+            project_id: project_id.to_owned(),
+            name: database.to_owned(),
+        })
+        .await
+    {
+        Ok(r) => r.into_inner(),
+        Err(s) if s.code() == tonic::Code::NotFound => return Ok(()),
+        Err(s) => anyhow::bail!("myfactory-memory: {}", s.message()),
+    };
+    if let Some(dir) = path.parent() {
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    let mut file = tokio::fs::File::create(path).await?;
+    while let Some(chunk) = stream
+        .message()
+        .await
+        .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
+    {
+        if let Some(Payload::Data(d)) = chunk.payload {
+            file.write_all(&d).await?;
+        }
+    }
+    file.flush().await?;
+    Ok(())
 }

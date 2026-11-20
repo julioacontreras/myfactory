@@ -11,6 +11,7 @@ license.workspace = true
 myfactory-sandbox-proxy = { path = "../myfactory-sandbox-proxy" }
 tokio = { workspace = true, features = ["time", "net"] }
 serde_json.workspace = true
+regex.workspace = true
 anyhow.workspace = true
 sha2 = "0.10"
 hyper = { version = "1", features = ["http1", "client"] }

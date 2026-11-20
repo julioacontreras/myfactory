@@ -218,6 +218,30 @@ impl Graph for MyGraph {
             // Sin ficheros (se borró el módulo o sus reglas) el plan solo borra.
             rules.push(crate::rulesgraph::RulesPlan::new(&module, &files));
         }
+        // Bases de datos cuyo schema.sql o split.json cambió.
+        let mut dbs = Vec::new();
+        for name in crate::dbgraph::databases_in(changed) {
+            let dir = format!("{}/{name}", crate::databases::DATABASES_DIR);
+            let text = async |file: &str| -> anyhow::Result<Option<String>> {
+                Ok(crate::git::read_blob(
+                    repo,
+                    commit,
+                    &format!("{dir}/{file}"),
+                    crate::databases::MAX_SCHEMA_BYTES as u64,
+                )
+                .await?
+                .and_then(|(bytes, truncated)| {
+                    (!truncated).then(|| String::from_utf8_lossy(&bytes).into_owned())
+                }))
+            };
+            let schema = text(crate::databases::SCHEMA_FILE).await?;
+            let split = text(crate::databases::SPLIT_FILE).await?;
+            dbs.push(crate::dbgraph::DbPlan::new(
+                &name,
+                schema.as_deref(),
+                split.as_deref(),
+            ));
+        }
         let database = database.to_owned();
         let commit = commit.to_owned();
         self.with_client(move |c| {
@@ -225,6 +249,16 @@ impl Graph for MyGraph {
             for r in &rules {
                 r.apply(c)
                     .with_context(|| format!("reglas de {}", r.module))?;
+            }
+            for d in &dbs {
+                d.apply(c)
+                    .with_context(|| format!("base de datos {}", d.name))?;
+            }
+            // Las reglas rehechas pierden su STORED_IN; las tablas nuevas
+            // aún no lo tienen.
+            if !rules.is_empty() || !dbs.is_empty() {
+                crate::dbgraph::ensure_schema(c)?;
+                crate::dbgraph::link_terms(c)?;
             }
             Ok(())
         })

@@ -383,7 +383,7 @@ pub async fn update_module(
 
 /// El módulo tiene de dónde sacar sus reglas: su legacy o su plan. Uno
 /// importado no tiene reglas: conserva su código.
-fn has_rules_source(m: &mem::Module) -> bool {
+pub(crate) fn has_rules_source(m: &mem::Module) -> bool {
     if m.imported {
         return false;
     }
@@ -393,8 +393,9 @@ fn has_rules_source(m: &mem::Module) -> bool {
 
 /// Encola la escritura de las reglas del módulo. Si no se puede, se avisa en
 /// el registro: se puede pedir después desde su página.
-async fn queue_rules(s: &AppState, m: &mem::Module) {
-    if let Err(e) = s
+/// Devuelve si quedó encolada.
+pub(crate) async fn queue_rules(s: &AppState, m: &mem::Module) -> bool {
+    match s
         .analyzer
         .clone()
         .start_rules_extraction(an::StartRulesExtractionRequest {
@@ -403,7 +404,11 @@ async fn queue_rules(s: &AppState, m: &mem::Module) {
         })
         .await
     {
-        tracing::warn!(module = %m.name, error = %e.message(), "no se pudo encolar la escritura de reglas");
+        Ok(_) => true,
+        Err(e) => {
+            tracing::warn!(module = %m.name, error = %e.message(), "no se pudo encolar la escritura de reglas");
+            false
+        }
     }
 }
 

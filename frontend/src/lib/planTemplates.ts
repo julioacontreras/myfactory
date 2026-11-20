@@ -5,6 +5,14 @@
 
 import type { ModuleKind } from "../api/client";
 
+/**
+ * Lo que llevan por defecto los planes de las api y los servicios internos.
+ * No cuenta como texto escrito por la persona: es la misma línea que
+ * `myfactory_rules::plan::LOGS_LINE`.
+ */
+export const LOGS_LINE =
+  "Añadir el servicio de logs de myfactory-logs para poder hacer el monitoreo de este servicio";
+
 const FRONTEND = `# Plan de {name}
 
 <!-- Frontend con React, Vite, TypeScript y Tailwind. Rellena lo que aplique y borra lo que no. Los comentarios como este no forman parte del plan. -->
@@ -76,6 +84,7 @@ const API = `# Plan de {name}
 
 ## No funcionales
 <!-- Paginación, límites de uso, tiempos de respuesta, registros, idiomas. -->
+- ${LOGS_LINE}
 -
 
 ## Criterios de aceptación
@@ -113,6 +122,7 @@ const SERVICE = `# Plan de {name}
 
 ## Dependencias
 <!-- Otros servicios o sistemas externos (correo, pagos...) que necesita, y para qué. -->
+- ${LOGS_LINE}
 -
 
 ## Criterios de aceptación
@@ -133,16 +143,21 @@ export function withoutComments(md: string): string {
 }
 
 /**
- * El plan no dice nada: quitando comentarios, títulos, viñetas vacías y
- * espacios, no queda texto. Una plantilla sin rellenar está en blanco. Es la
- * misma regla que `myfactory_rules::plan::is_blank`.
+ * El plan no dice nada: quitando comentarios, títulos, viñetas vacías, la
+ * línea de logs por defecto y espacios, no queda texto. Una plantilla sin
+ * rellenar está en blanco. Es la misma regla que `myfactory_rules::plan::is_blank`.
  */
 export function planIsBlank(md: string): boolean {
   return withoutComments(md)
     .split("\n")
     .every((line) => {
       const t = line.trim();
-      return t === "" || t.startsWith("#") || ["-", "*", "+", "- [ ]", "1.", "|"].includes(t) || /^[-|: ]+$/.test(t);
+      return (
+        t === "" ||
+        t.startsWith("#") ||
+        t.replace(/^[-*+]\s*/, "") === LOGS_LINE || ["-", "*", "+", "- [ ]", "1.", "|"].includes(t) ||
+        /^[-|: ]+$/.test(t)
+      );
     });
 }
 

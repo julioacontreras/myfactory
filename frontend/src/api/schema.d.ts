@@ -520,7 +520,9 @@ export interface paths {
         /**
          * Sube el DDL de una base de datos (`pg_dump --schema-only`) a
          *     `databases/<nombre>/schema.sql` y encola su análisis (tablas y reparto
-         *     propuesto por servicio).
+         *     propuesto por servicio). Una copia `pg_dump -Fc`/`-Ft` con datos se
+         *     guarda además entera, fuera de git, para validar los servicios con los
+         *     datos reales (hasta `DATABASE_DUMP_MAX_BYTES`; el SQL, hasta 32 MiB).
          */
         post: operations["import_database"];
         delete?: never;
@@ -1408,11 +1410,24 @@ export interface components {
             approved_by: string;
             /** @description `split/<módulo>.sql` escritos al aprobar. */
             ddl_files: string[];
+            /**
+             * Format: int64
+             * @description Tamaño de la copia con datos guardada (subida como `.dump` de pg_dump);
+             *     0 = solo la estructura. Con ella, la validación prueba los servicios
+             *     con los datos reales.
+             */
+            dump_bytes: number;
             /** @description `migration/<módulo>.sql` y `migration/README.md` (plan de migración). */
             migration_files: string[];
             name: string;
             /** @description `databases/<nombre>`: la carpeta que se analiza. */
             path: string;
+            /**
+             * @description Al aprobar el reparto: módulos cuyas reglas se han vuelto a extraer
+             *     (para que el vocabulario diga de qué tabla sale cada término). Vacío
+             *     en el resto de respuestas.
+             */
+            rules_requeued: string[];
             schema_commit: string;
             /** @description upload, legacy o connection. */
             source: string;
