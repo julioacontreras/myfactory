@@ -4,11 +4,14 @@
 //! - [`split()`]: qué tablas van a cada servicio, desde el código que las usa
 //!   y las claves foráneas, sin IA. La persona lo revisa y lo aprueba.
 //! - [`ddl_for`]: el DDL de cada servicio con su parte del reparto.
+//! - [`diff()`] y [`migration_sql`]: qué cambia de un schema a otro y el SQL
+//!   para pasar del primero al segundo.
 //!
 //! Lo usa myfactory-analyzer (análisis de una base de datos) y memory (para
 //! validar el reparto al guardarlo).
 
 pub mod ddl;
+pub mod diff;
 #[cfg(feature = "connect")]
 pub mod introspect;
 pub mod model;
@@ -18,6 +21,7 @@ pub mod schema;
 pub mod split;
 
 pub use ddl::{ddl_for, schema_ddl};
+pub use diff::{ColumnChange, EnumDiff, KeyChange, SchemaDiff, TableDiff, diff, migration_sql};
 pub use model::*;
 pub use parse::{Ignored, Parsed, parse};
 pub use prisma::from_prisma;

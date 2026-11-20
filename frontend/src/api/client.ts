@@ -45,6 +45,8 @@ export type LogPage = S["LogPage"];
 export type Database = S["Database"];
 export type DatabaseImported = S["DatabaseImported"];
 export type LegacyDatabase = S["LegacyDatabase"];
+export type DatabaseComparison = S["DatabaseComparison"];
+export type SplitVerification = S["SplitVerification"];
 export type Flow = S["Flow"];
 export type FlowHop = S["FlowHop"];
 export type LogCollection = S["LogCollection"];
@@ -188,6 +190,12 @@ export const api = {
     form.append("file", file);
     return request<DatabaseImported>("POST", `${p(id)}/databases${qs({ name })}`, form);
   },
+  /** Compara el schema de `name` con el de `to` y el SQL de una a otra. No escribe nada. */
+  compareDatabases: (id: string, name: string, to: string) =>
+    request<DatabaseComparison>("GET", `${p(id)}/databases/${enc(name)}/compare${qs({ to })}`),
+  /** Verifica un reparto (aunque no esté guardado) con la IR de cada servicio. */
+  verifyDatabaseSplit: (id: string, name: string, split?: unknown) =>
+    request<SplitVerification>("POST", `${p(id)}/databases/${enc(name)}/verify`, { split }),
   listDatabases: (id: string) => request<{ databases: Database[] }>("GET", `${p(id)}/databases`),
   getDatabase: (id: string, name: string) => request<Database>("GET", `${p(id)}/databases/${enc(name)}`),
   saveDatabaseSplit: (id: string, name: string, split: unknown) =>

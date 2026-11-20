@@ -2,7 +2,8 @@
 // (databases/<nombre>/schema.sql), ver sus tablas y repartirlas por módulo.
 // El reparto propuesto sale del código que usa cada tabla y de las FKs (sin
 // IA); la persona lo revisa, lo guarda y lo aprueba, y entonces se escribe el
-// DDL de cada servicio (databases/<nombre>/split/<módulo>.sql).
+// DDL de cada servicio (databases/<nombre>/split/<módulo>.sql). También
+// compara dos bases de datos del proyecto y da el SQL de una a otra.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useOutletContext } from "react-router";
 
@@ -10,6 +11,7 @@ import {
   api,
   type Analysis,
   type Database,
+  type DatabaseComparison,
   type LegacyDatabase,
 } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
@@ -26,13 +28,19 @@ import {
   byOwner,
   crossFks,
   DB_NAME,
+  diffIsEmpty,
+  issuesByTable,
+  tableChanges,
   initialSplit,
   pending,
   setOwner,
   STATUS_LABEL,
   tableId,
   type DbReport,
+  type SchemaDiff,
   type Split,
+  type SplitCheck,
+  type SplitIssue,
 } from "../lib/dbschema";
 import { ANALYSIS_STATUS } from "../lib/report";
 
@@ -297,51 +305,105 @@ function LegacyCard({
 
 function TablesCard({ report }: { report: DbReport }) {
   const [q, setQ] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
-  const tables = report.schema.tables.filter((t) =>
-    tableId(t).includes(q.toLowerCase()),
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const needle = q.trim().toLowerCase();
+  // Una tabla sale si su nombre o el de alguna columna tiene el texto.
+  const tables = report.schema.tables.filter(
+    (t) =>
+      !needle ||
+      tableId(t).toLowerCase().includes(needle) ||
+      t.columns.some((c) => c.name.toLowerCase().includes(needle)),
   );
+  const allOpen =
+    tables.length > 0 && tables.every((t) => open.has(tableId(t)));
+  const toggle = (id: string) =>
+    setOpen((o) => {
+      const n = new Set(o);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
   return (
-    <Card title={`Tablas (${report.schema.tables.length})`}>
+    <Card
+      title={`Tablas (${report.schema.tables.length})`}
+      actions={
+        <Button
+          variant="secondary"
+          onClick={() =>
+            setOpen(allOpen ? new Set() : new Set(tables.map(tableId)))
+          }
+        >
+          {allOpen ? "Cerrar todas" : "Abrir todas"}
+        </Button>
+      }
+    >
       <input
         className={`${inputClass} mb-3`}
-        placeholder="Buscar tabla"
+        placeholder="Buscar tabla o columna"
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
+      {tables.length === 0 && (
+        <p className="text-sm text-muted">Ninguna tabla ni columna coincide.</p>
+      )}
       <ul className="divide-y divide-line/50 text-sm">
         {tables.map((t) => {
           const id = tableId(t);
+          const fkCols = new Set(t.foreign_keys?.flatMap((f) => f.columns));
           return (
             <li key={id} className="py-1.5">
               <button
                 className="flex w-full justify-between text-left"
-                onClick={() => setOpen(open === id ? null : id)}
+                onClick={() => toggle(id)}
               >
-                <span className="font-mono">{id}</span>
+                <span className="font-mono">
+                  {open.has(id) ? "▾" : "▸"} {id}
+                </span>
                 <span className="text-xs text-muted">
                   {t.columns.length} columnas
                   {t.foreign_keys?.length
                     ? ` · ${t.foreign_keys.length} FK`
                     : ""}
+                  {t.indexes?.length ? ` · ${t.indexes.length} índices` : ""}
                 </span>
               </button>
-              {open === id && (
-                <div className="mt-2 space-y-2 pl-3 text-xs">
+              {open.has(id) && (
+                <div className="mt-2 space-y-2 pl-4 text-xs">
                   {t.comment && <p className="text-muted">{t.comment}</p>}
                   <table className="w-full">
+                    <thead className="text-left text-muted">
+                      <tr>
+                        <th className="pb-1 pr-2 font-medium">Columna</th>
+                        <th className="pb-1 pr-2 font-medium">Tipo</th>
+                        <th className="pb-1 pr-2 font-medium">Nulos</th>
+                        <th className="pb-1 font-medium">Por defecto</th>
+                      </tr>
+                    </thead>
                     <tbody className="divide-y divide-line/40">
                       {t.columns.map((c) => (
-                        <tr key={c.name}>
+                        <tr
+                          key={c.name}
+                          className={
+                            needle && c.name.toLowerCase().includes(needle)
+                              ? "bg-warn/10"
+                              : ""
+                          }
+                        >
                           <td className="py-0.5 pr-2 font-mono">
                             {t.primary_key?.includes(c.name) ? "🔑 " : ""}
+                            {fkCols.has(c.name) ? "🔗 " : ""}
                             {c.name}
+                            {c.comment && (
+                              <span className="ml-2 font-sans text-muted">
+                                {c.comment}
+                              </span>
+                            )}
                           </td>
                           <td className="pr-2 font-mono text-muted">
                             {c.type}
                           </td>
                           <td className="pr-2 text-muted">
-                            {c.nullable ? "" : "NOT NULL"}
+                            {c.nullable ? "sí" : "NOT NULL"}
                           </td>
                           <td className="font-mono text-muted">
                             {c.default ?? ""}
@@ -350,12 +412,29 @@ function TablesCard({ report }: { report: DbReport }) {
                       ))}
                     </tbody>
                   </table>
-                  {t.foreign_keys?.map((f, i) => (
-                    <p key={i} className="font-mono text-muted">
-                      FK ({f.columns.join(", ")}) → {f.ref_table}
-                      {f.on_delete ? ` ON DELETE ${f.on_delete}` : ""}
-                    </p>
-                  ))}
+                  <ul className="space-y-0.5 font-mono text-muted">
+                    {t.foreign_keys?.map((f, i) => (
+                      <li key={`fk${i}`}>
+                        🔗 FK ({f.columns.join(", ")}) → {f.ref_table}
+                        {f.ref_columns?.length
+                          ? ` (${f.ref_columns.join(", ")})`
+                          : ""}
+                        {f.on_delete ? ` ON DELETE ${f.on_delete}` : ""}
+                      </li>
+                    ))}
+                    {t.uniques?.map((u, i) => (
+                      <li key={`uq${i}`}>UNIQUE ({u.join(", ")})</li>
+                    ))}
+                    {t.indexes?.map((x, i) => (
+                      <li key={`ix${i}`}>
+                        {x.unique ? "UNIQUE " : ""}INDEX {x.name ?? ""} (
+                        {x.columns.join(", ")})
+                      </li>
+                    ))}
+                    {t.checks?.map((c, i) => (
+                      <li key={`ck${i}`}>CHECK ({c})</li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </li>
@@ -363,6 +442,152 @@ function TablesCard({ report }: { report: DbReport }) {
         })}
       </ul>
     </Card>
+  );
+}
+
+const SEVERITY = {
+  error: {
+    label: "Errores",
+    style: "text-danger",
+    badge: "bg-danger/15 text-danger",
+  },
+  warning: {
+    label: "Avisos",
+    style: "text-warn",
+    badge: "bg-warn/15 text-warn",
+  },
+  info: {
+    label: "Información",
+    style: "text-muted",
+    badge: "bg-elevated text-muted",
+  },
+} as const;
+
+/** Resultado de verificar el reparto con la IR de cada servicio. */
+function VerifyPanel({ check, stale }: { check: SplitCheck; stale: boolean }) {
+  const [show, setShow] = useState<SplitIssue["severity"] | "all">("all");
+  const issues = check.issues.filter(
+    (i) => show === "all" || i.severity === show,
+  );
+  const count = (s: SplitIssue["severity"]) =>
+    check.issues.filter((i) => i.severity === s).length;
+  return (
+    <div className="mb-4 rounded-lg border border-line px-3 py-3 text-sm">
+      <div className="mb-2 flex flex-wrap items-center gap-3">
+        <span className="font-semibold">Verificación con la IR</span>
+        {check.errors === 0 && check.warnings === 0 ? (
+          <span className="text-ok">Sin errores ni avisos</span>
+        ) : (
+          <span>
+            <span className="text-danger">{check.errors} errores</span> ·{" "}
+            <span className="text-warn">{check.warnings} avisos</span>
+          </span>
+        )}
+        {stale && (
+          <span className="text-xs text-warn">
+            El reparto ha cambiado desde la verificación: vuelve a verificar.
+          </span>
+        )}
+      </div>
+      {check.modules.length === 0 ? (
+        <p className="text-muted">
+          Ningún servicio tiene tablas de esta base de datos, ni en el reparto
+          ni en su vocabulario.
+        </p>
+      ) : (
+        <table className="mb-3 w-full text-left text-xs">
+          <thead className="text-muted">
+            <tr>
+              <th className="py-1">Servicio</th>
+              <th>Suyas en el reparto</th>
+              <th>Su IR lee</th>
+              <th>Su IR escribe</th>
+              <th>Términos con tabla</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line/50">
+            {check.modules.map((m) => (
+              <tr key={m.module} className="align-top">
+                <td className="py-1 pr-2 font-mono">{m.module}</td>
+                <td className="pr-2">{m.owned.length}</td>
+                <td
+                  className="pr-2 font-mono text-muted"
+                  title={m.reads.join("\n")}
+                >
+                  {m.reads.length}
+                </td>
+                <td
+                  className="pr-2 font-mono text-muted"
+                  title={m.writes.join("\n")}
+                >
+                  {m.writes.length}
+                </td>
+                <td className="pr-2">{m.terms}</td>
+                <td>
+                  {!m.has_ir && (
+                    <span
+                      className={`mr-1 rounded px-1 ${SEVERITY.info.badge}`}
+                    >
+                      sin IR
+                    </span>
+                  )}
+                  {m.errors > 0 && (
+                    <span
+                      className={`mr-1 rounded px-1 ${SEVERITY.error.badge}`}
+                    >
+                      {m.errors} errores
+                    </span>
+                  )}
+                  {m.warnings > 0 && (
+                    <span
+                      className={`mr-1 rounded px-1 ${SEVERITY.warning.badge}`}
+                    >
+                      {m.warnings} avisos
+                    </span>
+                  )}
+                  {m.has_ir && m.errors === 0 && m.warnings === 0 && (
+                    <span className="text-ok">bien</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {check.issues.length > 0 && (
+        <>
+          <div className="mb-1 flex gap-3 text-xs">
+            {(["all", "error", "warning", "info"] as const).map((s) => (
+              <button
+                key={s}
+                className={show === s ? "text-link" : "text-muted"}
+                onClick={() => setShow(s)}
+              >
+                {s === "all"
+                  ? `Todas (${check.issues.length})`
+                  : `${SEVERITY[s].label} (${count(s)})`}
+              </button>
+            ))}
+          </div>
+          <ul className="max-h-80 space-y-1 overflow-auto text-xs">
+            {issues.map((i, n) => (
+              <li key={n} className={SEVERITY[i.severity].style}>
+                <span className="font-mono">{i.module}</span>
+                {i.table && (
+                  <span className="font-mono text-muted">
+                    {" "}
+                    · {i.table}
+                    {i.column ? `.${i.column}` : ""}
+                  </span>
+                )}
+                : {i.message}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -384,7 +609,12 @@ function SplitCard({
   const [filter, setFilter] = useState<"all" | "todo">("todo");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [check, setCheck] = useState<{
+    result: SplitCheck;
+    tables: string;
+  } | null>(null);
   useEffect(() => setSplit(initialSplit(report, saved)), [report, saved]);
+  useEffect(() => setCheck(null), [db.name]);
 
   const cross = useMemo(
     () => crossFks(report.schema, split),
@@ -433,6 +663,28 @@ function SplitCard({
       setBusy(false);
     }
   };
+  const verify = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.verifyDatabaseSplit(projectId, db.name, {
+        ...split,
+        cross_fks: cross,
+      });
+      setCheck({
+        result: r as unknown as SplitCheck,
+        tables: JSON.stringify(split.tables),
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const tableIssues = useMemo(
+    () => (check ? issuesByTable(check.result) : {}),
+    [check],
+  );
   const approve = async () => {
     setBusy(true);
     setError(null);
@@ -463,6 +715,9 @@ function SplitCard({
               Propuesta
             </span>
           )}
+          <Button variant="secondary" onClick={verify} disabled={busy}>
+            Verificar con la IR
+          </Button>
           <Button
             variant="secondary"
             onClick={save}
@@ -485,8 +740,16 @@ function SplitCard({
         Cada tabla va al módulo que la escribe en el código; si nadie la usa,
         con sus vecinas por FK. Las que escriben varios módulos son un
         conflicto: elige un dueño, y los demás la pedirán por su contrato. Al
-        aprobar se escribe el DDL de cada servicio.
+        aprobar se escribe el DDL de cada servicio. «Verificar con la IR»
+        contrasta el reparto con lo que lee y escribe cada servicio según sus
+        reglas.
       </p>
+      {check && (
+        <VerifyPanel
+          check={check.result}
+          stale={check.tables !== JSON.stringify(split.tables)}
+        />
+      )}
       <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
         {Object.entries(owners)
           .filter(([m]) => m)
@@ -530,9 +793,24 @@ function SplitCard({
         <tbody className="divide-y divide-line/50">
           {rows.map((t) => {
             const st = STATUS_LABEL[t.status];
+            const ti = tableIssues[t.table];
             return (
               <tr key={t.table} className="align-top">
-                <td className="py-1 pr-2 font-mono">{t.table}</td>
+                <td className="py-1 pr-2 font-mono">
+                  {t.table}
+                  {ti && (
+                    <span
+                      className={`ml-1 rounded px-1 font-sans ${
+                        ti.errors > 0
+                          ? SEVERITY.error.badge
+                          : SEVERITY.warning.badge
+                      }`}
+                      title="Incidencias de la verificación con la IR"
+                    >
+                      {ti.errors + ti.warnings}
+                    </span>
+                  )}
+                </td>
                 <td className="pr-2 text-muted">
                   {Object.entries(t.usage ?? {}).map(([m, c]) => (
                     <div key={m}>
@@ -632,6 +910,240 @@ function SplitCard({
   );
 }
 
+const SIGN_STYLE = {
+  "+": "text-ok",
+  "-": "text-danger",
+  "~": "text-warn",
+} as const;
+
+function DiffList({
+  title,
+  items,
+  sign,
+}: {
+  title: string;
+  items: string[];
+  sign: "+" | "-" | "~";
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div>
+      <h4 className="mb-1 text-xs font-medium text-muted">
+        {title} ({items.length})
+      </h4>
+      <ul className="font-mono text-xs">
+        {items.map((i) => (
+          <li key={i} className={SIGN_STYLE[sign]}>
+            {sign} {i}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Compara la base de datos elegida con otra del proyecto: qué cambia y el
+ * SQL para pasar de una a otra (no se aplica en ningún sitio). */
+function CompareCard({
+  projectId,
+  from,
+  others,
+}: {
+  projectId: string;
+  from: string;
+  others: string[];
+}) {
+  const [to, setTo] = useState("");
+  const [result, setResult] = useState<DatabaseComparison | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    setResult(null);
+    setError(null);
+    setTo((t) => (others.includes(t) ? t : (others[0] ?? "")));
+  }, [from, others]);
+  const compare = async () => {
+    if (!to) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await api.compareDatabases(projectId, from, to));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const diff = result?.diff as SchemaDiff | undefined;
+  const download = () => {
+    if (!result) return;
+    const url = URL.createObjectURL(
+      new Blob([result.migration_sql], { type: "application/sql" }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${result.from}-a-${result.to}.sql`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  return (
+    <Card title="Comparar con otra base de datos">
+      <p className="mb-3 text-sm text-muted">
+        Qué cambia de <span className="font-mono">{from}</span> a la otra
+        (tablas, columnas, claves, índices y enums) y el SQL para pasar de una a
+        otra. Lo que borra datos va comentado. No se aplica en ninguna base de
+        datos.
+      </p>
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="font-mono">{from}</span>
+        <span className="text-muted">→</span>
+        <select
+          aria-label="Comparar con"
+          className={`${inputClass} w-56`}
+          value={to}
+          onChange={(e) => {
+            setTo(e.target.value);
+            setResult(null);
+          }}
+        >
+          {others.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+        <Button onClick={compare} disabled={!to || busy}>
+          {busy ? "Comparando…" : "Comparar"}
+        </Button>
+      </div>
+      <ErrorText error={error} />
+      {result && diff && (
+        <div className="mt-4 space-y-4">
+          {diffIsEmpty(diff) ? (
+            <p className="text-sm text-ok">Los dos schemas son iguales.</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <Stat label="tablas nuevas" value={diff.tables_added.length} />
+                <Stat
+                  label="tablas que ya no están"
+                  value={diff.tables_removed.length}
+                />
+                <Stat
+                  label="tablas que cambian"
+                  value={diff.tables_changed.length}
+                />
+                <Stat
+                  label="enums que cambian"
+                  value={
+                    diff.enums_added.length +
+                    diff.enums_removed.length +
+                    diff.enums_changed.length
+                  }
+                />
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <DiffList
+                  title="Tablas nuevas"
+                  items={diff.tables_added}
+                  sign="+"
+                />
+                <DiffList
+                  title="Tablas que ya no están"
+                  items={diff.tables_removed}
+                  sign="-"
+                />
+                <DiffList
+                  title="Enums nuevos"
+                  items={diff.enums_added}
+                  sign="+"
+                />
+                <DiffList
+                  title="Enums que ya no están"
+                  items={diff.enums_removed}
+                  sign="-"
+                />
+                <DiffList
+                  title="Enums que cambian"
+                  items={diff.enums_changed.map(
+                    (e) =>
+                      `${e.enum}: ${[
+                        ...e.values_added.map((v) => `+${v}`),
+                        ...e.values_removed.map((v) => `-${v}`),
+                      ].join(" ")}`,
+                  )}
+                  sign="~"
+                />
+                <DiffList
+                  title="Vistas nuevas"
+                  items={diff.views_added}
+                  sign="+"
+                />
+                <DiffList
+                  title="Vistas que ya no están"
+                  items={diff.views_removed}
+                  sign="-"
+                />
+              </div>
+              {diff.tables_changed.length > 0 && (
+                <div>
+                  <h4 className="mb-1 text-xs font-medium text-muted">
+                    Tablas que cambian ({diff.tables_changed.length})
+                  </h4>
+                  <ul className="divide-y divide-line/50">
+                    {diff.tables_changed.map((t) => (
+                      <li key={t.table} className="py-1.5">
+                        <div className="font-mono text-sm">{t.table}</div>
+                        <ul className="mt-1 pl-3 font-mono text-xs">
+                          {tableChanges(t).map((c, i) => (
+                            <li key={i} className={SIGN_STYLE[c.sign]}>
+                              {c.sign} {c.text}
+                            </li>
+                          ))}
+                        </ul>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <h4 className="text-xs font-medium text-muted">
+                Migración de {result.from} a {result.to}
+              </h4>
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  onClick={() =>
+                    navigator.clipboard
+                      .writeText(result.migration_sql)
+                      .then(() => {
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 1500);
+                      })
+                      .catch((e: Error) => setError(e.message))
+                  }
+                >
+                  {copied ? "Copiado" : "Copiar"}
+                </Button>
+                <Button variant="secondary" onClick={download}>
+                  Descargar .sql
+                </Button>
+              </div>
+            </div>
+            <pre className="max-h-96 overflow-auto rounded-lg border border-line bg-black/20 p-3 font-mono text-xs">
+              {result.migration_sql}
+            </pre>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export function Databases() {
   const { project, modules } = useOutletContext<ProjectContext>();
   const [dbs, setDbs] = useState<Database[]>([]);
@@ -687,6 +1199,10 @@ export function Databases() {
       load().catch((e: Error) => setError(e.message));
   }, [finished, latest, load]);
   const running = latest !== null && ACTIVE.has(latest.status) && !finished;
+  const others = useMemo(
+    () => dbs.map((d) => d.name).filter((n) => n !== db?.name),
+    [dbs, db?.name],
+  );
   const status = latest ? ANALYSIS_STATUS[latest.status] : null;
 
   return (
@@ -840,6 +1356,10 @@ export function Databases() {
             )}
           </Card>
         )}
+        {report && <TablesCard report={report} />}
+        {db && dbs.length > 1 && (
+          <CompareCard projectId={project.id} from={db.name} others={others} />
+        )}
         {report && db && (
           <SplitCard
             projectId={project.id}
@@ -852,7 +1372,6 @@ export function Databases() {
             }}
           />
         )}
-        {report && <TablesCard report={report} />}
       </div>
     </>
   );

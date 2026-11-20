@@ -588,6 +588,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/databases/{name}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compara el schema de esta base de datos con el de otra del proyecto y
+         *     genera el SQL para pasar de esta a la otra. No escribe nada.
+         */
+        get: operations["compare_databases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/databases/{name}/migration": {
         parameters: {
             query?: never;
@@ -623,6 +643,27 @@ export interface paths {
          */
         put: operations["save_database_split"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/databases/{name}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verifica el reparto con la IR de cada servicio: qué tablas lee y escribe
+         *     cada uno, si son suyas en el reparto, y sus columnas y tipos. No guarda
+         *     nada.
+         */
+        post: operations["verify_database_split"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1384,6 +1425,21 @@ export interface components {
             /** Format: date-time */
             updated_at?: string | null;
         };
+        /** @description Lo que cambia de una base de datos a otra. */
+        DatabaseComparison: {
+            /**
+             * @description `SchemaDiff` (myfactory-dbschema): tablas, columnas, claves, índices,
+             *     enums y vistas que aparecen, desaparecen o cambian.
+             */
+            diff: unknown;
+            from: string;
+            /**
+             * @description SQL de PostgreSQL para pasar de `from` a `to`. Lo que borra datos va
+             *     comentado. No se aplica en ningún sitio.
+             */
+            migration_sql: string;
+            to: string;
+        };
         /** @description Lo que devuelve la subida: la base de datos y su análisis (ya en cola). */
         DatabaseImported: {
             analysis: components["schemas"]["Analysis"];
@@ -1947,6 +2003,20 @@ export interface components {
             /** @description El reparto revisado (`split.json`, dbschema/v1). */
             split: unknown;
         };
+        /** @description Verificación de un reparto con la IR de cada servicio. */
+        SplitVerification: {
+            /** Format: int64 */
+            errors: number;
+            /** @description `{severity: error|warning|info, kind, module, table?, term?, column?, message}`. */
+            issues: unknown;
+            /**
+             * @description Por módulo: tablas que le da el reparto (`owned`), las que su IR lee y
+             *     escribe, términos con tabla y cuántos errores y avisos tiene.
+             */
+            modules: unknown;
+            /** Format: int64 */
+            warnings: number;
+        };
         StartValidation: {
             /** @description Módulos a validar; vacío = todos los api y service. */
             module_ids?: string[];
@@ -2080,6 +2150,13 @@ export interface components {
             environment?: string;
             is_secret?: boolean;
             value: string;
+        };
+        VerifyIn: {
+            /**
+             * @description El reparto a verificar (`split.json`, dbschema/v1), aunque no esté
+             *     guardado. Sin él, el guardado.
+             */
+            split?: unknown;
         };
     };
     responses: never;
@@ -3433,6 +3510,47 @@ export interface operations {
             };
         };
     };
+    compare_databases: {
+        parameters: {
+            query: {
+                /** @description La otra base de datos del proyecto (el destino). */
+                to: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseComparison"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     write_database_migration: {
         parameters: {
             query?: never;
@@ -3504,6 +3622,56 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    verify_database_split: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitVerification"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

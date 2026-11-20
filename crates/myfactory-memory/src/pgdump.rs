@@ -111,11 +111,19 @@ mod tests {
             .args(["-Fc", "--schema-only", &url])
             .output()
             .expect("pg_dump");
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert!(is_archive(&out.stdout));
         let sql = to_sql(&out.stdout, &PgRestoreConfig::default())
             .await
             .unwrap();
-        assert!(String::from_utf8(sql).unwrap().contains("PostgreSQL database dump"));
+        assert!(
+            String::from_utf8(sql)
+                .unwrap()
+                .contains("PostgreSQL database dump")
+        );
     }
 }

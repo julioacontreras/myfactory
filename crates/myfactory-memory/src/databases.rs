@@ -12,10 +12,11 @@
 
 use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
-    ApproveDatabaseSplitRequest, ConnectDatabaseRequest, Database, DetectLegacyDatabasesRequest,
-    DetectLegacyDatabasesResponse, GetDatabaseRequest, ImportDatabaseSchemaRequest,
-    ImportLegacyDatabaseRequest, LegacyDatabase, ListDatabasesRequest, ListDatabasesResponse,
-    SaveDatabaseSplitRequest, WriteDatabaseMigrationRequest,
+    ApproveDatabaseSplitRequest, CompareDatabasesRequest, CompareDatabasesResponse,
+    ConnectDatabaseRequest, Database, DetectLegacyDatabasesRequest, DetectLegacyDatabasesResponse,
+    GetDatabaseRequest, ImportDatabaseSchemaRequest, ImportLegacyDatabaseRequest, LegacyDatabase,
+    ListDatabasesRequest, ListDatabasesResponse, SaveDatabaseSplitRequest,
+    VerifyDatabaseSplitRequest, VerifyDatabaseSplitResponse, WriteDatabaseMigrationRequest,
     database_service_server::DatabaseService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
@@ -180,6 +181,96 @@ impl Databases {
         let mut db = row.to_proto(split, files);
         db.migration_files = files_in(&repo, &main, &row.name, "migration").await;
         Ok(db)
+    }
+
+    /// Verifica un reparto (el dado o el guardado) con la IR de cada módulo.
+    pub async fn verify_split(
+        &self,
+        req: VerifyDatabaseSplitRequest,
+    ) -> Result<VerifyDatabaseSplitResponse> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let name = validate_name(&req.name)?;
+        if req.split_json.len() as u64 > MAX_SPLIT_BYTES {
+            return Err(invalid("el reparto supera 16 MiB"));
+        }
+        load_db(&self.ctx.pool, project_id, &name).await?;
+        let project = load(&self.ctx.pool, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let text = if req.split_json.trim().is_empty() {
+            read(&repo, &main, &format!("{}/{SPLIT_FILE}", dir(&name)))
+                .await?
+                .ok_or_else(|| {
+                    Error::FailedPrecondition(
+                        "aún no hay reparto guardado: analiza la base de datos o envía uno".into(),
+                    )
+                })?
+        } else {
+            req.split_json
+        };
+        let split: myfactory_dbschema::Split = serde_json::from_str(&text)
+            .map_err(|e| invalid(format!("el reparto no es válido: {e}")))?;
+        let (schema, mut names) = self
+            .schema_and_modules(&repo, &main, project_id, &name)
+            .await?;
+        // También los dueños del reparto que ya no son módulos del proyecto.
+        for m in split.modules() {
+            if !names.contains(&m) {
+                names.push(m);
+            }
+        }
+        let mut inputs = Vec::new();
+        for m in names {
+            let files = modules::Modules::read_rules(&repo, &main, &m).await?;
+            let (set, issues) = myfactory_rules::RuleSet::parse(&files);
+            let ir = if issues.is_empty() && set.vocabulary.is_some() {
+                myfactory_ir::lower(&m, &set).ok()
+            } else {
+                None
+            };
+            inputs.push(crate::splitcheck::ModuleInput {
+                module: m,
+                vocabulary: set.vocabulary,
+                ir,
+            });
+        }
+        let report = crate::splitcheck::verify(&schema, &split, &inputs);
+        Ok(VerifyDatabaseSplitResponse {
+            report_json: serde_json::to_string(&report).map_err(|e| Error::Internal(e.into()))?,
+        })
+    }
+
+    /// Compara el schema.sql de dos bases de datos en main.
+    pub async fn compare(&self, req: CompareDatabasesRequest) -> Result<CompareDatabasesResponse> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let from = validate_name(&req.from)?;
+        let to = validate_name(&req.to)?;
+        // Que existan las dos (404 con su nombre).
+        load_db(&self.ctx.pool, project_id, &from).await?;
+        load_db(&self.ctx.pool, project_id, &to).await?;
+        let project = load(&self.ctx.pool, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let mut schemas = Vec::new();
+        for name in [&from, &to] {
+            let sql = read(&repo, &main, &format!("{}/{SCHEMA_FILE}", dir(name)))
+                .await?
+                .ok_or_else(|| not_found(format!("{name} no tiene {SCHEMA_FILE}")))?;
+            schemas.push(sql);
+        }
+        let (diff, sql) = tokio::task::spawn_blocking(move || {
+            let a = myfactory_dbschema::parse(&schemas[0]).schema;
+            let b = myfactory_dbschema::parse(&schemas[1]).schema;
+            let d = myfactory_dbschema::diff(&a, &b);
+            let sql = myfactory_dbschema::migration_sql(&from, &to, &b, &d);
+            (d, sql)
+        })
+        .await
+        .map_err(|e| Error::Internal(e.into()))?;
+        Ok(CompareDatabasesResponse {
+            diff_json: serde_json::to_string(&diff).map_err(|e| Error::Internal(e.into()))?,
+            migration_sql: sql,
+        })
     }
 
     pub async fn import(&self, req: ImportDatabaseSchemaRequest) -> Result<Database> {
@@ -936,6 +1027,20 @@ impl DatabaseService for Databases {
         r: Request<WriteDatabaseMigrationRequest>,
     ) -> std::result::Result<Response<Database>, Status> {
         Ok(Response::new(self.write_migration(r.into_inner()).await?))
+    }
+
+    async fn verify_database_split(
+        &self,
+        r: Request<VerifyDatabaseSplitRequest>,
+    ) -> std::result::Result<Response<VerifyDatabaseSplitResponse>, Status> {
+        Ok(Response::new(self.verify_split(r.into_inner()).await?))
+    }
+
+    async fn compare_databases(
+        &self,
+        r: Request<CompareDatabasesRequest>,
+    ) -> std::result::Result<Response<CompareDatabasesResponse>, Status> {
+        Ok(Response::new(self.compare(r.into_inner()).await?))
     }
 
     async fn detect_legacy_databases(

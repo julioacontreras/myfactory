@@ -8,6 +8,9 @@ import {
   setOwner,
   type DbReport,
   type Split,
+  diffIsEmpty,
+  issuesByTable,
+  tableChanges,
 } from "./dbschema";
 
 const schema = {
@@ -87,6 +90,84 @@ describe("reparto", () => {
     s = setOwner(s, "public.customers", "pedidos");
     expect(crossFks(schema, s)).toEqual([]);
     expect(byOwner(s)).toEqual({ pedidos: 3 });
-    expect(setOwner(s, "public.orders", null).tables[2]?.status).toBe("unowned");
+    expect(setOwner(s, "public.orders", null).tables[2]?.status).toBe(
+      "unowned",
+    );
+  });
+});
+
+describe("comparación", () => {
+  const empty = {
+    tables_added: [],
+    tables_removed: [],
+    tables_changed: [],
+    enums_added: [],
+    enums_removed: [],
+    enums_changed: [],
+    views_added: [],
+    views_removed: [],
+  };
+  const table = {
+    table: "public.customers",
+    columns_added: [{ name: "phone", type: "TEXT", nullable: true }],
+    columns_removed: [],
+    columns_changed: [
+      {
+        name: "email",
+        from: { name: "email", type: "VARCHAR(255)", nullable: true },
+        to: { name: "email", type: "VARCHAR(320)", nullable: false },
+      },
+    ],
+    foreign_keys_added: [],
+    foreign_keys_removed: [{ columns: ["org_id"], ref_table: "public.orgs" }],
+    uniques_added: [],
+    uniques_removed: [],
+    indexes_added: [{ name: "c_email", columns: ["email"], unique: true }],
+    indexes_removed: [],
+    checks_added: [],
+    checks_removed: [],
+  };
+
+  it("sabe si no hay cambios", () => {
+    expect(diffIsEmpty(empty)).toBe(true);
+    expect(diffIsEmpty({ ...empty, views_added: ["public.v"] })).toBe(false);
+  });
+
+  it("los cambios de una tabla, en líneas", () => {
+    expect(tableChanges(table)).toEqual([
+      { sign: "+", text: "phone TEXT" },
+      { sign: "~", text: "email: VARCHAR(255) → VARCHAR(320) NOT NULL" },
+      { sign: "-", text: "FK (org_id) → public.orgs" },
+      { sign: "+", text: "UNIQUE INDEX c_email (email)" },
+    ]);
+  });
+});
+
+describe("verificación con la IR", () => {
+  it("cuenta errores y avisos por tabla, sin los informativos", () => {
+    const issue = (severity: "error" | "warning" | "info", table?: string) => ({
+      severity,
+      kind: "k",
+      module: "m",
+      table,
+      message: "",
+    });
+    expect(
+      issuesByTable({
+        modules: [],
+        errors: 1,
+        warnings: 2,
+        issues: [
+          issue("error", "public.orders"),
+          issue("warning", "public.orders"),
+          issue("warning", "public.customers"),
+          issue("info", "public.audit_log"),
+          issue("warning"),
+        ],
+      }),
+    ).toEqual({
+      "public.orders": { errors: 1, warnings: 1 },
+      "public.customers": { errors: 0, warnings: 1 },
+    });
   });
 });
