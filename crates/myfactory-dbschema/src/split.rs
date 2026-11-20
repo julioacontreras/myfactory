@@ -119,6 +119,32 @@ pub struct TableSplit {
     /// Uso por módulo.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub usage: BTreeMap<String, Counts>,
+    /// Propuesta de la IA para una tabla dudosa (compartida, sin dueño,
+    /// solo leída o heredada). No se aplica sola: la persona la acepta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<Suggestion>,
+}
+
+/// Lo que propone la IA para una tabla.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Suggestion {
+    /// El módulo que propone como dueño.
+    pub owner: String,
+    /// Por qué, en una frase.
+    pub reason: String,
+    /// Quién lo propone (`ia`).
+    pub by: String,
+}
+
+impl Status {
+    /// Tablas en las que la regla fija duda: se le pregunta a la IA.
+    pub fn is_doubtful(self) -> bool {
+        matches!(
+            self,
+            Status::Shared | Status::Unowned | Status::ReadOnly | Status::Inherited
+        )
+    }
 }
 
 /// Una FK entre tablas de módulos distintos.
@@ -268,6 +294,7 @@ pub fn split(schema: &Schema, usage: &[ModuleUsage]) -> Split {
                     )
                 },
                 usage: u,
+                suggestion: None,
             }
         } else if writers.len() > 1 {
             // Propone al que más escribe, pero queda como conflicto.
@@ -285,6 +312,7 @@ pub fn split(schema: &Schema, usage: &[ModuleUsage]) -> Split {
                 status: Status::Shared,
                 confidence: Confidence::Low,
                 usage: u,
+                suggestion: None,
             }
         } else if !u.is_empty() {
             let top = u
@@ -314,6 +342,7 @@ pub fn split(schema: &Schema, usage: &[ModuleUsage]) -> Split {
                     Confidence::Medium
                 },
                 usage: u,
+                suggestion: None,
             }
         } else {
             TableSplit {
@@ -323,6 +352,7 @@ pub fn split(schema: &Schema, usage: &[ModuleUsage]) -> Split {
                 confidence: Confidence::Low,
                 reason: "ningún módulo la usa en el código".into(),
                 usage: u,
+                suggestion: None,
             }
         };
         out.insert(id, ts);

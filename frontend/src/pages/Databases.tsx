@@ -41,6 +41,8 @@ import {
   type Split,
   type SplitCheck,
   type SplitIssue,
+  acceptSuggestion,
+  hasPendingSuggestion,
 } from "../lib/dbschema";
 import { ANALYSIS_STATUS } from "../lib/report";
 
@@ -91,9 +93,10 @@ function Upload({
         </span>
         , o una copia <span className="font-mono">.dump</span> de{" "}
         <span className="font-mono">pg_dump -Fc</span> (o{" "}
-        <span className="font-mono">-Ft</span>), de la que solo se lee la
-        estructura. Se guarda en databases/&lt;nombre&gt;/schema.sql y se
-        analiza.
+        <span className="font-mono">-Ft</span>). La estructura se guarda en
+        databases/&lt;nombre&gt;/schema.sql y se analiza. Si la copia trae
+        datos, se guarda también entera, fuera de git, y la validación prueba
+        cada servicio con ellos (migración incluida).
       </p>
       <div className="grid items-start gap-3 sm:grid-cols-[1fr_14rem_auto]">
         <input
@@ -621,7 +624,10 @@ function SplitCard({
     [report.schema, split],
   );
   const todo = pending(split);
+  const aiPending = split.tables.filter(hasPendingSuggestion).length;
   const owners = byOwner(split);
+  // Sin ningún dueño no hay nada que aprobar.
+  const affectedNone = todo.unowned === split.tables.length;
   const dirty =
     JSON.stringify(split.tables) !==
     JSON.stringify(initialSplit(report, saved).tables);
@@ -633,7 +639,11 @@ function SplitCard({
   }, [modules, split.tables]);
   const missing = choices.filter((m) => !modules.includes(m));
   const rows = split.tables.filter(
-    (t) => filter === "all" || !t.owner || t.status === "shared",
+    (t) =>
+      filter === "all" ||
+      !t.owner ||
+      t.status === "shared" ||
+      hasPendingSuggestion(t),
   );
 
   const save = async () => {
@@ -685,11 +695,27 @@ function SplitCard({
     () => (check ? issuesByTable(check.result) : {}),
     [check],
   );
+  const [requeued, setRequeued] = useState<string[] | null>(null);
+  useEffect(() => setRequeued(null), [db.name]);
   const approve = async () => {
+    const affected = Object.keys(owners).filter((m) => m);
+    const left =
+      todo.unowned > 0
+        ? ` ${todo.unowned} tablas sin dueño se quedan fuera del DDL y de la migración hasta que les asignes uno y vuelvas a aprobar.`
+        : "";
+    if (
+      affected.length > 0 &&
+      !confirm(
+        `Al aprobar se volverán a extraer las reglas de ${affected.join(", ")} (los que tengan legacy o plan), para que la IA anote de qué tabla y columna sale cada término. Sus reglas se sustituyen y pierden su aprobación.${left} ¿Aprobar el reparto?`,
+      )
+    )
+      return;
     setBusy(true);
     setError(null);
     try {
-      onSaved(await api.approveDatabaseSplit(projectId, db.name));
+      const d = await api.approveDatabaseSplit(projectId, db.name);
+      setRequeued(d.rules_requeued);
+      onSaved(d);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -727,11 +753,14 @@ function SplitCard({
           </Button>
           <Button
             onClick={approve}
-            disabled={
-              busy || dirty || !saved || todo.unowned > 0 || !!db.split_commit
+            disabled={busy || dirty || !saved || affectedNone}
+            title={
+              db.split_commit
+                ? "Vuelve a escribir el DDL y a extraer las reglas de los dueños con el reparto"
+                : undefined
             }
           >
-            Aprobar
+            {db.split_commit ? "Aprobar otra vez" : "Aprobar"}
           </Button>
         </div>
       }
@@ -739,11 +768,21 @@ function SplitCard({
       <p className="mb-3 text-sm text-muted">
         Cada tabla va al módulo que la escribe en el código; si nadie la usa,
         con sus vecinas por FK. Las que escriben varios módulos son un
-        conflicto: elige un dueño, y los demás la pedirán por su contrato. Al
-        aprobar se escribe el DDL de cada servicio. «Verificar con la IR»
-        contrasta el reparto con lo que lee y escribe cada servicio según sus
-        reglas.
+        conflicto: elige un dueño, y los demás la pedirán por su contrato. En
+        las dudosas, la IA propone un dueño con su motivo («Aceptar»). Al
+        aprobar se escribe el DDL de cada servicio y se vuelven a extraer sus
+        reglas; las tablas sin dueño se quedan fuera hasta que se lo asignes.
+        Puedes aprobar otra vez cuando quieras para corregir lo que quede.
+        «Verificar con la IR» contrasta el reparto con lo que lee y escribe
+        cada servicio según sus reglas.
       </p>
+      {requeued && (
+        <p className="mb-3 rounded bg-elevated px-3 py-2 text-sm text-muted">
+          {requeued.length > 0
+            ? `Extrayendo otra vez las reglas de ${requeued.join(", ")}. Cuando terminen, revisa y aprueba sus reglas y prepara la migración de datos.`
+            : "Ningún módulo tenía de dónde volver a extraer sus reglas."}
+        </p>
+      )}
       {check && (
         <VerifyPanel
           check={check.result}
@@ -780,6 +819,14 @@ function SplitCard({
         >
           Todas ({split.tables.length})
         </button>
+        {aiPending > 0 && (
+          <button
+            className="ml-auto text-link"
+            onClick={() => setSplit(acceptSuggestion(split))}
+          >
+            Aceptar todas las de la IA ({aiPending})
+          </button>
+        )}
       </div>
       <table className="w-full text-left text-xs">
         <thead className="text-muted">
@@ -823,6 +870,23 @@ function SplitCard({
                     {st.label}
                   </span>
                   <span className="text-muted">{t.reason}</span>
+                  {t.suggestion && hasPendingSuggestion(t) && (
+                    <div className="mt-1 flex items-start gap-2">
+                      <span className="rounded bg-violet/20 px-1 py-0.5 text-[#c4a1ff]">
+                        IA → {t.suggestion.owner}
+                      </span>
+                      <span className="text-muted">{t.suggestion.reason}</span>
+                      <button
+                        type="button"
+                        className="text-link"
+                        onClick={() =>
+                          setSplit(acceptSuggestion(split, t.table))
+                        }
+                      >
+                        Aceptar
+                      </button>
+                    </div>
+                  )}
                 </td>
                 <td>
                   <select
@@ -1286,7 +1350,10 @@ export function Databases() {
                   <span className="font-mono">
                     {shortCommit(db.schema_commit)}
                   </span>{" "}
-                  · {formatDate(db.updated_at)}
+                  · {formatDate(db.updated_at)} ·{" "}
+                  {db.dump_bytes > 0
+                    ? `con datos (${formatBytes(db.dump_bytes)})`
+                    : "solo la estructura"}
                 </span>
               )}
             </div>

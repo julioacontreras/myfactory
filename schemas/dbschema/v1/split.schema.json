@@ -94,6 +94,30 @@
         }
       ]
     },
+    "Suggestion": {
+      "additionalProperties": false,
+      "description": "Lo que propone la IA para una tabla.",
+      "properties": {
+        "by": {
+          "description": "Quién lo propone (`ia`).",
+          "type": "string"
+        },
+        "owner": {
+          "description": "El módulo que propone como dueño.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Por qué, en una frase.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner",
+        "reason",
+        "by"
+      ],
+      "type": "object"
+    },
     "TableSplit": {
       "additionalProperties": false,
       "description": "Una tabla en el reparto.",
@@ -114,6 +138,17 @@
         },
         "status": {
           "$ref": "#/$defs/Status"
+        },
+        "suggestion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Suggestion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Propuesta de la IA para una tabla dudosa (compartida, sin dueño,\nsolo leída o heredada). No se aplica sola: la persona la acepta."
         },
         "table": {
           "description": "`public.orders`.",

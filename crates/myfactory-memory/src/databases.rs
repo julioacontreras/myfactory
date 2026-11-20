@@ -9,14 +9,21 @@
 //!
 //! En la tabla `databases` solo va lo que no es contenido: de dónde salió el
 //! DDL, cuántas tablas tiene y la aprobación del reparto.
+//!
+//! Una copia de pg_dump con datos (`ImportDatabaseDump`) se guarda además
+//! fuera de git, en `<workspaces>/data/<proyecto>/databases/<nombre>.dump`
+//! ([`dump_path`]), para validar los servicios con los datos reales. Deja
+//! de valer (y se borra) cuando el schema se vuelve a importar de otra forma.
 
+use anyhow::Context;
 use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
     ApproveDatabaseSplitRequest, CompareDatabasesRequest, CompareDatabasesResponse,
-    ConnectDatabaseRequest, Database, DetectLegacyDatabasesRequest, DetectLegacyDatabasesResponse,
-    GetDatabaseRequest, ImportDatabaseSchemaRequest, ImportLegacyDatabaseRequest, LegacyDatabase,
-    ListDatabasesRequest, ListDatabasesResponse, SaveDatabaseSplitRequest,
-    VerifyDatabaseSplitRequest, VerifyDatabaseSplitResponse, WriteDatabaseMigrationRequest,
+    ConnectDatabaseRequest, Database, DatabaseDumpChunk, DetectLegacyDatabasesRequest,
+    DetectLegacyDatabasesResponse, GetDatabaseDumpRequest, GetDatabaseRequest,
+    ImportDatabaseSchemaRequest, ImportLegacyDatabaseRequest, LegacyDatabase, ListDatabasesRequest,
+    ListDatabasesResponse, SaveDatabaseSplitRequest, VerifyDatabaseSplitRequest,
+    VerifyDatabaseSplitResponse, WriteDatabaseMigrationRequest,
     database_service_server::DatabaseService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
@@ -38,7 +45,9 @@ pub const MAX_SCHEMA_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SPLIT_BYTES: u64 = 16 * 1024 * 1024;
 
 const COLUMNS: &str = "project_id, name, source, tables, schema_commit, split_commit, \
-    approved_by, approved_at, updated_at";
+    approved_by, approved_at, updated_at, dump_bytes";
+/// Trozos en que se sirve una copia guardada.
+const DUMP_CHUNK: usize = 1024 * 1024;
 
 pub struct Databases {
     pub ctx: std::sync::Arc<Ctx>,
@@ -54,6 +63,7 @@ struct Row_ {
     approved_by: String,
     approved_at: Option<DateTime<Utc>>,
     updated_at: DateTime<Utc>,
+    dump_bytes: i64,
 }
 
 impl Row_ {
@@ -68,6 +78,7 @@ impl Row_ {
             approved_by: r.try_get("approved_by")?,
             approved_at: r.try_get("approved_at")?,
             updated_at: r.try_get("updated_at")?,
+            dump_bytes: r.try_get("dump_bytes")?,
         })
     }
 
@@ -87,12 +98,21 @@ impl Row_ {
             ddl_files,
             schema_sql: String::new(),
             migration_files: Vec::new(),
+            dump_bytes: self.dump_bytes,
         }
     }
 }
 
 pub fn dir(name: &str) -> String {
     format!("{DATABASES_DIR}/{name}")
+}
+
+/// Donde se guarda la copia con datos de una base de datos (fuera de git).
+pub fn dump_path(data_dir: &std::path::Path, project_id: Uuid, name: &str) -> std::path::PathBuf {
+    data_dir
+        .join(project_id.to_string())
+        .join(DATABASES_DIR)
+        .join(format!("{name}.dump"))
 }
 
 fn validate_name(name: &str) -> Result<String> {
@@ -341,7 +361,7 @@ impl Databases {
                split_commit = CASE WHEN $6 THEN '' ELSE databases.split_commit END, \
                approved_by = CASE WHEN $6 THEN '' ELSE databases.approved_by END, \
                approved_at = CASE WHEN $6 THEN NULL ELSE databases.approved_at END, \
-               updated_at = now() \
+               dump_bytes = 0, updated_at = now() \
              RETURNING {COLUMNS}"
         )))
         .bind(project_id)
@@ -354,6 +374,10 @@ impl Databases {
         .await?;
         let row = Row_::from_row(&row)?;
         tx.commit().await?;
+        // Una copia con datos de antes ya no corresponde a este schema
+        // (import_dump guarda la nueva después).
+        let _ =
+            tokio::fs::remove_file(dump_path(&self.ctx.config.data_dir, project_id, &name)).await;
 
         let mut step = tracker::step(
             &project_id.to_string(),
@@ -374,6 +398,150 @@ impl Databases {
             .await;
         }
         self.proto(&row).await
+    }
+
+    /// Una copia de pg_dump entera: su estructura como en [`Self::import`] y,
+    /// si trae filas, la copia en [`dump_path`].
+    pub async fn import_dump(
+        &self,
+        mut stream: tonic::Streaming<DatabaseDumpChunk>,
+    ) -> Result<Database> {
+        use myfactory_proto::memory::v1::database_dump_chunk::Payload;
+        use tokio::io::AsyncWriteExt;
+        use tokio_stream::StreamExt;
+
+        let first = stream
+            .next()
+            .await
+            .ok_or_else(|| invalid("falta el primer mensaje con los metadatos"))?
+            .map_err(|s| invalid(format!("error al recibir la copia: {}", s.message())))?;
+        let Some(Payload::Metadata(meta)) = first.payload else {
+            return Err(invalid("el primer mensaje debe llevar los metadatos"));
+        };
+        let project_id = parse_uuid(&meta.project_id, "project_id")?;
+        let name = validate_name(&meta.name)?;
+        load(&self.ctx.pool, project_id).await?;
+
+        // A un fichero temporal junto al destino (se borra solo si algo falla).
+        let target = dump_path(&self.ctx.config.data_dir, project_id, &name);
+        let parent = target.parent().expect("dump_path tiene carpeta");
+        tokio::fs::create_dir_all(parent)
+            .await
+            .context("no se pudo crear la carpeta de datos")?;
+        let tmp = tempfile::Builder::new()
+            .prefix(".upload-")
+            .tempfile_in(parent)
+            .context("no se pudo crear el fichero temporal")?
+            .into_temp_path();
+        let mut file = tokio::fs::File::create(&tmp)
+            .await
+            .context("no se pudo escribir la copia")?;
+        let max = self.ctx.config.dump_max_bytes;
+        let mut size: u64 = 0;
+        let mut head: Vec<u8> = Vec::new();
+        while let Some(msg) = stream.next().await {
+            let msg =
+                msg.map_err(|s| invalid(format!("error al recibir la copia: {}", s.message())))?;
+            let Some(Payload::Data(data)) = msg.payload else {
+                return Err(invalid("solo el primer mensaje lleva metadatos"));
+            };
+            size += data.len() as u64;
+            if size > max {
+                return Err(invalid(format!(
+                    "la copia supera {} MiB (DATABASE_DUMP_MAX_BYTES)",
+                    max / 1024 / 1024
+                )));
+            }
+            if head.len() < 512 {
+                head.extend(data.iter().take(512 - head.len()));
+            }
+            file.write_all(&data)
+                .await
+                .context("no se pudo escribir la copia")?;
+        }
+        file.flush().await.context("no se pudo escribir la copia")?;
+        drop(file);
+        if !crate::pgdump::is_archive(&head) {
+            return Err(invalid(
+                "no es una copia de pg_dump en formato propio (-Fc) ni tar (-Ft)",
+            ));
+        }
+        let config = &self.ctx.config.pg_restore;
+        let sql = crate::pgdump::to_sql_file(&tmp, config).await?;
+        let data = crate::pgdump::has_data(&tmp, config).await?;
+        if sql.len() > MAX_SCHEMA_BYTES {
+            return Err(invalid(format!(
+                "el DDL de la copia supera {} MiB",
+                MAX_SCHEMA_BYTES / 1024 / 1024
+            )));
+        }
+        let mut db = self
+            .import(ImportDatabaseSchemaRequest {
+                project_id: project_id.to_string(),
+                name: name.clone(),
+                sql,
+                source: "upload".into(),
+                requested_by: meta.requested_by,
+            })
+            .await?;
+        if !data {
+            // Solo estructura: no hay nada con lo que validar.
+            return Ok(db);
+        }
+        tmp.persist(&target)
+            .map_err(|e| Error::Internal(anyhow::anyhow!("no se pudo guardar la copia: {e}")))?;
+        sqlx::query("UPDATE databases SET dump_bytes = $3 WHERE project_id = $1 AND name = $2")
+            .bind(project_id)
+            .bind(&name)
+            .bind(size as i64)
+            .execute(&self.ctx.pool)
+            .await?;
+        db.dump_bytes = size as i64;
+        Ok(db)
+    }
+
+    /// La copia con datos guardada, en trozos.
+    pub async fn get_dump(
+        &self,
+        req: GetDatabaseDumpRequest,
+    ) -> Result<tokio::sync::mpsc::Receiver<std::result::Result<DatabaseDumpChunk, Status>>> {
+        use myfactory_proto::memory::v1::database_dump_chunk::Payload;
+        use tokio::io::AsyncReadExt;
+
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let row = load_db(&self.ctx.pool, project_id, req.name.trim()).await?;
+        let path = dump_path(&self.ctx.config.data_dir, project_id, &row.name);
+        if row.dump_bytes == 0 {
+            return Err(not_found(format!(
+                "{} no tiene copia con datos: sube un pg_dump -Fc o -Ft con datos",
+                row.name
+            )));
+        }
+        let mut file = tokio::fs::File::open(&path).await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                not_found(format!("la copia de {} ya no está", row.name))
+            } else {
+                Error::Internal(anyhow::anyhow!("no se pudo abrir la copia: {e}"))
+            }
+        })?;
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; DUMP_CHUNK];
+            loop {
+                let msg = match file.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(n) => Ok(DatabaseDumpChunk {
+                        payload: Some(Payload::Data(buf[..n].to_vec())),
+                    }),
+                    Err(e) => Err(Status::internal(format!("no se pudo leer la copia: {e}"))),
+                };
+                let stop = msg.is_err();
+                if tx.send(msg).await.is_err() || stop {
+                    break;
+                }
+            }
+        });
+        Ok(rx)
     }
 
     pub async fn list(&self, req: ListDatabasesRequest) -> Result<ListDatabasesResponse> {
@@ -406,6 +574,20 @@ impl Databases {
                 .unwrap_or_default();
         }
         Ok(db)
+    }
+
+    /// Lleva el grafo de `main` a `commit` (las tablas, ver crate::dbgraph).
+    async fn sync_graph(&self, project: &crate::projects::ProjectRow, main: &str, commit: &str) {
+        if main == commit {
+            return;
+        }
+        match git::changed_paths(&project.repo(), main, commit).await {
+            Ok(changed) => sync_graph(&self.ctx, project, main, commit, &changed).await,
+            Err(e) => tracing::warn!(
+                error = format!("{e:#}"),
+                "no se pudo calcular el diff para el grafo"
+            ),
+        }
     }
 
     /// El schema y los módulos con los que se valida un reparto.
@@ -489,8 +671,9 @@ impl Databases {
             StepStatus::Succeeded,
             format!("Reparto de {name} guardado por {who}: hay que aprobarlo"),
         );
-        step.commit = commit;
+        step.commit = commit.clone();
         tracker::record_best_effort(&self.ctx.tracker, step).await;
+        self.sync_graph(&project, &main, &commit).await;
         self.proto(&row).await
     }
 
@@ -522,24 +705,9 @@ impl Databases {
                 problems.into_iter().take(30).collect::<Vec<_>>().join("\n")
             )));
         }
-        let pending: Vec<&str> = split
-            .tables
-            .iter()
-            .filter(|t| t.owner.is_none())
-            .map(|t| t.table.as_str())
-            .collect();
-        if !pending.is_empty() {
-            return Err(Error::FailedPrecondition(format!(
-                "hay {} tablas sin dueño: asígnalas antes de aprobar ({})",
-                pending.len(),
-                pending
-                    .iter()
-                    .take(10)
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
-        }
+        // Las tablas sin dueño no bloquean: se quedan fuera del DDL y de la
+        // migración hasta que se les asigne uno y se vuelva a aprobar. Así se
+        // migra un servicio cada vez.
         // El DDL de cada servicio, en el mismo commit. Se quitan los de
         // módulos que ya no tienen tablas.
         let mut ops = vec![git::TreeOp::Remove {
@@ -581,8 +749,9 @@ impl Databases {
                 split.modules().len()
             ),
         );
-        step.commit = commit;
+        step.commit = commit.clone();
         tracker::record_best_effort(&self.ctx.tracker, step).await;
+        self.sync_graph(&project, &main, &commit).await;
         self.proto(&row).await
     }
 }
@@ -674,6 +843,11 @@ impl Databases {
             }
             if !mig.mapped.is_empty() {
                 written += 1;
+                // Los recuentos que la validación comprueba tras migrar.
+                ops.push(git::TreeOp::WriteFile {
+                    path: format!("{}/migration/{m}.checks.json", dir(&name)),
+                    content: mig.checks_json().into_bytes(),
+                });
                 ops.push(git::TreeOp::WriteFile {
                     path: format!("{}/migration/{m}.sql", dir(&name)),
                     content: mig.sql.into_bytes(),
@@ -700,8 +874,9 @@ impl Databases {
             StepStatus::Succeeded,
             format!("Plan de migración de {name}: {written} servicios, por {who}"),
         );
-        step.commit = commit;
+        step.commit = commit.clone();
         tracker::record_best_effort(&self.ctx.tracker, step).await;
+        self.sync_graph(&project, &main, &commit).await;
         self.proto(&row).await
     }
 }
@@ -999,6 +1174,27 @@ impl DatabaseService for Databases {
         r: Request<ImportDatabaseSchemaRequest>,
     ) -> std::result::Result<Response<Database>, Status> {
         Ok(Response::new(self.import(r.into_inner()).await?))
+    }
+
+    async fn import_database_dump(
+        &self,
+        r: Request<tonic::Streaming<DatabaseDumpChunk>>,
+    ) -> std::result::Result<Response<Database>, Status> {
+        Ok(Response::new(self.import_dump(r.into_inner()).await?))
+    }
+
+    type GetDatabaseDumpStream = std::pin::Pin<
+        Box<dyn tokio_stream::Stream<Item = std::result::Result<DatabaseDumpChunk, Status>> + Send>,
+    >;
+
+    async fn get_database_dump(
+        &self,
+        r: Request<GetDatabaseDumpRequest>,
+    ) -> std::result::Result<Response<Self::GetDatabaseDumpStream>, Status> {
+        let rx = self.get_dump(r.into_inner()).await?;
+        Ok(Response::new(Box::pin(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        )))
     }
 
     async fn list_databases(

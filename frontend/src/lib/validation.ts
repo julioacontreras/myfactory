@@ -21,6 +21,11 @@ const UNKNOWN = { label: "Error", style: "bg-warn/15 text-warn" };
 
 export const PHASES: { id: string; label: string; help: string }[] = [
   {
+    id: "schema",
+    label: "Schema",
+    help: "Las tablas de cada servicio (su IR y su vocabulario) contra el reparto aprobado de cada base de datos. Los avisos no hacen fallar.",
+  },
+  {
     id: "isolated",
     label: "Por separado",
     help: "Cada módulo solo, sin conocer a los demás.",
@@ -40,15 +45,23 @@ export const PHASES: { id: string; label: string; help: string }[] = [
     label: "Con base de datos",
     help: "Como en el compose de Ship: cada módulo con su Postgres y myfactory-logs, y los escenarios de rules/scenarios.json.",
   },
+  {
+    id: "legacy",
+    label: "Con datos reales",
+    help: "La copia con datos del legacy en la base de datos de cada servicio, su migración, que no se pierda ninguna fila y las peticiones que leen datos sobre lo migrado.",
+  },
 ];
 
 export const STAGE_LABEL: Record<string, string> = {
   copy: "Copiando el repositorio",
+  schema: "Comprobando el schema contra el reparto aprobado",
   build: "Compilando",
   isolated: "Probando cada módulo por separado",
   connected: "Probando las API con sus servicios",
   service_down: "Probando las API con sus servicios caídos",
   stack: "Probando con sus bases de datos (compose de Ship)",
+  dumps: "Copiando los datos del legacy",
+  legacy: "Probando con los datos reales del legacy",
 };
 
 export const KIND_LABEL: Record<string, string> = {
@@ -59,6 +72,12 @@ export const KIND_LABEL: Record<string, string> = {
   rule: "Regla",
   service_down: "Servicio caído",
   scenario: "Escenario",
+  legacy_restore: "Carga de la copia",
+  legacy_migration: "Migración",
+  legacy_rows: "Filas migradas",
+  schema_check: "Schema",
+  schema_warning: "Aviso de schema",
+  deploy_files: "Ficheros de Ship",
 };
 
 /** Módulos que se pueden verificar: los api y service. */

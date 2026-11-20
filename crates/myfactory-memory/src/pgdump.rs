@@ -2,6 +2,7 @@
 //! (`-Ft`): se pasan a SQL con `pg_restore --schema-only`, que solo lee la
 //! estructura (no restaura nada ni se conecta a ninguna base de datos).
 
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -38,10 +39,38 @@ pub async fn to_sql(bytes: &[u8], config: &PgRestoreConfig) -> Result<Vec<u8>> {
     tokio::fs::write(&path, bytes)
         .await
         .context("no se pudo escribir la copia")?;
+    to_sql_file(&path, config).await
+}
+
+/// El DDL de una copia que ya está en disco, como SQL.
+pub async fn to_sql_file(path: &Path, config: &PgRestoreConfig) -> Result<Vec<u8>> {
+    run(
+        config,
+        &["--schema-only", "--no-owner", "--no-privileges", "-f", "-"],
+        path,
+    )
+    .await
+}
+
+/// Si la copia trae filas (entradas `TABLE DATA` en su índice), no solo la
+/// estructura.
+pub async fn has_data(path: &Path, config: &PgRestoreConfig) -> Result<bool> {
+    let list = run(config, &["--list"], path).await?;
+    Ok(lists_data(&String::from_utf8_lossy(&list)))
+}
+
+/// `pg_restore --list`: una línea por entrada, como
+/// `3345; 0 16390 TABLE DATA public orders postgres`. Las que empiezan por `;`
+/// son comentarios.
+fn lists_data(list: &str) -> bool {
+    list.lines()
+        .filter(|l| !l.trim_start().starts_with(';'))
+        .any(|l| l.contains(" TABLE DATA "))
+}
+
+async fn run(config: &PgRestoreConfig, args: &[&str], path: &Path) -> Result<Vec<u8>> {
     let mut cmd = tokio::process::Command::new(&config.bin);
-    cmd.args(["--schema-only", "--no-owner", "--no-privileges", "-f", "-"])
-        .arg(&path)
-        .kill_on_drop(true);
+    cmd.args(args).arg(path).kill_on_drop(true);
     let output = match tokio::time::timeout(config.timeout, cmd.output()).await {
         Err(_) => {
             return Err(invalid(format!(
@@ -85,6 +114,17 @@ mod tests {
         assert!(is_archive(&tar));
         assert!(!is_archive(b"CREATE TABLE t (id int);"));
         assert!(!is_archive(b""));
+    }
+
+    #[test]
+    fn data_entries() {
+        let list = ";\n; Archive created at 2026-11-20\n;     TOC Entries: 12\n\
+                    215; 1259 16385 TABLE public orders postgres\n\
+                    3345; 0 16385 TABLE DATA public orders postgres\n";
+        assert!(lists_data(list));
+        assert!(!lists_data(
+            "215; 1259 16385 TABLE public orders postgres\n; 0 0 TABLE DATA public x\n"
+        ));
     }
 
     #[tokio::test]

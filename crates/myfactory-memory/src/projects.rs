@@ -225,6 +225,13 @@ impl Projects {
         if let Err(e) = tokio::fs::remove_dir_all(row.repo()).await {
             tracing::warn!(error = %e, "no se pudo borrar el repositorio");
         }
+        // Lo que no está en git (las copias con datos de sus bases de datos).
+        let data = self.ctx.config.data_dir.join(id.to_string());
+        if let Err(e) = tokio::fs::remove_dir_all(&data).await
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(error = %e, "no se pudo borrar la carpeta de datos");
+        }
         if let Err(e) = self.ctx.graph.drop_database(&row.graph_database).await {
             tracing::warn!(error = %e, "no se pudo borrar la base de datos de grafos");
         }

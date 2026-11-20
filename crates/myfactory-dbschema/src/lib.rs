@@ -26,6 +26,6 @@ pub use model::*;
 pub use parse::{Ignored, Parsed, parse};
 pub use prisma::from_prisma;
 pub use split::{
-    Access, Confidence, Counts, CrossFk, ModuleUsage, Split, Status, TableSplit, check, cross_fks,
-    dependency_order, entity_key, split,
+    Access, Confidence, Counts, CrossFk, ModuleUsage, Split, Status, Suggestion, TableSplit, check,
+    cross_fks, dependency_order, entity_key, split,
 };

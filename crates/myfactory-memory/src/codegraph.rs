@@ -566,6 +566,34 @@ pub fn find(
             });
         }
     }
+    // Tablas de las bases de datos del legacy (ver crate::dbgraph): por
+    // nombre (`orders`, `public.orders`) o por el servicio que la posee.
+    let r = c
+        .run_with(
+            "MATCH (x:Table) WHERE x.key =~ $re OR x.owner =~ $re \
+             RETURN x.key AS key, x.owner AS owner, x.status AS status, \
+                    x.references AS refs, x.path AS path ORDER BY path, key LIMIT $limit",
+            p(),
+        )
+        .context("falló la búsqueda de tablas")?;
+    for rec in r.records() {
+        let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+        let refs: Vec<String> = match get("refs") {
+            Some(Value::List(l)) => l.iter().map(|v| text(Some(v))).collect(),
+            _ => Vec::new(),
+        };
+        hits.push(SymbolHit {
+            kind: "table".into(),
+            name: format!(
+                "{}: {}",
+                text(get("key")),
+                crate::dbgraph::describe(&text(get("owner")), &text(get("status")), &refs)
+            ),
+            path: text(get("path")),
+            line: 0,
+            imported_by: Vec::new(),
+        });
+    }
     hits.truncate(limit);
     // Quién importa cada fichero (para saber qué más puede romperse).
     let mut files: Vec<String> = hits.iter().map(|h| h.path.clone()).collect();

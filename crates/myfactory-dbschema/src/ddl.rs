@@ -248,6 +248,7 @@ pub fn schema_ddl(schema: &Schema, origin: &str) -> String {
                 confidence: crate::split::Confidence::High,
                 reason: String::new(),
                 usage: Default::default(),
+                suggestion: None,
             })
             .collect(),
         cross_fks: Vec::new(),
