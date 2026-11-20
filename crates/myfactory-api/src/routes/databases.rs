@@ -206,6 +206,116 @@ pub async fn get_database(
     Ok(Json(d.into()))
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct CompareQuery {
+    /// La otra base de datos del proyecto (el destino).
+    pub to: String,
+}
+
+/// Lo que cambia de una base de datos a otra.
+#[derive(Serialize, ToSchema)]
+pub struct DatabaseComparison {
+    pub from: String,
+    pub to: String,
+    /// `SchemaDiff` (myfactory-dbschema): tablas, columnas, claves, índices,
+    /// enums y vistas que aparecen, desaparecen o cambian.
+    pub diff: Value,
+    /// SQL de PostgreSQL para pasar de `from` a `to`. Lo que borra datos va
+    /// comentado. No se aplica en ningún sitio.
+    pub migration_sql: String,
+}
+
+/// Compara el schema de esta base de datos con el de otra del proyecto y
+/// genera el SQL para pasar de esta a la otra. No escribe nada.
+#[utoipa::path(get, path = "/api/projects/{project_id}/databases/{name}/compare", tag = TAG,
+    params(CompareQuery),
+    responses((status = 200, body = DatabaseComparison), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody)))]
+pub async fn compare_databases(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+    Query(q): Query<CompareQuery>,
+) -> ApiResult<Json<DatabaseComparison>> {
+    let r = s
+        .databases
+        .clone()
+        .compare_databases(mem::CompareDatabasesRequest {
+            project_id,
+            from: name.clone(),
+            to: q.to.clone(),
+        })
+        .await?
+        .into_inner();
+    let diff = serde_json::from_str(&r.diff_json).map_err(|e| {
+        tracing::error!(error = %e, "diff de myfactory-memory no válido");
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "comparación no válida")
+    })?;
+    Ok(Json(DatabaseComparison {
+        from: name,
+        to: q.to,
+        diff,
+        migration_sql: r.migration_sql,
+    }))
+}
+
+#[derive(Deserialize, ToSchema, Default)]
+pub struct VerifyIn {
+    /// El reparto a verificar (`split.json`, dbschema/v1), aunque no esté
+    /// guardado. Sin él, el guardado.
+    #[serde(default)]
+    pub split: Option<Value>,
+}
+
+/// Verificación de un reparto con la IR de cada servicio.
+#[derive(Serialize, ToSchema)]
+pub struct SplitVerification {
+    /// Por módulo: tablas que le da el reparto (`owned`), las que su IR lee y
+    /// escribe, términos con tabla y cuántos errores y avisos tiene.
+    pub modules: Value,
+    /// `{severity: error|warning|info, kind, module, table?, term?, column?, message}`.
+    pub issues: Value,
+    pub errors: u64,
+    pub warnings: u64,
+}
+
+/// Verifica el reparto con la IR de cada servicio: qué tablas lee y escribe
+/// cada uno, si son suyas en el reparto, y sus columnas y tipos. No guarda
+/// nada.
+#[utoipa::path(post, path = "/api/projects/{project_id}/databases/{name}/verify", tag = TAG,
+    request_body = VerifyIn,
+    responses((status = 200, body = SplitVerification), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn verify_database_split(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+    body: Option<Json<VerifyIn>>,
+) -> ApiResult<Json<SplitVerification>> {
+    let split_json = body
+        .and_then(|Json(b)| b.split)
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let r = s
+        .databases
+        .clone()
+        .verify_database_split(mem::VerifyDatabaseSplitRequest {
+            project_id,
+            name,
+            split_json,
+        })
+        .await?
+        .into_inner();
+    let mut v: Value = serde_json::from_str(&r.report_json).map_err(|e| {
+        tracing::error!(error = %e, "informe de myfactory-memory no válido");
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "verificación no válida")
+    })?;
+    Ok(Json(SplitVerification {
+        modules: v["modules"].take(),
+        issues: v["issues"].take(),
+        errors: v["errors"].as_u64().unwrap_or(0),
+        warnings: v["warnings"].as_u64().unwrap_or(0),
+    }))
+}
+
 /// Guarda el reparto revisado. Se valida contra el schema y los módulos del
 /// proyecto (400 con los problemas). Quita la aprobación.
 #[utoipa::path(put, path = "/api/projects/{project_id}/databases/{name}/split", tag = TAG,

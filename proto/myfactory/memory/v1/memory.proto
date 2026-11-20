@@ -618,6 +618,12 @@ service DatabaseService {
   // y lo guarda como schema.sql (source = connection). La URL no se guarda
   // ni se registra.
   rpc ConnectDatabase(ConnectDatabaseRequest) returns (Database);
+  // Compara el schema.sql de dos bases de datos del proyecto (en main) y
+  // genera el SQL para pasar de `from` a `to`. No escribe nada.
+  rpc CompareDatabases(CompareDatabasesRequest) returns (CompareDatabasesResponse);
+  // Verifica un reparto con la IR de cada módulo (qué tablas lee y escribe
+  // cada servicio, sus columnas y tipos). No escribe nada.
+  rpc VerifyDatabaseSplit(VerifyDatabaseSplitRequest) returns (VerifyDatabaseSplitResponse);
 }
 
 message Database {
@@ -706,6 +712,31 @@ message ImportLegacyDatabaseRequest {
   string kind = 3;
   string path = 4;
   string requested_by = 5;
+}
+
+message VerifyDatabaseSplitRequest {
+  string project_id = 1;
+  string name = 2;
+  // El reparto a verificar (split.json); vacío: el guardado.
+  string split_json = 3;
+}
+
+message VerifyDatabaseSplitResponse {
+  // Informe de la verificación (módulos e incidencias), en JSON.
+  string report_json = 1;
+}
+
+message CompareDatabasesRequest {
+  string project_id = 1;
+  string from = 2;
+  string to = 3;
+}
+
+message CompareDatabasesResponse {
+  // SchemaDiff de myfactory-dbschema, en JSON.
+  string diff_json = 1;
+  // SQL de PostgreSQL de `from` a `to`; lo destructivo va comentado.
+  string migration_sql = 2;
 }
 
 message WriteDatabaseMigrationRequest {

@@ -11,11 +11,11 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-use crate::model::{DEFAULT_SCHEMA, Schema, Table};
+use crate::model::{Column, DEFAULT_SCHEMA, EnumType, ForeignKey, Index, Schema, Table};
 use crate::split::{Split, dependency_order};
 
 /// Identificador entre comillas si hace falta.
-fn ident(s: &str) -> String {
+pub(crate) fn ident(s: &str) -> String {
     let plain = s
         .chars()
         .next()
@@ -53,19 +53,89 @@ const RESERVED: &[&str] = &[
     "or",
 ];
 
-fn qual(schema: &str, name: &str) -> String {
+pub(crate) fn qual(schema: &str, name: &str) -> String {
     format!("{}.{}", ident(schema), ident(name))
 }
 
-fn qual_id(id: &str) -> String {
+pub(crate) fn qual_id(id: &str) -> String {
     match id.split_once('.') {
         Some((s, n)) => qual(s, n),
         None => qual(DEFAULT_SCHEMA, id),
     }
 }
 
-fn cols(v: &[String]) -> String {
+pub(crate) fn cols(v: &[String]) -> String {
     v.iter().map(|c| ident(c)).collect::<Vec<_>>().join(", ")
+}
+
+/// `email text DEFAULT '' NOT NULL`.
+pub(crate) fn column_def(c: &Column) -> String {
+    let mut l = format!("{} {}", ident(&c.name), c.data_type);
+    if let Some(d) = &c.default {
+        if d.starts_with("GENERATED ") {
+            l.push(' ');
+            l.push_str(d);
+        } else {
+            let _ = write!(l, " DEFAULT {d}");
+        }
+    }
+    if !c.nullable {
+        l.push_str(" NOT NULL");
+    }
+    l
+}
+
+/// `FOREIGN KEY (a) REFERENCES public.t (id) ON DELETE CASCADE`.
+pub(crate) fn fk_def(fk: &ForeignKey) -> String {
+    let mut l = format!(
+        "FOREIGN KEY ({}) REFERENCES {}",
+        cols(&fk.columns),
+        qual_id(&fk.ref_table)
+    );
+    if !fk.ref_columns.is_empty() {
+        let _ = write!(l, " ({})", cols(&fk.ref_columns));
+    }
+    if let Some(d) = &fk.on_delete {
+        let _ = write!(l, " ON DELETE {d}");
+    }
+    l
+}
+
+/// `CREATE [UNIQUE] INDEX nombre ON public.t (a, lower(b));`.
+pub(crate) fn create_index(t: &Table, i: &Index) -> String {
+    let name = i
+        .name
+        .as_deref()
+        .map(|n| format!("{} ", ident(n)))
+        .unwrap_or_default();
+    let cols: Vec<String> = i
+        .columns
+        .iter()
+        .map(|c| {
+            // Una expresión (`lower(email)`) va tal cual.
+            if c.contains('(') { c.clone() } else { ident(c) }
+        })
+        .collect();
+    format!(
+        "CREATE {}INDEX {name}ON {} ({});",
+        if i.unique { "UNIQUE " } else { "" },
+        qual(&t.schema, &t.name),
+        cols.join(", ")
+    )
+}
+
+/// `CREATE TYPE public.estado AS ENUM ('a', 'b');`.
+pub(crate) fn create_enum(e: &EnumType) -> String {
+    let values: Vec<String> = e
+        .values
+        .iter()
+        .map(|v| format!("'{}'", v.replace('\'', "''")))
+        .collect();
+    format!(
+        "CREATE TYPE {} AS ENUM ({});",
+        qual(&e.schema, &e.name),
+        values.join(", ")
+    )
 }
 
 /// El DDL de `module`.
@@ -103,12 +173,7 @@ pub fn ddl_for(schema: &Schema, split: &Split, module: &str) -> String {
             })
         });
         if used {
-            let values: Vec<String> = e
-                .values
-                .iter()
-                .map(|v| format!("'{}'", v.replace('\'', "''")))
-                .collect();
-            let _ = writeln!(out, "CREATE TYPE {q} AS ENUM ({});\n", values.join(", "));
+            let _ = writeln!(out, "{}\n", create_enum(e));
         }
     }
     for id in &order {
@@ -116,21 +181,7 @@ pub fn ddl_for(schema: &Schema, split: &Split, module: &str) -> String {
         let mut lines: Vec<String> = t
             .columns
             .iter()
-            .map(|c| {
-                let mut l = format!("    {} {}", ident(&c.name), c.data_type);
-                if let Some(d) = &c.default {
-                    if d.starts_with("GENERATED ") {
-                        l.push(' ');
-                        l.push_str(d);
-                    } else {
-                        let _ = write!(l, " DEFAULT {d}");
-                    }
-                }
-                if !c.nullable {
-                    l.push_str(" NOT NULL");
-                }
-                l
-            })
+            .map(|c| format!("    {}", column_def(c)))
             .collect();
         if !t.primary_key.is_empty() {
             lines.push(format!("    PRIMARY KEY ({})", cols(&t.primary_key)));
@@ -146,20 +197,7 @@ pub fn ddl_for(schema: &Schema, split: &Split, module: &str) -> String {
         let mut crossing = Vec::new();
         for fk in &t.foreign_keys {
             match split.owner_of(&fk.ref_table) {
-                Some(o) if o == module => {
-                    let mut l = format!(
-                        "    FOREIGN KEY ({}) REFERENCES {}",
-                        cols(&fk.columns),
-                        qual_id(&fk.ref_table)
-                    );
-                    if !fk.ref_columns.is_empty() {
-                        let _ = write!(l, " ({})", cols(&fk.ref_columns));
-                    }
-                    if let Some(d) = &fk.on_delete {
-                        let _ = write!(l, " ON DELETE {d}");
-                    }
-                    lines.push(l);
-                }
+                Some(o) if o == module => lines.push(format!("    {}", fk_def(fk))),
                 other => crossing.push(format!(
                     "-- {} ({}): antes FK a {}{}; aquí solo se guarda el id y se pide por su contrato.",
                     t.id(),
@@ -185,26 +223,7 @@ pub fn ddl_for(schema: &Schema, split: &Split, module: &str) -> String {
             lines.join(",\n")
         );
         for i in &t.indexes {
-            let name = i
-                .name
-                .as_deref()
-                .map(|n| format!("{} ", ident(n)))
-                .unwrap_or_default();
-            let cols: Vec<String> = i
-                .columns
-                .iter()
-                .map(|c| {
-                    // Una expresión (`lower(email)`) va tal cual.
-                    if c.contains('(') { c.clone() } else { ident(c) }
-                })
-                .collect();
-            let _ = writeln!(
-                out,
-                "CREATE {}INDEX {name}ON {} ({});",
-                if i.unique { "UNIQUE " } else { "" },
-                qual(&t.schema, &t.name),
-                cols.join(", ")
-            );
+            let _ = writeln!(out, "{}", create_index(t, i));
         }
         if !t.indexes.is_empty() {
             out.push('\n');
@@ -245,12 +264,7 @@ pub fn schema_ddl(schema: &Schema, origin: &str) -> String {
     for e in &schema.enums {
         let q = qual(&e.schema, &e.name);
         if !body.contains(&format!("CREATE TYPE {q} ")) {
-            let values: Vec<String> = e
-                .values
-                .iter()
-                .map(|v| format!("'{}'", v.replace('\'', "''")))
-                .collect();
-            let _ = writeln!(out, "CREATE TYPE {q} AS ENUM ({});\n", values.join(", "));
+            let _ = writeln!(out, "{}\n", create_enum(e));
         }
     }
     out.push_str(body.trim_start());

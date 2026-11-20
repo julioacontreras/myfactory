@@ -4,9 +4,10 @@
 mod common;
 
 use myfactory_proto::memory::v1::{
-    ApproveDatabaseSplitRequest, CreateModulesRequest, CreateProjectRequest, GetDatabaseRequest,
-    ImportDatabaseSchemaRequest, ListDatabasesRequest, ListFilesRequest, ModuleKind, NewModule,
-    ReadFilesRequest, SaveDatabaseSplitRequest, SaveRulesRequest, WriteDatabaseMigrationRequest,
+    ApproveDatabaseSplitRequest, CompareDatabasesRequest, CreateModulesRequest,
+    CreateProjectRequest, GetDatabaseRequest, ImportDatabaseSchemaRequest, ListDatabasesRequest,
+    ListFilesRequest, ModuleKind, NewModule, ReadFilesRequest, SaveDatabaseSplitRequest,
+    SaveRulesRequest, VerifyDatabaseSplitRequest, WriteDatabaseMigrationRequest,
     database_service_client::DatabaseServiceClient, module_service_client::ModuleServiceClient,
     project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
@@ -563,4 +564,182 @@ async fn schema_read_from_a_running_database() {
         err.message()
     );
     h.stop().await;
+}
+
+#[tokio::test]
+async fn compare_two_databases() {
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Tienda".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut dbs = DatabaseServiceClient::new(h.channel.clone());
+    for (name, ddl) in [
+        ("vieja", DDL.to_owned()),
+        (
+            "nueva",
+            DDL.replace("email text NOT NULL", "email text NOT NULL, phone text")
+                .replace("CREATE TABLE public.audit_log (id bigint PRIMARY KEY);", ""),
+        ),
+    ] {
+        dbs.import_database_schema(ImportDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: name.into(),
+            sql: ddl.into_bytes(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    }
+    let r = dbs
+        .compare_databases(CompareDatabasesRequest {
+            project_id: p.id.clone(),
+            from: "vieja".into(),
+            to: "nueva".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let diff: serde_json::Value = serde_json::from_str(&r.diff_json).unwrap();
+    assert_eq!(
+        diff["tables_removed"],
+        serde_json::json!(["public.audit_log"])
+    );
+    assert_eq!(
+        diff["tables_changed"][0]["columns_added"][0]["name"],
+        "phone"
+    );
+    assert!(
+        r.migration_sql.contains("ADD COLUMN phone"),
+        "{}",
+        r.migration_sql
+    );
+    assert!(r.migration_sql.contains("-- DROP TABLE public.audit_log;"));
+
+    let err = dbs
+        .compare_databases(CompareDatabasesRequest {
+            project_id: p.id.clone(),
+            from: "vieja".into(),
+            to: "no-existe".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::NotFound);
+}
+
+/// Una copia de pg_dump en formato propio (`-Fc`) con `pg_restore` y
+/// `pg_dump` instalados y `TEST_PG_DUMP_URL` (una BD con tablas).
+#[tokio::test]
+async fn import_custom_format_dump() {
+    let Ok(url) = std::env::var("TEST_PG_DUMP_URL") else {
+        return;
+    };
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let out = std::process::Command::new("pg_dump")
+        // Solo `public`: los demás tests crean y borran sus esquemas a la vez.
+        .args(["-Fc", "-n", "public", &url])
+        .output()
+        .expect("pg_dump");
+    assert!(out.status.success());
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Copia".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let db = DatabaseServiceClient::new(h.channel.clone())
+        .import_database_schema(ImportDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: "copia".into(),
+            sql: out.stdout,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(db.tables > 0);
+}
+
+#[tokio::test]
+async fn verify_split_with_the_ir() {
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Tienda".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    ModuleServiceClient::new(h.channel.clone())
+        .create_modules(CreateModulesRequest {
+            project_id: p.id.clone(),
+            modules: vec![NewModule {
+                name: "pedidos".into(),
+                kind: ModuleKind::Service as i32,
+                ..Default::default()
+            }],
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap();
+    let mut dbs = DatabaseServiceClient::new(h.channel.clone());
+    dbs.import_database_schema(ImportDatabaseSchemaRequest {
+        project_id: p.id.clone(),
+        name: "tienda".into(),
+        sql: DDL.as_bytes().to_vec(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let verify = |split_json: String| {
+        let mut dbs = dbs.clone();
+        let project_id = p.id.clone();
+        async move {
+            dbs.verify_database_split(VerifyDatabaseSplitRequest {
+                project_id,
+                name: "tienda".into(),
+                split_json,
+            })
+            .await
+        }
+    };
+    // Sin reparto guardado ni dado.
+    assert_eq!(
+        verify(String::new()).await.unwrap_err().code(),
+        Code::FailedPrecondition
+    );
+    assert_eq!(
+        verify("{".into()).await.unwrap_err().code(),
+        Code::InvalidArgument
+    );
+
+    let split = serde_json::json!({
+        "version": "dbschema/v1",
+        "tables": [
+            {"table": "public.customers", "owner": "pedidos", "status": "manual", "confidence": "high", "reason": ""},
+            {"table": "public.orders", "owner": "pedidos", "status": "manual", "confidence": "high", "reason": ""},
+        ],
+    });
+    let r = verify(split.to_string()).await.unwrap().into_inner();
+    let report: serde_json::Value = serde_json::from_str(&r.report_json).unwrap();
+    assert_eq!(report["modules"][0]["module"], "pedidos");
+    assert_eq!(report["modules"][0]["owned"].as_array().unwrap().len(), 2);
+    // Sin reglas: no hay vocabulario que diga de qué tablas sale nada.
+    let kinds: Vec<&str> = report["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"no_vocabulary_tables"), "{kinds:?}");
 }

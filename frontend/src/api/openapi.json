@@ -1857,6 +1857,71 @@
         }
       }
     },
+    "/api/projects/{project_id}/databases/{name}/compare": {
+      "get": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Compara el schema de esta base de datos con el de otra del proyecto y\ngenera el SQL para pasar de esta a la otra. No escribe nada.",
+        "operationId": "compare_databases",
+        "parameters": [
+          {
+            "name": "to",
+            "in": "query",
+            "description": "La otra base de datos del proyecto (el destino).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseComparison"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/databases/{name}/migration": {
       "post": {
         "tags": [
@@ -1968,6 +2033,81 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/databases/{name}/verify": {
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Verifica el reparto con la IR de cada servicio: qué tablas lee y escribe\ncada uno, si son suyas en el reparto, y sus columnas y tipos. No guarda\nnada.",
+        "operationId": "verify_database_split",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitVerification"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4138,6 +4278,31 @@
           }
         }
       },
+      "DatabaseComparison": {
+        "type": "object",
+        "description": "Lo que cambia de una base de datos a otra.",
+        "required": [
+          "from",
+          "to",
+          "diff",
+          "migration_sql"
+        ],
+        "properties": {
+          "diff": {
+            "description": "`SchemaDiff` (myfactory-dbschema): tablas, columnas, claves, índices,\nenums y vistas que aparecen, desaparecen o cambian."
+          },
+          "from": {
+            "type": "string"
+          },
+          "migration_sql": {
+            "type": "string",
+            "description": "SQL de PostgreSQL para pasar de `from` a `to`. Lo que borra datos va\ncomentado. No se aplica en ningún sitio."
+          },
+          "to": {
+            "type": "string"
+          }
+        }
+      },
       "DatabaseImported": {
         "type": "object",
         "description": "Lo que devuelve la subida: la base de datos y su análisis (ya en cola).",
@@ -5841,6 +6006,34 @@
           }
         }
       },
+      "SplitVerification": {
+        "type": "object",
+        "description": "Verificación de un reparto con la IR de cada servicio.",
+        "required": [
+          "modules",
+          "issues",
+          "errors",
+          "warnings"
+        ],
+        "properties": {
+          "errors": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "issues": {
+            "description": "`{severity: error|warning|info, kind, module, table?, term?, column?, message}`."
+          },
+          "modules": {
+            "description": "Por módulo: tablas que le da el reparto (`owned`), las que su IR lee y\nescribe, términos con tabla y cuántos errores y avisos tiene."
+          },
+          "warnings": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "StartValidation": {
         "type": "object",
         "properties": {
@@ -6294,6 +6487,14 @@
             "type": "string",
             "maxLength": 49152,
             "minLength": 1
+          }
+        }
+      },
+      "VerifyIn": {
+        "type": "object",
+        "properties": {
+          "split": {
+            "description": "El reparto a verificar (`split.json`, dbschema/v1), aunque no esté\nguardado. Sin él, el guardado."
           }
         }
       }

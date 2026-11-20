@@ -178,3 +178,140 @@ export function byOwner(split: Split): Record<string, number> {
   }
   return out;
 }
+
+// Comparación de dos bases de datos (`SchemaDiff` de myfactory-dbschema).
+export type ColumnChange = { name: string; from: Column; to: Column };
+export type TableDiff = {
+  table: string;
+  columns_added: Column[];
+  columns_removed: Column[];
+  columns_changed: ColumnChange[];
+  primary_key?: { from: string[]; to: string[] };
+  foreign_keys_added: ForeignKey[];
+  foreign_keys_removed: ForeignKey[];
+  uniques_added: string[][];
+  uniques_removed: string[][];
+  indexes_added: Index[];
+  indexes_removed: Index[];
+  checks_added: string[];
+  checks_removed: string[];
+};
+export type SchemaDiff = {
+  tables_added: string[];
+  tables_removed: string[];
+  tables_changed: TableDiff[];
+  enums_added: string[];
+  enums_removed: string[];
+  enums_changed: {
+    enum: string;
+    values_added: string[];
+    values_removed: string[];
+  }[];
+  views_added: string[];
+  views_removed: string[];
+};
+
+/** Columna en una línea: `varchar(20) NOT NULL DEFAULT ''`. */
+export function columnText(c: Column): string {
+  return [
+    c.type,
+    c.nullable ? "" : "NOT NULL",
+    c.default ? `DEFAULT ${c.default}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Los cambios de una tabla que ya estaba, como líneas `+`/`-`/`~`. */
+export function tableChanges(
+  t: TableDiff,
+): { sign: "+" | "-" | "~"; text: string }[] {
+  const out: { sign: "+" | "-" | "~"; text: string }[] = [];
+  for (const c of t.columns_added)
+    out.push({ sign: "+", text: `${c.name} ${columnText(c)}` });
+  for (const c of t.columns_removed)
+    out.push({ sign: "-", text: `${c.name} ${columnText(c)}` });
+  for (const c of t.columns_changed)
+    out.push({
+      sign: "~",
+      text: `${c.name}: ${columnText(c.from)} → ${columnText(c.to)}`,
+    });
+  if (t.primary_key)
+    out.push({
+      sign: "~",
+      text: `PRIMARY KEY (${t.primary_key.from.join(", ")}) → (${t.primary_key.to.join(", ")})`,
+    });
+  const fk = (f: ForeignKey) => `FK (${f.columns.join(", ")}) → ${f.ref_table}`;
+  for (const f of t.foreign_keys_added) out.push({ sign: "+", text: fk(f) });
+  for (const f of t.foreign_keys_removed) out.push({ sign: "-", text: fk(f) });
+  for (const u of t.uniques_added)
+    out.push({ sign: "+", text: `UNIQUE (${u.join(", ")})` });
+  for (const u of t.uniques_removed)
+    out.push({ sign: "-", text: `UNIQUE (${u.join(", ")})` });
+  const ix = (i: Index) =>
+    `${i.unique ? "UNIQUE " : ""}INDEX ${i.name ?? ""} (${i.columns.join(", ")})`.replace(
+      "  ",
+      " ",
+    );
+  for (const i of t.indexes_added) out.push({ sign: "+", text: ix(i) });
+  for (const i of t.indexes_removed) out.push({ sign: "-", text: ix(i) });
+  for (const c of t.checks_added) out.push({ sign: "+", text: `CHECK (${c})` });
+  for (const c of t.checks_removed)
+    out.push({ sign: "-", text: `CHECK (${c})` });
+  return out;
+}
+
+export function diffIsEmpty(d: SchemaDiff): boolean {
+  return (
+    d.tables_added.length +
+      d.tables_removed.length +
+      d.tables_changed.length +
+      d.enums_added.length +
+      d.enums_removed.length +
+      d.enums_changed.length +
+      d.views_added.length +
+      d.views_removed.length ===
+    0
+  );
+}
+
+// Verificación del reparto con la IR de cada servicio.
+export type SplitIssue = {
+  severity: "error" | "warning" | "info";
+  kind: string;
+  module: string;
+  table?: string;
+  term?: string;
+  column?: string;
+  message: string;
+};
+export type ModuleCheck = {
+  module: string;
+  owned: string[];
+  reads: string[];
+  writes: string[];
+  terms: number;
+  has_ir: boolean;
+  errors: number;
+  warnings: number;
+};
+export type SplitCheck = {
+  modules: ModuleCheck[];
+  issues: SplitIssue[];
+  errors: number;
+  warnings: number;
+};
+
+/** Incidencias por tabla (sin las informativas): `{tabla: {errors, warnings}}`. */
+export function issuesByTable(
+  check: SplitCheck,
+): Record<string, { errors: number; warnings: number }> {
+  const out: Record<string, { errors: number; warnings: number }> = {};
+  for (const i of check.issues) {
+    if (!i.table || i.severity === "info") continue;
+    const c = (out[i.table] ??= { errors: 0, warnings: 0 });
+    if (i.severity === "error") c.errors++;
+    else c.warnings++;
+  }
+  return out;
+}

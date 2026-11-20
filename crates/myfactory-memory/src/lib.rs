@@ -17,6 +17,7 @@ pub mod modules;
 pub mod pgdump;
 pub mod projects;
 pub mod rulesgraph;
+pub mod splitcheck;
 pub mod tracker;
 pub mod values;
 pub mod workspace;
@@ -27,9 +28,8 @@ use std::sync::Arc;
 
 use myfactory_proto::memory::v1::{
     database_service_server::DatabaseServiceServer, graph_service_server::GraphServiceServer,
-    module_service_server::ModuleServiceServer,
-    project_service_server::ProjectServiceServer, value_service_server::ValueServiceServer,
-    workspace_service_server::WorkspaceServiceServer,
+    module_service_server::ModuleServiceServer, project_service_server::ProjectServiceServer,
+    value_service_server::ValueServiceServer, workspace_service_server::WorkspaceServiceServer,
 };
 use tonic::transport::Server;
 
