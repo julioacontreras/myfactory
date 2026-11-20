@@ -253,6 +253,7 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
 
     // 3. Fases en la red interna.
     let network = run::network_name(&id);
+    let secrets = run::test_secrets(&scratch, &prepared);
     let c = Ctx {
         id: &id,
         project_id: &project,
@@ -260,6 +261,7 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
         subpath: &subpath,
         network: &network,
         all: prepared,
+        secrets,
     };
     run::phases(&ctx.runner, &c, &progress, out).await
 }
