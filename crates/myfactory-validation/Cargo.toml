@@ -27,7 +27,7 @@ prost.workspace = true
 prost-types.workspace = true
 prost-reflect = { version = "0.16", features = ["serde"] }
 protox = "0.10"
-tokio = { workspace = true, features = ["time", "sync", "fs", "net"] }
+tokio = { workspace = true, features = ["time", "sync", "fs", "net", "process"] }
 reqwest.workspace = true
 sqlx.workspace = true
 uuid.workspace = true

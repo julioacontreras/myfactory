@@ -39,6 +39,17 @@ async fn main() -> anyhow::Result<()> {
     if args.get(1).map(String::as_str) == Some("wait") {
         return myfactory_validation::probe::wait_main(&args[2..]).await;
     }
+    // La fase legacy (ver myfactory_validation::legacy), también en la sonda.
+    match (args.get(1).map(String::as_str), args.get(2), args.get(3)) {
+        (Some("legacy-restore"), Some(plan), Some(out)) => {
+            let secs = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(3600);
+            return myfactory_validation::legacy::restore_main(plan, out, secs).await;
+        }
+        (Some("legacy-migrate"), Some(plan), Some(out)) => {
+            return myfactory_validation::legacy::migrate_main(plan, out).await;
+        }
+        _ => {}
+    }
     myfactory_rpc::uds::healthcheck_command("myfactory-validation").await;
     myfactory_rpc::init_tracing();
 
@@ -73,6 +84,9 @@ async fn main() -> anyhow::Result<()> {
     }
     if let Some(v) = env("VALIDATION_REQUEST_SECS").and_then(|v| v.parse().ok()) {
         sandbox.request_timeout_secs = v;
+    }
+    if let Some(v) = env("VALIDATION_LEGACY_TIMEOUT_SECS").and_then(|v| v.parse().ok()) {
+        sandbox.legacy_timeout = Duration::from_secs(v);
     }
     let memory =
         myfactory_validation::Memory::new(myfactory_rpc::uds::channel(socket("myfactory-memory"))?);

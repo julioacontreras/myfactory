@@ -12,6 +12,7 @@
 
 pub mod cases;
 pub mod grpc;
+pub mod legacy;
 pub mod probe;
 pub mod run;
 pub mod service;
@@ -25,8 +26,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use myfactory_proto::memory::v1::{
-    module_service_client::ModuleServiceClient, project_service_client::ProjectServiceClient,
-    workspace_service_client::WorkspaceServiceClient,
+    database_service_client::DatabaseServiceClient, module_service_client::ModuleServiceClient,
+    project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
 use myfactory_proto::validation::v1::validation_service_server::ValidationServiceServer;
 use tonic::transport::{Channel, Server};
@@ -40,6 +41,7 @@ pub struct Memory {
     pub projects: ProjectServiceClient<Channel>,
     pub modules: ModuleServiceClient<Channel>,
     pub workspace: WorkspaceServiceClient<Channel>,
+    pub databases: DatabaseServiceClient<Channel>,
 }
 
 impl Memory {
@@ -47,7 +49,8 @@ impl Memory {
         Self {
             projects: ProjectServiceClient::new(channel.clone()),
             modules: ModuleServiceClient::new(channel.clone()),
-            workspace: WorkspaceServiceClient::new(channel),
+            workspace: WorkspaceServiceClient::new(channel.clone()),
+            databases: DatabaseServiceClient::new(channel),
         }
     }
 }

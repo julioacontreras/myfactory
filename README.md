@@ -75,6 +75,8 @@ La aplicación queda en <http://127.0.0.1:8080>. No hay autenticación: el puert
 
 Extracción de reglas (variables de `myfactory-analyzer`): `RULES_WORKERS` (módulos a la vez, 3 por defecto) y `RULES_PARALLEL_CHUNKS` (trozos de una misma fase que se preguntan a la vez al modelo, 2 por defecto; 1 = de uno en uno). Con la suscripción de Claude Code, cada llamada a la vez es una sesión de `claude`: el máximo a la vez es el producto de las dos.
 
+Datos reales del legacy: una copia `pg_dump -Fc` (o `-Ft`) con datos subida en Bases de datos se guarda fuera de git (`<workspaces>/data/<proyecto>/`) y la validación la usa en la fase `legacy`: la restaura en la base de datos de cada servicio, ejecuta su `migration/<módulo>.sql`, compara las filas y repite las peticiones que leen datos. Tamaño máximo de la copia: `DATABASE_DUMP_MAX_BYTES` (en `myfactory-api` y `myfactory-memory`, 5 GiB por defecto); tiempo máximo de la restauración: `VALIDATION_LEGACY_TIMEOUT_SECS` (`myfactory-validation`, 3600 s). Los datos no se anonimizan.
+
 ## Desarrollo
 
 ```sh
