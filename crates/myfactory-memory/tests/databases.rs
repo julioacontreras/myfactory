@@ -279,6 +279,7 @@ async fn import_save_and_approve_split() {
         confidence: myfactory_dbschema::Confidence::High,
         reason: String::new(),
         usage: Default::default(),
+        suggestion: None,
     });
     dbs.save_database_split(SaveDatabaseSplitRequest {
         project_id: p.id.clone(),

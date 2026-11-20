@@ -559,8 +559,10 @@ impl Runner {
         let st = match stack::load(ctx.scratch, &names) {
             Ok(st) => st,
             Err(e) => {
-                // Sin los ficheros de Ship: solo se avisa si hay escenarios.
+                // Sin los ficheros de Ship: un caso omitido por módulo (y por
+                // escenario), para que la fase no desaparezca sin avisar.
                 for m in built {
+                    out.cases.push(stack_missing_case(&m.name, PHASE, &e));
                     if let (Some(ir), Some(sc)) = (&m.ir, &m.scenarios) {
                         for c in stack::scenario_cases(
                             &m.name,
@@ -900,9 +902,27 @@ impl Runner {
     ) -> anyhow::Result<()> {
         const PHASE: &str = legacy::PHASE;
         let names: Vec<&str> = built.iter().map(|m| m.name.as_str()).collect();
-        // Sin los ficheros de Ship ya lo dice la fase stack.
-        let Ok(st) = stack::load(ctx.scratch, &names) else {
-            return Ok(());
+        // Sin los ficheros de Ship: un caso omitido por cada base de datos con
+        // migración, para que la fase no desaparezca sin avisar.
+        let st = match stack::load(ctx.scratch, &names) {
+            Ok(st) => st,
+            Err(e) => {
+                let dbs = legacy::databases_with_migration(ctx.scratch);
+                for m in built {
+                    let has_migration = dbs.iter().any(|db| {
+                        ctx.scratch
+                            .join("databases")
+                            .join(db)
+                            .join("migration")
+                            .join(format!("{}.sql", m.name))
+                            .is_file()
+                    });
+                    if has_migration {
+                        out.cases.push(stack_missing_case(&m.name, PHASE, &e));
+                    }
+                }
+                return Ok(());
+            }
         };
         let (items, skips) = legacy::plan_items(ctx.scratch, WORKDIR, &names, &st);
         out.cases.extend(skips);
@@ -1216,6 +1236,21 @@ fn target(m: &Module, scratch: &Path) -> Target {
     }
 }
 
+/// Caso omitido de una fase que necesita los ficheros de Ship y no los tiene.
+fn stack_missing_case(subject: &str, phase: &str, reason: &str) -> CaseOut {
+    CaseOut {
+        id: format!("{phase}-{subject}-deploy_files"),
+        module: subject.to_owned(),
+        phase: phase.to_owned(),
+        kind: "deploy_files".into(),
+        description: format!("Arrancar {subject} como en el compose de Ship"),
+        expected: "los ficheros de despliegue de Ship (compose.yaml)".into(),
+        actual: reason.to_owned(),
+        skipped: true,
+        ..Default::default()
+    }
+}
+
 fn case_out(c: &Case, r: &probe::Outcome) -> CaseOut {
     CaseOut {
         id: c.id.clone(),
@@ -1377,6 +1412,20 @@ pub fn subpath(project_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_deploy_files_is_a_skipped_case_of_the_module() {
+        let c = stack_missing_case(
+            "pedidos",
+            "stack",
+            "genera los ficheros de despliegue en Ship",
+        );
+        assert!(c.skipped && !c.passed);
+        assert_eq!(c.module, "pedidos");
+        assert_eq!(c.phase, "stack");
+        assert_eq!(c.kind, "deploy_files");
+        assert!(c.actual.contains("Ship"));
+    }
 
     #[test]
     fn names_fit_the_proxy() {

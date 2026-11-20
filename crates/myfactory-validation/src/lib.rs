@@ -15,6 +15,7 @@ pub mod grpc;
 pub mod legacy;
 pub mod probe;
 pub mod run;
+pub mod schema;
 pub mod service;
 pub mod stack;
 pub mod store;

@@ -22,6 +22,20 @@ pub const PURPOSE: &str = "extract_rules";
 /// reparación. Si el proyecto no lo tiene, se usa el de [`PURPOSE`].
 pub const LIGHT_PURPOSE: &str = "extract_rules_light";
 
+/// Gasto de IA del proyecto, en micro-USD: el de todos los servicios según
+/// Tracking o, si no responde, el de este servicio. Lo usan las extracciones
+/// y el análisis de las bases de datos.
+pub async fn project_spend(ctx: &Ctx, project_id: Uuid) -> anyhow::Result<i64> {
+    let local = store::project_spend(&ctx.pool, project_id).await?;
+    match ctx.tracker.llm_spend(&project_id.to_string()).await {
+        Ok(all) => Ok(all.max(local)),
+        Err(e) => {
+            tracing::warn!(error = %e, "myfactory-tracking no responde: se usa el gasto de myfactory-analyzer");
+            Ok(local)
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CallError {
     /// Se agotó un límite: la extracción queda bloqueada para revisión humana.
@@ -141,21 +155,7 @@ impl Caller {
     /// Gasto de IA del proyecto: el de todos los servicios según Tracking o,
     /// si no responde, el de este servicio.
     async fn project_spend(&self) -> Result<i64, CallError> {
-        let local = store::project_spend(&self.ctx.pool, self.project_id)
-            .await
-            .map_err(anyhow::Error::from)?;
-        match self
-            .ctx
-            .tracker
-            .llm_spend(&self.project_id.to_string())
-            .await
-        {
-            Ok(all) => Ok(all.max(local)),
-            Err(e) => {
-                tracing::warn!(error = %e, "myfactory-tracking no responde: se usa el gasto de myfactory-analyzer");
-                Ok(local)
-            }
-        }
+        Ok(project_spend(&self.ctx, self.project_id).await?)
     }
 
     pub async fn call(&mut self, request: Request) -> Result<Response, CallError> {

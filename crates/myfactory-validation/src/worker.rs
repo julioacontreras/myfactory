@@ -194,6 +194,18 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
         }
     }
 
+    // 1c. Fase `schema`: la IR de cada módulo contra el reparto aprobado de
+    // cada base de datos. No corta las fases siguientes.
+    let names: Vec<&str> = chosen.iter().map(|m| m.name.as_str()).collect();
+    let schema_cases = schema_phase(&ctx.memory, &project, &names).await;
+    if !schema_cases.is_empty() {
+        progress
+            .stage(crate::schema::PHASE, "Schema contra el reparto aprobado")
+            .await;
+        out.cases.extend(schema_cases);
+        progress.partial(out).await;
+    }
+
     // 2. Casos y build de cada módulo.
     let subpath = run::subpath(&project);
     let mut prepared = Vec::new();
@@ -250,6 +262,54 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
         all: prepared,
     };
     run::phases(&ctx.runner, &c, &progress, out).await
+}
+
+/// Los casos de la fase `schema` de las bases de datos con reparto aprobado.
+/// Sin bases de datos o sin reparto aprobado, ninguno.
+async fn schema_phase(
+    memory: &crate::Memory,
+    project_id: &str,
+    modules: &[&str],
+) -> Vec<store::CaseOut> {
+    use myfactory_proto::memory::v1::{ListDatabasesRequest, VerifyDatabaseSplitRequest};
+    let dbs = match memory
+        .databases
+        .clone()
+        .list_databases(ListDatabasesRequest {
+            project_id: project_id.to_owned(),
+        })
+        .await
+    {
+        Ok(r) => r.into_inner().databases,
+        Err(s) => {
+            tracing::warn!(error = %s.message(), "no se pudieron listar las bases de datos");
+            return Vec::new();
+        }
+    };
+    let mut out = Vec::new();
+    for db in dbs.iter().filter(|d| !d.split_commit.is_empty()) {
+        let report = memory
+            .databases
+            .clone()
+            .verify_database_split(VerifyDatabaseSplitRequest {
+                project_id: project_id.to_owned(),
+                name: db.name.clone(),
+                split_json: String::new(),
+            })
+            .await;
+        match report {
+            Ok(r) => match crate::schema::cases(&db.name, &r.into_inner().report_json, modules) {
+                Ok(cs) => out.extend(cs),
+                Err(e) => out.extend(crate::schema::skipped(&db.name, &e, modules)),
+            },
+            Err(s) => out.extend(crate::schema::skipped(
+                &db.name,
+                &format!("myfactory-memory: {}", s.message()),
+                modules,
+            )),
+        }
+    }
+    out
 }
 
 /// Baja la copia con datos de `database` a `path`. Sin copia (NOT_FOUND), no

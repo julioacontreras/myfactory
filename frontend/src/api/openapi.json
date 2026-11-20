@@ -4218,7 +4218,8 @@
           "approved_by",
           "ddl_files",
           "migration_files",
-          "dump_bytes"
+          "dump_bytes",
+          "rules_requeued"
         ],
         "properties": {
           "approved_at": {
@@ -4256,6 +4257,13 @@
           "path": {
             "type": "string",
             "description": "`databases/<nombre>`: la carpeta que se analiza."
+          },
+          "rules_requeued": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Al aprobar el reparto: módulos cuyas reglas se han vuelto a extraer\n(para que el vocabulario diga de qué tabla sale cada término). Vacío\nen el resto de respuestas."
           },
           "schema_commit": {
             "type": "string"

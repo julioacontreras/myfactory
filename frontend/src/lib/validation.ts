@@ -21,6 +21,11 @@ const UNKNOWN = { label: "Error", style: "bg-warn/15 text-warn" };
 
 export const PHASES: { id: string; label: string; help: string }[] = [
   {
+    id: "schema",
+    label: "Schema",
+    help: "Las tablas de cada servicio (su IR y su vocabulario) contra el reparto aprobado de cada base de datos. Los avisos no hacen fallar.",
+  },
+  {
     id: "isolated",
     label: "Por separado",
     help: "Cada módulo solo, sin conocer a los demás.",
@@ -49,6 +54,7 @@ export const PHASES: { id: string; label: string; help: string }[] = [
 
 export const STAGE_LABEL: Record<string, string> = {
   copy: "Copiando el repositorio",
+  schema: "Comprobando el schema contra el reparto aprobado",
   build: "Compilando",
   isolated: "Probando cada módulo por separado",
   connected: "Probando las API con sus servicios",
@@ -69,6 +75,9 @@ export const KIND_LABEL: Record<string, string> = {
   legacy_restore: "Carga de la copia",
   legacy_migration: "Migración",
   legacy_rows: "Filas migradas",
+  schema_check: "Schema",
+  schema_warning: "Aviso de schema",
+  deploy_files: "Ficheros de Ship",
 };
 
 /** Módulos que se pueden verificar: los api y service. */
