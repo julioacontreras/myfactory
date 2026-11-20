@@ -1643,7 +1643,7 @@
         "tags": [
           "databases"
         ],
-        "summary": "Sube el DDL de una base de datos (`pg_dump --schema-only`) a\n`databases/<nombre>/schema.sql` y encola su análisis (tablas y reparto\npropuesto por servicio).",
+        "summary": "Sube el DDL de una base de datos (`pg_dump --schema-only`) a\n`databases/<nombre>/schema.sql` y encola su análisis (tablas y reparto\npropuesto por servicio). Una copia `pg_dump -Fc`/`-Ft` con datos se\nguarda además entera, fuera de git, para validar los servicios con los\ndatos reales (hasta `DATABASE_DUMP_MAX_BYTES`; el SQL, hasta 32 MiB).",
         "operationId": "import_database",
         "parameters": [
           {
@@ -4217,7 +4217,8 @@
           "split_commit",
           "approved_by",
           "ddl_files",
-          "migration_files"
+          "migration_files",
+          "dump_bytes"
         ],
         "properties": {
           "approved_at": {
@@ -4236,6 +4237,11 @@
               "type": "string"
             },
             "description": "`split/<módulo>.sql` escritos al aprobar."
+          },
+          "dump_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tamaño de la copia con datos guardada (subida como `.dump` de pg_dump);\n0 = solo la estructura. Con ella, la validación prueba los servicios\ncon los datos reales."
           },
           "migration_files": {
             "type": "array",

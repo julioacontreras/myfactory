@@ -71,6 +71,10 @@ async fn wait_for(path: &std::path::Path) {
 }
 
 async fn start() -> Option<Env> {
+    start_with(|_| {}).await
+}
+
+async fn start_with(tune: impl FnOnce(&mut myfactory_api::Config)) -> Option<Env> {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
         eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
         return None;
@@ -201,12 +205,13 @@ async fn start() -> Option<Env> {
 
     // myfactory-api
     let identity = age::x25519::Identity::generate();
-    let config = myfactory_api::Config {
+    let mut config = myfactory_api::Config {
         socket_dir: socket_dir.clone(),
         age_public_key: Some(identity.to_public().to_string()),
         sse_keep_alive: Duration::from_millis(500),
         ..Default::default()
     };
+    tune(&mut config);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let state = myfactory_api::AppState::new(config).unwrap();
@@ -1655,4 +1660,121 @@ async fn module_imported_from_zip_without_migration() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(dockerfile, "no apareció pagos/Dockerfile");
+}
+
+/// Una copia `pg_dump -Fc` con filas de un esquema de prueba. `None` sin
+/// pg_dump.
+async fn data_dump(url: &str) -> Option<Vec<u8>> {
+    if std::process::Command::new("pg_dump")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("sin pg_dump: prueba saltada");
+        return None;
+    }
+    let schema = format!("api_dump_{}", uuid::Uuid::new_v4().simple());
+    let pool = sqlx::PgPool::connect(url).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.customers (id bigint PRIMARY KEY, email text NOT NULL);
+         INSERT INTO {schema}.customers SELECT i, md5(i::text) || '@x.es' FROM generate_series(1, 20000) i;"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let out = std::process::Command::new("pg_dump")
+        .args(["-Fc", "-n", &schema, url])
+        .output()
+        .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Some(out.stdout)
+}
+
+#[tokio::test]
+async fn database_dump_has_its_own_size_limit() {
+    // Límite general de 4 KiB (más 64 KiB de margen para el multipart): el
+    // zip no pasa, la copia (más grande) sí.
+    let Some(env) = start_with(|c| c.max_upload_bytes = 4 * 1024).await else {
+        return;
+    };
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let Some(dump) = data_dump(&url).await else {
+        return;
+    };
+    assert!(dump.len() > 128 * 1024, "{}", dump.len());
+    let p = env.new_project().await;
+    let pid = p["id"].as_str().unwrap();
+    let form = |bytes: Vec<u8>, name: &str| {
+        reqwest::multipart::Form::new().part(
+            "file",
+            reqwest::multipart::Part::bytes(bytes).file_name(name.to_owned()),
+        )
+    };
+    let r = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/databases?name=tienda")))
+        .multipart(form(dump.clone(), "tienda.dump"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+    let body: Value = r.json().await.unwrap();
+    assert_eq!(body["database"]["tables"], 1);
+    assert_eq!(body["database"]["dump_bytes"], dump.len());
+
+    // El SQL sigue funcionando (y la copia de antes deja de valer).
+    let r = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/databases?name=tienda")))
+        .multipart(form(
+            b"CREATE TABLE public.a (id int PRIMARY KEY);".to_vec(),
+            "schema.sql",
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let body: Value = r.json().await.unwrap();
+    assert_eq!(body["database"]["dump_bytes"], 0);
+
+    // El resto de subidas mantiene el límite general.
+    let big = make_zip(&[("a.txt", &"x".repeat(64 * 1024))]);
+    let mut noisy = big.clone();
+    noisy.extend(std::iter::repeat_n(0u8, 128 * 1024));
+    let r = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/import")))
+        .multipart(form(noisy, "x.zip"))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_client_error(), "{}", r.status());
+    let text = r.text().await.unwrap();
+    assert!(text.contains("too large"), "{text}");
+    drop(env);
+
+    // Por encima de DATABASE_DUMP_MAX_BYTES.
+    let Some(env) = start_with(|c| c.max_dump_bytes = 1024).await else {
+        return;
+    };
+    let p = env.new_project().await;
+    let pid = p["id"].as_str().unwrap();
+    let r = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/databases?name=tienda")))
+        .multipart(form(dump, "tienda.dump"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+    assert!(r.text().await.unwrap().contains("DATABASE_DUMP_MAX_BYTES"));
 }

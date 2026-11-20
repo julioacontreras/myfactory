@@ -19,6 +19,9 @@ pub struct Config {
     pub max_upload_bytes: usize,
     /// Tamaño de cada trozo del zip enviado por gRPC.
     pub upload_chunk_bytes: usize,
+    /// Tamaño máximo de una copia de pg_dump con datos
+    /// (`DATABASE_DUMP_MAX_BYTES`; myfactory-memory lo vuelve a comprobar).
+    pub max_dump_bytes: u64,
     /// Orígenes permitidos por CORS (el servidor de desarrollo de Vite).
     pub cors_origins: Vec<String>,
     /// Intervalo de los comentarios que mantienen viva una conexión SSE.
@@ -33,6 +36,7 @@ impl Default for Config {
             age_public_key: None,
             max_upload_bytes: 200 * 1024 * 1024,
             upload_chunk_bytes: 1024 * 1024,
+            max_dump_bytes: 5 * 1024 * 1024 * 1024,
             cors_origins: vec![
                 "http://localhost:5173".into(),
                 "http://127.0.0.1:5173".into(),
@@ -76,6 +80,11 @@ impl Config {
             c.max_upload_bytes = v
                 .parse()
                 .map_err(|_| anyhow::anyhow!("MAX_UPLOAD_BYTES debe ser un número"))?;
+        }
+        if let Ok(v) = std::env::var("DATABASE_DUMP_MAX_BYTES") {
+            c.max_dump_bytes = v
+                .parse()
+                .map_err(|_| anyhow::anyhow!("DATABASE_DUMP_MAX_BYTES debe ser un número"))?;
         }
         if let Ok(v) = std::env::var("CORS_ORIGINS") {
             c.cors_origins = v

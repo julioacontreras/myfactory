@@ -597,6 +597,13 @@ service DatabaseService {
   // Guarda el DDL en databases/<nombre>/schema.sql (un commit). Falla si no
   // tiene ninguna tabla. Si cambia, el reparto pierde la aprobación.
   rpc ImportDatabaseSchema(ImportDatabaseSchemaRequest) returns (Database);
+  // Una copia de pg_dump (-Fc o -Ft) entera, con sus datos, en trozos (el
+  // primero, con los metadatos). Su estructura va a schema.sql como en
+  // ImportDatabaseSchema; la copia se guarda fuera de git, para validar los
+  // servicios con los datos reales. Una copia sin datos no se guarda.
+  rpc ImportDatabaseDump(stream DatabaseDumpChunk) returns (Database);
+  // La copia guardada, en trozos. NOT_FOUND si no hay.
+  rpc GetDatabaseDump(GetDatabaseDumpRequest) returns (stream DatabaseDumpChunk);
   rpc ListDatabases(ListDatabasesRequest) returns (ListDatabasesResponse);
   rpc GetDatabase(GetDatabaseRequest) returns (Database);
   // Guarda el reparto revisado (se valida contra el schema y los módulos).
@@ -647,6 +654,27 @@ message Database {
   string schema_sql = 13;
   // Ficheros de migration/ (el plan de migración de datos).
   repeated string migration_files = 14;
+  // Copia con datos guardada (ImportDatabaseDump): su tamaño; 0 = no hay.
+  int64 dump_bytes = 15;
+}
+
+message DatabaseDumpChunk {
+  oneof payload {
+    DatabaseDumpMetadata metadata = 1;  // solo en el primer mensaje de la subida
+    bytes data = 2;
+  }
+}
+
+message DatabaseDumpMetadata {
+  string project_id = 1;
+  // Minúsculas, números y guiones; empieza por una letra.
+  string name = 2;
+  string requested_by = 3;
+}
+
+message GetDatabaseDumpRequest {
+  string project_id = 1;
+  string name = 2;
 }
 
 message ImportDatabaseSchemaRequest {

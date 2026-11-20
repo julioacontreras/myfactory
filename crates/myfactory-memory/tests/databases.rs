@@ -743,3 +743,204 @@ async fn verify_split_with_the_ir() {
         .collect();
     assert!(kinds.contains(&"no_vocabulary_tables"), "{kinds:?}");
 }
+
+/// Una copia `pg_dump -Fc` de un esquema con dos tablas (con filas si
+/// `rows`), hecha en la base de datos de las pruebas. `None` sin pg_dump.
+async fn make_dump(rows: bool) -> Option<Vec<u8>> {
+    let url = std::env::var("TEST_DATABASE_URL").ok()?;
+    if std::process::Command::new("pg_dump")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("sin pg_dump: prueba saltada");
+        return None;
+    }
+    let schema = format!("dump_src_{}", uuid::Uuid::new_v4().simple());
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.customers (id bigint PRIMARY KEY, email text NOT NULL);
+         CREATE TABLE {schema}.orders (id bigint PRIMARY KEY, customer_id bigint NOT NULL REFERENCES {schema}.customers(id));
+         INSERT INTO {schema}.customers VALUES (1, 'a@x.es'), (2, 'b@x.es');
+         INSERT INTO {schema}.orders VALUES (10, 1), (11, 1), (12, 2);"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut cmd = std::process::Command::new("pg_dump");
+    cmd.args(["-Fc", "-n", &schema]);
+    if !rows {
+        cmd.arg("--schema-only");
+    }
+    let out = cmd.arg(&url).output().unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Some(out.stdout)
+}
+
+async fn upload_dump(
+    db: &mut DatabaseServiceClient<tonic::transport::Channel>,
+    project_id: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<myfactory_proto::memory::v1::Database, tonic::Status> {
+    use myfactory_proto::memory::v1::{
+        DatabaseDumpChunk, DatabaseDumpMetadata, database_dump_chunk::Payload,
+    };
+    let mut msgs = vec![DatabaseDumpChunk {
+        payload: Some(Payload::Metadata(DatabaseDumpMetadata {
+            project_id: project_id.into(),
+            name: name.into(),
+            requested_by: "test".into(),
+        })),
+    }];
+    // Trozos pequeños, para que llegue en varios mensajes.
+    for c in bytes.chunks(700) {
+        msgs.push(DatabaseDumpChunk {
+            payload: Some(Payload::Data(c.to_vec())),
+        });
+    }
+    db.import_database_dump(tokio_stream::iter(msgs))
+        .await
+        .map(|r| r.into_inner())
+}
+
+#[tokio::test]
+async fn dump_with_data_is_kept_out_of_git() {
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let Some(dump) = make_dump(true).await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Copias".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut db = DatabaseServiceClient::new(h.channel.clone());
+
+    let d = upload_dump(&mut db, &p.id, "tienda", &dump).await.unwrap();
+    assert_eq!(d.tables, 2);
+    assert_eq!(d.dump_bytes, dump.len() as i64);
+    let path =
+        myfactory_memory::databases::dump_path(&h.config.data_dir, p.id.parse().unwrap(), "tienda");
+    assert_eq!(std::fs::read(&path).unwrap(), dump);
+    // Solo queda la copia (ningún temporal de la subida).
+    assert_eq!(
+        std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+        1
+    );
+
+    // Fuera de git: el repositorio solo tiene schema.sql.
+    let files = WorkspaceServiceClient::new(h.channel.clone())
+        .list_files(ListFilesRequest {
+            project_id: p.id.clone(),
+            prefix: "databases/tienda".into(),
+            recursive: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .entries
+        .into_iter()
+        .map(|e| e.path)
+        .collect::<Vec<_>>();
+    assert_eq!(files, ["databases/tienda/schema.sql"]);
+
+    // Se devuelve entera, en trozos.
+    let listed = db
+        .list_databases(ListDatabasesRequest {
+            project_id: p.id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(listed.databases[0].dump_bytes, dump.len() as i64);
+    let mut stream = db
+        .get_database_dump(myfactory_proto::memory::v1::GetDatabaseDumpRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut back = Vec::new();
+    while let Some(c) = stream.message().await.unwrap() {
+        if let Some(myfactory_proto::memory::v1::database_dump_chunk::Payload::Data(d)) = c.payload
+        {
+            back.extend(d);
+        }
+    }
+    assert_eq!(back, dump);
+
+    // Otro schema (en SQL) deja la copia sin valor: se borra.
+    let d = db
+        .import_database_schema(ImportDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            sql: DDL.as_bytes().to_vec(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(d.dump_bytes, 0);
+    assert!(!path.exists());
+    let err = db
+        .get_database_dump(myfactory_proto::memory::v1::GetDatabaseDumpRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::NotFound);
+
+    // Una copia sin filas solo trae la estructura: no se guarda.
+    let schema_only = make_dump(false).await.unwrap();
+    let d = upload_dump(&mut db, &p.id, "tienda", &schema_only)
+        .await
+        .unwrap();
+    assert_eq!((d.tables, d.dump_bytes), (2, 0));
+    assert!(!path.exists());
+
+    // Algo que no es una copia de pg_dump.
+    let err = upload_dump(&mut db, &p.id, "otra", b"CREATE TABLE t (id int);")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+
+    // Por encima del límite.
+    drop(h);
+    let Some(h) = common::start_with(|c| c.dump_max_bytes = 100).await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Copias".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut db = DatabaseServiceClient::new(h.channel.clone());
+    let err = upload_dump(&mut db, &p.id, "tienda", &dump)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    assert!(
+        err.message().contains("DATABASE_DUMP_MAX_BYTES"),
+        "{}",
+        err.message()
+    );
+}
