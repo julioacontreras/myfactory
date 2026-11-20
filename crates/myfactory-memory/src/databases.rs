@@ -408,6 +408,20 @@ impl Databases {
         Ok(db)
     }
 
+    /// Lleva el grafo de `main` a `commit` (las tablas, ver crate::dbgraph).
+    async fn sync_graph(&self, project: &crate::projects::ProjectRow, main: &str, commit: &str) {
+        if main == commit {
+            return;
+        }
+        match git::changed_paths(&project.repo(), main, commit).await {
+            Ok(changed) => sync_graph(&self.ctx, project, main, commit, &changed).await,
+            Err(e) => tracing::warn!(
+                error = format!("{e:#}"),
+                "no se pudo calcular el diff para el grafo"
+            ),
+        }
+    }
+
     /// El schema y los módulos con los que se valida un reparto.
     async fn schema_and_modules(
         &self,
@@ -489,8 +503,9 @@ impl Databases {
             StepStatus::Succeeded,
             format!("Reparto de {name} guardado por {who}: hay que aprobarlo"),
         );
-        step.commit = commit;
+        step.commit = commit.clone();
         tracker::record_best_effort(&self.ctx.tracker, step).await;
+        self.sync_graph(&project, &main, &commit).await;
         self.proto(&row).await
     }
 
@@ -581,8 +596,9 @@ impl Databases {
                 split.modules().len()
             ),
         );
-        step.commit = commit;
+        step.commit = commit.clone();
         tracker::record_best_effort(&self.ctx.tracker, step).await;
+        self.sync_graph(&project, &main, &commit).await;
         self.proto(&row).await
     }
 }
@@ -700,8 +716,9 @@ impl Databases {
             StepStatus::Succeeded,
             format!("Plan de migración de {name}: {written} servicios, por {who}"),
         );
-        step.commit = commit;
+        step.commit = commit.clone();
         tracker::record_best_effort(&self.ctx.tracker, step).await;
+        self.sync_graph(&project, &main, &commit).await;
         self.proto(&row).await
     }
 }
