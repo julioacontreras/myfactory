@@ -81,10 +81,16 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(analysis::get_analysis))
         .routes(routes!(analysis::get_analysis_pdf))
         .routes(routes!(analysis::get_graph))
-        .routes(routes!(
-            databases::import_database,
-            databases::list_databases
-        ))
+        // Sin el límite general: una copia con datos puede pesar varios GB y
+        // la ruta pone el suyo mientras la reenvía a myfactory-memory.
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(
+                    databases::import_database,
+                    databases::list_databases
+                ))
+                .layer(DefaultBodyLimit::disable()),
+        )
         .routes(routes!(databases::get_database))
         .routes(routes!(databases::compare_databases))
         .routes(routes!(databases::verify_database_split))

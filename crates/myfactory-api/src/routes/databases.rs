@@ -42,6 +42,10 @@ pub struct Database {
     pub ddl_files: Vec<String>,
     /// `migration/<módulo>.sql` y `migration/README.md` (plan de migración).
     pub migration_files: Vec<String>,
+    /// Tamaño de la copia con datos guardada (subida como `.dump` de pg_dump);
+    /// 0 = solo la estructura. Con ella, la validación prueba los servicios
+    /// con los datos reales.
+    pub dump_bytes: i64,
 }
 
 fn ts(t: Option<prost_types::Timestamp>) -> Option<DateTime<Utc>> {
@@ -65,6 +69,7 @@ impl From<mem::Database> for Database {
             updated_at: ts(d.updated_at),
             ddl_files: d.ddl_files,
             migration_files: d.migration_files,
+            dump_bytes: d.dump_bytes,
         }
     }
 }
@@ -102,8 +107,80 @@ pub struct SplitIn {
     pub split: Value,
 }
 
-/// El campo `file` del formulario, entero (un DDL cabe en memoria).
-async fn read_file(mut form: Multipart) -> ApiResult<Vec<u8>> {
+/// Formato de copia que entiende `pg_restore` (lo mismo que en
+/// myfactory-memory): propio (`PGDMP`) o tar (`ustar` en el byte 257).
+fn is_archive(head: &[u8]) -> bool {
+    head.starts_with(b"PGDMP") || head.get(257..262) == Some(b"ustar")
+}
+
+/// Reenvía una copia de pg_dump a `ImportDatabaseDump` de myfactory-memory,
+/// en trozos según llega del formulario (`head`: lo ya leído).
+async fn send_dump(
+    s: &AppState,
+    mut field: axum::extract::multipart::Field<'_>,
+    head: Vec<u8>,
+    meta: mem::DatabaseDumpMetadata,
+) -> ApiResult<mem::Database> {
+    use mem::database_dump_chunk::Payload;
+    let bad = |e: axum::extract::multipart::MultipartError| ApiError::bad_request(e.body_text());
+    let (tx, rx) = tokio::sync::mpsc::channel::<mem::DatabaseDumpChunk>(8);
+    let mut client = s.databases.clone();
+    let call = tokio::spawn(async move {
+        client
+            .import_database_dump(tokio_stream::wrappers::ReceiverStream::new(rx))
+            .await
+    });
+    let send = |payload| mem::DatabaseDumpChunk {
+        payload: Some(payload),
+    };
+    let max = s.config.max_dump_bytes;
+    let chunk = s.config.upload_chunk_bytes;
+    let mut size = head.len() as u64;
+    let mut buf = head;
+    let mut ok = tx.send(send(Payload::Metadata(meta))).await.is_ok();
+    while ok {
+        let Some(bytes) = field.chunk().await.map_err(bad)? else {
+            break;
+        };
+        size += bytes.len() as u64;
+        if size > max {
+            call.abort();
+            return Err(ApiError::bad_request(format!(
+                "la copia supera {} MiB (DATABASE_DUMP_MAX_BYTES)",
+                max / 1024 / 1024
+            )));
+        }
+        buf.extend_from_slice(&bytes);
+        if buf.len() >= chunk {
+            let data = std::mem::replace(&mut buf, Vec::with_capacity(chunk));
+            // Si myfactory-memory cortó, su error llega con la llamada.
+            ok = tx.send(send(Payload::Data(data))).await.is_ok();
+        }
+    }
+    if ok && !buf.is_empty() {
+        let _ = tx.send(send(Payload::Data(buf))).await;
+    }
+    drop(tx);
+    Ok(call
+        .await
+        .map_err(|e| ApiError::from(anyhow::anyhow!(e)))??
+        .into_inner())
+}
+
+/// Sube el DDL de una base de datos (`pg_dump --schema-only`) a
+/// `databases/<nombre>/schema.sql` y encola su análisis (tablas y reparto
+/// propuesto por servicio). Una copia `pg_dump -Fc`/`-Ft` con datos se
+/// guarda además entera, fuera de git, para validar los servicios con los
+/// datos reales (hasta `DATABASE_DUMP_MAX_BYTES`; el SQL, hasta 32 MiB).
+#[utoipa::path(post, path = "/api/projects/{project_id}/databases", tag = TAG, params(ImportQuery),
+    request_body(content = SchemaForm, content_type = "multipart/form-data"),
+    responses((status = 201, body = DatabaseImported), (status = 400, body = ErrorBody)))]
+pub async fn import_database(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+    Query(q): Query<ImportQuery>,
+    mut form: Multipart,
+) -> ApiResult<(StatusCode, Json<DatabaseImported>)> {
     let bad = |e: axum::extract::multipart::MultipartError| ApiError::bad_request(e.body_text());
     let mut field = loop {
         match form.next_field().await.map_err(bad)? {
@@ -112,44 +189,50 @@ async fn read_file(mut form: Multipart) -> ApiResult<Vec<u8>> {
             None => return Err(ApiError::bad_request("falta el campo file")),
         }
     };
-    let mut buf = Vec::new();
-    while let Some(bytes) = field.chunk().await.map_err(bad)? {
-        buf.extend_from_slice(&bytes);
-        if buf.len() > MAX_SCHEMA_BYTES {
-            return Err(ApiError::bad_request(format!(
-                "el DDL supera {} MiB",
-                MAX_SCHEMA_BYTES / 1024 / 1024
-            )));
+    // Los primeros bytes dicen si es una copia de pg_dump o SQL.
+    let mut head = Vec::new();
+    while head.len() < 512 {
+        match field.chunk().await.map_err(bad)? {
+            Some(b) => head.extend_from_slice(&b),
+            None => break,
         }
     }
-    Ok(buf)
-}
-
-/// Sube el DDL de una base de datos (`pg_dump --schema-only`) a
-/// `databases/<nombre>/schema.sql` y encola su análisis (tablas y reparto
-/// propuesto por servicio).
-#[utoipa::path(post, path = "/api/projects/{project_id}/databases", tag = TAG, params(ImportQuery),
-    request_body(content = SchemaForm, content_type = "multipart/form-data"),
-    responses((status = 201, body = DatabaseImported), (status = 400, body = ErrorBody)))]
-pub async fn import_database(
-    State(s): State<AppState>,
-    Path(project_id): Path<String>,
-    Query(q): Query<ImportQuery>,
-    form: Multipart,
-) -> ApiResult<(StatusCode, Json<DatabaseImported>)> {
-    let sql = read_file(form).await?;
-    let db = s
-        .databases
-        .clone()
-        .import_database_schema(mem::ImportDatabaseSchemaRequest {
-            project_id: project_id.clone(),
-            name: q.name,
-            sql,
-            source: "upload".into(),
-            requested_by: USER.into(),
-        })
+    let db = if is_archive(&head) {
+        send_dump(
+            &s,
+            field,
+            head,
+            mem::DatabaseDumpMetadata {
+                project_id: project_id.clone(),
+                name: q.name,
+                requested_by: USER.into(),
+            },
+        )
         .await?
-        .into_inner();
+    } else {
+        // SQL: entero (un DDL cabe en memoria).
+        let mut sql = head;
+        while let Some(bytes) = field.chunk().await.map_err(bad)? {
+            sql.extend_from_slice(&bytes);
+            if sql.len() > MAX_SCHEMA_BYTES {
+                return Err(ApiError::bad_request(format!(
+                    "el DDL supera {} MiB",
+                    MAX_SCHEMA_BYTES / 1024 / 1024
+                )));
+            }
+        }
+        s.databases
+            .clone()
+            .import_database_schema(mem::ImportDatabaseSchemaRequest {
+                project_id: project_id.clone(),
+                name: q.name,
+                sql,
+                source: "upload".into(),
+                requested_by: USER.into(),
+            })
+            .await?
+            .into_inner()
+    };
     let analysis = s
         .analyzer
         .clone()

@@ -91,9 +91,10 @@ function Upload({
         </span>
         , o una copia <span className="font-mono">.dump</span> de{" "}
         <span className="font-mono">pg_dump -Fc</span> (o{" "}
-        <span className="font-mono">-Ft</span>), de la que solo se lee la
-        estructura. Se guarda en databases/&lt;nombre&gt;/schema.sql y se
-        analiza.
+        <span className="font-mono">-Ft</span>). La estructura se guarda en
+        databases/&lt;nombre&gt;/schema.sql y se analiza. Si la copia trae
+        datos, se guarda también entera, fuera de git, y la validación prueba
+        cada servicio con ellos (migración incluida).
       </p>
       <div className="grid items-start gap-3 sm:grid-cols-[1fr_14rem_auto]">
         <input
@@ -1286,7 +1287,10 @@ export function Databases() {
                   <span className="font-mono">
                     {shortCommit(db.schema_commit)}
                   </span>{" "}
-                  · {formatDate(db.updated_at)}
+                  · {formatDate(db.updated_at)} ·{" "}
+                  {db.dump_bytes > 0
+                    ? `con datos (${formatBytes(db.dump_bytes)})`
+                    : "solo la estructura"}
                 </span>
               )}
             </div>
