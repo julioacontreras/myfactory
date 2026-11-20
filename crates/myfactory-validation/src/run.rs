@@ -28,8 +28,8 @@ use tonic::transport::Channel;
 
 use crate::cases::{self, Case, Transport};
 use crate::probe::{self, Plan, Target};
-use crate::stack;
 use crate::store::{CaseOut, Outcome};
+use crate::{legacy, stack};
 
 /// Puerto en el que se arranca cada tipo (los de las plantillas de Ship).
 pub const GRPC_PORT: u16 = 50051;
@@ -54,6 +54,8 @@ pub struct Sandbox {
     pub probe_timeout: Duration,
     pub ready_timeout_secs: u64,
     pub request_timeout_secs: u64,
+    /// Restaurar la copia con datos del legacy (fase `legacy`).
+    pub legacy_timeout: Duration,
 }
 
 impl Default for Sandbox {
@@ -71,6 +73,7 @@ impl Default for Sandbox {
             probe_timeout: Duration::from_secs(600),
             ready_timeout_secs: 60,
             request_timeout_secs: 15,
+            legacy_timeout: Duration::from_secs(3600),
         }
     }
 }
@@ -579,9 +582,6 @@ impl Runner {
             }
         };
         let since = chrono::Utc::now() - chrono::Duration::seconds(5);
-        let data = ctx.scratch.join(".validation/stack");
-        let _ = std::fs::remove_dir_all(&data);
-        std::fs::create_dir_all(&data)?;
 
         let mut cases: Vec<Case> = Vec::new();
         for m in built {
@@ -598,103 +598,16 @@ impl Runner {
         }
 
         let mut running = Running::new();
-        let mut problem: Option<String> = None;
-        let start = async {
-            // 1. Bases de datos y demás servicios de apoyo.
-            let mut addrs = Vec::new();
-            for s in st.by_role(stack::Role::Backing) {
-                let mut extra = BTreeMap::new();
-                if s.image.starts_with("postgres") {
-                    extra.insert("PGDATA", format!("{WORKDIR}/.validation/stack/{}", s.name));
-                }
-                let spec = self.stack_spec(
-                    ctx,
-                    &s.image,
-                    WORKDIR,
-                    Some(&s.name),
-                    Vec::new(),
-                    stack::env_list(s, &extra),
-                );
-                let cid = self
-                    .docker
-                    .start(&container_name(ctx.id, &s.name, PHASE), spec)
-                    .await
-                    .map_err(|e| format!("{} ({}) no arrancó: {e:#}", s.name, s.image))?;
-                running.insert(s.name.clone(), cid);
-                if let Some(p) = s.port {
-                    addrs.push(format!("{}:{p}", s.name));
-                }
-            }
-            self.wait_for(ctx, &addrs).await?;
-            // 2. myfactory-logs del proyecto.
-            if let Some(s) = st.logs() {
-                let extra = BTreeMap::from([
-                    ("SOCKET_DIR", "/tmp".to_owned()),
-                    ("HOME", "/tmp".to_owned()),
-                ]);
-                let spec = self.stack_spec(
-                    ctx,
-                    &self.sandbox.logs_image,
-                    WORKDIR,
-                    Some(&s.name),
-                    Vec::new(),
-                    stack::env_list(s, &extra),
-                );
-                let cid = self
-                    .docker
-                    .start(&container_name(ctx.id, &s.name, PHASE), spec)
-                    .await
-                    .map_err(|e| format!("{} no arrancó: {e:#}", s.name))?;
-                running.insert(s.name.clone(), cid);
-                if let Some(p) = s.port {
-                    self.wait_for(ctx, &[format!("{}:{p}", s.name)]).await?;
-                }
-            }
-            Ok::<(), String>(())
-        }
-        .await;
-        if let Err(e) = start {
-            problem = Some(e);
-        }
-
-        // 3. Los módulos, con las variables de su compose.
-        let mut targets = Vec::new();
-        if problem.is_none() {
-            for m in built {
-                let Some(s) = st.service(&m.name) else {
-                    continue;
-                };
-                let extra = BTreeMap::from([
-                    ("HOME", "/tmp".to_owned()),
-                    ("RUST_LOG", "info".to_owned()),
-                    ("MYFACTORY_PROJECT_ID", ctx.project_id.to_owned()),
-                    ("MYFACTORY_MODULE_ID", m.id.clone()),
-                ]);
-                let spec = self.stack_spec(
-                    ctx,
-                    myfactory_sandbox::image(&Ecosystem::Rust),
-                    &format!("{WORKDIR}/{}", m.name),
-                    Some(&m.name),
-                    vec![m.binary.clone()],
-                    stack::env_list(s, &extra),
-                );
-                match self
-                    .docker
-                    .start(&container_name(ctx.id, &m.name, PHASE), spec)
-                    .await
-                {
-                    Ok(cid) => {
-                        running.insert(m.name.clone(), cid);
-                        let mut t = target(m, ctx.scratch);
-                        if let Some(p) = s.port {
-                            t.address = format!("{}:{p}", m.name);
-                        }
-                        targets.push(t);
-                    }
-                    Err(e) => tracing::warn!(module = %m.name, error = %e, "no arrancó en stack"),
-                }
-            }
-        }
+        let problem = self
+            .start_backing(ctx, &st, PHASE, &mut running)
+            .await
+            .err();
+        let targets = if problem.is_none() {
+            self.start_modules(ctx, built, &st, PHASE, &mut running)
+                .await
+        } else {
+            Vec::new()
+        };
 
         // 4. La sonda.
         match &problem {
@@ -740,10 +653,140 @@ impl Runner {
             }
         }
 
-        // 5. Los logs, como los trae Ship: lo que recibió myfactory-logs
-        // (`export`); si un módulo no le envió nada, los de Docker.
+        self.finish_stack(ctx, built, &st, &running, since, PHASE)
+            .await;
+        Ok(())
+    }
+
+    /// Las bases de datos y demás servicios de apoyo del compose de Ship, y
+    /// myfactory-logs del proyecto (sus datos, en `.validation/<fase>/`).
+    async fn start_backing(
+        &self,
+        ctx: &Ctx<'_>,
+        st: &stack::Stack,
+        phase: &str,
+        running: &mut Running,
+    ) -> Result<(), String> {
+        let data = ctx.scratch.join(format!(".validation/{phase}"));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).map_err(|e| format!("{}: {e}", data.display()))?;
+        // 1. Bases de datos y demás servicios de apoyo.
+        let mut addrs = Vec::new();
+        for s in st.by_role(stack::Role::Backing) {
+            let mut extra = BTreeMap::new();
+            if s.image.starts_with("postgres") {
+                extra.insert(
+                    "PGDATA",
+                    format!("{WORKDIR}/.validation/{phase}/{}", s.name),
+                );
+            }
+            let spec = self.stack_spec(
+                ctx,
+                &s.image,
+                WORKDIR,
+                Some(&s.name),
+                Vec::new(),
+                stack::env_list(s, &extra),
+            );
+            let cid = self
+                .docker
+                .start(&container_name(ctx.id, &s.name, phase), spec)
+                .await
+                .map_err(|e| format!("{} ({}) no arrancó: {e:#}", s.name, s.image))?;
+            running.insert(s.name.clone(), cid);
+            if let Some(p) = s.port {
+                addrs.push(format!("{}:{p}", s.name));
+            }
+        }
+        self.wait_for(ctx, &addrs).await?;
+        // 2. myfactory-logs del proyecto.
+        if let Some(s) = st.logs() {
+            let extra = BTreeMap::from([
+                ("SOCKET_DIR", "/tmp".to_owned()),
+                ("HOME", "/tmp".to_owned()),
+            ]);
+            let spec = self.stack_spec(
+                ctx,
+                &self.sandbox.logs_image,
+                WORKDIR,
+                Some(&s.name),
+                Vec::new(),
+                stack::env_list(s, &extra),
+            );
+            let cid = self
+                .docker
+                .start(&container_name(ctx.id, &s.name, phase), spec)
+                .await
+                .map_err(|e| format!("{} no arrancó: {e:#}", s.name))?;
+            running.insert(s.name.clone(), cid);
+            if let Some(p) = s.port {
+                self.wait_for(ctx, &[format!("{}:{p}", s.name)]).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Los módulos, con las variables de su compose. Devuelve a qué llamar.
+    async fn start_modules(
+        &self,
+        ctx: &Ctx<'_>,
+        built: &[&Module],
+        st: &stack::Stack,
+        phase: &str,
+        running: &mut Running,
+    ) -> Vec<Target> {
+        let mut targets = Vec::new();
+        for m in built {
+            let Some(s) = st.service(&m.name) else {
+                continue;
+            };
+            let extra = BTreeMap::from([
+                ("HOME", "/tmp".to_owned()),
+                ("RUST_LOG", "info".to_owned()),
+                ("MYFACTORY_PROJECT_ID", ctx.project_id.to_owned()),
+                ("MYFACTORY_MODULE_ID", m.id.clone()),
+            ]);
+            let spec = self.stack_spec(
+                ctx,
+                myfactory_sandbox::image(&Ecosystem::Rust),
+                &format!("{WORKDIR}/{}", m.name),
+                Some(&m.name),
+                vec![m.binary.clone()],
+                stack::env_list(s, &extra),
+            );
+            match self
+                .docker
+                .start(&container_name(ctx.id, &m.name, phase), spec)
+                .await
+            {
+                Ok(cid) => {
+                    running.insert(m.name.clone(), cid);
+                    let mut t = target(m, ctx.scratch);
+                    if let Some(p) = s.port {
+                        t.address = format!("{}:{p}", m.name);
+                    }
+                    targets.push(t);
+                }
+                Err(e) => tracing::warn!(module = %m.name, error = %e, "no arrancó"),
+            }
+        }
+        targets
+    }
+
+    /// Los logs, como los trae Ship: lo que recibió myfactory-logs
+    /// (`export`); si un módulo no le envió nada, los de Docker. Y lo para
+    /// todo.
+    async fn finish_stack(
+        &self,
+        ctx: &Ctx<'_>,
+        built: &[&Module],
+        st: &stack::Stack,
+        running: &Running,
+        since: chrono::DateTime<chrono::Utc>,
+        phase: &str,
+    ) {
         let mut from_docker = Running::new();
-        for (name, cid) in &running {
+        for (name, cid) in running {
             let Some(m) = built.iter().find(|m| &m.name == name) else {
                 // Servicios de apoyo: sus logs, por si explican un fallo.
                 from_docker.insert(name.clone(), cid.clone());
@@ -788,7 +831,7 @@ impl Runner {
                         ctx.id,
                         name,
                         &m.id,
-                        &container_name(ctx.id, name, PHASE),
+                        &container_name(ctx.id, name, phase),
                         lines,
                     )
                     .await
@@ -798,9 +841,213 @@ impl Runner {
                 }
             }
         }
-        self.collect(ctx.project_id, ctx.id, &from_docker, &ctx.all, PHASE)
+        self.collect(ctx.project_id, ctx.id, &from_docker, &ctx.all, phase)
             .await;
-        self.stop_all(&running).await;
+        self.stop_all(running).await;
+    }
+
+    /// La sonda con una orden de la fase legacy (`legacy-restore`,
+    /// `legacy-migrate`): sus casos.
+    async fn legacy_probe(
+        &self,
+        ctx: &Ctx<'_>,
+        step: &str,
+        plan: &legacy::Plan,
+        extra: Vec<String>,
+        timeout: Duration,
+    ) -> anyhow::Result<Vec<CaseOut>> {
+        let dir = ctx.scratch.join(".validation");
+        std::fs::create_dir_all(&dir)?;
+        let plan_file = format!("plan-{step}.json");
+        let out_file = format!("results-{step}.json");
+        let _ = std::fs::remove_file(dir.join(&out_file));
+        std::fs::write(dir.join(&plan_file), serde_json::to_vec(plan)?)?;
+        let mut cmd = vec![
+            step.to_owned(),
+            format!("{WORKDIR}/.validation/{plan_file}"),
+            format!("{WORKDIR}/.validation/{out_file}"),
+        ];
+        cmd.extend(extra);
+        let spec = self.validate_spec(
+            &self.sandbox.probe_image,
+            ctx.subpath,
+            WORKDIR,
+            ctx.network,
+            None,
+            cmd,
+            vec!["HOME=/tmp".into(), "RUST_LOG=warn".into()],
+        );
+        let (code, output) = self
+            .docker
+            .run(spec, timeout + Duration::from_secs(60))
+            .await?;
+        let results = std::fs::read_to_string(dir.join(&out_file)).map_err(|_| {
+            anyhow::anyhow!(
+                "la sonda no dejó resultados (salida {code}): {}",
+                tail(&output)
+            )
+        })?;
+        Ok(serde_json::from_str(&results)?)
+    }
+
+    /// La fase `legacy` (ver [`crate::legacy`]): los módulos con plan de
+    /// migración, con los datos reales de la copia del legacy.
+    pub async fn legacy_phase(
+        &self,
+        ctx: &Ctx<'_>,
+        built: &[&Module],
+        out: &mut Outcome,
+    ) -> anyhow::Result<()> {
+        const PHASE: &str = legacy::PHASE;
+        let names: Vec<&str> = built.iter().map(|m| m.name.as_str()).collect();
+        // Sin los ficheros de Ship ya lo dice la fase stack.
+        let Ok(st) = stack::load(ctx.scratch, &names) else {
+            return Ok(());
+        };
+        let (items, skips) = legacy::plan_items(ctx.scratch, WORKDIR, &names, &st);
+        out.cases.extend(skips);
+        if items.is_empty() {
+            return Ok(());
+        }
+        let skip_all = |out: &mut Outcome, items: &[legacy::Item], reason: &str| {
+            for i in items {
+                out.cases.push(CaseOut {
+                    skipped: true,
+                    actual: reason.to_owned(),
+                    ..legacy::restore_case(i)
+                });
+            }
+        };
+        let since = chrono::Utc::now() - chrono::Duration::seconds(5);
+        let mut running = Running::new();
+
+        // 1. Las bases de datos, y en ellas la copia (antes que los módulos).
+        if let Err(p) = self.start_backing(ctx, &st, PHASE, &mut running).await {
+            skip_all(out, &items, &format!("el stack no arrancó: {p}"));
+            self.finish_stack(ctx, built, &st, &running, since, PHASE)
+                .await;
+            return Ok(());
+        }
+        let timeout = self.sandbox.legacy_timeout;
+        let plan = legacy::Plan {
+            items: items.clone(),
+        };
+        let restored = match self
+            .legacy_probe(
+                ctx,
+                "legacy-restore",
+                &plan,
+                vec![timeout.as_secs().to_string()],
+                timeout,
+            )
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                skip_all(out, &items, &format!("la sonda falló: {e:#}"));
+                self.finish_stack(ctx, built, &st, &running, since, PHASE)
+                    .await;
+                return Ok(());
+            }
+        };
+        let ok: Vec<legacy::Item> = items
+            .iter()
+            .filter(|i| restored.iter().any(|c| c.module == i.module && c.passed))
+            .cloned()
+            .collect();
+        out.cases.extend(restored);
+
+        // 2. Los módulos crean sus tablas; después, la migración y los recuentos.
+        let mut migrated_ok: Vec<String> = Vec::new();
+        let mut targets = Vec::new();
+        if !ok.is_empty() {
+            targets = self
+                .start_modules(ctx, built, &st, PHASE, &mut running)
+                .await;
+            let addrs: Vec<String> = targets
+                .iter()
+                .filter(|t| ok.iter().any(|i| i.module == t.module))
+                .map(|t| t.address.clone())
+                .collect();
+            let plan = legacy::Plan { items: ok.clone() };
+            let ready = self.wait_for(ctx, &addrs).await;
+            let migrated = match ready {
+                Err(e) => Err(anyhow::anyhow!("los módulos no arrancaron: {e}")),
+                Ok(()) => {
+                    self.legacy_probe(ctx, "legacy-migrate", &plan, Vec::new(), timeout)
+                        .await
+                }
+            };
+            match migrated {
+                Ok(cases) => {
+                    migrated_ok = ok
+                        .iter()
+                        .filter(|i| {
+                            cases.iter().any(|c| {
+                                c.module == i.module && c.kind == "legacy_migration" && c.passed
+                            })
+                        })
+                        .map(|i| i.module.clone())
+                        .collect();
+                    out.cases.extend(cases);
+                }
+                Err(e) => {
+                    for i in &ok {
+                        out.cases.push(CaseOut {
+                            skipped: true,
+                            actual: format!("{e:#}"),
+                            ..legacy::migration_case(i)
+                        });
+                    }
+                }
+            }
+        }
+
+        // 3. Lo que lee o escribe datos, ahora sobre los datos migrados.
+        let cases: Vec<Case> = built
+            .iter()
+            .filter(|m| migrated_ok.contains(&m.name))
+            .flat_map(|m| {
+                m.cases
+                    .iter()
+                    .filter(|c| matches!(c.kind.as_str(), "minimal" | "not_found" | "rule"))
+                    .cloned()
+            })
+            .collect();
+        if !cases.is_empty() {
+            let plan = Plan {
+                phase: PHASE.to_owned(),
+                tracking_prefix: ctx.id.to_owned(),
+                targets,
+                cases: cases.clone(),
+                ready_timeout_secs: self.sandbox.ready_timeout_secs,
+                request_timeout_secs: self.sandbox.request_timeout_secs,
+            };
+            match self
+                .probe(ctx.scratch, ctx.subpath, ctx.network, &plan)
+                .await
+            {
+                Ok(results) => {
+                    for (c, r) in cases.iter().zip(results) {
+                        out.cases.push(case_out(c, &r));
+                    }
+                }
+                Err(e) => {
+                    for c in &cases {
+                        out.cases.push(CaseOut {
+                            skipped: true,
+                            actual: format!("la sonda falló: {e:#}"),
+                            phase: PHASE.into(),
+                            ..case_out(c, &probe::Outcome::default())
+                        });
+                    }
+                }
+            }
+        }
+        self.finish_stack(ctx, built, &st, &running, since, PHASE)
+            .await;
+        // Las copias ocupan: fuera en cuanto se han usado.
+        let _ = std::fs::remove_dir_all(ctx.scratch.join(legacy::DUMPS_DIR));
         Ok(())
     }
 
@@ -1101,6 +1348,18 @@ pub async fn phases(
                 )
                 .await;
             let r = runner.stack_phase(ctx, &built, out).await;
+            progress.partial(out).await;
+            r
+        }
+        r => r,
+    };
+    // 5. Con los datos reales del legacy, migración incluida.
+    let result = match result {
+        Ok(()) if !progress.cancelled().await => {
+            progress
+                .stage("legacy", "Con los datos reales del legacy")
+                .await;
+            let r = runner.legacy_phase(ctx, &built, out).await;
             progress.partial(out).await;
             r
         }

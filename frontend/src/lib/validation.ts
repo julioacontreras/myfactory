@@ -40,6 +40,11 @@ export const PHASES: { id: string; label: string; help: string }[] = [
     label: "Con base de datos",
     help: "Como en el compose de Ship: cada módulo con su Postgres y myfactory-logs, y los escenarios de rules/scenarios.json.",
   },
+  {
+    id: "legacy",
+    label: "Con datos reales",
+    help: "La copia con datos del legacy en la base de datos de cada servicio, su migración, que no se pierda ninguna fila y las peticiones que leen datos sobre lo migrado.",
+  },
 ];
 
 export const STAGE_LABEL: Record<string, string> = {
@@ -49,6 +54,8 @@ export const STAGE_LABEL: Record<string, string> = {
   connected: "Probando las API con sus servicios",
   service_down: "Probando las API con sus servicios caídos",
   stack: "Probando con sus bases de datos (compose de Ship)",
+  dumps: "Copiando los datos del legacy",
+  legacy: "Probando con los datos reales del legacy",
 };
 
 export const KIND_LABEL: Record<string, string> = {
@@ -59,6 +66,9 @@ export const KIND_LABEL: Record<string, string> = {
   rule: "Regla",
   service_down: "Servicio caído",
   scenario: "Escenario",
+  legacy_restore: "Carga de la copia",
+  legacy_migration: "Migración",
+  legacy_rows: "Filas migradas",
 };
 
 /** Módulos que se pueden verificar: los api y service. */
