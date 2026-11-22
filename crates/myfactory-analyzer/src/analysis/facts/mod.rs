@@ -114,6 +114,34 @@ pub enum FactData {
         /// sql, eloquent, query_builder, prisma, orm, repository...
         via: String,
     },
+    /// Configuración que lee el código: una variable de entorno o un
+    /// fichero de configuración (`env.json`). Sin `name` (o con `resolved`
+    /// a `false`), el nombre no se pudo saber aquí: lo intenta
+    /// `resolve_config` con el resto del módulo y, si no, queda sin resolver.
+    Config {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+        /// env o file.
+        source: String,
+        /// process.env, import.meta.env, destructuring, helper:<función>,
+        /// readFileSync, .env.example... Mientras no se resuelve una función
+        /// auxiliar: `helper:<función>:<parámetro>`.
+        via: String,
+        /// Fichero de configuración (`env.json`), si `source` es `file`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        file_path: String,
+        /// Valor por defecto literal (`process.env.X || '2'`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default: Option<String>,
+        /// Tiene alternativa (`||`, `??`, valor por defecto) o es un campo
+        /// opcional del tipo.
+        #[serde(default)]
+        optional: bool,
+        resolved: bool,
+        /// La expresión, si no se resolvió.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        detail: String,
+    },
     /// Llamada a algo de fuera: HTTP, correo, colas.
     ExternalCall {
         target: String,
@@ -134,6 +162,7 @@ impl FactData {
             FactData::Constant { .. } => "constant",
             FactData::DataAccess { .. } => "data_access",
             FactData::ExternalCall { .. } => "external_call",
+            FactData::Config { .. } => "config",
         }
     }
 }
@@ -299,11 +328,36 @@ pub fn supports(lang: Lang) -> bool {
     )
 }
 
+/// Llamada con algún argumento literal en MAYÚSCULAS (`readInt("MAX", 10)`):
+/// con ellas se resuelven las funciones auxiliares que leen el entorno con
+/// un nombre que reciben (`process.env[name]`). No es un hecho.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct CallSite {
+    /// Último nombre de lo que se llama (`readInt`, `this.cfg.readInt` → `readInt`).
+    pub callee: String,
+    /// Cada argumento: su texto si es un literal de texto.
+    pub args: Vec<Option<String>>,
+    pub line: usize,
+}
+
+/// Lo que sale de un fichero: sus hechos y sus llamadas con nombres.
+#[derive(Debug, Clone, Default)]
+pub struct Extracted {
+    pub facts: Vec<Fact>,
+    pub calls: Vec<CallSite>,
+}
+
 /// Hechos de un fichero ya analizado. `file` e `id` quedan vacíos.
 pub fn extract(lang: Lang, root: Node, src: &[u8]) -> Vec<Fact> {
+    extract_all(lang, root, src).facts
+}
+
+/// Hechos y llamadas de un fichero ya analizado.
+pub fn extract_all(lang: Lang, root: Node, src: &[u8]) -> Extracted {
     let mut cx = Cx {
         src,
         facts: Vec::new(),
+        calls: Vec::new(),
     };
     match lang {
         Lang::JavaScript | Lang::TypeScript | Lang::Tsx => js::walk(&mut cx, root, "", 0),
@@ -313,7 +367,10 @@ pub fn extract(lang: Lang, root: Node, src: &[u8]) -> Vec<Fact> {
         _ => {}
     }
     cx.facts.sort_by_key(|f| f.line);
-    cx.facts
+    Extracted {
+        facts: cx.facts,
+        calls: cx.calls,
+    }
 }
 
 /// Pone los ids (`<tipo>:<n>`, contando por tipo) en el orden dado.
@@ -330,6 +387,7 @@ pub fn assign_ids(facts: &mut [Fact]) {
 pub(crate) struct Cx<'a> {
     pub src: &'a [u8],
     pub facts: Vec<Fact>,
+    pub calls: Vec<CallSite>,
 }
 
 impl Cx<'_> {

@@ -5,6 +5,7 @@
 //! ([`CodeFileInfo`]). No usa la red ni el LLM, y no ejecuta nada del código.
 
 pub mod a11y;
+pub mod config;
 pub mod domains;
 pub mod duplicates;
 pub mod endpoints;
@@ -245,6 +246,8 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
         .collect();
     let mut packages = std::collections::BTreeSet::new();
     let mut all_facts: Vec<facts::Fact> = Vec::new();
+    // Llamadas con nombres en MAYÚSCULAS, por fichero (configuración).
+    let mut all_calls: Vec<(String, facts::CallSite)> = Vec::new();
     for (i, c) in scan.code.iter().enumerate() {
         let Some(c) = c else { continue };
         let info = &mut infos[i];
@@ -260,6 +263,7 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
                         file: info.path.clone(),
                         ..f.clone()
                     }));
+                    all_calls.extend(p.calls.iter().map(|c| (info.path.clone(), c.clone())));
                 }
                 totals.symbols += p.symbols.len();
                 info.symbols = p.symbols.clone();
@@ -363,6 +367,9 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
             },
         });
     }
+    // La configuración, con el módulo entero (funciones auxiliares,
+    // ficheros de configuración y `.env*`).
+    config::resolve(&mut all_facts, &all_calls, files);
     all_facts.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
     facts::assign_ids(&mut all_facts);
     totals.facts = all_facts.len();

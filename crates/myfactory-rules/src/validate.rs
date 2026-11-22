@@ -13,10 +13,13 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Serialize;
 
+use crate::config::{ConfigFile, ConfigSource};
 use crate::feel::{self, Expr, UnaryTests};
 use crate::model::*;
 use crate::table::{self, Kind};
-use crate::{DECISIONS, OPERATIONS, RULES, RuleSet, SCENARIOS, SCREENS, VERSION, VOCABULARY};
+use crate::{
+    CONFIG, DECISIONS, OPERATIONS, RULES, RuleSet, SCENARIOS, SCREENS, VERSION, VOCABULARY,
+};
 
 /// Comienzo del aviso de una regla que usa términos que no lista en
 /// `terms`; tras él van los términos, separados por `, `.
@@ -129,9 +132,8 @@ static SCENARIO_CALL: LazyLock<Regex> =
 static SQL_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_$]*$").unwrap());
 /// Tabla legacy con su esquema: `public.auth_users`.
-static SQL_TABLE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[A-Za-z_][A-Za-z0-9_$]*\.[A-Za-z_][A-Za-z0-9_$]*$").unwrap()
-});
+static SQL_TABLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_$]*\.[A-Za-z_][A-Za-z0-9_$]*$").unwrap());
 /// Valor de un escenario: `{{uniq}}`, `{{token}}`.
 static PLACEHOLDER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{\{([a-z_][a-z0-9_]*)\}\}").unwrap());
@@ -202,6 +204,9 @@ pub fn validate(set: &RuleSet, opts: &Options) -> Report {
     if let Some(s) = &set.scenarios {
         v.scenarios(s);
     }
+    if let Some(c) = &set.config {
+        v.config(c);
+    }
     v.cross_references();
     v.issues
         .sort_by(|a, b| (a.severity, &a.file, &a.path).cmp(&(b.severity, &b.file, &b.path)));
@@ -237,6 +242,7 @@ impl<'a> V<'a> {
             (OPERATIONS, self.set.operations.as_ref().map(|x| &x.version)),
             (SCREENS, self.set.screens.as_ref().map(|x| &x.version)),
             (SCENARIOS, self.set.scenarios.as_ref().map(|x| &x.version)),
+            (CONFIG, self.set.config.as_ref().map(|x| &x.version)),
         ];
         for (file, version) in versions {
             if let Some(ver) = version
@@ -249,7 +255,10 @@ impl<'a> V<'a> {
                 );
             }
         }
-        let others = versions[1..].iter().any(|(_, v)| v.is_some());
+        // config.json no depende del vocabulario.
+        let others = versions[1..]
+            .iter()
+            .any(|(f, v)| *f != CONFIG && v.is_some());
         if self.set.vocabulary.is_none() && others {
             self.err(VOCABULARY, "", "falta: las reglas, decisiones, operaciones y pantallas se escriben sobre el vocabulario");
         }
@@ -511,7 +520,9 @@ impl<'a> V<'a> {
                 self.err(
                     f,
                     &format!("{p}.table"),
-                    format!("`{table}` no es una tabla: se espera `esquema.tabla` (`public.orders`)"),
+                    format!(
+                        "`{table}` no es una tabla: se espera `esquema.tabla` (`public.orders`)"
+                    ),
                 );
             }
             self.provenance(f, &p, &t.trace, t.confidence, t.status);
@@ -1362,6 +1373,32 @@ impl<'a> V<'a> {
 
     // ---------------------------------------------------------------
     // Escenarios
+
+    // Configuración
+
+    /// Un nombre por origen y fichero; los de fichero dicen cuál.
+    fn config(&mut self, c: &'a ConfigFile) {
+        let mut seen = BTreeSet::new();
+        for (i, v) in c.config.iter().enumerate() {
+            let p = format!("config[{i}]");
+            if v.id.trim().is_empty() {
+                self.err(
+                    CONFIG,
+                    &p,
+                    "id vacío: lo que no tiene nombre va en `unresolved`",
+                );
+            }
+            if v.source == ConfigSource::File && v.file.as_deref().unwrap_or("").is_empty() {
+                self.err(CONFIG, &p, "`source: file` necesita `file`");
+            }
+            if v.secret && v.default.is_some() {
+                self.err(CONFIG, &p, "un secreto no lleva valor por defecto");
+            }
+            if !seen.insert((v.source, v.file.clone(), v.id.clone())) {
+                self.err(CONFIG, &p, format!("`{}` está repetido", v.id));
+            }
+        }
+    }
 
     fn scenarios(&mut self, s: &'a Scenarios) {
         let f = SCENARIOS;

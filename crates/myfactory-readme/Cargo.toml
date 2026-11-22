@@ -1,0 +1,18 @@
+[package]
+name = "myfactory-readme"
+description = "Lo que se sabe de un módulo leyendo su carpeta: variables de entorno de su código y su README.md (con la configuración del legacy de rules/config.json)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+myfactory-rules.workspace = true
+myfactory-codegen-rust.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

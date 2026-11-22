@@ -5,9 +5,6 @@
 //!   petición; quien usa este crate nunca ve el socket de Docker.
 //! - Copia del worktree a `sandbox/...` sin `.git` ni dependencias.
 //! - Imagen, variables y orden de instalación de cada ecosistema.
-//! - Variables de entorno que lee el código de un módulo ([`code_env`]).
-
-pub mod code_env;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
