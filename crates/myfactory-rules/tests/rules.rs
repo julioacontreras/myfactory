@@ -820,3 +820,28 @@ fn endpoints_are_checked() {
     assert!(warned("endpoints[0]", "no existe"), "{r}");
     assert!(warned("endpoints[1]", "no es un endpoint"), "{r}");
 }
+
+#[test]
+fn opaque_internal_output_is_rejected() {
+    let opaque = serde_json::json!([{ "id": "result", "type": "string" }]);
+    let r = check_with("operations.json", |v| {
+        v["operations"][1]["output"] = opaque.clone();
+    });
+    assert!(
+        has_error(&r, "operations.json", "operations[1].output", "texto opaco"),
+        "{r}"
+    );
+
+    // Un texto con nombre propio sí vale: dice qué es.
+    let r = check_with("operations.json", |v| {
+        v["operations"][1]["output"] = serde_json::json!([{ "id": "access_token", "type": "string" }]);
+    });
+    assert!(!has_error(&r, "operations.json", "operations[1].output", "texto opaco"), "{r}");
+
+    // Una operación pública (la expone el api) no tiene .proto: no aplica.
+    let r = check_with("operations.json", |v| {
+        v["operations"][1]["exposure"] = "public".into();
+        v["operations"][1]["output"] = opaque.clone();
+    });
+    assert!(!has_error(&r, "operations.json", "operations[1].output", "texto opaco"), "{r}");
+}

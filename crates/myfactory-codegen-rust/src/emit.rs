@@ -618,8 +618,15 @@ fn grpc(ir: &Ir) -> String {
          use tonic::Status;\n\n\
          use super::errors::{BusinessError, OpError};\nuse super::flows;\nuse super::store::StoreError;\nuse super::types::*;\n\
          use crate::pb;\nuse crate::state::AppState;\n\n\
-         /// Un error de negocio es `FAILED_PRECONDITION`, con el motivo delante.\n\
-         impl From<BusinessError> for Status {\n    fn from(e: BusinessError) -> Self {\n        Status::failed_precondition(e.to_string())\n    }\n}\n\n\
+         /// Metadato de la respuesta con el motivo de un error de negocio: quien\n\
+         /// llama lo lee de aquí, sin tener que interpretar el mensaje.\n\
+         pub const REASON_HEADER: &str = \"x-error-reason\";\n\n\
+         /// Un error de negocio es `FAILED_PRECONDITION`, con el motivo delante\n\
+         /// en el mensaje y en el metadato `x-error-reason`.\n\
+         impl From<BusinessError> for Status {\n    fn from(e: BusinessError) -> Self {\n\
+         \x20       let mut md = tonic::metadata::MetadataMap::new();\n\
+         \x20       md.insert(REASON_HEADER, tonic::metadata::MetadataValue::from_static(e.reason()));\n\
+         \x20       Status::with_metadata(tonic::Code::FailedPrecondition, e.to_string(), md)\n    }\n}\n\n\
          impl From<OpError> for Status {\n    fn from(e: OpError) -> Self {\n        match e {\n\
          \x20           OpError::Business(b) => b.into(),\n\
          \x20           OpError::Invalid(m) => Status::invalid_argument(m),\n\
@@ -646,7 +653,9 @@ fn grpc(ir: &Ir) -> String {
         s,
         "\n/// Módulo en los logs.\nconst MODULE: &str = {module:?};\n\n\
          /// El motivo de un error (`ORDER_NOT_FOUND: ...` → `ORDER_NOT_FOUND`).\n\
-         fn reason_of(s: &Status) -> &str {{\n    match s.code() {{\n\
+         fn reason_of(s: &Status) -> &str {{\n\
+         \x20   if let Some(r) = s.metadata().get(REASON_HEADER).and_then(|v| v.to_str().ok()) {{\n        return r;\n    }}\n\
+         \x20   match s.code() {{\n\
          \x20       tonic::Code::FailedPrecondition | tonic::Code::NotFound => s.message().split(':').next().unwrap_or(\"\"),\n\
          \x20       _ => \"\",\n    }}\n}}\n\n\
          /// Una llamada gRPC con su trackingId (el de los metadatos o uno nuevo):\n\
