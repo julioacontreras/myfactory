@@ -282,6 +282,12 @@ export const api = {
   /** Despliega un módulo (cada uno por separado). */
   startDeploy: (moduleId: string) =>
     request<Deploy>("POST", `${m(moduleId)}/deploys`),
+  /** Despliega todos los módulos con ficheros generados, uno detrás de otro. */
+  startDeployAll: (id: string) =>
+    request<{ deploys: Deploy[]; skipped: string[] }>(
+      "POST",
+      `${p(id)}/deploys`,
+    ),
   listModuleDeploys: (moduleId: string) =>
     request<{ deploys: Deploy[] }>("GET", `${m(moduleId)}/deploys`),
   listDeploys: (id: string) =>

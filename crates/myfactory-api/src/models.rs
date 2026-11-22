@@ -1116,6 +1116,14 @@ pub struct DeployList {
     pub deploys: Vec<Deploy>,
 }
 
+/// Despliegue de todo el proyecto: los despliegues encolados, en el orden en
+/// que se hacen, y los módulos que no se despliegan con el motivo.
+#[derive(Serialize, ToSchema)]
+pub struct DeployAll {
+    pub deploys: Vec<Deploy>,
+    pub skipped: Vec<String>,
+}
+
 // --- Tickets de Jira ----------------------------------------------------------
 
 #[derive(Serialize, ToSchema)]
