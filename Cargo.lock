@@ -1933,6 +1933,7 @@ dependencies = [
  "myfactory-llm",
  "myfactory-memory",
  "myfactory-proto",
+ "myfactory-readme",
  "myfactory-rpc",
  "myfactory-rules",
  "myfactory-tracking",
@@ -2014,6 +2015,7 @@ dependencies = [
  "myfactory-llm",
  "myfactory-memory",
  "myfactory-proto",
+ "myfactory-readme",
  "myfactory-rpc",
  "myfactory-rules",
  "myfactory-sandbox",
@@ -2151,6 +2153,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "myfactory-readme"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "myfactory-codegen-rust",
+ "myfactory-rules",
+ "regex",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "myfactory-rpc"
 version = "0.1.0"
 dependencies = [
@@ -2192,7 +2206,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "myfactory-sandbox-proxy",
- "regex",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -2305,6 +2318,7 @@ dependencies = [
  "myfactory-ir",
  "myfactory-memory",
  "myfactory-proto",
+ "myfactory-readme",
  "myfactory-rpc",
  "myfactory-rules",
  "myfactory-sandbox",

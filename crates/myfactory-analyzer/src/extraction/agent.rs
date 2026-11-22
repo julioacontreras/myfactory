@@ -394,7 +394,7 @@ Reglas del formato:
 // Hechos en una línea
 
 /// Rutas que no describen el negocio: no se mandan al modelo.
-fn is_noise(path: &str) -> bool {
+pub(crate) fn is_noise(path: &str) -> bool {
     const NOISE: &[&str] = &[
         "/scripts/",
         "/script/",
@@ -528,6 +528,15 @@ pub fn line(f: &Fact) -> String {
             via,
         } => {
             s.push_str(&format!("call {via} {method} {target}"));
+        }
+        FactData::Config {
+            name,
+            source,
+            via,
+            file_path,
+            ..
+        } => {
+            s.push_str(&format!("config {source} {name} {file_path} ({via})"));
         }
     }
     s
@@ -1874,7 +1883,7 @@ pub fn vocabulary_chunks(input: &Input<'_>) -> usize {
         .filter(|f| {
             !matches!(
                 f.data,
-                FactData::Branch { .. } | FactData::ExternalCall { .. }
+                FactData::Branch { .. } | FactData::ExternalCall { .. } | FactData::Config { .. }
             )
         })
         .map(line)
@@ -1965,9 +1974,14 @@ pub async fn extract(
     // El vocabulario sale de todo lo que nombra datos: tipos, accesos a
     // datos, operaciones (también las rutas de los endpoints: `/orders`),
     // validaciones (sus campos) y constantes (los enums). No de las
-    // condiciones ni de las llamadas de fuera.
-    let vocab_lines =
-        pick(&|d| !matches!(d, FactData::Branch { .. } | FactData::ExternalCall { .. }));
+    // condiciones, de las llamadas de fuera ni de la configuración (va a
+    // config.json sin LLM).
+    let vocab_lines = pick(&|d| {
+        !matches!(
+            d,
+            FactData::Branch { .. } | FactData::ExternalCall { .. } | FactData::Config { .. }
+        )
+    });
     // Con tablas legacy y sin hechos de datos, el vocabulario sale de ellas.
     let vocab_lines = if vocab_lines.is_empty() && !input.tables.is_empty() {
         vec!["(sin hechos de datos: el vocabulario sale de las tablas)".to_owned()]

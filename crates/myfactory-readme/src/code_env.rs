@@ -1,6 +1,6 @@
 //! Variables de entorno que lee el código de un módulo, sin compilarlo.
 //!
-//! Lo comparten myfactory-code (el README de cada módulo) y
+//! Lo comparten el README de cada módulo ([`crate::readme`]) y
 //! myfactory-validation (los secretos de prueba con los que arranca cada
 //! módulo en el sandbox).
 
@@ -136,15 +136,7 @@ pub fn rust_env(sources: &[(String, String)]) -> Vec<EnvVar> {
     vars.into_values().collect()
 }
 
-/// Final del nombre de una variable que guarda un secreto.
-const SECRET_SUFFIXES: &[&str] = &["SECRET", "KEY", "TOKEN", "PASSWORD", "PEPPER", "SALT"];
-
-/// El nombre es el de un secreto (`AUTH_JWT_SECRET`, `MFA_ENCRYPTION_KEY`),
-/// no el de una duración o una opción sobre él (`PASSWORD_RESET_TTL_MINUTES`).
-pub fn is_secret_name(name: &str) -> bool {
-    let last = name.rsplit('_').next().unwrap_or(name);
-    SECRET_SUFFIXES.contains(&last)
-}
+pub use myfactory_rules::is_secret_name;
 
 /// Secretos que lee el código Rust del módulo en `dir`: sin ellos, lo que
 /// firma o cifra falla (o usa una clave de desarrollo).
@@ -225,26 +217,6 @@ mod tests {
                 "TOKEN_SIGNING_KEY"
             ]
         );
-    }
-
-    #[test]
-    fn secrets_are_named_like_secrets() {
-        for n in [
-            "AUTH_JWT_SECRET",
-            "MFA_ENCRYPTION_KEY",
-            "API_TOKEN",
-            "SECRET",
-        ] {
-            assert!(is_secret_name(n), "{n}");
-        }
-        for n in [
-            "PASSWORD_RESET_TTL_MINUTES",
-            "JWT_EXPIRATION",
-            "DATABASE_URL",
-            "KEYCLOAK_URL",
-        ] {
-            assert!(!is_secret_name(n), "{n}");
-        }
     }
 
     #[test]
