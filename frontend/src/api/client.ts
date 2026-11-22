@@ -37,6 +37,9 @@ export type JiraCheck = S["JiraCheck"];
 export type ModuleRules = S["ModuleRules"];
 export type RulesExtraction = S["RulesExtraction"];
 export type ModuleRulesSaved = S["ModuleRulesSaved"];
+export type ModuleEndpoint = S["ModuleEndpoint"];
+export type ModuleEndpoints = S["ModuleEndpoints"];
+export type ModuleEndpointsSaved = S["ModuleEndpointsSaved"];
 export type Validation = S["Validation"];
 export type ValidationCase = S["ValidationCase"];
 export type ValidationModule = S["ValidationModule"];
@@ -139,6 +142,12 @@ export const api = {
   /** Guarda reglas editadas (solo los ficheros que cambian); quita la aprobación. */
   saveModuleRules: (moduleId: string, files: Record<string, unknown>) =>
     request<ModuleRulesSaved>("PUT", `${m(moduleId)}/rules`, { files }),
+  /** Endpoints de una api para el paso Plan: si están elegidos y si ya se implementaron. */
+  getModuleEndpoints: (moduleId: string) =>
+    request<ModuleEndpoints>("GET", `${m(moduleId)}/endpoints`),
+  /** Guarda los endpoints que se implementan (rules/endpoints.json); no quita la aprobación. */
+  saveModuleEndpoints: (moduleId: string, selected: string[]) =>
+    request<ModuleEndpointsSaved>("PUT", `${m(moduleId)}/endpoints`, { selected }),
   /** Zip con la carpeta del módulo tal como está en main (para descargarlo). */
   moduleZipUrl: (moduleId: string) => `${m(moduleId)}/export.zip`,
   /** Aprueba las reglas tal como están en main; después se puede generar. */

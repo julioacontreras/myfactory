@@ -18,7 +18,8 @@ use crate::feel::{self, Expr, UnaryTests};
 use crate::model::*;
 use crate::table::{self, Kind};
 use crate::{
-    CONFIG, DECISIONS, OPERATIONS, RULES, RuleSet, SCENARIOS, SCREENS, VERSION, VOCABULARY,
+    CONFIG, DECISIONS, ENDPOINTS, OPERATIONS, RULES, RuleSet, SCENARIOS, SCREENS, VERSION,
+    VOCABULARY, is_endpoint,
 };
 
 /// Comienzo del aviso de una regla que usa términos que no lista en
@@ -207,6 +208,9 @@ pub fn validate(set: &RuleSet, opts: &Options) -> Report {
     if let Some(c) = &set.config {
         v.config(c);
     }
+    if let Some(e) = &set.endpoints {
+        v.endpoints(e);
+    }
     v.cross_references();
     v.issues
         .sort_by(|a, b| (a.severity, &a.file, &a.path).cmp(&(b.severity, &b.file, &b.path)));
@@ -243,6 +247,7 @@ impl<'a> V<'a> {
             (SCREENS, self.set.screens.as_ref().map(|x| &x.version)),
             (SCENARIOS, self.set.scenarios.as_ref().map(|x| &x.version)),
             (CONFIG, self.set.config.as_ref().map(|x| &x.version)),
+            (ENDPOINTS, self.set.endpoints.as_ref().map(|x| &x.version)),
         ];
         for (file, version) in versions {
             if let Some(ver) = version
@@ -255,10 +260,10 @@ impl<'a> V<'a> {
                 );
             }
         }
-        // config.json no depende del vocabulario.
+        // config.json y endpoints.json no dependen del vocabulario.
         let others = versions[1..]
             .iter()
-            .any(|(f, v)| *f != CONFIG && v.is_some());
+            .any(|(f, v)| *f != CONFIG && *f != ENDPOINTS && v.is_some());
         if self.set.vocabulary.is_none() && others {
             self.err(VOCABULARY, "", "falta: las reglas, decisiones, operaciones y pantallas se escriben sobre el vocabulario");
         }
@@ -1396,6 +1401,49 @@ impl<'a> V<'a> {
             }
             if !seen.insert((v.source, v.file.clone(), v.id.clone())) {
                 self.err(CONFIG, &p, format!("`{}` está repetido", v.id));
+            }
+        }
+    }
+
+    /// `endpoints.json`: cada elección nombra una vez un endpoint que existe.
+    /// Uno que ya no existe (se quitó de las reglas) es un aviso: la
+    /// selección no se pierde por editar las operaciones.
+    fn endpoints(&mut self, e: &'a Endpoints) {
+        let f = ENDPOINTS;
+        self.unique(
+            f,
+            e.endpoints
+                .iter()
+                .enumerate()
+                .map(|(i, x)| (format!("endpoints[{i}]"), x.operation.as_str())),
+        );
+        let ops: BTreeMap<&str, bool> = self
+            .set
+            .operations
+            .iter()
+            .flat_map(|o| &o.operations)
+            .map(|o| (o.id.as_str(), is_endpoint(o)))
+            .collect();
+        for (i, x) in e.endpoints.iter().enumerate() {
+            let p = format!("endpoints[{i}].operation");
+            match ops.get(x.operation.as_str()) {
+                None => self.warn(
+                    f,
+                    &p,
+                    format!(
+                        "la operación `{}` no existe en operations.json",
+                        x.operation
+                    ),
+                ),
+                Some(false) => self.warn(
+                    f,
+                    &p,
+                    format!(
+                        "`{}` no es un endpoint (es interna o un evento): siempre se genera",
+                        x.operation
+                    ),
+                ),
+                Some(true) => {}
             }
         }
     }

@@ -1,0 +1,57 @@
+{
+  "$defs": {
+    "EndpointChoice": {
+      "additionalProperties": false,
+      "description": "La elección de un endpoint: el id de su operación y su estado.",
+      "properties": {
+        "operation": {
+          "description": "Id de la operación en `operations.json`.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/EndpointStatus"
+        }
+      },
+      "required": [
+        "operation",
+        "status"
+      ],
+      "type": "object"
+    },
+    "EndpointStatus": {
+      "oneOf": [
+        {
+          "const": "selected",
+          "description": "Se implementa.",
+          "type": "string"
+        },
+        {
+          "const": "excluded",
+          "description": "Se ha descartado a propósito.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$id": "https://myfactory.local/schemas/rules/v1/endpoints.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`endpoints.json`: qué endpoints de un módulo `api` se implementan. Lo\nescribe la persona en el paso Plan. Una operación pública que no está en\nla lista no se implementa: ni ruta, ni esqueleto, ni casos del Verifier.",
+  "properties": {
+    "endpoints": {
+      "items": {
+        "$ref": "#/$defs/EndpointChoice"
+      },
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "endpoints"
+  ],
+  "title": "Endpoints",
+  "type": "object"
+}

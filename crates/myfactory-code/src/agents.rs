@@ -51,7 +51,8 @@ por operación: las generadas enteras no llevan tarea; para las que tienen pasos
 tarea escribe esas funciones en `src/ops/<op>.rs` (las firmas ya están) con sus tests; las \
 que no tienen flujo se escriben enteras en `src/ops/<op>.rs` con sus tests de integración en \
 `tests/`. Se pueden agrupar operaciones relacionadas, y las tareas pueden ir en paralelo si \
-no comparten ficheros.
+no comparten ficheros. Si <generado> separa los endpoints nuevos de los ya implementados, \
+solo los nuevos llevan tareas: los ya implementados no se tocan.
 - Si no, la primera tarea crea el esqueleto del proyecto con ese stack, de modo que compile y \
 pasen los tests. Las demás dependen de ella.
 - Cada tarea dice en su descripción los ids que implementa o usa: operaciones (ConfirmOrder), \
