@@ -57,11 +57,31 @@ pub struct ModuleRow {
     pub rules_approved_by: String,
     pub rules_approved_at: Option<DateTime<Utc>>,
     pub imported: bool,
+    pub port: i32,
 }
 
 const COLUMNS: &str = "id, project_id, name, kind, source_path, analysis_id, analysis, \
     plan_markdown, created_at, updated_at, rules_commit, rules_approved_by, rules_approved_at, \
-    imported";
+    imported, port";
+
+/// Primer puerto de cada tipo de módulo. Cada tipo tiene 1000 puertos.
+pub fn base_port(kind: &str) -> i32 {
+    match kind {
+        "frontend" => 9000,
+        "api" => 7000,
+        _ => 6000,
+    }
+}
+
+/// Siguiente puerto libre del tipo que empieza en `base` en el proyecto
+/// `project` (expresiones SQL): uno más que el mayor que ya tenga ese tipo
+/// (los huecos de módulos borrados no se reutilizan).
+fn next_port_sql(project: &str, base: &str) -> String {
+    format!(
+        "(SELECT COALESCE(MAX(port) + 1, {base}) FROM modules \
+          WHERE project_id = {project} AND port >= {base} AND port < {base} + 1000)"
+    )
+}
 
 impl ModuleRow {
     fn from_row(row: &PgRow) -> sqlx::Result<Self> {
@@ -80,6 +100,7 @@ impl ModuleRow {
             rules_approved_by: row.try_get("rules_approved_by")?,
             rules_approved_at: row.try_get("rules_approved_at")?,
             imported: row.try_get("imported")?,
+            port: row.try_get("port")?,
         })
     }
 
@@ -100,6 +121,7 @@ impl ModuleRow {
             rules_approved_by: self.rules_approved_by.clone(),
             rules_approved_at: self.rules_approved_at.map(timestamp),
             imported: self.imported,
+            port: self.port as u32,
         }
     }
 }
@@ -227,13 +249,15 @@ where
     E: sqlx::PgExecutor<'e>,
 {
     let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO modules (id, project_id, name, kind, imported) \
-         VALUES ($1, $2, $3, $4, true) RETURNING {COLUMNS}"
+        "INSERT INTO modules (id, project_id, name, kind, imported, port) \
+         VALUES ($1, $2, $3, $4, true, {}) RETURNING {COLUMNS}",
+        next_port_sql("$2", "$5")
     )))
     .bind(Uuid::now_v7())
     .bind(project_id)
     .bind(name)
     .bind(kind)
+    .bind(base_port(kind))
     .fetch_one(executor)
     .await;
     match inserted {
@@ -338,8 +362,9 @@ impl Modules {
         for m in &new {
             let inserted = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "INSERT INTO modules (id, project_id, name, kind, source_path, analysis_id, \
-                 analysis, plan_markdown, imported) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-                 RETURNING {COLUMNS}"
+                 analysis, plan_markdown, imported, port) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, {}) RETURNING {COLUMNS}",
+                next_port_sql("$2", "$10")
             )))
             .bind(Uuid::now_v7())
             .bind(project_id)
@@ -350,6 +375,7 @@ impl Modules {
             .bind(&m.analysis)
             .bind(&m.plan_markdown)
             .bind(m.imported)
+            .bind(base_port(m.kind))
             .fetch_one(&mut *tx)
             .await;
             match inserted {
@@ -470,19 +496,23 @@ impl Modules {
             validate_plan(plan)?;
         }
         let analysis = req.analysis.as_ref().map(struct_to_json);
+        // Si cambia de tipo, cambia también de rango de puertos.
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "UPDATE modules SET \
+            "UPDATE modules m SET \
+               port = CASE WHEN $2::text IS NULL OR $2::text = m.kind THEN m.port ELSE {} END, \
                kind = COALESCE($2, kind), \
                plan_markdown = COALESCE($3, plan_markdown), \
                analysis = CASE WHEN $4 THEN $5 ELSE analysis END, \
                updated_at = now() \
-             WHERE id = $1 RETURNING {COLUMNS}"
+             WHERE id = $1 RETURNING {COLUMNS}",
+            next_port_sql("m.project_id", "$6")
         )))
         .bind(id)
         .bind(kind)
         .bind(&req.plan_markdown)
         .bind(analysis.is_some())
         .bind(&analysis)
+        .bind(kind.map(base_port).unwrap_or(0))
         .fetch_optional(&self.ctx.pool)
         .await?
         .ok_or_else(|| not_found("el módulo no existe"))?;
