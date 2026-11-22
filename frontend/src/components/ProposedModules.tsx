@@ -4,6 +4,7 @@
 // tal cual (se copia su código y solo se prepara su Docker), escribir su plan
 // (opcional, al migrar) o descartar la propuesta, y los crea todos a la vez.
 import { useMemo, useState } from "react";
+import { Link } from "react-router";
 
 import { api, type Module, type ModuleKind } from "../api/client";
 import { isUntouchedTemplate, planTemplate } from "../lib/planTemplates";
@@ -50,6 +51,12 @@ export function ProposedModules({
       confirm(`¿Sustituir lo que has escrito en el plan por la plantilla de ${MODULE_KIND_LABEL[kind]}?`);
     set(p, { kind, plan: replace ? planTemplate(kind, d.name) : d.plan });
   };
+
+  // Al terminar se sigue en Code → Modules, en el módulo si solo hay uno.
+  const moduleUrl = (m: Module) => `/p/${projectId}/code/modules/${m.id}`;
+  const createdModules = proposed.flatMap((p) => existing.get(p.source_path) ?? []);
+  const onlyCreated = createdModules.length === 1 ? createdModules[0] : undefined;
+  const continueUrl = onlyCreated ? moduleUrl(onlyCreated) : `/p/${projectId}/code/modules`;
 
   const chosen = pending.filter((p) => !draft(p).skip);
   const names = chosen.map((p) => draft(p).name.trim());
@@ -122,9 +129,12 @@ export function ProposedModules({
                   </span>
                 </p>
                 {done ? (
-                  <span className="rounded bg-ok/15 px-1.5 py-0.5 text-xs font-medium text-ok">
-                    Creado: {done.name}
-                  </span>
+                  <Link
+                    to={moduleUrl(done)}
+                    className="rounded bg-ok/15 px-1.5 py-0.5 text-xs font-medium text-ok hover:underline"
+                  >
+                    Creado: {done.name} →
+                  </Link>
                 ) : (
                   <label className="flex items-center gap-2 text-xs text-muted">
                     <input type="checkbox" checked={d.skip} onChange={(e) => set(p, { skip: e.target.checked })} />
@@ -222,7 +232,14 @@ export function ProposedModules({
           );
         })}
       </ul>
-      {pending.length === 0 && <p className="mt-4 text-sm text-ok">Todos los módulos propuestos están creados.</p>}
+      {pending.length === 0 && (
+        <p className="mt-4 text-sm text-ok">
+          Todos los módulos propuestos están creados.{" "}
+          <Link to={continueUrl} className="font-medium text-link hover:underline">
+            {onlyCreated ? `Continuar con ${onlyCreated.name} en Code →` : "Continuar en Code → Modules →"}
+          </Link>
+        </p>
+      )}
       <ErrorText error={error} />
     </Card>
   );
