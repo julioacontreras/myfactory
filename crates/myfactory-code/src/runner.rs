@@ -26,10 +26,11 @@ use uuid::Uuid;
 
 use crate::agents::{self, Attempt, ToolCtx};
 use crate::llmcall::{CallError, Caller, Job};
+use crate::rules;
 use crate::store::{self, PlanRow, TaskRow};
 use crate::tools::Workspace;
 use crate::{Ctx, sandbox, tracker};
-use crate::{readme, rules};
+use myfactory_readme as readme;
 
 /// Tamaño máximo del diff que ve el verificador.
 const MAX_DIFF: usize = 150_000;

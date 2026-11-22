@@ -10,12 +10,16 @@
 //! - `screens.json`: pantallas (solo módulos `frontend`).
 //! - `scenarios.json`: recorridos de prueba con estado (los ejecuta el
 //!   Verifier; no los usa el generador).
+//! - `config.json`: la configuración que lee el legacy (variables de entorno
+//!   y ficheros de configuración). La escribe la extracción sin LLM
+//!   ([`config`]).
 //!
 //! Este crate tiene sus tipos ([`model`]), el validador ([`validate()`]), que es
 //! quien garantiza que no hay código, y el generador del `.proto` de un
 //! módulo `service` ([`proto`]). Lo usan `myfactory-analyzer` (al extraer),
 //! `myfactory-api` (al editar) y `myfactory-code` (al generar).
 
+pub mod config;
 pub mod feel;
 pub mod model;
 pub mod plan;
@@ -29,6 +33,7 @@ use std::path::Path;
 
 use serde::de::DeserializeOwned;
 
+pub use config::{ConfigFile, ConfigSource, ConfigVar, Unresolved, is_secret_name};
 pub use model::*;
 pub use validate::{Issue, Options, Report, Severity, UNLISTED_TERMS, validate};
 
@@ -39,7 +44,10 @@ pub const DECISIONS: &str = "decisions.json";
 pub const OPERATIONS: &str = "operations.json";
 pub const SCREENS: &str = "screens.json";
 pub const SCENARIOS: &str = "scenarios.json";
-pub const FILES: [&str; 6] = [VOCABULARY, RULES, DECISIONS, OPERATIONS, SCREENS, SCENARIOS];
+pub const CONFIG: &str = "config.json";
+pub const FILES: [&str; 7] = [
+    VOCABULARY, RULES, DECISIONS, OPERATIONS, SCREENS, SCENARIOS, CONFIG,
+];
 
 /// Las reglas de un módulo. Cada fichero es opcional.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -50,6 +58,7 @@ pub struct RuleSet {
     pub operations: Option<Operations>,
     pub screens: Option<Screens>,
     pub scenarios: Option<Scenarios>,
+    pub config: Option<ConfigFile>,
 }
 
 impl RuleSet {
@@ -68,6 +77,7 @@ impl RuleSet {
                 OPERATIONS => set.operations = parse_file(name, content, &mut issues),
                 SCREENS => set.screens = parse_file(name, content, &mut issues),
                 SCENARIOS => set.scenarios = parse_file(name, content, &mut issues),
+                CONFIG => set.config = parse_file(name, content, &mut issues),
                 other => issues.push(Issue::error(
                     other,
                     "",
@@ -113,6 +123,7 @@ impl RuleSet {
         put(&mut out, OPERATIONS, &self.operations);
         put(&mut out, SCREENS, &self.screens);
         put(&mut out, SCENARIOS, &self.scenarios);
+        put(&mut out, CONFIG, &self.config);
         out
     }
 
@@ -123,6 +134,7 @@ impl RuleSet {
             && self.operations.is_none()
             && self.screens.is_none()
             && self.scenarios.is_none()
+            && self.config.is_none()
     }
 
     pub fn term(&self, id: &str) -> Option<&Term> {

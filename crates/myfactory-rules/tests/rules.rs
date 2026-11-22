@@ -661,14 +661,82 @@ fn legacy_table_and_column() {
         v["terms"][1]["attributes"][0]["column"] = "x".into();
     });
     assert!(has_error(&r, f, "terms[0].table", "esquema.tabla"), "{r}");
-    assert!(has_error(&r, f, "terms[1].attributes[0].column", "la `table` de su término"), "{r}");
+    assert!(
+        has_error(
+            &r,
+            f,
+            "terms[1].attributes[0].column",
+            "la `table` de su término"
+        ),
+        "{r}"
+    );
     let r = check_with(f, |v| {
         v["terms"][0]["table"] = "public.orders".into();
         v["terms"][1]["table"] = "public.orders".into();
     });
-    assert!(has_error(&r, f, "terms[1].table", "ya es del término"), "{r}");
+    assert!(
+        has_error(&r, f, "terms[1].table", "ya es del término"),
+        "{r}"
+    );
     let r = check_with("operations.json", |v| {
         v["operations"][0]["input"][0]["column"] = "id".into();
     });
-    assert!(has_error(&r, "operations.json", "operations[0].input[0].column", "solo va en el vocabulario"), "{r}");
+    assert!(
+        has_error(
+            &r,
+            "operations.json",
+            "operations[0].input[0].column",
+            "solo va en el vocabulario"
+        ),
+        "{r}"
+    );
+}
+
+#[test]
+fn config_json_round_trip_and_duplicates() {
+    use myfactory_rules::{CONFIG, RuleSet};
+    let text = r#"{
+  "version": "rules/v1",
+  "config": [
+    {"id": "JWT_SECRET", "source": "file", "file": "env.json", "secret": true, "required": true,
+     "via": "env.json", "trace": [{"file": "legacy/auth/src/tenant-manager.ts", "line": 15}]},
+    {"id": "DB_CONNECTION_LIMIT", "source": "env", "secret": false, "required": false,
+     "default": "2", "via": "process.env", "trace": [{"file": "legacy/auth/src/tenant-manager.ts", "line": 51, "fact": "config:3"}]}
+  ],
+  "unresolved": [
+    {"file": "legacy/auth/src/x.ts", "line": 9, "expression": "process.env[key]", "reason": "el nombre se arma al ejecutar"}
+  ]
+}
+"#;
+    let files = std::collections::BTreeMap::from([(CONFIG.to_owned(), text.to_owned())]);
+    let (set, issues) = RuleSet::parse(&files);
+    assert!(issues.is_empty(), "{issues:?}");
+    let c = set.config.as_ref().unwrap();
+    assert_eq!(c.config.len(), 2);
+    assert_eq!(c.unresolved.len(), 1);
+    // Sin vocabulario no es un error: config.json va aparte.
+    assert!(
+        myfactory_rules::validate(&set, &Default::default())
+            .issues
+            .is_empty(),
+        "{:?}",
+        myfactory_rules::validate(&set, &Default::default()).issues
+    );
+    // Ida y vuelta.
+    let (again, _) = RuleSet::parse(&set.to_files());
+    assert_eq!(again, set);
+
+    // Repetido y secreto con valor por defecto.
+    let mut bad = set.clone();
+    let c = bad.config.as_mut().unwrap();
+    let mut dup = c.config[0].clone();
+    dup.default = Some("dev".into());
+    c.config.push(dup);
+    let msgs: Vec<String> = myfactory_rules::validate(&bad, &Default::default())
+        .issues
+        .into_iter()
+        .map(|i| i.message)
+        .collect();
+    assert!(msgs.iter().any(|m| m.contains("repetido")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("secreto")), "{msgs:?}");
 }

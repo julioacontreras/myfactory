@@ -1201,7 +1201,7 @@ pub struct Ctx<'a> {
 pub fn test_secrets(scratch: &Path, modules: &[Module]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for m in modules {
-        for name in myfactory_sandbox::code_env::rust_secrets(&scratch.join(&m.name)) {
+        for name in myfactory_readme::code_env::rust_secrets(&scratch.join(&m.name)) {
             out.entry(name).or_insert_with(random_secret);
         }
     }

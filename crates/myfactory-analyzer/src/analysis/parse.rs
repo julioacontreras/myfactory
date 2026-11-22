@@ -165,6 +165,8 @@ pub struct Parsed {
     pub has_errors: bool,
     /// Hechos (`facts/v1`), sin fichero ni id. Vacío si el lenguaje no da hechos.
     pub facts: Vec<super::facts::Fact>,
+    /// Llamadas con nombres en MAYÚSCULAS (para resolver la configuración).
+    pub calls: Vec<super::facts::CallSite>,
 }
 
 /// Analiza un fichero. `None` si el lenguaje no tiene gramática o no se pudo
@@ -219,7 +221,9 @@ pub fn parse(lang: Lang, source: &str) -> Option<Parsed> {
         collect_mounts(root, bytes, &mut out.mounts, &mut out.bindings, 0);
     }
     if super::facts::supports(lang) {
-        out.facts = super::facts::extract(lang, root, bytes);
+        let e = super::facts::extract_all(lang, root, bytes);
+        out.facts = e.facts;
+        out.calls = e.calls;
     }
     Some(out)
 }
