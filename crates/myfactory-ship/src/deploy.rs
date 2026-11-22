@@ -65,6 +65,10 @@ pub const HOST_KEY: &str = "DEPLOY_HOST_KEY";
 pub const USER: &str = "DEPLOY_USER";
 pub const PORT: &str = "DEPLOY_PORT";
 pub const PATH: &str = "DEPLOY_PATH";
+/// Dominio público (opcional): Caddy lo publica con HTTPS en 80/443.
+pub const DOMAIN: &str = "DEPLOY_DOMAIN";
+/// `usuario:contraseña` (secreto, opcional) que pide la entrada pública.
+pub const BASIC_AUTH: &str = "DEPLOY_BASIC_AUTH";
 
 /// Variables con las que un módulo firma los logs que envía.
 pub const PROJECT_ID_VAR: &str = "MYFACTORY_PROJECT_ID";
@@ -218,6 +222,10 @@ pub struct Config {
     pub target: Target,
     /// Carpeta del proyecto en el servidor.
     pub path: String,
+    /// Entrada pública con HTTPS (`DEPLOY_DOMAIN`).
+    pub edge: Option<Edge>,
+    /// Avisos de la configuración (no impiden desplegar).
+    pub notes: Vec<String>,
 }
 
 /// Valida los valores del proyecto. `values` tiene los valores en claro.
@@ -256,6 +264,7 @@ pub fn config(values: &BTreeMap<String, String>, project_slug: &str) -> Result<C
             "{PATH} no es una carpeta válida (letras, números, '.', '_', '-' y '/'; sin '..')"
         ));
     }
+    let (edge, notes) = edge_config(get(DOMAIN), get(BASIC_AUTH))?;
     Ok(Config {
         target: Target {
             host: host.to_owned(),
@@ -265,7 +274,152 @@ pub fn config(values: &BTreeMap<String, String>, project_slug: &str) -> Result<C
             host_keys,
         },
         path,
+        edge,
+        notes,
     })
+}
+
+/// Dominio público: un nombre (no una IP) con al menos un punto, para que
+/// Let's Encrypt le dé certificado.
+pub fn valid_domain(d: &str) -> bool {
+    remote::valid_host(d)
+        && d.contains('.')
+        && d.chars().any(|c| c.is_ascii_alphabetic())
+        && d.split('.').all(|l| {
+            !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-')
+        })
+        && d.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+}
+
+/// Entrada pública a partir de `DEPLOY_DOMAIN` y `DEPLOY_BASIC_AUTH`
+/// (`usuario:contraseña`). Devuelve la entrada (si hay dominio) y los avisos.
+pub fn edge_config(
+    domain: Option<&str>,
+    auth: Option<&str>,
+) -> Result<(Option<Edge>, Vec<String>), String> {
+    let mut notes = Vec::new();
+    let auth = match auth {
+        None => None,
+        Some(a) => {
+            let (user, password) = a.split_once(':').ok_or(format!(
+                "{BASIC_AUTH} debe ser usuario:contraseña"
+            ))?;
+            if user.is_empty()
+                || !user
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            {
+                return Err(format!(
+                    "{BASIC_AUTH}: el usuario solo puede llevar letras, números, '.', '_' y '-'"
+                ));
+            }
+            if password.chars().count() < 8 {
+                return Err(format!(
+                    "{BASIC_AUTH}: la contraseña debe tener al menos 8 caracteres"
+                ));
+            }
+            Some((user.to_owned(), password.to_owned()))
+        }
+    };
+    let Some(domain) = domain else {
+        if auth.is_some() {
+            notes.push(format!(
+                "{BASIC_AUTH} solo se aplica con {DOMAIN}: sin dominio la aplicación queda abierta en el puerto 8080."
+            ));
+        }
+        return Ok((None, notes));
+    };
+    let domain = domain.to_ascii_lowercase();
+    if !valid_domain(&domain) {
+        return Err(format!(
+            "{DOMAIN} debe ser un nombre de dominio (como pruebas.ejemplo.com), no una IP"
+        ));
+    }
+    if auth.is_none() {
+        notes.push(format!(
+            "https://{domain} queda abierta a cualquiera: añade {BASIC_AUTH} (secreto) para pedir usuario y contraseña."
+        ));
+    }
+    Ok((Some(Edge { domain, auth }), notes))
+}
+
+/// Entrada pública: Caddy delante de la pasarela, con HTTPS (Let's Encrypt)
+/// y, si se pide, usuario y contraseña.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edge {
+    pub domain: String,
+    /// Usuario y contraseña en claro: solo se guarda su hash en el servidor.
+    pub auth: Option<(String, String)>,
+}
+
+/// Ficheros de la entrada pública, en la carpeta de la pasarela del servidor.
+pub mod edge {
+    use super::Edge;
+
+    /// Compose que se suma al de la pasarela.
+    pub const COMPOSE: &str = "compose.edge.yaml";
+    /// Carpeta montada en Caddy (`/etc/caddy`); se monta la carpeta y no el
+    /// fichero para que Caddy vea el nuevo al recargar.
+    pub const DIR: &str = "edge";
+    pub const IMAGE: &str = "caddy:2-alpine";
+
+    pub fn compose() -> String {
+        format!(
+            "# Entrada pública: HTTPS con Let's Encrypt delante de la pasarela.\n\
+             # Lo escribe myfactory-ship en cada despliegue (DEPLOY_DOMAIN): no lo edites.\n\
+             services:\n  edge:\n    image: \"{IMAGE}\"\n    restart: unless-stopped\n    ports:\n      \
+             - \"80:80\"\n      - \"443:443\"\n      - \"443:443/udp\"\n    volumes:\n      \
+             - \"./{DIR}:/etc/caddy:ro\"\n      - \"edge_data:/data\"\n      - \"edge_config:/config\"\n    \
+             depends_on:\n      - gateway\n    networks:\n      - project\n\n\
+             volumes:\n  edge_data: {{}}\n  edge_config: {{}}\n"
+        )
+    }
+
+    /// Caddyfile: el dominio, con usuario y contraseña si los hay (`hash`
+    /// es el bcrypt de la contraseña), hacia la pasarela.
+    pub fn caddyfile(edge: &Edge, hash: Option<&str>) -> String {
+        let mut c = format!(
+            "# Lo escribe myfactory-ship en cada despliegue: no lo edites.\n{} {{\n    encode zstd gzip\n",
+            edge.domain
+        );
+        if let (Some((user, _)), Some(hash)) = (&edge.auth, hash) {
+            c.push_str(&format!(
+                "    basic_auth {{\n        {user} {hash}\n    }}\n"
+            ));
+        }
+        c.push_str(
+            "    reverse_proxy gateway:8080 {\n        header_up X-Forwarded-Proto https\n    }\n}\n",
+        );
+        c
+    }
+
+    /// Paquete .tar.gz con el compose y el Caddyfile (0600: lleva el hash).
+    pub fn bundle(edge: &Edge) -> anyhow::Result<Vec<u8>> {
+        let hash = match &edge.auth {
+            Some((_, password)) => Some(bcrypt::hash(password, bcrypt::DEFAULT_COST)?),
+            None => None,
+        };
+        let files = [
+            (COMPOSE.to_owned(), compose().into_bytes(), 0o644),
+            (
+                format!("{DIR}/Caddyfile"),
+                caddyfile(edge, hash.as_deref()).into_bytes(),
+                0o600,
+            ),
+        ];
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut tar = tar::Builder::new(gz);
+        for (path, content, mode) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(mode);
+            header.set_mtime(chrono::Utc::now().timestamp().max(0) as u64);
+            header.set_cksum();
+            tar.append_data(&mut header, &path, &content[..])?;
+        }
+        Ok(tar.into_inner()?.finish()?)
+    }
 }
 
 /// Descifra un valor cifrado con age (binario o en texto ASCII).
@@ -424,15 +578,44 @@ pub mod script {
     /// Pone al día la pasarela con la de la release: la copia a `<ruta>/gateway`
     /// (fuera de las releases, que se borran), la arranca si no estaba y
     /// recarga su configuración. Sin pasarela en la release, no hace nada.
-    pub fn gateway_up(project_base: &str, base: &str, release: &str, project: &str) -> String {
+    ///
+    /// Con `edge`, lee de la entrada estándar el paquete de la entrada pública
+    /// ([`super::edge::bundle`]: Caddy con HTTPS) y la arranca con la
+    /// pasarela; sin él, la quita si estaba.
+    pub fn gateway_up(
+        project_base: &str,
+        base: &str,
+        release: &str,
+        project: &str,
+        edge: bool,
+    ) -> String {
+        use super::edge::{COMPOSE, DIR};
         let src = sh_quote(&format!("{base}/releases/{release}/deploy/gateway"));
         let dst = sh_quote(&format!("{project_base}/gateway"));
+        let edge_files = if edge {
+            // `cp` sobre el fichero que ya estaba: Caddy ve el nuevo al recargar.
+            format!(
+                "t=$(mktemp -d); tar -xzf - -C \"$t\"; umask 077; mkdir -p {DIR}; \
+                 cp \"$t\"/{COMPOSE} .; cp \"$t\"/{DIR}/Caddyfile {DIR}/Caddyfile; rm -rf \"$t\"; \
+                 f=\"-f compose.yaml -f {COMPOSE}\"; "
+            )
+        } else {
+            format!("rm -f {COMPOSE}; f='-f compose.yaml'; ")
+        };
+        let reload_edge = if edge {
+            format!(
+                "docker compose -p {project} $f exec -T edge caddy reload --config /etc/caddy/Caddyfile 2>&1 || true; ",
+                project = sh_quote(project),
+            )
+        } else {
+            String::new()
+        };
         format!(
             "set -eu; [ -f {src}/compose.yaml ] || {{ echo sin-pasarela; exit 0; }}; mkdir -p {dst}; \
-             cp {src}/compose.yaml {src}/nginx.conf {dst}/; cd {dst}; \
-             docker compose -p {project} up -d 2>&1; \
-             docker compose -p {project} exec -T gateway nginx -s reload 2>&1 || true; \
-             docker compose -p {project} ps --all --format json",
+             cp {src}/compose.yaml {src}/nginx.conf {dst}/; cd {dst}; {edge_files}\
+             docker compose -p {project} $f up -d --remove-orphans 2>&1; \
+             docker compose -p {project} $f exec -T gateway nginx -s reload 2>&1 || true; \
+             {reload_edge}docker compose -p {project} $f ps --all --format json",
             project = sh_quote(project),
         )
     }
@@ -1011,10 +1194,25 @@ async fn execute(
 
     // La pasarela, aparte: se pone al día con la del commit desplegado.
     progress(ctx, job, "Poniendo al día la pasarela").await;
+    log.warnings.extend(cfg.notes.iter().cloned());
+    let edge_bundle = match &cfg.edge {
+        Some(e) => {
+            let e = e.clone();
+            Some(tokio::task::spawn_blocking(move || edge::bundle(&e)).await??)
+        }
+        None => None,
+    };
     let out = run(
-        script::gateway_up(&cfg.path, &base, &release, &gateway_project),
-        None,
-        short,
+        script::gateway_up(
+            &cfg.path,
+            &base,
+            &release,
+            &gateway_project,
+            edge_bundle.is_some(),
+        ),
+        edge_bundle,
+        // La primera vez descarga la imagen de Caddy.
+        if cfg.edge.is_some() { ctx.config.up_timeout } else { short },
     )
     .await?;
     log.add("pasarela", &out.text);
@@ -1029,10 +1227,30 @@ async fn execute(
             log.warnings
                 .push("La pasarela no está en marcha: revisa su registro en el servidor.".into());
         }
-        log.warnings.push(format!(
-            "La aplicación queda en el puerto 8080 de {}: ábrelo en el security group de la EC2.",
-            target.host
-        ));
+        match &cfg.edge {
+            Some(e) => {
+                if gw.get("edge").map(String::as_str) != Some("running") {
+                    log.warnings.push(
+                        "La entrada pública (Caddy) no está en marcha: revisa su registro en el servidor."
+                            .into(),
+                    );
+                }
+                log.warnings.push(format!(
+                    "La aplicación queda en https://{}{}. El DNS de {} debe apuntar a {} y el security group \
+                     de la EC2 debe abrir 80 y 443 (Let's Encrypt pide el certificado por el 80). Cierra el 8080: \
+                     por ahí se entra sin pasar por la entrada pública.",
+                    e.domain,
+                    if e.auth.is_some() { " (con usuario y contraseña)" } else { "" },
+                    e.domain,
+                    target.host
+                ));
+            }
+            None => log.warnings.push(format!(
+                "La aplicación queda en el puerto 8080 de {}: ábrelo en el security group de la EC2 \
+                 (o pon {DOMAIN} para tener HTTPS).",
+                target.host
+            )),
+        }
     }
 
     if job.rollback_of.is_none() {
@@ -1349,10 +1567,10 @@ mod tests {
             script::exists("/srv/t/api", "r1", "api"),
             "test -f '/srv/t/api/releases/r1/api'/compose.yaml && echo existe"
         );
-        let gw = script::gateway_up("/srv/t", "/srv/t/api", "r1", "tienda-gateway");
+        let gw = script::gateway_up("/srv/t", "/srv/t/api", "r1", "tienda-gateway", false);
         assert!(gw.contains("[ -f '/srv/t/api/releases/r1/deploy/gateway'/compose.yaml ] || { echo sin-pasarela; exit 0; }"), "{gw}");
         assert!(gw.contains("cp '/srv/t/api/releases/r1/deploy/gateway'/compose.yaml '/srv/t/api/releases/r1/deploy/gateway'/nginx.conf '/srv/t/gateway'/"), "{gw}");
-        assert!(gw.contains("docker compose -p 'tienda-gateway' exec -T gateway nginx -s reload"));
+        assert!(gw.contains("docker compose -p 'tienda-gateway' $f exec -T gateway nginx -s reload"));
         assert!(script::prune("p").contains("tail -n +6"));
         let lg = script::logs_up("/srv/t", "/srv/t/api", "r1", "tienda-logs");
         assert!(lg.contains("[ -f '/srv/t/api/releases/r1/deploy/logs'/compose.yaml ] || { echo sin-logs; exit 0; }"), "{lg}");
@@ -1490,5 +1708,106 @@ mod tests {
             release_name("0123456789abcdef", t),
             "20261114102030-0123456789ab"
         );
+    }
+
+    #[test]
+    fn edge_from_values() {
+        let (e, notes) = edge_config(None, None).unwrap();
+        assert!(e.is_none() && notes.is_empty());
+        // Contraseña sin dominio: se avisa, no se usa.
+        let (e, notes) = edge_config(None, Some("cliente:una-clave-larga")).unwrap();
+        assert!(e.is_none());
+        assert!(notes[0].contains(DOMAIN), "{notes:?}");
+        // Dominio sin contraseña: abierto, con aviso.
+        let (e, notes) = edge_config(Some("Pruebas.Ejemplo.com"), None).unwrap();
+        assert_eq!(e.unwrap().domain, "pruebas.ejemplo.com");
+        assert!(notes[0].contains(BASIC_AUTH));
+        let (e, notes) = edge_config(Some("pruebas.ejemplo.com"), Some("cliente:p4ss:con:dos")).unwrap();
+        assert!(notes.is_empty());
+        assert_eq!(
+            e.unwrap().auth,
+            Some(("cliente".to_owned(), "p4ss:con:dos".to_owned()))
+        );
+        for (domain, auth, msg) in [
+            ("1.2.3.4", None, DOMAIN),
+            ("localhost", None, DOMAIN),
+            ("-x.ejemplo.com", None, DOMAIN),
+            ("ejemplo.com", Some("sin-dos-puntos"), BASIC_AUTH),
+            ("ejemplo.com", Some("a b:12345678"), "usuario"),
+            ("ejemplo.com", Some("cliente:corta"), "8 caracteres"),
+        ] {
+            let e = edge_config(Some(domain), auth).unwrap_err();
+            assert!(e.contains(msg), "{domain} {auth:?}: {e}");
+        }
+        // Llega a la configuración completa.
+        let c = config(
+            &values(&[
+                (HOST, "1.2.3.4"),
+                (SSH_KEY, KEY),
+                (HOST_KEY, "ssh-ed25519 AAAA"),
+                (DOMAIN, "pruebas.ejemplo.com"),
+            ]),
+            "p",
+        )
+        .unwrap();
+        assert_eq!(c.edge.unwrap().domain, "pruebas.ejemplo.com");
+    }
+
+    #[test]
+    fn edge_files() {
+        let e = Edge {
+            domain: "pruebas.ejemplo.com".into(),
+            auth: Some(("cliente".into(), "una-clave-larga".into())),
+        };
+        let c = edge::caddyfile(&e, Some("$2b$12$hash"));
+        assert!(c.starts_with("# Lo escribe"));
+        assert!(c.contains("pruebas.ejemplo.com {"));
+        assert!(c.contains("basic_auth {\n        cliente $2b$12$hash\n    }"));
+        assert!(c.contains("reverse_proxy gateway:8080"));
+        assert!(!c.contains("una-clave-larga"));
+        let open = edge::caddyfile(&Edge { auth: None, ..e.clone() }, None);
+        assert!(!open.contains("basic_auth"));
+
+        let y: serde_json::Value = serde_yaml_ng::from_str(&edge::compose()).unwrap();
+        let svc = &y["services"]["edge"];
+        assert_eq!(svc["ports"][1], "443:443");
+        assert_eq!(svc["volumes"][0], "./edge:/etc/caddy:ro");
+        assert_eq!(svc["networks"][0], "project");
+
+        // El paquete: el compose y el Caddyfile (0600) con el hash, nunca la clave.
+        let gz = edge::bundle(&e).unwrap();
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(&gz[..]));
+        let mut files = BTreeMap::new();
+        for f in tar.entries().unwrap() {
+            let mut f = f.unwrap();
+            let mode = f.header().mode().unwrap();
+            let mut text = String::new();
+            f.read_to_string(&mut text).unwrap();
+            files.insert(f.path().unwrap().display().to_string(), (mode, text));
+        }
+        let (mode, caddy) = &files["edge/Caddyfile"];
+        assert_eq!(*mode, 0o600);
+        assert!(!caddy.contains("una-clave-larga"));
+        let hash = caddy
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("cliente "))
+            .unwrap();
+        assert!(bcrypt::verify("una-clave-larga", hash).unwrap());
+        assert!(files.contains_key(edge::COMPOSE));
+    }
+
+    #[test]
+    fn gateway_script_with_and_without_edge() {
+        let with = script::gateway_up("srv/p", "srv/p/web", "r1", "p-gateway", true);
+        assert!(with.contains("tar -xzf -"));
+        assert!(with.contains("f=\"-f compose.yaml -f compose.edge.yaml\""));
+        assert!(with.contains("$f up -d --remove-orphans"));
+        assert!(with.contains("caddy reload"));
+        // Sin gateway en la release, sale antes de leer nada.
+        assert!(with.find("sin-pasarela").unwrap() < with.find("tar -xzf").unwrap());
+        let without = script::gateway_up("srv/p", "srv/p/web", "r1", "p-gateway", false);
+        assert!(without.contains("rm -f compose.edge.yaml"));
+        assert!(!without.contains("tar") && !without.contains("caddy"));
+        assert!(without.contains("$f up -d --remove-orphans"));
     }
 }

@@ -36,6 +36,7 @@ age = { workspace = true, features = ["armor"] }
 tar = "0.4"
 flate2 = "1"
 tempfile.workspace = true
+bcrypt = "0.17"
 
 [dev-dependencies]
 myfactory-memory = { path = "../myfactory-memory" }

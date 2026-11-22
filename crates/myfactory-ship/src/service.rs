@@ -2,11 +2,12 @@
 
 use std::sync::Arc;
 
-use myfactory_proto::memory::v1::GetProjectRequest;
+use myfactory_proto::memory::v1::{GetProjectRequest, ListModulesRequest};
 use myfactory_proto::ship::v1::{
     Deploy, FetchLogsRequest, FetchLogsResponse, GetDeployRequest, GetShipRequest,
     ListDeploysRequest, ListDeploysResponse, ListShipsRequest, ListShipsResponse, ShipRun,
-    StartDeployRequest, StartShipRequest, ship_service_server::ShipService,
+    StartDeployAllRequest, StartDeployAllResponse, StartDeployRequest, StartShipRequest,
+    ship_service_server::ShipService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use tonic::{Code, Request, Response, Status};
@@ -253,6 +254,88 @@ impl ShipService for Shipper {
             self.ctx.wake_deploy.notify_one();
         }
         Ok(Response::new(row.to_proto()))
+    }
+
+    async fn start_deploy_all(
+        &self,
+        request: Request<StartDeployAllRequest>,
+    ) -> Result<Response<StartDeployAllResponse>, Status> {
+        let req = request.into_inner();
+        let project_id = uuid(&req.project_id, "project_id")?;
+        self.check_project(&req.project_id).await?;
+        if self.ctx.identity.is_none() {
+            return Err(Status::failed_precondition(
+                "myfactory-ship no tiene la clave privada age (AGE_PRIVATE_KEY_FILE): no puede descifrar la clave SSH",
+            ));
+        }
+        let requested_by = who(&req.requested_by);
+        let modules = self
+            .ctx
+            .memory
+            .modules
+            .clone()
+            .list_modules(ListModulesRequest {
+                project_id: req.project_id.clone(),
+            })
+            .await
+            .map_err(|_| Status::unavailable("myfactory-memory no responde"))?
+            .into_inner()
+            .modules;
+        let generated = store::latest_modules(&self.ctx.pool, project_id)
+            .await
+            .map_err(db)?;
+        let mut order = Vec::new();
+        let mut skipped = Vec::new();
+        for m in modules {
+            match generated.get(&m.id) {
+                None => skipped.push(format!(
+                    "{}: sin ficheros de despliegue (genera su Docker primero)",
+                    m.name
+                )),
+                Some(g) if g.skipped => skipped.push(format!(
+                    "{}: no hay plantilla de Docker para su ecosistema",
+                    m.name
+                )),
+                Some(g) => order.push((store::deploy_rank(&g.kind), m.name.clone(), m.id.clone())),
+            }
+        }
+        if order.is_empty() {
+            return Err(Status::failed_precondition(
+                "ningún módulo tiene ficheros de despliegue: genéralos primero",
+            ));
+        }
+        order.sort();
+        let mut deploys = Vec::new();
+        for (_, name, id) in order {
+            let (row, created) = store::enqueue_deploy(
+                &self.ctx.pool,
+                project_id,
+                uuid(&id, "module_id")?,
+                &name,
+                &requested_by,
+                None,
+            )
+            .await
+            .map_err(db)?;
+            if created {
+                tracker::record_best_effort(
+                    &self.ctx.tracker,
+                    tracker::step(
+                        &req.project_id,
+                        &row.id.to_string(),
+                        "deploy.queued",
+                        StepStatus::Started,
+                        format!(
+                            "Despliegue de {name} en cola, con el resto del proyecto (pedido por {requested_by})"
+                        ),
+                    ),
+                )
+                .await;
+            }
+            deploys.push(row.to_proto());
+        }
+        self.ctx.wake_deploy.notify_one();
+        Ok(Response::new(StartDeployAllResponse { deploys, skipped }))
     }
 
     async fn get_deploy(
