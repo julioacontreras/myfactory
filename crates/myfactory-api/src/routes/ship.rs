@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use myfactory_proto::ship::v1 as ship;
 
 use crate::error::{ApiResult, ErrorBody};
-use crate::models::{Deploy, DeployList, ModuleShip, ShipRun, ShipRunList};
+use crate::models::{Deploy, DeployAll, DeployList, ModuleShip, ShipRun, ShipRunList};
 use crate::state::AppState;
 
 const TAG: &str = "ship";
@@ -212,6 +212,35 @@ pub async fn list_module_deploys(
     Ok(Json(DeployList {
         deploys: r.deploys.into_iter().map(Into::into).collect(),
     }))
+}
+
+/// Despliega todos los módulos con ficheros generados, uno detrás de otro:
+/// primero los servicios internos, luego las APIs y al final los frontends.
+/// Si uno falla, los demás siguen. Los que ya estaban en cola se devuelven
+/// tal cual.
+#[utoipa::path(post, path = "/api/projects/{project_id}/deploys", tag = TAG,
+    responses((status = 202, body = DeployAll), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn start_deploy_all(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+) -> ApiResult<(StatusCode, Json<DeployAll>)> {
+    let r = s
+        .ship
+        .clone()
+        .start_deploy_all(ship::StartDeployAllRequest {
+            project_id,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(DeployAll {
+            deploys: r.deploys.into_iter().map(Into::into).collect(),
+            skipped: r.skipped,
+        }),
+    ))
 }
 
 /// Despliegues del proyecto (de todos sus módulos), del más reciente al más

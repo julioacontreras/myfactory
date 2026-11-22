@@ -67,7 +67,29 @@ export const DEPLOY_VALUES: {
     secret: false,
     help: "carpeta en el servidor (por defecto myfactory/<proyecto>)",
   },
+  {
+    name: "DEPLOY_DOMAIN",
+    required: false,
+    secret: false,
+    help: "dominio público (pruebas.ejemplo.com): HTTPS con Let's Encrypt en 80/443",
+  },
+  {
+    name: "DEPLOY_BASIC_AUTH",
+    required: false,
+    secret: true,
+    help: "usuario:contraseña que pide el dominio (secreto)",
+  },
 ];
+
+/** Dirección pública de la aplicación: el dominio con HTTPS o el puerto 8080. */
+export function publicUrl(
+  domain: string | undefined,
+  host: string | undefined,
+): string | undefined {
+  if (domain?.trim()) return `https://${domain.trim().toLowerCase()}`;
+  if (host?.trim()) return `http://${host.trim()}:8080`;
+  return undefined;
+}
 
 /** Release activa en el servidor: la del último despliegue que terminó bien
  *  (también si fue una vuelta atrás). `deploys` va del más reciente al más antiguo. */
@@ -113,6 +135,30 @@ export function DeployCard({
   }));
   const ready = problems.every((p) => !p.problem);
   const host = byName.get("DEPLOY_HOST")?.value ?? undefined;
+  const url = publicUrl(byName.get("DEPLOY_DOMAIN")?.value ?? undefined, host);
+  // Cada "Desplegar todo" hace que los módulos vuelvan a leer su despliegue.
+  const [round, setRound] = useState(0);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const [startingAll, setStartingAll] = useState(false);
+  const deployAll = async () => {
+    if (
+      !confirm(
+        `¿Desplegar todos los módulos (commit actual de main) en ${host ?? "el servidor"}? Van uno detrás de otro: servicios, APIs y frontends.`,
+      )
+    )
+      return;
+    setError(null);
+    setStartingAll(true);
+    try {
+      const r = await api.startDeployAll(projectId);
+      setSkipped(r.skipped);
+      setRound((n) => n + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setStartingAll(false);
+    }
+  };
   const disabledReason = !canDeploy
     ? "Genera primero los ficheros de despliegue"
     : !ready
@@ -127,8 +173,41 @@ export function DeployCard({
         <span className="font-mono">docker compose up -d --build</span>, con su
         propia base de datos si la tiene. Cada despliegue es una release nueva
         del módulo; si falla, la anterior sigue activa. La pasarela publica los
-        frontends y las APIs en el puerto 8080 del servidor.
+        frontends y las APIs en el puerto 8080 del servidor; con{" "}
+        <span className="font-mono">DEPLOY_DOMAIN</span>, en ese dominio con
+        HTTPS (y con usuario y contraseña si pones{" "}
+        <span className="font-mono">DEPLOY_BASIC_AUTH</span>).
       </p>
+
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Button
+          onClick={deployAll}
+          disabled={startingAll || modules.length === 0 || !!disabledReason}
+          title={disabledReason}
+        >
+          {startingAll ? "Encolando…" : "Desplegar todo"}
+        </Button>
+        {url && (
+          <span className="text-sm text-muted">
+            La aplicación:{" "}
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              className="font-mono text-link hover:underline"
+            >
+              {url}
+            </a>
+          </span>
+        )}
+      </div>
+      {skipped.length > 0 && (
+        <ul className="mt-2 space-y-0.5 text-xs text-warn">
+          {skipped.map((s) => (
+            <li key={s}>No se despliega {s}</li>
+          ))}
+        </ul>
+      )}
 
       <ul className="mt-4 space-y-1 text-sm">
         {problems.map((p) => (
@@ -157,8 +236,9 @@ export function DeployCard({
             Settings → Valores del proyecto
           </Link>
           . El usuario de SSH debe poder usar Docker (grupo docker), y el
-          security group debe abrir el puerto 22 a MyFactory y el 8080 a quien
-          vaya a usar la aplicación.
+          security group debe abrir el puerto 22 a MyFactory y, a quien vaya a
+          usar la aplicación, el 8080 o, con dominio, el 80 y el 443 (y el DNS
+          del dominio debe apuntar a la EC2).
         </p>
       )}
       <ErrorText error={error} />
@@ -174,6 +254,7 @@ export function DeployCard({
               steps={steps}
               host={host}
               disabledReason={disabledReason}
+              round={round}
             />
           ))}
         </ul>
@@ -188,11 +269,14 @@ function ModuleDeploy({
   steps,
   host,
   disabledReason,
+  round,
 }: {
   module: Module;
   steps: Step[];
   host?: string;
   disabledReason?: string;
+  /** Cambia con cada "Desplegar todo": vuelve a leer su despliegue. */
+  round: number;
 }) {
   const [deploys, setDeploys] = useState<Deploy[]>([]);
   const [latest, setLatest] = useState<Deploy | null>(null);
@@ -202,7 +286,7 @@ function ModuleDeploy({
     const { deploys } = await api.listModuleDeploys(module.id);
     setDeploys(deploys);
     setLatest(deploys[0] ? await api.getDeploy(deploys[0].id) : null);
-  }, [module.id]);
+  }, [module.id, round]);
   useEffect(() => {
     load().catch((e: Error) => setError(e.message));
   }, [load]);
