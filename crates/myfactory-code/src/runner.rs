@@ -102,6 +102,41 @@ pub async fn planner_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<
     }
 }
 
+/// Endpoints de una api que este plan implementa: los elegidos en
+/// `rules/endpoints.json` (se guardan en el plan). Devuelve los nuevos, los
+/// que no estaban en un plan anterior en marcha o terminado; vacío si no hay
+/// ninguno nuevo (se vuelve a planificar todo lo elegido).
+async fn choose_endpoints(
+    ctx: &Ctx,
+    plan: &PlanRow,
+    set: &myfactory_rules::RuleSet,
+) -> anyhow::Result<BTreeSet<String>> {
+    let chosen: Vec<String> = set
+        .selected()
+        .endpoint_operations()
+        .map(|o| o.id.clone())
+        .collect();
+    if chosen.is_empty() {
+        anyhow::bail!(
+            "no hay ningún endpoint elegido: marca en el paso Plan los endpoints que quieres implementar"
+        );
+    }
+    store::set_plan_endpoints(&ctx.pool, plan.id, &chosen).await?;
+    let before: BTreeSet<String> = match plan.module_id {
+        Some(m) => store::implemented_endpoints(&ctx.pool, m, plan.id)
+            .await?
+            .into_iter()
+            .collect(),
+        None => BTreeSet::new(),
+    };
+    let new: BTreeSet<String> = chosen.into_iter().filter(|e| !before.contains(e)).collect();
+    if before.is_empty() {
+        // El primer plan: todo lo elegido es nuevo, sin separar.
+        return Ok(BTreeSet::new());
+    }
+    Ok(new)
+}
+
 async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
     let (project, job) = (plan.project_id.to_string(), plan.id.to_string());
     let began = std::time::Instant::now();
@@ -131,11 +166,24 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
         // no se regenera nada y siempre hace falta el planificador.
         let change = !plan.request.trim().is_empty();
         if !plan.rules_commit.is_empty() {
-            let (files, set) = rules::load(ctx, &project, &plan.base_commit, &plan.module_name)
-                .await
-                .map_err(CallError::Other)?;
+            let (mut files, mut set) =
+                rules::load(ctx, &project, &plan.base_commit, &plan.module_name)
+                    .await
+                    .map_err(CallError::Other)?;
             // Un service (gRPC) o una api (HTTP): su código sale de las reglas.
             let generated = matches!(plan.module_kind.as_str(), "service" | "api");
+            // Una api solo implementa los endpoints elegidos en el paso Plan
+            // (rules/endpoints.json); el plan solo planifica los nuevos.
+            let mut new_endpoints = BTreeSet::new();
+            if plan.module_kind == "api" && !change {
+                let chosen = choose_endpoints(ctx, &plan, &set)
+                    .await
+                    .map_err(CallError::Other)?;
+                new_endpoints = chosen;
+                set = set.selected();
+                files = set.to_files();
+                files.remove(myfactory_rules::ENDPOINTS);
+            }
             if generated && !change {
                 let (commit, written) =
                     rules::write_generated(ctx, &project, &job, &plan.module_name, &set)
@@ -165,7 +213,7 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             );
             if generated
                 && !change
-                && let Some(p) = rules::pending(&plan.module_name, &set)
+                && let Some(p) = rules::pending(&plan.module_name, &set, &new_endpoints)
             {
                 rules_context.push_str(&format!("<generado>\n{}</generado>\n\n", p.text));
                 nothing_left = p.nothing;

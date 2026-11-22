@@ -56,6 +56,10 @@ fn api_router() -> OpenApiRouter<AppState> {
             modules::get_module_rules,
             modules::save_module_rules
         ))
+        .routes(routes!(
+            modules::get_module_endpoints,
+            modules::save_module_endpoints
+        ))
         .routes(routes!(modules::extract_module_rules))
         .routes(routes!(modules::stop_module_rules))
         .routes(routes!(ir::get_module_ir))

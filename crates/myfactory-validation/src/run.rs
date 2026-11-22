@@ -180,6 +180,9 @@ pub fn prepare(scratch: &Path, id: &str, name: &str, kind_is_api: bool) -> Resul
     {
         return Err(format!("sus reglas tienen errores: {e}"));
     }
+    // Una api solo tiene los endpoints elegidos en el paso Plan: los demás ni
+    // se generan ni se prueban (el mismo filtro que usa el generador).
+    let set = if kind_is_api { set.selected() } else { set };
     let ir = myfactory_ir::lower(name, &set).map_err(|is| {
         format!(
             "sus reglas tienen problemas de tipos: {}",
@@ -1457,7 +1460,66 @@ pub fn subpath(project_id: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
+
+    /// Una api con la tienda de ejemplo, con `endpoints` elegidos.
+    fn shop_api(root: &Path, endpoints: Option<&[&str]>) {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../myfactory-rules/tests/fixtures/shop/rules");
+        let rules = root.join("tienda/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::write(
+            root.join("tienda/Cargo.toml"),
+            "[package]\nname = \"tienda\"\n",
+        )
+        .unwrap();
+        for e in std::fs::read_dir(src).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let mut text = std::fs::read_to_string(e.path()).unwrap();
+            if name == "operations.json" {
+                text = text.replace("\"internal\"", "\"public\"");
+            }
+            std::fs::write(rules.join(name), text).unwrap();
+        }
+        if let Some(ids) = endpoints {
+            let e = myfactory_rules::Endpoints::with_selected(ids.iter().copied());
+            std::fs::write(
+                rules.join("endpoints.json"),
+                serde_json::to_string(&e).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+
+    fn tested_ops(m: &Module) -> BTreeSet<String> {
+        m.ir.as_ref()
+            .unwrap()
+            .operations
+            .iter()
+            .filter(|o| o.kind != myfactory_rules::OperationKind::Event)
+            .map(|o| o.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn api_only_tests_chosen_endpoints() {
+        let d = tempfile::tempdir().unwrap();
+        shop_api(d.path(), Some(&["GetOrder"]));
+        let m = prepare(d.path(), "1", "tienda", true).unwrap();
+        assert_eq!(tested_ops(&m), BTreeSet::from(["GetOrder".to_owned()]));
+        assert!(
+            m.cases.iter().all(|c| c.operation != "ConfirmOrder"),
+            "{:?}",
+            m.cases.iter().map(|c| &c.id).collect::<Vec<_>>()
+        );
+        // Sin endpoints.json, ninguno.
+        let d = tempfile::tempdir().unwrap();
+        shop_api(d.path(), None);
+        let m = prepare(d.path(), "1", "tienda", true).unwrap();
+        assert!(tested_ops(&m).is_empty());
+    }
 
     #[test]
     fn test_secrets_are_shared_random_and_hex() {

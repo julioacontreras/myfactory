@@ -424,6 +424,119 @@
         }
       }
     },
+    "/api/modules/{module_id}/endpoints": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Los endpoints de una api para el paso Plan: sus operaciones públicas, si\nestán elegidas en `rules/endpoints.json` y si ya se implementaron (están\nen un plan en marcha o terminado). Sin `endpoints.json`, ninguno elegido.",
+        "operationId": "get_module_endpoints",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleEndpoints"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Guarda los endpoints que se implementan (`rules/endpoints.json`), en un\ncommit. No quita la aprobación de las reglas. El plan siguiente genera\nsolo esos endpoints y planifica los que no estaban implementados.",
+        "operationId": "save_module_endpoints",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleEndpointsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleEndpointsSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/modules/{module_id}/export.zip": {
       "get": {
         "tags": [
@@ -1806,7 +1919,7 @@
         "tags": [
           "databases"
         ],
-        "summary": "Aprueba el reparto guardado y escribe el DDL de cada servicio\n(`databases/<nombre>/split/<módulo>.sql`). Falla si queda alguna tabla\nsin dueño.",
+        "summary": "Aprueba el reparto guardado y escribe el DDL de cada servicio\n(`databases/<nombre>/split/<módulo>.sql`). Las tablas sin dueño se quedan\nfuera hasta que se les asigne uno. Se puede aprobar otra vez: vuelve a\nescribir el DDL y a extraer las reglas de los dueños.",
         "operationId": "approve_database_split",
         "parameters": [
           {
@@ -3936,6 +4049,7 @@
           "planning_seconds",
           "default_cycles",
           "request",
+          "endpoints",
           "tasks"
         ],
         "properties": {
@@ -3958,6 +4072,13 @@
             "type": "integer",
             "format": "int32",
             "description": "Ciclos por tarea si no se eligen al aprobar."
+          },
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "En una api, los endpoints elegidos cuando se planificó."
           },
           "error": {
             "type": "string"
@@ -5192,6 +5313,108 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "ModuleEndpoint": {
+        "type": "object",
+        "description": "Un endpoint de una api (una operación pública de sus reglas) en el paso\nPlan: si está elegido y si ya se implementó.",
+        "required": [
+          "operation",
+          "method",
+          "path",
+          "description",
+          "kind",
+          "status",
+          "selected",
+          "implemented"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "implemented": {
+            "type": "boolean",
+            "description": "En un plan en marcha o terminado: su código ya está en el módulo."
+          },
+          "kind": {
+            "type": "string",
+            "description": "command o query."
+          },
+          "method": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string",
+            "description": "Id de la operación en `operations.json`."
+          },
+          "path": {
+            "type": "string"
+          },
+          "selected": {
+            "type": "boolean",
+            "description": "Elegido en `rules/endpoints.json`."
+          },
+          "status": {
+            "type": "string",
+            "description": "Estado de la operación en las reglas: extracted, needs_review o edited."
+          }
+        }
+      },
+      "ModuleEndpoints": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "commit",
+          "endpoints"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "Commit de main del que salen."
+          },
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleEndpoint"
+            }
+          },
+          "module_id": {
+            "type": "string"
+          }
+        }
+      },
+      "ModuleEndpointsIn": {
+        "type": "object",
+        "description": "Los endpoints que se implementan (ids de operación). Sustituye la\nselección entera.",
+        "required": [
+          "selected"
+        ],
+        "properties": {
+          "selected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ModuleEndpointsSaved": {
+        "type": "object",
+        "required": [
+          "commit",
+          "warnings"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Avisos del validador (no impiden guardar)."
           }
         }
       },

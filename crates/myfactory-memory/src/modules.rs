@@ -841,6 +841,12 @@ impl Modules {
             StepStatus::Succeeded,
             if changed.is_empty() {
                 format!("Reglas de {} guardadas por {who} sin cambios", module.name)
+            } else if modules_with_rules_changes(&changed).is_empty() {
+                format!(
+                    "Reglas de {} editadas por {who} ({}): siguen aprobadas",
+                    module.name,
+                    names.join(", ")
+                )
             } else {
                 format!(
                     "Reglas de {} editadas por {who}: hay que volver a aprobarlas",
@@ -872,10 +878,15 @@ pub fn modules_with_rules_changes(changed: &[String]) -> Vec<String> {
             let mut parts = p.split('/');
             let module = parts.next()?;
             let in_rules = parts.next()? == "rules";
-            // Los escenarios son pruebas del Verifier: no cambian lo que se
-            // genera, así que no quitan la aprobación.
+            // Los escenarios son pruebas del Verifier y endpoints.json es la
+            // selección del paso Plan: no cambian las reglas, así que no
+            // quitan la aprobación.
             let file = parts.next();
-            (in_rules && file != Some(myfactory_rules::SCENARIOS)).then(|| module.to_owned())
+            let keeps = matches!(
+                file,
+                Some(myfactory_rules::SCENARIOS | myfactory_rules::ENDPOINTS)
+            );
+            (in_rules && !keeps).then(|| module.to_owned())
         })
         .collect();
     names.into_iter().collect()
@@ -984,6 +995,7 @@ mod tests {
             ["api"]
         );
         assert!(changed(&["api/rules/scenarios.json"]).is_empty());
+        assert!(changed(&["api/rules/endpoints.json"]).is_empty());
         assert_eq!(
             changed(&["api/rules/scenarios.json", "auth/rules/operations.json"]),
             ["auth"]

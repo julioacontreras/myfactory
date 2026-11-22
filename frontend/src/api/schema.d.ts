@@ -151,6 +151,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/modules/{module_id}/endpoints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Los endpoints de una api para el paso Plan: sus operaciones públicas, si
+         *     están elegidas en `rules/endpoints.json` y si ya se implementaron (están
+         *     en un plan en marcha o terminado). Sin `endpoints.json`, ninguno elegido.
+         */
+        get: operations["get_module_endpoints"];
+        /**
+         * Guarda los endpoints que se implementan (`rules/endpoints.json`), en un
+         *     commit. No quita la aprobación de las reglas. El plan siguiente genera
+         *     solo esos endpoints y planifica los que no estaban implementados.
+         */
+        put: operations["save_module_endpoints"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/modules/{module_id}/export.zip": {
         parameters: {
             query?: never;
@@ -580,8 +606,9 @@ export interface paths {
         put?: never;
         /**
          * Aprueba el reparto guardado y escribe el DDL de cada servicio
-         *     (`databases/<nombre>/split/<módulo>.sql`). Falla si queda alguna tabla
-         *     sin dueño.
+         *     (`databases/<nombre>/split/<módulo>.sql`). Las tablas sin dueño se quedan
+         *     fuera hasta que se les asigne uno. Se puede aprobar otra vez: vuelve a
+         *     escribir el DDL y a extraer las reglas de los dueños.
          */
         post: operations["approve_database_split"];
         delete?: never;
@@ -1302,6 +1329,8 @@ export interface components {
              * @description Ciclos por tarea si no se eligen al aprobar.
              */
             default_cycles: number;
+            /** @description En una api, los endpoints elegidos cuando se planificó. */
+            endpoints: string[];
             error: string;
             id: string;
             /** @description Módulo del plan (vacío en los planes anteriores a los módulos). */
@@ -1736,6 +1765,43 @@ export interface components {
             status_detail?: string | null;
             /** Format: date-time */
             updated_at?: string | null;
+        };
+        /**
+         * @description Un endpoint de una api (una operación pública de sus reglas) en el paso
+         *     Plan: si está elegido y si ya se implementó.
+         */
+        ModuleEndpoint: {
+            description: string;
+            /** @description En un plan en marcha o terminado: su código ya está en el módulo. */
+            implemented: boolean;
+            /** @description command o query. */
+            kind: string;
+            method: string;
+            /** @description Id de la operación en `operations.json`. */
+            operation: string;
+            path: string;
+            /** @description Elegido en `rules/endpoints.json`. */
+            selected: boolean;
+            /** @description Estado de la operación en las reglas: extracted, needs_review o edited. */
+            status: string;
+        };
+        ModuleEndpoints: {
+            /** @description Commit de main del que salen. */
+            commit: string;
+            endpoints: components["schemas"]["ModuleEndpoint"][];
+            module_id: string;
+        };
+        /**
+         * @description Los endpoints que se implementan (ids de operación). Sustituye la
+         *     selección entera.
+         */
+        ModuleEndpointsIn: {
+            selected: string[];
+        };
+        ModuleEndpointsSaved: {
+            commit: string;
+            /** @description Avisos del validador (no impiden guardar). */
+            warnings: string[];
         };
         ModuleEnv: {
             module: string;
@@ -2488,6 +2554,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Deploy"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_module_endpoints: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleEndpoints"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    save_module_endpoints: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleEndpointsIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleEndpointsSaved"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             404: {

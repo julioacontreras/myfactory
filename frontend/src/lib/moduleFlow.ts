@@ -2,6 +2,7 @@
 // generación (planificar y aprobar sus tareas) y código (generarlo). Aquí se
 // decide en qué punto está cada paso; ModuleFlow lo dibuja.
 import type { CodePlan, ModuleRules } from "../api/client";
+import { sameSet } from "./endpoints";
 import { extracting, needsApproval } from "./rules";
 
 export type StageId = "rules" | "plan" | "code";
@@ -15,7 +16,8 @@ export type Flow = {
   stages: Stage[];
   /** El primer paso sin terminar (el último si todo está hecho). */
   current: StageId;
-  /** El plan de generación es de las reglas aprobadas ahora (no de unas anteriores). */
+  /** El plan de generación es de las reglas aprobadas ahora (no de unas anteriores)
+   * y, en una api, de los endpoints elegidos ahora. */
   planIsCurrent: boolean;
 };
 
@@ -75,8 +77,19 @@ function codeStage(plan: CodePlan | null, ready: boolean): Stage {
   return { ...base, state: "done", detail: `Generado · ${of}` };
 }
 
-export function moduleFlow(rules: ModuleRules | null, codePlan: CodePlan | null): Flow {
-  const planIsCurrent = planMatchesRules(codePlan, rules);
+/** El plan es de los endpoints elegidos ahora (`null`: no es una api). */
+export function planMatchesEndpoints(plan: CodePlan | null, selection: Set<string> | null): boolean {
+  if (!plan || !selection) return true;
+  return sameSet(selection, plan.endpoints ?? []);
+}
+
+export function moduleFlow(
+  rules: ModuleRules | null,
+  codePlan: CodePlan | null,
+  selection: Set<string> | null = null,
+): Flow {
+  const planIsCurrent =
+    planMatchesRules(codePlan, rules) && planMatchesEndpoints(codePlan, selection);
   const plan = planIsCurrent ? codePlan : null;
   const r = rulesStage(rules);
   const p = planStage(plan, r.state === "done");

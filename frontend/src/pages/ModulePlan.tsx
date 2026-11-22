@@ -10,11 +10,13 @@ import {
   api,
   type CodePlan,
   type Module,
+  type ModuleEndpoint,
   type ModuleKind,
   type ModuleRules,
   type Step,
 } from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
+import { EndpointPicker } from "../components/EndpointPicker";
 import { ModuleFlow, type FlowAction } from "../components/ModuleFlow";
 import { ModuleRulesCard } from "../components/ModuleRules";
 import { ModuleStatusBadge } from "../components/ModuleStatus";
@@ -27,7 +29,8 @@ import {
   planTemplate,
   withoutComments,
 } from "../lib/planTemplates";
-import { moduleFlow, type StageId } from "../lib/moduleFlow";
+import { sameSet, savedSelection } from "../lib/endpoints";
+import { moduleFlow, planMatchesRules, type StageId } from "../lib/moduleFlow";
 import { extracting, needsApproval } from "../lib/rules";
 import { extractionChime, planChime, playChime, type Chime } from "../lib/sound";
 
@@ -212,6 +215,25 @@ function ModulePlan({ module }: { module: Module }) {
   useEffect(() => {
     loadRules().catch((e: Error) => setRulesError(e.message));
   }, [loadRules, lastRulesStep]);
+  // Una api elige en el paso Plan qué endpoints implementa: los guardados en
+  // rules/endpoints.json y los marcados ahora (sin guardar hasta planificar).
+  const isApi = module.kind === "api";
+  const [endpoints, setEndpoints] = useState<ModuleEndpoint[] | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [endpointsError, setEndpointsError] = useState<string | null>(null);
+  const [planBusy, setPlanBusy] = useState(false);
+  const saved = useMemo(() => (endpoints ? savedSelection(endpoints) : null), [endpoints]);
+  const loadEndpoints = useCallback(async () => {
+    if (!isApi) return;
+    const r = await api.getModuleEndpoints(module.id);
+    setEndpoints(r.endpoints);
+    setChosen(savedSelection(r.endpoints));
+  }, [isApi, module.id]);
+  const rulesApproved = !!rules?.approved;
+  useEffect(() => {
+    if (!rulesApproved) return;
+    loadEndpoints().catch((e: Error) => setEndpointsError(e.message));
+  }, [loadEndpoints, rulesApproved, rules?.commit, lastCodeStep]);
   // El estado del módulo (y su paso en curso) sigue a los pasos en vivo.
   useEffect(() => {
     if (lastRulesStep) void reloadModules().catch(() => {});
@@ -274,12 +296,26 @@ function ModulePlan({ module }: { module: Module }) {
       )
         return;
     }
+    if (isApi && chosen.size === 0) {
+      setFlowError("Marca en el paso Plan al menos un endpoint para implementar.");
+      setEndpointsError("Marca al menos un endpoint para implementar.");
+      setPicked("plan");
+      return;
+    }
     setFlowError(null);
+    setEndpointsError(null);
+    setPlanBusy(true);
     try {
+      // La selección se guarda antes de planificar: el plan la lee de main.
+      if (isApi && saved && !sameSet(saved, chosen))
+        await api.saveModuleEndpoints(module.id, [...chosen]);
       await api.createCodePlan(module.id);
-      await loadCodePlan();
+      await Promise.all([loadCodePlan(), loadEndpoints()]);
     } catch (e) {
       setFlowError((e as Error).message);
+      setEndpointsError((e as Error).message);
+    } finally {
+      setPlanBusy(false);
     }
   };
 
@@ -309,7 +345,9 @@ function ModulePlan({ module }: { module: Module }) {
 
   // Flujo Rules → Plan → Code: el paso en curso y el elegido para ver sus
   // detalles (vuelve al paso en curso cada vez que este avanza).
-  const flow = moduleFlow(rules, codePlan);
+  const flow = moduleFlow(rules, codePlan, isApi ? saved : null);
+  // Endpoints marcados que no son los del último plan: toca planificar.
+  const selectionChanged = isApi && !!codePlan && !sameSet(chosen, codePlan.endpoints ?? []);
   const [picked, setPicked] = useState<StageId | null>(null);
   useEffect(() => setPicked(null), [flow.current]);
   const shown = picked ?? flow.current;
@@ -340,12 +378,16 @@ function ModulePlan({ module }: { module: Module }) {
     }
     if (flow.current === "plan") {
       if (stage.state === "running") return null;
-      if (codePlan?.status === "proposed" && flow.planIsCurrent)
+      if (codePlan?.status === "proposed" && flow.planIsCurrent && !selectionChanged)
         return { label: "Revisar y aprobar", onClick: () => showDetails("plan") };
+      const none = isApi && chosen.size === 0;
       return {
         label: stage.state === "error" ? "Reintentar" : "Generar",
         onClick: () => void generate(),
-        title: "Planifica el código desde sus reglas aprobadas: propone tareas que apruebas",
+        disabled: none || planBusy,
+        title: none
+          ? "Marca abajo los endpoints que quieres implementar"
+          : "Planifica el código desde sus reglas aprobadas: propone tareas que apruebas",
       };
     }
     if (stage.state === "error")
@@ -358,8 +400,9 @@ function ModulePlan({ module }: { module: Module }) {
       <Card title={title}>
         {!flow.planIsCurrent && (
           <p className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
-            Este plan es anterior a las reglas aprobadas ahora. Pulsa Generar en Plan para planificar con las
-            actuales.
+            {planMatchesRules(codePlan, rules)
+              ? "Este plan es de otros endpoints. Pulsa Generar en Plan para planificar con los elegidos ahora."
+              : "Este plan es anterior a las reglas aprobadas ahora. Pulsa Generar en Plan para planificar con las actuales."}
           </p>
         )}
         <CodePlanPanel
@@ -412,6 +455,24 @@ function ModulePlan({ module }: { module: Module }) {
       );
     }
     const title = shown === "plan" ? "Plan de generación" : "Generación de código";
+    const picker = shown === "plan" && isApi && !blockedByRules && (
+      <EndpointPicker
+        endpoints={endpoints}
+        chosen={chosen}
+        onChange={setChosen}
+        onGenerate={() => void generate()}
+        dirty={!codePlan || selectionChanged || !flow.planIsCurrent}
+        busy={planBusy || codePlan?.status === "planning" || codePlan?.status === "running"}
+        error={endpointsError}
+      />
+    );
+    if (picker)
+      return (
+        <div className="space-y-4">
+          {picker}
+          {codePlanCard(title)}
+        </div>
+      );
     return (
       codePlanCard(title) || (
         <Card title={title}>
