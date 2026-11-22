@@ -15,6 +15,7 @@ import {
   type Step,
 } from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
+import { ModuleFlow, type FlowAction } from "../components/ModuleFlow";
 import { ModuleRulesCard } from "../components/ModuleRules";
 import { ModuleStatusBadge } from "../components/ModuleStatus";
 import { ModuleIrCard } from "../components/ModuleIr";
@@ -26,6 +27,7 @@ import {
   planTemplate,
   withoutComments,
 } from "../lib/planTemplates";
+import { moduleFlow, type StageId } from "../lib/moduleFlow";
 import { extracting, needsApproval } from "../lib/rules";
 import { extractionChime, planChime, playChime, type Chime } from "../lib/sound";
 
@@ -152,6 +154,7 @@ function ModulePlan({ module }: { module: Module }) {
   const [draft, setDraft] = useState(module.plan_markdown);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [flowError, setFlowError] = useState<string | null>(null);
 
   // Último plan de generación y sus tareas, al día con los pasos en vivo.
   const [codePlan, setCodePlan] = useState<CodePlan | null>(null);
@@ -271,12 +274,12 @@ function ModulePlan({ module }: { module: Module }) {
       )
         return;
     }
-    setError(null);
+    setFlowError(null);
     try {
       await api.createCodePlan(module.id);
       await loadCodePlan();
     } catch (e) {
-      setError((e as Error).message);
+      setFlowError((e as Error).message);
     }
   };
 
@@ -303,6 +306,126 @@ function ModulePlan({ module }: { module: Module }) {
       setBusy(false);
     }
   };
+
+  // Flujo Rules → Plan → Code: el paso en curso y el elegido para ver sus
+  // detalles (vuelve al paso en curso cada vez que este avanza).
+  const flow = moduleFlow(rules, codePlan);
+  const [picked, setPicked] = useState<StageId | null>(null);
+  useEffect(() => setPicked(null), [flow.current]);
+  const shown = picked ?? flow.current;
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const showDetails = (id: StageId) => {
+    setPicked(id);
+    detailsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const stage = flow.stages.find((s) => s.id === flow.current)!;
+  const noPlanText = !migrated && planIsBlank(module.plan_markdown);
+  const action: FlowAction | null = (() => {
+    if (flow.current === "rules") {
+      if (stage.state === "running")
+        return { label: "Parar", variant: "secondary", onClick: stopRules, disabled: rulesBusy };
+      if (needsApproval(rules))
+        return {
+          label: "Aprobar reglas",
+          onClick: () => void rulesAction(() => api.approveModuleRules(module.id)),
+          disabled: rulesBusy,
+          title: "Revisa las reglas (abajo) y apruébalas para planificar el código",
+        };
+      return {
+        label: stage.state === "error" ? "Reintentar" : "Generar",
+        onClick: extractRules,
+        disabled: rulesBusy || noPlanText,
+        title: noPlanText ? blockedReason : migrated ? "Extrae sus reglas del legacy" : "Escribe sus reglas desde el plan",
+      };
+    }
+    if (flow.current === "plan") {
+      if (stage.state === "running") return null;
+      if (codePlan?.status === "proposed" && flow.planIsCurrent)
+        return { label: "Revisar y aprobar", onClick: () => showDetails("plan") };
+      return {
+        label: stage.state === "error" ? "Reintentar" : "Generar",
+        onClick: () => void generate(),
+        title: "Planifica el código desde sus reglas aprobadas: propone tareas que apruebas",
+      };
+    }
+    if (stage.state === "error")
+      return { label: "Ver tareas", variant: "secondary", onClick: () => showDetails("code") };
+    return null;
+  })();
+
+  const codePlanCard = (title: string) =>
+    codePlan && (
+      <Card title={title}>
+        {!flow.planIsCurrent && (
+          <p className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
+            Este plan es anterior a las reglas aprobadas ahora. Pulsa Generar en Plan para planificar con las
+            actuales.
+          </p>
+        )}
+        <CodePlanPanel
+          key={`${codePlan.id}-${codePlan.status}-${codePlan.tasks.filter((t) => t.status === "proposed").length}`}
+          plan={codePlan}
+          projectId={project.id}
+          onChanged={loadCodePlan}
+          steps={steps}
+          previousPlanning={previousPlanning}
+        />
+      </Card>
+    );
+
+  const details = (() => {
+    if (shown === "rules") {
+      if (migrated || hasRules || !!rules?.extraction)
+        return (
+          <ModuleRulesCard
+            projectId={project.id}
+            source={migrated ? "legacy" : "plan"}
+            rules={rules}
+            progressStep={rulesProgress}
+            error={rulesError}
+            busy={rulesBusy}
+            onExtract={extractRules}
+            onApprove={() =>
+              void rulesAction(() => api.approveModuleRules(module.id))
+            }
+            onSave={async (file, value) => {
+              // Los errores del validador vuelven al editor (no se guarda nada).
+              setRulesBusy(true);
+              try {
+                await api.saveModuleRules(module.id, { [file]: value });
+                await Promise.all([loadRules(), reloadModules()]);
+              } finally {
+                setRulesBusy(false);
+              }
+            }}
+          />
+        );
+      return (
+        <Card title="Reglas">
+          <p className="text-sm text-muted">
+            {noPlanText
+              ? "Este módulo aún no tiene reglas. Escribe su plan (abajo): de él salen sus reglas, que revisas y apruebas aquí."
+              : "Este módulo aún no tiene reglas. Pulsa Generar para escribirlas desde su plan."}
+          </p>
+          <ErrorText error={rulesError} />
+        </Card>
+      );
+    }
+    const title = shown === "plan" ? "Plan de generación" : "Generación de código";
+    return (
+      codePlanCard(title) || (
+        <Card title={title}>
+          <p className="text-sm text-muted">
+            {blockedByRules
+              ? `${blockedReason}.`
+              : shown === "plan"
+                ? "Sin planificar todavía. Pulsa Generar: se proponen las tareas que apruebas antes de escribir el código."
+                : "Aprueba el plan de generación para empezar a escribir el código."}
+          </p>
+        </Card>
+      )
+    );
+  })();
 
   return (
     <>
@@ -345,32 +468,18 @@ function ModulePlan({ module }: { module: Module }) {
           </a>
         </div>
       </div>
-      {(migrated || hasRules || !!rules?.extraction) && (
-        <div className="mb-6">
-          <ModuleRulesCard
-            projectId={project.id}
-            source={migrated ? "legacy" : "plan"}
-            rules={rules}
-            progressStep={rulesProgress}
-            error={rulesError}
-            busy={rulesBusy}
-            onExtract={extractRules}
-            onApprove={() =>
-              void rulesAction(() => api.approveModuleRules(module.id))
-            }
-            onSave={async (file, value) => {
-              // Los errores del validador vuelven al editor (no se guarda nada).
-              setRulesBusy(true);
-              try {
-                await api.saveModuleRules(module.id, { [file]: value });
-                await Promise.all([loadRules(), reloadModules()]);
-              } finally {
-                setRulesBusy(false);
-              }
-            }}
-          />
-        </div>
-      )}
+      <div className="mb-6">
+        <ModuleFlow
+          flow={flow}
+          selected={shown}
+          onSelect={setPicked}
+          action={action}
+        />
+        <ErrorText error={flowError} />
+      </div>
+      <div ref={detailsRef} className="mb-6 scroll-mt-4">
+        {details}
+      </div>
       <div className="mb-6">
         <ModuleIrCard
           moduleId={module.id}
@@ -404,17 +513,6 @@ function ModulePlan({ module }: { module: Module }) {
                   }}
                 >
                   Editar
-                </Button>
-                <Button
-                  onClick={generate}
-                  disabled={codePlan?.status === "planning" || blockedByRules}
-                  title={
-                    blockedByRules
-                      ? blockedReason
-                      : "Genera el código desde sus reglas aprobadas; lo que no sale de ellas lo planifica el LLM en tareas que apruebas"
-                  }
-                >
-                  Generar
                 </Button>
               </>
             )}
@@ -452,20 +550,6 @@ function ModulePlan({ module }: { module: Module }) {
         )}
         <ErrorText error={error} />
       </Card>
-      {codePlan && (
-        <div className="mt-6">
-          <Card title="Generación de código">
-            <CodePlanPanel
-              key={`${codePlan.id}-${codePlan.status}-${codePlan.tasks.filter((t) => t.status === "proposed").length}`}
-              plan={codePlan}
-              projectId={project.id}
-              onChanged={loadCodePlan}
-              steps={steps}
-              previousPlanning={previousPlanning}
-            />
-          </Card>
-        </div>
-      )}
     </>
   );
 }
