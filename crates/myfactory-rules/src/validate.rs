@@ -174,6 +174,20 @@ fn words(s: &str) -> BTreeSet<String> {
     out
 }
 
+/// Nombres de una salida que solo envuelve otra cosa sin decir qué.
+const OPAQUE_NAMES: &[&str] = &[
+    "result", "results", "data", "payload", "response", "body", "json", "value", "output",
+    "content", "raw",
+];
+
+/// Un único texto con nombre de envoltorio (`result`, `data`…): lleva dentro
+/// un JSON (u otro formato) que el contrato no describe.
+fn is_opaque(a: &Attribute) -> bool {
+    a.value_type == ValueType::String
+        && !a.many
+        && OPAQUE_NAMES.contains(&a.id.to_ascii_lowercase().as_str())
+}
+
 /// Valida las reglas ya leídas.
 pub fn validate(set: &RuleSet, opts: &Options) -> Report {
     let mut v = V {
@@ -886,6 +900,21 @@ impl<'a> V<'a> {
                         );
                     }
                 }
+            }
+            if o.exposure == Exposure::Internal
+                && let [only] = o.output.as_slice()
+                && is_opaque(only)
+            {
+                self.err(
+                    f,
+                    &format!("{p}.output"),
+                    format!(
+                        "`{}` es un texto opaco: el .proto no dice qué lleva y cada \
+                         módulo que llame lo interpretará a su manera. Declara los \
+                         campos de la salida (o un `ref` a un término)",
+                        only.id
+                    ),
+                );
             }
             if o.kind == OperationKind::Event && !o.output.is_empty() {
                 self.err(
