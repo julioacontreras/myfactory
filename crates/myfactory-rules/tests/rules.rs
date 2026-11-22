@@ -740,3 +740,83 @@ fn config_json_round_trip_and_duplicates() {
     assert!(msgs.iter().any(|m| m.contains("repetido")), "{msgs:?}");
     assert!(msgs.iter().any(|m| m.contains("secreto")), "{msgs:?}");
 }
+
+/// El ejemplo como un módulo `api`: sus operaciones son públicas.
+fn api_files() -> BTreeMap<String, String> {
+    let mut files = fixture_files();
+    let mut ops: Value = serde_json::from_str(&files["operations.json"]).unwrap();
+    for o in ops["operations"].as_array_mut().unwrap() {
+        o["exposure"] = "public".into();
+    }
+    files.insert("operations.json".into(), ops.to_string());
+    files
+}
+
+fn op_ids(set: &RuleSet) -> Vec<&str> {
+    set.operations
+        .iter()
+        .flat_map(|o| &o.operations)
+        .map(|o| o.id.as_str())
+        .collect()
+}
+
+#[test]
+fn endpoints_select_what_is_generated() {
+    // Sin endpoints.json no hay ningún endpoint elegido; el evento se queda.
+    let (set, issues) = RuleSet::parse(&api_files());
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(op_ids(&set.selected()), ["OrderConfirmed"]);
+
+    let mut files = api_files();
+    let chosen = myfactory_rules::Endpoints::with_selected(["GetOrder", "GetOrder"]);
+    files.insert(
+        "endpoints.json".into(),
+        serde_json::to_string(&chosen).unwrap(),
+    );
+    let (set, issues) = RuleSet::parse(&files);
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(set.endpoints.as_ref().unwrap().endpoints.len(), 1);
+    assert_eq!(op_ids(&set.selected()), ["GetOrder", "OrderConfirmed"]);
+    let report = validate(&set, &Options::default());
+    assert!(report.is_valid(), "{report}");
+    assert_eq!(report.warnings().count(), 0, "{report}");
+    let (again, issues) = RuleSet::parse(&set.to_files());
+    assert!(issues.is_empty());
+    assert_eq!(set, again);
+
+    // Las operaciones internas (un service) no se filtran.
+    let (set, _) = RuleSet::parse(&fixture_files());
+    assert_eq!(op_ids(&set.selected()), op_ids(&set));
+}
+
+#[test]
+fn endpoints_are_checked() {
+    let mut files = api_files();
+    files.insert(
+        "endpoints.json".into(),
+        serde_json::json!({
+            "version": "rules/v1",
+            "endpoints": [
+                {"operation": "Missing", "status": "selected"},
+                {"operation": "OrderConfirmed", "status": "selected"},
+                {"operation": "GetOrder", "status": "excluded"},
+                {"operation": "GetOrder", "status": "selected"}
+            ]
+        })
+        .to_string(),
+    );
+    let (set, issues) = RuleSet::parse(&files);
+    assert!(issues.is_empty(), "{issues:?}");
+    let r = validate(&set, &Options::default());
+    assert!(
+        has_error(&r, "endpoints.json", "endpoints[3]", "repetido"),
+        "{r}"
+    );
+    let warned = |path: &str, msg: &str| {
+        r.warnings().any(|i| {
+            i.file == "endpoints.json" && i.path.starts_with(path) && i.message.contains(msg)
+        })
+    };
+    assert!(warned("endpoints[0]", "no existe"), "{r}");
+    assert!(warned("endpoints[1]", "no es un endpoint"), "{r}");
+}

@@ -227,6 +227,47 @@ pub struct ModuleRulesSaved {
     pub warnings: Vec<String>,
 }
 
+/// Un endpoint de una api (una operación pública de sus reglas) en el paso
+/// Plan: si está elegido y si ya se implementó.
+#[derive(Serialize, ToSchema)]
+pub struct ModuleEndpoint {
+    /// Id de la operación en `operations.json`.
+    pub operation: String,
+    pub method: String,
+    pub path: String,
+    pub description: String,
+    /// command o query.
+    pub kind: String,
+    /// Estado de la operación en las reglas: extracted, needs_review o edited.
+    pub status: String,
+    /// Elegido en `rules/endpoints.json`.
+    pub selected: bool,
+    /// En un plan en marcha o terminado: su código ya está en el módulo.
+    pub implemented: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ModuleEndpoints {
+    pub module_id: String,
+    /// Commit de main del que salen.
+    pub commit: String,
+    pub endpoints: Vec<ModuleEndpoint>,
+}
+
+/// Los endpoints que se implementan (ids de operación). Sustituye la
+/// selección entera.
+#[derive(Deserialize, ToSchema)]
+pub struct ModuleEndpointsIn {
+    pub selected: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ModuleEndpointsSaved {
+    pub commit: String,
+    /// Avisos del validador (no impiden guardar).
+    pub warnings: Vec<String>,
+}
+
 /// Las reglas de un módulo: sus ficheros en main, si están aprobadas y la
 /// última extracción.
 #[derive(Serialize, ToSchema)]
@@ -812,6 +853,8 @@ pub struct CodePlan {
     pub default_cycles: i32,
     /// Cambio pedido con un prompt ('' = el plan completo del módulo).
     pub request: String,
+    /// En una api, los endpoints elegidos cuando se planificó.
+    pub endpoints: Vec<String>,
     /// Vacío en los listados.
     pub tasks: Vec<CodeTask>,
     pub created_at: Option<DateTime<Utc>>,
@@ -837,6 +880,7 @@ impl From<myfactory_proto::code::v1::Plan> for CodePlan {
             planning_seconds: p.planning_ms as f64 / 1000.0,
             default_cycles: p.default_cycles,
             request: p.request,
+            endpoints: p.endpoints,
             created_at: ts(p.created_at),
             updated_at: ts(p.updated_at),
             tasks: p.tasks.into_iter().map(Into::into).collect(),

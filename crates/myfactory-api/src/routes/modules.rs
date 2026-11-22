@@ -13,8 +13,9 @@ use myfactory_rpc::json::{json_to_struct, struct_to_json};
 
 use crate::error::{ApiError, ApiResult, ErrorBody};
 use crate::models::{
-    JsonObject, Module, ModuleList, ModulePatch, ModuleRename, ModuleRules, ModuleRulesIn,
-    ModuleRulesSaved, ModulesIn, RulesExtraction, kind_to_proto,
+    JsonObject, Module, ModuleEndpoint, ModuleEndpoints, ModuleEndpointsIn, ModuleEndpointsSaved,
+    ModuleList, ModulePatch, ModuleRename, ModuleRules, ModuleRulesIn, ModuleRulesSaved, ModulesIn,
+    RulesExtraction, kind_to_proto,
 };
 use crate::state::AppState;
 
@@ -687,6 +688,197 @@ pub async fn get_module_rules(
         rules_approved_by: module.rules_approved_by,
         rules_approved_at: module.rules_approved_at,
         extraction,
+    }))
+}
+
+/// Los ficheros `.json` de `<módulo>/rules/` en main, por nombre, y el
+/// commit. Vacío si todavía no hay repositorio o reglas.
+async fn read_rules_files(
+    s: &AppState,
+    module: &mem::Module,
+) -> ApiResult<(String, std::collections::BTreeMap<String, String>)> {
+    let listed = s
+        .workspace
+        .clone()
+        .list_files(mem::ListFilesRequest {
+            project_id: module.project_id.clone(),
+            commit: String::new(),
+            prefix: format!("{}/rules", module.path),
+            recursive: false,
+        })
+        .await;
+    let (commit, paths) = match listed {
+        Ok(r) => {
+            let r = r.into_inner();
+            let paths: Vec<String> = r
+                .entries
+                .into_iter()
+                .filter(|e| !e.is_dir && e.path.ends_with(".json"))
+                .map(|e| e.path)
+                .collect();
+            (r.commit, paths)
+        }
+        Err(e) if e.code() == tonic::Code::NotFound => (String::new(), Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut files = std::collections::BTreeMap::new();
+    if !paths.is_empty() {
+        let read = s
+            .workspace
+            .clone()
+            .read_files(mem::ReadFilesRequest {
+                project_id: module.project_id.clone(),
+                commit: commit.clone(),
+                paths,
+            })
+            .await?
+            .into_inner();
+        for f in read.files {
+            let name = f.path.rsplit('/').next().unwrap_or_default().to_owned();
+            files.insert(name, String::from_utf8_lossy(&f.content).into_owned());
+        }
+    }
+    Ok((commit, files))
+}
+
+/// Los endpoints de una api para el paso Plan: sus operaciones públicas, si
+/// están elegidas en `rules/endpoints.json` y si ya se implementaron (están
+/// en un plan en marcha o terminado). Sin `endpoints.json`, ninguno elegido.
+#[utoipa::path(get, path = "/api/modules/{module_id}/endpoints", tag = TAG,
+    responses((status = 200, body = ModuleEndpoints), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody)))]
+pub async fn get_module_endpoints(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+) -> ApiResult<Json<ModuleEndpoints>> {
+    let module = s
+        .modules
+        .clone()
+        .get_module(mem::GetModuleRequest {
+            module_id: module_id.clone(),
+        })
+        .await?
+        .into_inner();
+    if module.kind() != mem::ModuleKind::Api {
+        return Err(ApiError::bad_request(
+            "solo un módulo api tiene endpoints que elegir",
+        ));
+    }
+    let (commit, files) = read_rules_files(&s, &module).await?;
+    let (set, _) = myfactory_rules::RuleSet::parse(&files);
+    let chosen = set
+        .endpoints
+        .as_ref()
+        .map(|e| e.selected())
+        .unwrap_or_default();
+    let plans = s
+        .code
+        .clone()
+        .list_plans(code::ListPlansRequest {
+            project_id: module.project_id.clone(),
+            page_size: 100,
+            module_id: module_id.clone(),
+        })
+        .await?
+        .into_inner()
+        .plans;
+    let implemented: std::collections::BTreeSet<String> = plans
+        .into_iter()
+        .filter(|p| {
+            matches!(
+                p.status(),
+                code::PlanStatus::Running | code::PlanStatus::Done
+            )
+        })
+        .flat_map(|p| p.endpoints)
+        .collect();
+    // La ruta de cada uno, como la genera el codegen.
+    let routes: std::collections::BTreeMap<String, (String, String)> =
+        myfactory_ir::lower(&module.name, &set)
+            .map(|ir| {
+                ir.operations
+                    .into_iter()
+                    .filter_map(|o| Some((o.id, o.http?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+    let endpoints = set
+        .endpoint_operations()
+        .map(|o| {
+            let (method, path) = routes.get(&o.id).cloned().unwrap_or_else(|| match &o.http {
+                Some(h) => (h.method.as_str().to_owned(), h.path.clone()),
+                None => ("POST".to_owned(), String::new()),
+            });
+            ModuleEndpoint {
+                operation: o.id.clone(),
+                method,
+                path,
+                description: o.description.clone(),
+                kind: enum_str(&o.kind),
+                status: enum_str(&o.status),
+                selected: chosen.contains(o.id.as_str()),
+                implemented: implemented.contains(&o.id),
+            }
+        })
+        .collect();
+    Ok(Json(ModuleEndpoints {
+        module_id,
+        commit,
+        endpoints,
+    }))
+}
+
+/// Un enum de las reglas como su texto en el JSON (`needs_review`).
+fn enum_str<T: serde::Serialize>(v: &T) -> String {
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Guarda los endpoints que se implementan (`rules/endpoints.json`), en un
+/// commit. No quita la aprobación de las reglas. El plan siguiente genera
+/// solo esos endpoints y planifica los que no estaban implementados.
+#[utoipa::path(put, path = "/api/modules/{module_id}/endpoints", tag = TAG,
+    request_body = ModuleEndpointsIn,
+    responses((status = 200, body = ModuleEndpointsSaved), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn save_module_endpoints(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+    Json(body): Json<ModuleEndpointsIn>,
+) -> ApiResult<Json<ModuleEndpointsSaved>> {
+    ensure_idle(&s, &module_id, "elegir los endpoints de").await?;
+    let module = s
+        .modules
+        .clone()
+        .get_module(mem::GetModuleRequest {
+            module_id: module_id.clone(),
+        })
+        .await?
+        .into_inner();
+    if module.kind() != mem::ModuleKind::Api {
+        return Err(ApiError::bad_request(
+            "solo un módulo api tiene endpoints que elegir",
+        ));
+    }
+    let chosen =
+        myfactory_rules::Endpoints::with_selected(body.selected.iter().map(String::as_str));
+    let content = serde_json::to_string(&chosen)
+        .map_err(|e| ApiError::from(anyhow::anyhow!("endpoints.json: {e}")))?;
+    let r = s
+        .modules
+        .clone()
+        .save_rules(mem::SaveRulesRequest {
+            module_id,
+            files: [(myfactory_rules::ENDPOINTS.to_owned(), content)].into(),
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(ModuleEndpointsSaved {
+        commit: r.commit,
+        warnings: r.warnings,
     }))
 }
 

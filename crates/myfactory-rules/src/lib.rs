@@ -10,6 +10,8 @@
 //! - `screens.json`: pantallas (solo módulos `frontend`).
 //! - `scenarios.json`: recorridos de prueba con estado (los ejecuta el
 //!   Verifier; no los usa el generador).
+//! - `endpoints.json`: qué endpoints de un módulo `api` se implementan (se
+//!   elige en el paso Plan; ver [`RuleSet::selected`]).
 //! - `config.json`: la configuración que lee el legacy (variables de entorno
 //!   y ficheros de configuración). La escribe la extracción sin LLM
 //!   ([`config`]).
@@ -45,8 +47,9 @@ pub const OPERATIONS: &str = "operations.json";
 pub const SCREENS: &str = "screens.json";
 pub const SCENARIOS: &str = "scenarios.json";
 pub const CONFIG: &str = "config.json";
-pub const FILES: [&str; 7] = [
-    VOCABULARY, RULES, DECISIONS, OPERATIONS, SCREENS, SCENARIOS, CONFIG,
+pub const ENDPOINTS: &str = "endpoints.json";
+pub const FILES: [&str; 8] = [
+    VOCABULARY, RULES, DECISIONS, OPERATIONS, SCREENS, SCENARIOS, CONFIG, ENDPOINTS,
 ];
 
 /// Las reglas de un módulo. Cada fichero es opcional.
@@ -59,6 +62,7 @@ pub struct RuleSet {
     pub screens: Option<Screens>,
     pub scenarios: Option<Scenarios>,
     pub config: Option<ConfigFile>,
+    pub endpoints: Option<Endpoints>,
 }
 
 impl RuleSet {
@@ -78,6 +82,7 @@ impl RuleSet {
                 SCREENS => set.screens = parse_file(name, content, &mut issues),
                 SCENARIOS => set.scenarios = parse_file(name, content, &mut issues),
                 CONFIG => set.config = parse_file(name, content, &mut issues),
+                ENDPOINTS => set.endpoints = parse_file(name, content, &mut issues),
                 other => issues.push(Issue::error(
                     other,
                     "",
@@ -124,6 +129,7 @@ impl RuleSet {
         put(&mut out, SCREENS, &self.screens);
         put(&mut out, SCENARIOS, &self.scenarios);
         put(&mut out, CONFIG, &self.config);
+        put(&mut out, ENDPOINTS, &self.endpoints);
         out
     }
 
@@ -135,6 +141,34 @@ impl RuleSet {
             && self.screens.is_none()
             && self.scenarios.is_none()
             && self.config.is_none()
+            && self.endpoints.is_none()
+    }
+
+    /// Las reglas de un módulo `api` con solo los endpoints elegidos en
+    /// `endpoints.json`: las operaciones públicas que no están seleccionadas
+    /// desaparecen (sin `endpoints.json`, todas). Las internas y los eventos
+    /// se quedan. El generador y el Verifier usan este mismo filtro, así
+    /// nunca prueban lo que no se generó.
+    pub fn selected(&self) -> RuleSet {
+        let mut out = self.clone();
+        let chosen = self
+            .endpoints
+            .as_ref()
+            .map(|e| e.selected())
+            .unwrap_or_default();
+        if let Some(ops) = &mut out.operations {
+            ops.operations
+                .retain(|o| !is_endpoint(o) || chosen.contains(o.id.as_str()));
+        }
+        out
+    }
+
+    /// Las operaciones que son endpoints: públicas y que no son eventos.
+    pub fn endpoint_operations(&self) -> impl Iterator<Item = &Operation> {
+        self.operations
+            .iter()
+            .flat_map(|o| &o.operations)
+            .filter(|o| is_endpoint(o))
     }
 
     pub fn term(&self, id: &str) -> Option<&Term> {
@@ -160,6 +194,11 @@ impl RuleSet {
             .iter()
             .find(|o| o.id == id)
     }
+}
+
+/// Una operación que es un endpoint del módulo: pública y no evento.
+pub fn is_endpoint(o: &Operation) -> bool {
+    o.exposure == Exposure::Public && o.kind != OperationKind::Event
 }
 
 fn parse_file<T: DeserializeOwned>(

@@ -38,13 +38,15 @@ pub struct PlanRow {
     pub planning_ms: i64,
     /// Cambio pedido con un prompt ('' = el plan completo del módulo).
     pub request: String,
+    /// En una api, los endpoints elegidos cuando se planificó.
+    pub endpoints: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 const PLAN_COLUMNS: &str = "id, project_id, module_id, module_name, module_analysis, status, \
     error, base_commit, requested_by, plan_markdown, llm_settings, cost_micros, created_at, \
-    updated_at, module_kind, rules_commit, tokens_read, tokens_written, planning_ms, request";
+    updated_at, module_kind, rules_commit, tokens_read, tokens_written, planning_ms, request, endpoints";
 
 impl PlanRow {
     fn from_row(r: &PgRow) -> sqlx::Result<Self> {
@@ -67,6 +69,7 @@ impl PlanRow {
             tokens_written: r.try_get("tokens_written")?,
             planning_ms: r.try_get("planning_ms")?,
             request: r.try_get("request")?,
+            endpoints: r.try_get("endpoints")?,
             created_at: r.try_get("created_at")?,
             updated_at: r.try_get("updated_at")?,
         })
@@ -103,6 +106,7 @@ impl PlanRow {
             module_id: self.module_id.map(|m| m.to_string()).unwrap_or_default(),
             module_name: self.module_name.clone(),
             request: self.request.clone(),
+            endpoints: self.endpoints.clone(),
         }
     }
 }
@@ -391,6 +395,33 @@ pub async fn module_has_done_plan(pool: &PgPool, module_id: Uuid) -> sqlx::Resul
     )
     .bind(module_id)
     .fetch_one(pool)
+    .await
+}
+
+/// Endpoints elegidos cuando se planificó (una api).
+pub async fn set_plan_endpoints(pool: &PgPool, id: Uuid, endpoints: &[String]) -> sqlx::Result<()> {
+    sqlx::query("UPDATE plans SET endpoints = $2 WHERE id = $1")
+        .bind(id)
+        .bind(endpoints)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Endpoints ya implementados en el módulo: los de sus otros planes en
+/// marcha o terminados.
+pub async fn implemented_endpoints(
+    pool: &PgPool,
+    module_id: Uuid,
+    except: Uuid,
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT unnest(endpoints) FROM plans \
+         WHERE module_id = $1 AND id <> $2 AND status IN ('running', 'done')",
+    )
+    .bind(module_id)
+    .bind(except)
+    .fetch_all(pool)
     .await
 }
 
