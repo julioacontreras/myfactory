@@ -14,7 +14,7 @@
 //! - la comprobación fija del verificador: cada regla o decisión que cita
 //!   una tarea aparece en el código del módulo, en sus tests ([`missing`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -426,16 +426,25 @@ pub struct Pending {
 
 /// Qué operaciones están generadas enteras, cuáles solo les faltan sus pasos
 /// `call` y cuáles se escriben a mano.
-pub fn pending(module: &str, set: &RuleSet) -> Option<Pending> {
+///
+/// `new`: en una api, los endpoints que este plan añade a los que ya se
+/// implementaron. Si no está vacío, solo ellos llevan tarea; los demás se
+/// listan aparte para que el planificador no los toque. Vacío = todas.
+pub fn pending(module: &str, set: &RuleSet, new: &BTreeSet<String>) -> Option<Pending> {
     use myfactory_rules::{DependencyKind, OperationKind};
     let ir = myfactory_ir::lower(module, set).ok()?;
     let mut text = String::new();
+    let mut done = Vec::new();
     let mut nothing = true;
     for op in ir
         .operations
         .iter()
         .filter(|o| o.kind != OperationKind::Event)
     {
+        if !new.is_empty() && !new.contains(&op.id) {
+            done.push(format!("- {}", op.id));
+            continue;
+        }
         let file = format!("{module}/src/ops/{}.rs", op.fn_name);
         let line = match &op.flow {
             Some(f) if f.hooks.is_empty() => format!(
@@ -465,6 +474,14 @@ pub fn pending(module: &str, set: &RuleSet) -> Option<Pending> {
         };
         text.push_str(&line);
         text.push('\n');
+    }
+    if !done.is_empty() {
+        text = format!(
+            "Endpoints nuevos en este plan (solo estos llevan tareas):\n{text}\n\
+             Ya implementados en planes anteriores: no se tocan ni llevan tarea \
+             (su código ya está en el módulo):\n{}\n",
+            done.join("\n")
+        );
     }
     // A quién llama: los pasos `call` que lo usan lo hacen con esto.
     let deps = set.operations.iter().flat_map(|o| &o.dependencies);
@@ -701,7 +718,7 @@ mod tests {
         }
         // La tienda: sus dos operaciones tienen flujo completo.
         let (set, _) = RuleSet::parse(&files);
-        let p = pending("pedidos", &set).unwrap();
+        let p = pending("pedidos", &set, &BTreeSet::new()).unwrap();
         assert!(p.nothing, "{}", p.text);
         // Sus dependencias van al planificador; las pendientes, como stub.
         let mut v: serde_json::Value = serde_json::from_str(&files["operations.json"]).unwrap();
@@ -709,7 +726,7 @@ mod tests {
         let mut with_deps = files.clone();
         with_deps.insert("operations.json".into(), v.to_string());
         let (set2, _) = RuleSet::parse(&with_deps);
-        let p2 = pending("pedidos", &set2).unwrap();
+        let p2 = pending("pedidos", &set2, &BTreeSet::new()).unwrap();
         assert!(
             p2.text
                 .contains("- payment_service: servicio interno PENDIENTE"),
@@ -722,7 +739,7 @@ mod tests {
         v["operations"][1].as_object_mut().unwrap().remove("flow");
         files.insert("operations.json".into(), v.to_string());
         let (set, _) = RuleSet::parse(&files);
-        let p = pending("pedidos", &set).unwrap();
+        let p = pending("pedidos", &set, &BTreeSet::new()).unwrap();
         assert!(!p.nothing);
         assert!(
             p.text.contains(
@@ -731,6 +748,44 @@ mod tests {
             "{}",
             p.text
         );
+    }
+
+    #[test]
+    fn pending_only_new_endpoints() {
+        let mut files = std::collections::BTreeMap::new();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../myfactory-rules/tests/fixtures/shop/rules");
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            files.insert(
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read_to_string(e.path()).unwrap(),
+            );
+        }
+        // Sin el flujo de GetOrder: a mano. ConfirmOrder ya estaba.
+        let mut v: serde_json::Value = serde_json::from_str(&files["operations.json"]).unwrap();
+        v["operations"][1].as_object_mut().unwrap().remove("flow");
+        files.insert("operations.json".into(), v.to_string());
+        let (set, _) = RuleSet::parse(&files);
+        let only_confirm = BTreeSet::from(["ConfirmOrder".to_owned()]);
+        let p = pending("pedidos", &set, &only_confirm).unwrap();
+        // GetOrder se escribe a mano, pero no es nueva: no hay nada que planificar.
+        assert!(p.nothing, "{}", p.text);
+        assert!(
+            p.text.starts_with("Endpoints nuevos en este plan"),
+            "{}",
+            p.text
+        );
+        assert!(
+            p.text.contains("Ya implementados en planes anteriores"),
+            "{}",
+            p.text
+        );
+        assert!(p.text.contains("\n- GetOrder\n"), "{}", p.text);
+        let only_get = BTreeSet::from(["GetOrder".to_owned()]);
+        let p = pending("pedidos", &set, &only_get).unwrap();
+        assert!(!p.nothing, "{}", p.text);
+        assert!(p.text.contains("- GetOrder: sin flujo"), "{}", p.text);
+        assert!(p.text.contains("\n- ConfirmOrder\n"), "{}", p.text);
     }
 
     #[test]

@@ -105,6 +105,9 @@ message Plan {
   int32 default_cycles = 16;              // ciclos por tarea si no se eligen (cycles_per_task del plan)
   // Cambio pedido con un prompt ('' = el plan completo del módulo).
   string request = 17;
+  // En una api, los endpoints (ids de operación) elegidos en
+  // rules/endpoints.json cuando se planificó.
+  repeated string endpoints = 18;
 }
 
 message CreatePlanRequest {

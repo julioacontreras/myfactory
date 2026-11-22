@@ -603,6 +603,61 @@ pub struct Scenarios {
     pub scenarios: Vec<Scenario>,
 }
 
+/// `endpoints.json`: qué endpoints de un módulo `api` se implementan. Lo
+/// escribe la persona en el paso Plan. Una operación pública que no está en
+/// la lista no se implementa: ni ruta, ni esqueleto, ni casos del Verifier.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Endpoints {
+    pub version: String,
+    pub endpoints: Vec<EndpointChoice>,
+}
+
+/// La elección de un endpoint: el id de su operación y su estado.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct EndpointChoice {
+    /// Id de la operación en `operations.json`.
+    pub operation: String,
+    pub status: EndpointStatus,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EndpointStatus {
+    /// Se implementa.
+    Selected,
+    /// Se ha descartado a propósito.
+    Excluded,
+}
+
+impl Endpoints {
+    /// Una selección con estos ids (los demás no aparecen).
+    pub fn with_selected<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut seen = std::collections::BTreeSet::new();
+        Endpoints {
+            version: VERSION.to_owned(),
+            endpoints: ids
+                .into_iter()
+                .filter(|id| seen.insert(*id))
+                .map(|id| EndpointChoice {
+                    operation: id.to_owned(),
+                    status: EndpointStatus::Selected,
+                })
+                .collect(),
+        }
+    }
+
+    /// Ids de las operaciones seleccionadas.
+    pub fn selected(&self) -> std::collections::BTreeSet<&str> {
+        self.endpoints
+            .iter()
+            .filter(|e| e.status == EndpointStatus::Selected)
+            .map(|e| e.operation.as_str())
+            .collect()
+    }
+}
+
 /// Un recorrido: pasos en orden; el primero que falla corta el resto.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]

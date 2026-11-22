@@ -78,4 +78,14 @@ describe("moduleFlow", () => {
     expect(f.planIsCurrent).toBe(false);
     expect(states(f)).toEqual(["done", "todo", "pending"]);
   });
+
+  it("en una api, un plan de otros endpoints no cuenta", () => {
+    const done = { ...plan("done", [task("integrated")]), endpoints: ["Login"] } as CodePlan;
+    expect(moduleFlow(approved, done, new Set(["Login"])).planIsCurrent).toBe(true);
+    const more = moduleFlow(approved, done, new Set(["Login", "Logout"]));
+    expect(more.planIsCurrent).toBe(false);
+    expect(states(more)).toEqual(["done", "todo", "pending"]);
+    // Sin selección (no es una api), solo cuentan las reglas.
+    expect(moduleFlow(approved, done).planIsCurrent).toBe(true);
+  });
 });
