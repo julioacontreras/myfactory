@@ -171,6 +171,32 @@ pub fn install_command(
     Some((cmd.to_vec(), inputs.to_vec()))
 }
 
+/// Ficheros de bloqueo que puede crear la instalación de cada ecosistema.
+pub fn lockfiles(eco: &Ecosystem) -> &'static [&'static str] {
+    match eco {
+        Ecosystem::Node => &["package-lock.json", "yarn.lock", "pnpm-lock.yaml"],
+        Ecosystem::Python => &[],
+        Ecosystem::Go => &["go.sum"],
+        Ecosystem::Rust => &["Cargo.lock"],
+    }
+}
+
+/// Copia de `from` a `to` los ficheros de bloqueo que creó la instalación y
+/// que `to` no tiene, para que entren en el commit y las builds siguientes
+/// (sandbox y Ship) instalen las mismas versiones. Devuelve los copiados.
+pub fn adopt_lockfiles(eco: &Ecosystem, from: &Path, to: &Path) -> Vec<&'static str> {
+    lockfiles(eco)
+        .iter()
+        .copied()
+        .filter(|f| {
+            let (src, dst) = (from.join(f), to.join(f));
+            std::fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_file())
+                && std::fs::symlink_metadata(&dst).is_err()
+                && std::fs::copy(&src, &dst).is_ok()
+        })
+        .collect()
+}
+
 /// Imagen de cada ecosistema (debe estar en la lista del proxy).
 pub fn image(eco: &Ecosystem) -> &'static str {
     match eco {
