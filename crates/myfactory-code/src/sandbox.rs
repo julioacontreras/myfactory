@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use myfactory_sandbox::{
-    DEPS_MARKER, DockerClient, Ecosystem, demux, env, hash_inputs, image, install_command,
-    manifest_of, mirror, tail,
+    DEPS_MARKER, DockerClient, Ecosystem, adopt_lockfiles, demux, env, hash_inputs, image,
+    install_command, manifest_of, mirror, tail,
 };
 use myfactory_sandbox::{LABEL, PHASE_LABEL, SANDBOX_DIR, WORKDIR};
 use serde_json::{Value, json};
@@ -301,6 +301,7 @@ impl DockerSandbox {
 
     async fn check_module(
         &self,
+        worktree: &Path,
         scratch: &Path,
         subpath: &str,
         dir: &str,
@@ -326,7 +327,11 @@ impl DockerSandbox {
                     Err(e) => return infra(dir, eco, format!("{e:#}")),
                 };
                 if ok {
-                    let _ = std::fs::write(&marker, &hash);
+                    // El lockfile que creó la instalación vuelve al worktree
+                    // (entra en el commit). La marca se calcula después, con
+                    // él dentro, para no reinstalar en la próxima comprobación.
+                    adopt_lockfiles(&eco, &module, &worktree.join(dir));
+                    let _ = std::fs::write(&marker, hash_inputs(&module, &inputs));
                 }
                 steps.push(StepResult {
                     name: format!("dependencias ({})", cmd.join(" ")),
@@ -400,7 +405,9 @@ impl Sandbox for DockerSandbox {
             ..Default::default()
         };
         for (dir, eco) in modules {
-            let m = self.check_module(&scratch, &subpath, &dir, eco).await;
+            let m = self
+                .check_module(req.worktree, &scratch, &subpath, &dir, eco)
+                .await;
             if m.steps.iter().any(|s| !s.ok) {
                 report.passed = false;
             }
@@ -509,6 +516,27 @@ mod tests {
         );
         assert!(!dst.join("legacy/old.ts").exists());
         assert!(dst.join("legacy/node_modules/y/i.js").exists());
+    }
+
+    #[test]
+    fn adopts_lockfiles_the_install_created() {
+        let d = tempfile::tempdir().unwrap();
+        let (sc, wt) = (d.path().join("sc"), d.path().join("wt"));
+        write(&sc, "web/package-lock.json", "{\"nuevo\":1}");
+        write(&sc, "web/yarn.lock", "y");
+        write(&wt, "web/package.json", "{}");
+        write(&wt, "web/yarn.lock", "original");
+        let copied = adopt_lockfiles(&Ecosystem::Node, &sc.join("web"), &wt.join("web"));
+        assert_eq!(copied, vec!["package-lock.json"]);
+        assert_eq!(
+            std::fs::read_to_string(wt.join("web/package-lock.json")).unwrap(),
+            "{\"nuevo\":1}"
+        );
+        // El que ya estaba en el worktree no se toca.
+        assert_eq!(
+            std::fs::read_to_string(wt.join("web/yarn.lock")).unwrap(),
+            "original"
+        );
     }
 
     #[test]
