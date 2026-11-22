@@ -4,9 +4,12 @@
 //! funciones, métodos y funciones flecha con nombre. Validación: Zod, Joi,
 //! Yup y decoradores de class-validator. Datos: Prisma, ORMs con modelos en
 //! PascalCase (Sequelize, Mongoose, TypeORM) y repositorios. Fuera: fetch,
-//! axios y correo.
+//! axios y correo. Configuración: variables de entorno y ficheros de
+//! configuración ([`config`]).
 
 use tree_sitter::Node;
+
+mod config;
 
 use super::{
     Cx, FactData, Field, Http, Io, NamedValue, Reply, access_kind, http_error_status,
@@ -75,10 +78,19 @@ pub(super) fn walk(cx: &mut Cx, node: Node, scope: &str, depth: usize) {
                 inner = Some(join_scope(scope, &name));
             }
         }
-        "variable_declarator" => inner = variable(cx, node, scope),
+        "variable_declarator" => {
+            config::destructuring(cx, node, scope);
+            inner = variable(cx, node, scope);
+        }
+        "member_expression" => config::member(cx, node, scope),
+        "subscript_expression" => config::subscript(cx, node, scope),
         "if_statement" => branch(cx, node, scope),
         "switch_statement" => switch(cx, node, scope),
-        "call_expression" => call(cx, node, scope),
+        "call_expression" => {
+            config::call_site(cx, node);
+            config::file_read(cx, node, scope);
+            call(cx, node, scope);
+        }
         "string" | "template_string" => {
             if let Some((table, op)) = sql_access(&string_text(cx, node)) {
                 cx.push(

@@ -49,6 +49,10 @@ pub fn schemas() -> Vec<(&'static str, Value)> {
             "scenarios.schema.json",
             schema::<Scenarios>("scenarios.schema.json"),
         ),
+        (
+            "config.schema.json",
+            schema::<crate::config::ConfigFile>("config.schema.json"),
+        ),
     ]
 }
 

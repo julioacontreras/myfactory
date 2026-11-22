@@ -12,13 +12,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use myfactory_sandbox::code_env::{EnvVar, rust_env, sources};
+use crate::code_env::{EnvVar, rust_env, sources};
 use regex::Regex;
 
 /// Primera línea del README generado.
 pub fn marker() -> String {
     format!(
-        "<!-- {} al terminar el plan. Si lo editas, borra esta línea para que no se vuelva a generar. -->",
+        "<!-- {}. Si lo editas, borra esta línea para que no se vuelva a generar. -->",
         myfactory_codegen_rust::MARK
     )
 }
@@ -106,6 +106,20 @@ pub fn generate(dir: &Path, module: &str, kind: &str) -> String {
     }
     s.push_str("\n\n");
 
+    // Sin código todavía (solo sus reglas): lo que hay y la configuración
+    // del legacy.
+    let has_code = is_rust || package.is_some();
+    if !has_code {
+        s.push_str(
+            "## Estado\n\nTodavía no tiene código: se escribirá desde sus reglas (`rules/`) \
+             con el plan de código del módulo.\n\n",
+        );
+        if let Some(c) = legacy_config(dir) {
+            s.push_str(&legacy_config_section(&c));
+        }
+        return s;
+    }
+
     // Requisitos e instalación.
     s.push_str("## Requisitos\n\n");
     if is_rust {
@@ -143,7 +157,7 @@ pub fn generate(dir: &Path, module: &str, kind: &str) -> String {
         s.push_str("- Los del stack del módulo.\n\n");
     }
 
-    // Configuración.
+    // Configuración (la del código).
     s.push_str("## Configuración\n\n");
     if env.is_empty() {
         s.push_str("No lee variables de entorno.\n\n");
@@ -165,6 +179,11 @@ pub fn generate(dir: &Path, module: &str, kind: &str) -> String {
             ));
         }
         s.push('\n');
+    }
+
+    // Configuración del legacy (rules/config.json).
+    if let Some(c) = legacy_config(dir) {
+        s.push_str(&legacy_config_section(&c));
     }
 
     // Primeros pasos.
@@ -436,6 +455,81 @@ fn example_json(proto: &str, message: &str) -> String {
 }
 
 /// Reglas, decisiones y operaciones de `rules/`, si las hay.
+/// `rules/config.json`, si existe y se puede leer.
+fn legacy_config(dir: &Path) -> Option<myfactory_rules::ConfigFile> {
+    let text = std::fs::read_to_string(dir.join("rules").join(myfactory_rules::CONFIG)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// «Configuración del legacy»: lo que lee el legacy, de dónde y dónde, y lo
+/// que no se pudo resolver. Nunca valores de secretos.
+fn legacy_config_section(c: &myfactory_rules::ConfigFile) -> String {
+    use myfactory_rules::ConfigSource;
+    let mut s = String::from("## Configuración del legacy\n\n");
+    if c.config.is_empty() && c.unresolved.is_empty() {
+        s.push_str("El análisis no encontró configuración en el legacy.\n\n");
+        return s;
+    }
+    s.push_str(&format!(
+        "Lo que lee el legacy, sacado en el análisis (`rules/{}`): {}.\n\n",
+        myfactory_rules::CONFIG,
+        plural(c.config.len(), "valor", "valores")
+    ));
+    if !c.config.is_empty() {
+        s.push_str(
+            "| Variable | Origen | Secreto | Obligatoria | Por defecto | Dónde se lee |\n\
+             |---|---|---|---|---|---|\n",
+        );
+        for v in &c.config {
+            let origin = match (v.source, &v.file) {
+                (ConfigSource::Env, _) => "entorno".to_owned(),
+                (ConfigSource::File, Some(f)) => format!("`{f}`"),
+                (ConfigSource::File, None) => "fichero".to_owned(),
+            };
+            let default = match &v.default {
+                Some(d) if !v.secret => format!("`{d}`"),
+                _ => "—".to_owned(),
+            };
+            let at: Vec<String> = v
+                .trace
+                .iter()
+                .take(3)
+                .map(|t| format!("`{}:{}`", t.file, t.line))
+                .collect();
+            let more = v.trace.len().saturating_sub(3);
+            let at = if more > 0 {
+                format!("{} y {more} más", at.join(", "))
+            } else {
+                at.join(", ")
+            };
+            s.push_str(&format!(
+                "| `{}` | {origin} | {} | {} | {default} | {at} |\n",
+                v.id,
+                if v.secret { "sí" } else { "no" },
+                if v.required { "sí" } else { "no" },
+            ));
+        }
+        s.push('\n');
+    }
+    if !c.unresolved.is_empty() {
+        s.push_str(
+            "### Sin resolver\n\nLecturas cuyo nombre no se puede saber sin ejecutar el código: \
+             revísalas a mano.\n\n| Expresión | Por qué | Dónde |\n|---|---|---|\n",
+        );
+        for u in &c.unresolved {
+            s.push_str(&format!(
+                "| `{}` | {} | `{}:{}` |\n",
+                u.expression.replace('|', "\\|"),
+                u.reason,
+                u.file,
+                u.line
+            ));
+        }
+        s.push('\n');
+    }
+    s
+}
+
 fn rules_counts(dir: &Path) -> Option<(usize, usize, usize)> {
     let count = |file: &str, key: &str| -> Option<usize> {
         let text = std::fs::read_to_string(dir.join("rules").join(file)).ok()?;
@@ -601,5 +695,67 @@ mod tests {
             assert!(text.contains(want), "falta {want:?} en:\n{text}");
         }
         assert!(!text.contains("`DEV`"));
+    }
+    const CONFIG_JSON: &str = r#"{
+  "version": "rules/v1",
+  "config": [
+    {"id": "JWT_SECRET", "source": "file", "file": "env.json", "secret": true, "required": true,
+     "via": "env.json", "trace": [{"file": "legacy/auth/src/tenant-manager.ts", "line": 15}]},
+    {"id": "DB_CONNECTION_LIMIT", "source": "env", "secret": false, "required": false,
+     "default": "2", "via": "process.env", "trace": [{"file": "legacy/auth/src/tenant-manager.ts", "line": 51}]}
+  ],
+  "unresolved": [
+    {"file": "legacy/auth/src/x.ts", "line": 9, "expression": "process.env[key]", "reason": "el nombre se arma al ejecutar"}
+  ]
+}"#;
+
+    #[test]
+    fn legacy_config_in_a_module_with_code() {
+        let d = tempfile::tempdir().unwrap();
+        let w = |p: &str, c: &str| {
+            let p = d.path().join("auth").join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, c).unwrap();
+        };
+        w(
+            "Cargo.toml",
+            "[package]\nname = \"auth\"\nedition = \"2024\"\n",
+        );
+        w(
+            "src/main.rs",
+            r#"fn main() { std::env::var("PORT").ok(); }"#,
+        );
+        w("rules/config.json", CONFIG_JSON);
+        let text = generate(&d.path().join("auth"), "auth", "service");
+        assert!(text.contains("## Configuración\n"), "{text}");
+        assert!(text.contains("## Configuración del legacy"), "{text}");
+        assert!(
+            text.contains("| `JWT_SECRET` | `env.json` | sí | sí | — | `legacy/auth/src/tenant-manager.ts:15` |"),
+            "{text}"
+        );
+        assert!(
+            text.contains("| `DB_CONNECTION_LIMIT` | entorno | no | no | `2` |"),
+            "{text}"
+        );
+        assert!(text.contains("### Sin resolver"), "{text}");
+        assert!(text.contains("`process.env[key]`"), "{text}");
+    }
+
+    #[test]
+    fn module_with_only_rules_has_a_readme() {
+        let d = tempfile::tempdir().unwrap();
+        let rules = d.path().join("auth/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::write(rules.join("config.json"), CONFIG_JSON).unwrap();
+        std::fs::write(
+            rules.join("operations.json"),
+            r#"{"operations": [{"id": "Login"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(write(d.path(), "auth", "service").unwrap(), 1);
+        let text = std::fs::read_to_string(d.path().join("auth/README.md")).unwrap();
+        assert!(text.contains("Todavía no tiene código"), "{text}");
+        assert!(text.contains("## Configuración del legacy"), "{text}");
+        assert!(!text.contains("## Requisitos"), "{text}");
     }
 }

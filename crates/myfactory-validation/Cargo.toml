@@ -18,6 +18,7 @@ path = "src/main.rs"
 myfactory-proto.workspace = true
 myfactory-rpc.workspace = true
 myfactory-rules.workspace = true
+myfactory-readme.workspace = true
 myfactory-ir.workspace = true
 myfactory-codegen-rust.workspace = true
 myfactory-sandbox = { path = "../myfactory-sandbox" }

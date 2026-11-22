@@ -1,0 +1,168 @@
+{
+  "$defs": {
+    "ConfigSource": {
+      "description": "De dónde sale un valor de configuración.",
+      "oneOf": [
+        {
+          "const": "env",
+          "description": "Variable de entorno.",
+          "type": "string"
+        },
+        {
+          "const": "file",
+          "description": "Clave de un fichero de configuración (`file`).",
+          "type": "string"
+        }
+      ]
+    },
+    "ConfigVar": {
+      "additionalProperties": false,
+      "description": "Un valor de configuración que lee el legacy.",
+      "properties": {
+        "default": {
+          "description": "Valor por defecto del código o del `.env.example`. Nunca en un\nsecreto.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "Fichero de configuración del que sale (`env.json`), si `source` es\n`file`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Nombre de la variable o de la clave (`JWT_SECRET`).",
+          "type": "string"
+        },
+        "required": {
+          "description": "El código no tiene valor por defecto ni la trata como opcional.",
+          "type": "boolean"
+        },
+        "secret": {
+          "description": "Guarda un secreto (por su nombre).",
+          "type": "boolean"
+        },
+        "source": {
+          "$ref": "#/$defs/ConfigSource"
+        },
+        "trace": {
+          "description": "Dónde se lee en el legacy (todas las veces).",
+          "items": {
+            "$ref": "#/$defs/Trace"
+          },
+          "type": "array"
+        },
+        "via": {
+          "description": "Cómo se lee: `process.env`, `import.meta.env`, `destructuring`,\n`helper:<función>`, `.env.example` o el nombre del fichero.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "secret",
+        "required",
+        "via",
+        "trace"
+      ],
+      "type": "object"
+    },
+    "Trace": {
+      "additionalProperties": false,
+      "description": "Origen de un elemento en `legacy/`. Solo apunta: nunca copia el código.",
+      "properties": {
+        "fact": {
+          "description": "Id del hecho (`facts/v1`) del que sale, si lo hay (`branch:412`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "Fichero del repositorio, dentro de `legacy/`.",
+          "type": "string"
+        },
+        "line": {
+          "description": "Línea, empezando en 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "line"
+      ],
+      "type": "object"
+    },
+    "Unresolved": {
+      "additionalProperties": false,
+      "description": "Una lectura de configuración cuyo nombre no se pudo resolver.",
+      "properties": {
+        "expression": {
+          "description": "La expresión tal cual (`process.env[name]`).",
+          "type": "string"
+        },
+        "fact": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "Fichero del repositorio, dentro de `legacy/`.",
+          "type": "string"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "description": "Por qué no se resolvió.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "expression",
+        "reason"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://myfactory.local/schemas/rules/v1/config.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`config.json`.",
+  "properties": {
+    "config": {
+      "description": "Lo que lee el legacy, por nombre.",
+      "items": {
+        "$ref": "#/$defs/ConfigVar"
+      },
+      "type": "array"
+    },
+    "unresolved": {
+      "default": [],
+      "description": "Lecturas cuyo nombre no se pudo saber sin ejecutar el código.",
+      "items": {
+        "$ref": "#/$defs/Unresolved"
+      },
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "config"
+  ],
+  "title": "ConfigFile",
+  "type": "object"
+}

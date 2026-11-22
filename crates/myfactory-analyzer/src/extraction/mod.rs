@@ -11,6 +11,7 @@
 //! revisión humana y no escribe nada.
 
 pub mod agent;
+pub mod config;
 pub mod connections;
 pub mod llm;
 pub mod progress;
@@ -372,8 +373,21 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         }
     }
 
+    // La configuración del legacy, sin LLM: de los hechos `config`.
+    if migrated {
+        outcome.set.config = Some(config::from_facts(&facts));
+    }
+
     let writing = std::time::Instant::now();
-    let commit = write_rules(ctx, job, &module.name, &module.source_path, &outcome.set).await?;
+    let commit = write_rules(
+        ctx,
+        job,
+        &module.name,
+        kind.as_str(),
+        &module.source_path,
+        &outcome.set,
+    )
+    .await?;
     let written = writing.elapsed().as_secs_f64().round();
 
     if let Value::Object(map) = &mut outcome.report {
@@ -471,13 +485,15 @@ async fn legacy_tables(
     out
 }
 
-/// Escribe `<módulo>/rules/` (sustituye los `.json` que hubiera) y lo
-/// integra. Si la integración da conflicto, lo reintenta una vez sobre el
-/// commit nuevo.
+/// Escribe `<módulo>/rules/` (sustituye los `.json` que hubiera) y su
+/// `README.md` (con la configuración del legacy), y lo integra en un commit.
+/// Si la integración da conflicto, lo reintenta una vez sobre el commit
+/// nuevo.
 async fn write_rules(
     ctx: &Arc<Ctx>,
     job: &ExtractionRow,
     module: &str,
+    kind: &str,
     source: &str,
     set: &myfactory_rules::RuleSet,
 ) -> anyhow::Result<String> {
@@ -512,6 +528,8 @@ async fn write_rules(
             for (name, content) in &files {
                 tokio::fs::write(dir.join(name), content).await?;
             }
+            // El README, si no lo editó nadie a mano.
+            myfactory_readme::write(Path::new(&wt.path), module, kind)?;
             anyhow::Ok(())
         }
         .await
