@@ -24,6 +24,10 @@ service ShipService {
   // proyecto (valores DEPLOY_*), o la vuelta a la release de un despliegue
   // anterior (rollback_to). Si ya hay uno en cola o en marcha, devuelve ese.
   rpc StartDeploy(StartDeployRequest) returns (Deploy);
+  // Encola el despliegue de todos los módulos con ficheros generados, en
+  // orden: servicios internos, APIs y frontends. Se despliegan uno detrás de
+  // otro; si uno falla, los demás siguen.
+  rpc StartDeployAll(StartDeployAllRequest) returns (StartDeployAllResponse);
   rpc GetDeploy(GetDeployRequest) returns (Deploy);
   // Despliegues del proyecto, del más reciente al más antiguo, sin el registro.
   rpc ListDeploys(ListDeploysRequest) returns (ListDeploysResponse);
@@ -148,6 +152,16 @@ message StartDeployRequest {
   string rollback_to = 3;
   // Módulo que se despliega (obligatorio salvo al volver atrás).
   string module_id = 4;
+}
+
+message StartDeployAllRequest {
+  string project_id = 1;
+  string requested_by = 2;
+}
+
+message StartDeployAllResponse {
+  repeated Deploy deploys = 1;            // en el orden en que se despliegan
+  repeated string skipped = 2;            // módulos que no se despliegan, con el motivo
 }
 
 message GetDeployRequest {

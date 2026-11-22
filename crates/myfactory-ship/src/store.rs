@@ -272,6 +272,48 @@ pub async fn list(pool: &PgPool, project_id: Uuid, limit: i64) -> sqlx::Result<V
     .collect()
 }
 
+/// Lo último generado para cada módulo del proyecto: de cada uno, lo de la
+/// generación correcta más reciente que lo tocó (escribió o respetó sus
+/// ficheros, o lo saltó). Los que no aparecen no tienen ficheros generados.
+pub async fn latest_modules(
+    pool: &PgPool,
+    project_id: Uuid,
+) -> sqlx::Result<BTreeMap<String, ModuleResult>> {
+    let rows = sqlx::query(
+        "SELECT result FROM runs WHERE project_id = $1 AND status = 'succeeded' \
+         AND result IS NOT NULL ORDER BY finished_at DESC LIMIT 200",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?;
+    let mut out = BTreeMap::new();
+    for r in rows {
+        let Ok(result) =
+            serde_json::from_value::<RunResult>(r.try_get::<serde_json::Value, _>("result")?)
+        else {
+            continue;
+        };
+        for m in result.modules {
+            let touched = !m.files.is_empty() || !m.kept.is_empty() || m.skipped;
+            if touched && !out.contains_key(&m.module_id) {
+                out.insert(m.module_id.clone(), m);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Orden de despliegue de un módulo según su tipo: primero los servicios
+/// internos, luego las APIs que los usan y al final los frontends.
+pub fn deploy_rank(kind: &str) -> u8 {
+    match kind {
+        "service" => 0,
+        "api" => 1,
+        "frontend" => 2,
+        _ => 3,
+    }
+}
+
 // --- Despliegues -----------------------------------------------------------------
 
 pub struct DeployRow {
@@ -404,7 +446,7 @@ pub async fn claim_deploy(pool: &PgPool) -> sqlx::Result<Option<DeployRow>> {
          WHERE id = (SELECT id FROM deploys d WHERE status = 'queued' \
                        AND NOT EXISTS (SELECT 1 FROM deploys r \
                                        WHERE r.project_id = d.project_id AND r.status = 'running') \
-                     ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) \
+                     ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1) \
          RETURNING {DEPLOY_COLUMNS}"
     )))
     .fetch_optional(pool)

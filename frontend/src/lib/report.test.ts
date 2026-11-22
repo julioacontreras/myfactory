@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { countByEcosystem, moduleNameError, severityOf, type Dependency } from "./report";
 import type { Deploy, Value } from "../api/client";
-import { currentRelease, DEPLOY_VALUES, deployValueProblem } from "../components/DeployCard";
+import { currentRelease, DEPLOY_VALUES, deployValueProblem, publicUrl } from "../components/DeployCard";
 import { budgetRatio } from "../pages/Settings";
 
 describe("report", () => {
@@ -51,6 +51,19 @@ describe("deployValueProblem", () => {
     expect(deployValueProblem(key!, value(true))).toBe("");
     const optional = DEPLOY_VALUES.find((d) => d.name === "DEPLOY_USER")!;
     expect(deployValueProblem(optional, undefined)).toBe("");
+  });
+  it("la contraseña del dominio es opcional pero secreta", () => {
+    const auth = DEPLOY_VALUES.find((d) => d.name === "DEPLOY_BASIC_AUTH")!;
+    expect(deployValueProblem(auth, undefined)).toBe("");
+    expect(deployValueProblem(auth, value(false))).toBe("debe ser secreto");
+  });
+});
+
+describe("publicUrl", () => {
+  it("usa el dominio con HTTPS y, sin él, el puerto 8080", () => {
+    expect(publicUrl(" Pruebas.Ejemplo.com ", "1.2.3.4")).toBe("https://pruebas.ejemplo.com");
+    expect(publicUrl("", "1.2.3.4")).toBe("http://1.2.3.4:8080");
+    expect(publicUrl(undefined, undefined)).toBeUndefined();
   });
 });
 

@@ -712,7 +712,13 @@ export interface paths {
          */
         get: operations["list_deploys"];
         put?: never;
-        post?: never;
+        /**
+         * Despliega todos los módulos con ficheros generados, uno detrás de otro:
+         *     primero los servicios internos, luego las APIs y al final los frontends.
+         *     Si uno falla, los demás siguen. Los que ya estaban en cola se devuelven
+         *     tal cual.
+         */
+        post: operations["start_deploy_all"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1522,6 +1528,14 @@ export interface components {
             status: string;
             warnings: string[];
         };
+        /**
+         * @description Despliegue de todo el proyecto: los despliegues encolados, en el orden en
+         *     que se hacen, y los módulos que no se despliegan con el motivo.
+         */
+        DeployAll: {
+            deploys: components["schemas"]["Deploy"][];
+            skipped: string[];
+        };
         DeployList: {
             deploys: components["schemas"]["Deploy"][];
         };
@@ -1743,6 +1757,12 @@ export interface components {
             /** @description Carpeta en el repositorio. */
             path: string;
             plan_markdown: string;
+            /**
+             * Format: int32
+             * @description Puerto en el que escucha: frontend desde 9000, api desde 7000 y
+             *     service (interno) desde 6000. Único en el proyecto.
+             */
+            port: number;
             project_id: string;
             /** Format: date-time */
             rules_approved_at?: string | null;
@@ -1757,12 +1777,6 @@ export interface components {
              *     paró una persona), `failed` o `imported` (sin reglas: conserva su
              *     código). Solo en el listado.
              */
-            /**
-             * Format: int32
-             * @description Puerto en el que escucha: frontend desde 9000, api desde 7000 y
-             *     service (interno) desde 6000. Único en el proyecto.
-             */
-            port: number;
             status?: string | null;
             /**
              * @description El paso en curso mientras se procesa (`Reglas: operaciones`), o el
@@ -3871,6 +3885,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeployList"];
+                };
+            };
+        };
+    };
+    start_deploy_all: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployAll"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

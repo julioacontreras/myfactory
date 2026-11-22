@@ -2260,6 +2260,52 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "ship"
+        ],
+        "summary": "Despliega todos los módulos con ficheros generados, uno detrás de otro:\nprimero los servicios internos, luego las APIs y al final los frontends.\nSi uno falla, los demás siguen. Los que ya estaban en cola se devuelven\ntal cual.",
+        "operationId": "start_deploy_all",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployAll"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/projects/{project_id}/events": {
@@ -4570,6 +4616,28 @@
           }
         }
       },
+      "DeployAll": {
+        "type": "object",
+        "description": "Despliegue de todo el proyecto: los despliegues encolados, en el orden en\nque se hacen, y los módulos que no se despliegan con el motivo.",
+        "required": [
+          "deploys",
+          "skipped"
+        ],
+        "properties": {
+          "deploys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Deploy"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "DeployList": {
         "type": "object",
         "required": [
@@ -5267,6 +5335,12 @@
           "plan_markdown": {
             "type": "string"
           },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Puerto en el que escucha: frontend desde 9000, api desde 7000 y\nservice (interno) desde 6000. Único en el proyecto.",
+            "minimum": 0
+          },
           "project_id": {
             "type": "string"
           },
@@ -5335,12 +5409,6 @@
             "type": "string"
           },
           "implemented": {
-          "port": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Puerto en el que escucha: frontend desde 9000, api desde 7000 y\nservice (interno) desde 6000. Único en el proyecto.",
-            "minimum": 0
-          },
             "type": "boolean",
             "description": "En un plan en marcha o terminado: su código ya está en el módulo."
           },

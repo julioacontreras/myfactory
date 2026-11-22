@@ -13,8 +13,9 @@ use myfactory_proto::memory::v1::{
     value_service_client::ValueServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
 use myfactory_proto::ship::v1::{
-    Deploy, GetDeployRequest, GetShipRequest, ListDeploysRequest, ShipStatus, StartDeployRequest,
-    StartShipRequest, ship_service_client::ShipServiceClient,
+    Deploy, GetDeployRequest, GetShipRequest, ListDeploysRequest, ShipStatus,
+    StartDeployAllRequest, StartDeployRequest, StartShipRequest,
+    ship_service_client::ShipServiceClient,
 };
 use myfactory_ship::remote::{Output, Remote, Target};
 use myfactory_ship::tracker::MemoryTracker;
@@ -438,18 +439,21 @@ async fn deploys_over_ssh() {
         "'myfactory/tienda/web/releases/{}.tmp'",
         d.release
     )));
+    // Los logs del proyecto van antes del módulo.
+    assert!(scripts[2].contains("echo sin-logs"), "{}", scripts[2]);
+    let up = scripts[3];
     assert!(
-        scripts[2].contains("docker network create 'tienda-net'"),
+        up.contains("docker network create 'tienda-net'"),
         "{}",
-        scripts[2]
+        up
     );
-    assert!(scripts[2].contains(&format!(
+    assert!(up.contains(&format!(
         "cd 'myfactory/tienda/web/releases/{}/web'",
         d.release
     )));
-    assert!(scripts[2].contains("[ -f compose.env.yaml ]"));
-    assert!(scripts[2].contains("docker compose -p 'tienda-web' $f up -d --build"));
-    assert!(scripts[2].ends_with("'myfactory/tienda/web/current'"));
+    assert!(up.contains("[ -f compose.env.yaml ]"));
+    assert!(up.contains("docker compose -p 'tienda-web' $f up -d --build"));
+    assert!(up.ends_with("'myfactory/tienda/web/current'"));
     assert!(scripts.iter().any(|s| s.contains("ps --all --format json")));
     // La pasarela, aparte y en su carpeta.
     assert!(
@@ -577,11 +581,14 @@ async fn deploys_over_ssh() {
     let scripts: Vec<&str> = calls.iter().map(|c| c.script.as_str()).collect();
     assert!(scripts[0].starts_with("test -f"), "{scripts:?}");
     assert!(scripts[0].contains(&d.release));
-    assert!(scripts[1].contains(&format!(
+    let up = scripts
+        .iter()
+        .find(|s| s.contains("up -d --build"))
+        .expect("arranca la release");
+    assert!(up.contains(&format!(
         "cd 'myfactory/tienda/web/releases/{}/web'",
         d.release
     )));
-    assert!(scripts[1].contains("up -d --build"));
     assert!(calls.iter().all(|c| c.stdin.is_none()), "no sube nada");
     assert!(
         scripts.iter().all(|s| !s.contains("tail -n +6")),
@@ -667,8 +674,9 @@ async fn failed_up_keeps_the_previous_release() {
         d.error
     );
     let calls = server.calls.lock().unwrap().clone();
-    // Después del up fallido no se comprueba ni se borra nada.
-    assert_eq!(calls.len(), 3);
+    // Después del up fallido no se comprueba ni se borra nada (antes: la
+    // comprobación, la subida y los logs del proyecto).
+    assert_eq!(calls.len(), 4);
     let full = env
         .ship
         .get_deploy(GetDeployRequest { deploy_id: d.id })
@@ -803,4 +811,82 @@ async fn seed_modules(channel: Channel, project: &str, files: &[(&str, &str)]) {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn deploys_everything_behind_https() {
+    let server = Arc::new(FakeServer::default());
+    let Some(mut env) = start(server.clone(), true).await else {
+        return;
+    };
+    env.configure().await;
+    env.set("DEPLOY_DOMAIN", "pruebas.ejemplo.com", false).await;
+    env.set("DEPLOY_BASIC_AUTH", "cliente:una-clave-larga", true)
+        .await;
+    let all = env
+        .ship
+        .start_deploy_all(StartDeployAllRequest {
+            project_id: env.project.clone(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    // El único módulo con ficheros generados.
+    assert!(all.skipped.is_empty(), "{:?}", all.skipped);
+    assert_eq!(all.deploys.len(), 1);
+    assert_eq!(all.deploys[0].module_id, env.module);
+    let d = wait_deploy(&mut env.ship, &all.deploys[0].id).await;
+    assert_eq!(d.status(), ShipStatus::Succeeded, "{}", d.error);
+    assert!(
+        d.warnings
+            .iter()
+            .any(|w| w.contains("https://pruebas.ejemplo.com (con usuario y contraseña)")),
+        "{:?}",
+        d.warnings
+    );
+
+    // La pasarela recibe la entrada pública por la entrada estándar: el
+    // Caddyfile con el hash, nunca la contraseña.
+    let calls = server.calls.lock().unwrap().clone();
+    let gw = calls
+        .iter()
+        .find(|c| c.script.contains("compose.edge.yaml") && c.script.contains("caddy reload"))
+        .expect("pasarela con entrada pública");
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(
+        &gw.stdin.as_ref().unwrap()[..],
+    ));
+    let mut caddy = String::new();
+    for f in tar.entries().unwrap() {
+        let mut f = f.unwrap();
+        if f.path().unwrap().ends_with("Caddyfile") {
+            f.read_to_string(&mut caddy).unwrap();
+        }
+    }
+    assert!(caddy.contains("pruebas.ejemplo.com {"), "{caddy}");
+    assert!(caddy.contains("basic_auth"), "{caddy}");
+    assert!(calls.iter().all(|c| {
+        !c.script.contains("una-clave-larga")
+            && !String::from_utf8_lossy(c.stdin.as_deref().unwrap_or_default())
+                .contains("una-clave-larga")
+    }));
+    let full = env
+        .ship
+        .get_deploy(GetDeployRequest { deploy_id: d.id })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!full.log.contains("una-clave-larga"));
+
+    // Otra vez, sin cambios: devuelve los que estén en cola o un despliegue nuevo.
+    let again = env
+        .ship
+        .start_deploy_all(StartDeployAllRequest {
+            project_id: env.project.clone(),
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(again.deploys.len(), 1);
 }
