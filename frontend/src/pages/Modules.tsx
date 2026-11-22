@@ -406,6 +406,8 @@ export function Modules() {
                           "Creado a mano"
                         )}
                         {" · "}
+                        puerto <span className="font-mono">{m.port}</span>
+                        {" · "}
                         {!m.imported &&
                           (m.plan_markdown.trim()
                             ? "con plan · "

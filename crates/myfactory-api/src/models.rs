@@ -101,6 +101,9 @@ pub struct Module {
     /// Importado tal cual: su carpeta es una copia de `source_path` y conserva
     /// ese código. No tiene reglas ni se genera; solo se despliega.
     pub imported: bool,
+    /// Puerto en el que escucha: frontend desde 9000, api desde 7000 y
+    /// service (interno) desde 6000. Único en el proyecto.
+    pub port: u32,
     /// En qué punto está: `new` (sus reglas aún no se han escrito),
     /// `processing` (se están escribiendo), `done` (escritas), `stopped` (las
     /// paró una persona), `failed` o `imported` (sin reglas: conserva su
@@ -150,6 +153,7 @@ impl From<mem::Module> for Module {
             rules_approved_by: (!m.rules_approved_by.is_empty()).then_some(m.rules_approved_by),
             rules_approved_at: ts(m.rules_approved_at),
             imported: m.imported,
+            port: m.port,
             status: None,
             status_detail: None,
         }

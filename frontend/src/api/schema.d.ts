@@ -1757,6 +1757,12 @@ export interface components {
              *     paró una persona), `failed` o `imported` (sin reglas: conserva su
              *     código). Solo en el listado.
              */
+            /**
+             * Format: int32
+             * @description Puerto en el que escucha: frontend desde 9000, api desde 7000 y
+             *     service (interno) desde 6000. Único en el proyecto.
+             */
+            port: number;
             status?: string | null;
             /**
              * @description El paso en curso mientras se procesa (`Reglas: operaciones`), o el

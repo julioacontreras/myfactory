@@ -334,6 +334,9 @@ async fn module_lifecycle() {
     assert_ne!(created.commit, imported.commit);
     let names: Vec<_> = created.modules.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(names, ["web", "pagos-api", "worker"]);
+    // Puerto según el tipo: frontend 9000, api 7000, service 6000.
+    let ports: Vec<_> = created.modules.iter().map(|m| m.port).collect();
+    assert_eq!(ports, [9000, 7000, 6000]);
     let web = &created.modules[0];
     assert_eq!(web.path, "web");
     assert_eq!(web.kind(), ModuleKind::Frontend);
@@ -428,6 +431,8 @@ async fn module_lifecycle() {
         .unwrap()
         .into_inner();
     assert_eq!(updated.kind(), ModuleKind::Api);
+    // Al pasar a api toma el siguiente puerto de las api.
+    assert_eq!(updated.port, 7001);
     assert_eq!(updated.plan_markdown, "# Otro");
     assert_eq!(struct_to_json(updated.analysis.as_ref().unwrap()), analysis);
     let only_plan = modules
@@ -441,6 +446,7 @@ async fn module_lifecycle() {
         .unwrap()
         .into_inner();
     assert_eq!(only_plan.kind(), ModuleKind::Api);
+    assert_eq!(only_plan.port, 7001);
     assert_eq!(only_plan.plan_markdown, "");
 
     // Renombrar mueve la carpeta en un commit; el resto no cambia.

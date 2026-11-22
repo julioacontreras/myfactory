@@ -138,6 +138,10 @@ message Module {
   // source_path) y lo conserva. No tiene reglas ni se genera; solo se
   // analiza y se despliega.
   bool imported = 15;
+  // Puerto en el que escucha, según su tipo: frontend desde 9000, api desde
+  // 7000 y service (interno) desde 6000. Lo asigna memory al crearlo y no se
+  // repite en el proyecto.
+  uint32 port = 16;
 }
 
 message NewModule {
