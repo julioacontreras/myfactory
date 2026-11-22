@@ -183,12 +183,25 @@ pub async fn get_module_ir(
     });
 
     // Código: lo generado desde la IR y lo que escribió el programador.
-    let generated = list(&s, &project, format!("{}/src/generated", module.path), true).await?;
-    let ops = list(&s, &project, format!("{}/src/ops", module.path), true).await?;
-    let code = json!({
-        "generated": generated,
-        "hand_written": ops,
-    });
+    // Solo una api o un servicio sale de la IR (src/generated + src/ops); un
+    // frontend lo escriben enteros los programadores: todo su src/ es a mano.
+    let from_ir = matches!(
+        mem::ModuleKind::try_from(module.kind),
+        Ok(mem::ModuleKind::Api | mem::ModuleKind::Service)
+    );
+    let code = if from_ir {
+        json!({
+            "from_ir": true,
+            "generated": list(&s, &project, format!("{}/src/generated", module.path), true).await?,
+            "hand_written": list(&s, &project, format!("{}/src/ops", module.path), true).await?,
+        })
+    } else {
+        json!({
+            "from_ir": false,
+            "generated": [],
+            "hand_written": list(&s, &project, format!("{}/src", module.path), true).await?,
+        })
+    };
 
     Ok(Json(ModuleIr {
         pipeline: json!({

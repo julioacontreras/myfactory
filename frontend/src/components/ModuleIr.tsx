@@ -196,8 +196,20 @@ export function ModuleIrCard({
             )}
           </Stage>
           <Arrow />
-          <Stage title="Código" empty={arr(code.generated).length === 0}>
-            {arr(code.generated).length > 0 ? (
+          <Stage
+            title="Código"
+            empty={
+              arr(code.generated).length + arr(code.hand_written).length === 0
+            }
+          >
+            {code.from_ir === false && arr(code.hand_written).length > 0 ? (
+              <>
+                <p>{arr(code.hand_written).length} ficheros escritos</p>
+                <p className="text-muted">
+                  Un frontend no sale de la IR: lo escriben los programadores.
+                </p>
+              </>
+            ) : arr(code.generated).length > 0 ? (
               <>
                 <p>{arr(code.generated).length} ficheros generados</p>
                 <p className="text-muted">
