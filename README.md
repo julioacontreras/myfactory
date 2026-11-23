@@ -16,6 +16,8 @@ Fase 5 terminada: `myfactory-ship` genera los ficheros de despliegue de cada mó
 2. En Settings → Valores del proyecto: `DEPLOY_HOST`, `DEPLOY_SSH_KEY` (marcado como secreto) y `DEPLOY_HOST_KEY` (la salida de `ssh-keyscan <servidor>`). Opcionales: `DEPLOY_USER` (ubuntu), `DEPLOY_PORT` (22), `DEPLOY_PATH`, `DEPLOY_DOMAIN` (dominio público con HTTPS de Let's Encrypt; su DNS debe apuntar a la EC2 y el security group abrir 80 y 443) y `DEPLOY_BASIC_AUTH` (`usuario:contraseña`, como secreto: la pide el dominio). Con dominio, cierra el 8080: por ahí se entra sin contraseña.
 3. En Ship: Generar y después Publish. La aplicación queda en `http://<servidor>:8080/`.
 
+Vista previa de un frontend, sin servidor: en Ship, dentro de cada módulo frontend, «Compilar vista previa». `myfactory-validation` compila el commit actual de main en el sandbox (instala con la red de salida y hace `npm run build` sin red) y deja `dist/` en la carpeta `previews/` del volumen de workspaces. El NGINX de la fábrica la sirve, en solo lectura, en `http://<módulo>.<proyecto>.localhost:8080/`: en la raíz, como desplegado. Solo son los ficheros del frontend; no hay backend detrás.
+
 Variables de entorno de los módulos: valores del proyecto con destino `deploy`. `NOMBRE` va a todos los módulos y `<módulo>.NOMBRE` solo a ese; pueden ser secretos. Desde el historial de despliegues se puede volver a cualquiera de las 5 últimas releases.
 
 `myfactory-ship` descifra la clave SSH con `secrets/age.key`. En Linux, el contenedor (UID 10001) debe poder leerla: `sudo chown 10001 secrets/age.key`.

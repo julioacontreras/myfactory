@@ -5,13 +5,14 @@ use std::sync::Arc;
 use myfactory_proto::memory::v1::GetProjectRequest;
 use myfactory_proto::tracking::v1::StepStatus;
 use myfactory_proto::validation::v1::{
-    CancelValidationRequest, GetValidationRequest, ListValidationsRequest, ListValidationsResponse,
-    StartValidationRequest, Validation, validation_service_server::ValidationService,
+    CancelValidationRequest, GetPreviewRequest, GetValidationRequest, ListValidationsRequest,
+    ListValidationsResponse, Preview, StartPreviewRequest, StartValidationRequest, Validation,
+    validation_service_server::ValidationService,
 };
 use tonic::{Code, Request, Response, Status};
 use uuid::Uuid;
 
-use crate::{Context, store};
+use crate::{Context, preview, store};
 
 pub struct Validator {
     pub ctx: Arc<Context>,
@@ -126,5 +127,23 @@ impl ValidationService for Validator {
             .map_err(db)?
             .ok_or_else(|| Status::not_found("la validación no existe"))?;
         Ok(Response::new(row.to_proto(true)))
+    }
+
+    async fn start_preview(
+        &self,
+        request: Request<StartPreviewRequest>,
+    ) -> Result<Response<Preview>, Status> {
+        let id = uuid(&request.into_inner().module_id, "module_id")?;
+        Ok(Response::new(
+            preview::start(&self.ctx, &id.to_string()).await?,
+        ))
+    }
+
+    async fn get_preview(
+        &self,
+        request: Request<GetPreviewRequest>,
+    ) -> Result<Response<Preview>, Status> {
+        let id = uuid(&request.into_inner().module_id, "module_id")?;
+        Ok(Response::new(preview::get(&self.ctx, &id.to_string()).await?))
     }
 }

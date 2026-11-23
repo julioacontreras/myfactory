@@ -9,10 +9,13 @@
 //!   (`probe`), otro contenedor de esa red.
 //! - Los logs de cada contenedor van a myfactory-logs, con el trackingId de
 //!   cada caso.
+//! - Vista previa de los frontends (`preview`): su build, servido por el
+//!   NGINX de la fábrica.
 
 pub mod cases;
 pub mod grpc;
 pub mod legacy;
+pub mod preview;
 pub mod probe;
 pub mod run;
 pub mod schema;
@@ -62,6 +65,7 @@ pub struct Context {
     pub tracker: tracker::Tracker,
     pub runner: run::Runner,
     pub sandbox: run::Sandbox,
+    pub previews: preview::Previews,
     pub poll_interval: Duration,
     pub wake: tokio::sync::Notify,
 }
@@ -79,6 +83,7 @@ pub async fn serve(
             "validaciones interrumpidas por el reinicio: quedan con error"
         );
     }
+    ctx.previews.fail_interrupted();
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
     health_reporter
         .set_serving::<ValidationServiceServer<service::Validator>>()

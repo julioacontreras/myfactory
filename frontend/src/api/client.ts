@@ -28,6 +28,7 @@ export type CodePlan = S["CodePlan"];
 export type CodeTask = S["CodeTask"];
 export type ShipRun = S["ShipRun"];
 export type ModuleShip = S["ModuleShip"];
+export type Preview = S["Preview"];
 export type ModuleIr = S["ModuleIr"];
 export type ShipModule = S["ShipModule"];
 export type Deploy = S["Deploy"];
@@ -272,6 +273,11 @@ export const api = {
     request<ShipRun>("POST", `${m(moduleId)}/ship`),
   getModuleShip: (moduleId: string) =>
     request<ModuleShip>("GET", `${m(moduleId)}/ship`),
+  /** Vista previa de un frontend: su build servido por la fábrica. */
+  getPreview: (moduleId: string) =>
+    request<Preview>("GET", `${m(moduleId)}/preview`),
+  startPreview: (moduleId: string) =>
+    request<Preview>("POST", `${m(moduleId)}/preview`),
   /** El modelo genérico (IR) del módulo y el recorrido legacy → reglas → IR → código. */
   getModuleIr: (moduleId: string) =>
     request<ModuleIr>("GET", `${m(moduleId)}/ir`),

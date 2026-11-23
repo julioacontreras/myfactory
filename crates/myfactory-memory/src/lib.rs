@@ -55,6 +55,9 @@ pub async fn prepare(config: &Config) -> anyhow::Result<()> {
     // exista para montarla como subcarpeta del volumen).
     if let Some(root) = config.worktrees_dir.parent() {
         tokio::fs::create_dir_all(root.join("sandbox")).await?;
+        // Vistas previas de los frontends (las escribe myfactory-validation y
+        // las sirve el NGINX de la fábrica).
+        tokio::fs::create_dir_all(root.join("previews")).await?;
     }
     Ok(())
 }

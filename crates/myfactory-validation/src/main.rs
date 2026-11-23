@@ -10,6 +10,8 @@
 //! - `DATABASE_URL`: conexión con el rol `myfactory_validation`.
 //! - `SOCKET_DIR`: carpeta de los sockets (por defecto `/run/myfactory`).
 //! - `SANDBOX_ROOT`: carpeta `sandbox/` del volumen (por defecto `/workspaces/sandbox`).
+//! - `PREVIEWS_ROOT`: carpeta `previews/` del volumen (por defecto
+//!   `/workspaces/previews`): las vistas previas de los frontends.
 //! - `SANDBOX_VOLUME`: volumen de workspaces (por defecto `myfactory_workspaces`).
 //! - `SANDBOX_EGRESS_NETWORK`: red de salida para `cargo fetch`.
 //! - `VALIDATION_PROBE_IMAGE`: imagen de la sonda (por defecto `myfactory/validation:dev`).
@@ -107,6 +109,9 @@ async fn main() -> anyhow::Result<()> {
         tracker,
         runner,
         sandbox,
+        previews: myfactory_validation::preview::Previews::new(
+            env("PREVIEWS_ROOT").unwrap_or_else(|| "/workspaces/previews".into()),
+        ),
         poll_interval: Duration::from_secs(5),
         wake: tokio::sync::Notify::new(),
     });
