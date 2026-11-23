@@ -659,6 +659,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/databases/{name}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Guarda el enlace revisado (`databases/<nombre>/link.json`). Se valida
+         *     contra el schema y el vocabulario de los módulos (400 con los
+         *     problemas). La migración de datos lo aplica sobre el vocabulario.
+         */
+        put: operations["save_database_link"];
+        /**
+         * Encola la propuesta de enlace de la base de datos con las de los
+         *     servicios: para cada tabla legacy, el término (tabla destino) de su
+         *     módulo dueño y, por columna, el atributo. Lo que no se sabe sin IA lo
+         *     propone la IA. El resultado es un análisis (`kind: database_link`); la
+         *     persona lo revisa y lo guarda con `PUT .../link`.
+         */
+        post: operations["link_database"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/databases/{name}/migration": {
         parameters: {
             query?: never;
@@ -1474,6 +1502,11 @@ export interface components {
              *     con los datos reales.
              */
             dump_bytes: number;
+            /**
+             * @description `link.json`: el enlace revisado de las tablas y columnas legacy con
+             *     los términos y atributos de cada módulo; nulo si no se ha guardado.
+             */
+            link?: unknown;
             /** @description `migration/<módulo>.sql` y `migration/README.md` (plan de migración). */
             migration_files: string[];
             name: string;
@@ -1673,6 +1706,10 @@ export interface components {
         };
         LegacyDatabaseList: {
             databases: components["schemas"]["LegacyDatabase"][];
+        };
+        LinkIn: {
+            /** @description El enlace revisado (`link.json`). */
+            link: unknown;
         };
         LlmSettings: {
             effective: {
@@ -3842,6 +3879,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    save_database_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Database"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    link_database: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Analysis"];
                 };
             };
             404: {

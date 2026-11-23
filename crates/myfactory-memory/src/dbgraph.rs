@@ -18,8 +18,14 @@
 //!   el código legacy de cada módulo hace con la tabla).
 //! - `(:Term)-[:STORED_IN]->(:Table)` desde el `table` de cada término del
 //!   vocabulario ([`link_terms`]).
+//! - `(:Table)-[:LINKED_TO {by}]->(:Term)` desde el enlace revisado
+//!   (`link.json`): de qué término de qué módulo es la tabla legacy. Va en
+//!   `linked_module`, `linked_term` y `linked_by` de la tabla, y
+//!   [`link_terms`] pone la relación (así sobrevive a que se rehagan las
+//!   reglas).
 //!
-//! Se reescribe entero cada vez que cambia `schema.sql` o `split.json`. Git
+//! Se reescribe entero cada vez que cambia `schema.sql`, `split.json` o
+//! `link.json`. Git
 //! es la fuente de verdad: lo que no se puede leer se salta.
 
 use std::collections::BTreeSet;
@@ -29,7 +35,7 @@ use myfactory_dbschema::{Schema, Split};
 use mygraph_client::{Client, Value};
 
 use crate::codegraph::{map, params, run_batches, s};
-use crate::databases::{DATABASES_DIR, SCHEMA_FILE, SPLIT_FILE};
+use crate::databases::{DATABASES_DIR, LINK_FILE, SCHEMA_FILE, SPLIT_FILE};
 
 pub const SCHEMA: &[&str] = &[
     "CREATE CONSTRAINT IF NOT EXISTS FOR (x:Database) REQUIRE x.id IS UNIQUE",
@@ -49,7 +55,7 @@ pub fn databases_in(changed: &[String]) -> Vec<String> {
             (parts.next()? == DATABASES_DIR).then_some(())?;
             let name = parts.next()?;
             let file = parts.next()?;
-            (parts.next().is_none() && (file == SCHEMA_FILE || file == SPLIT_FILE))
+            (parts.next().is_none() && [SCHEMA_FILE, SPLIT_FILE, LINK_FILE].contains(&file))
                 .then(|| name.to_owned())
         })
         .collect();
@@ -78,8 +84,14 @@ pub struct DbPlan {
 
 impl DbPlan {
     /// `schema_sql`: el contenido de `schema.sql` (`None` si no está);
-    /// `split_json`: el de `split.json`, si lo hay y se puede leer.
-    pub fn new(name: &str, schema_sql: Option<&str>, split_json: Option<&str>) -> Self {
+    /// `split_json` y `link_json`: los de `split.json` y `link.json`, si los
+    /// hay y se pueden leer.
+    pub fn new(
+        name: &str,
+        schema_sql: Option<&str>,
+        split_json: Option<&str>,
+        link_json: Option<&str>,
+    ) -> Self {
         let mut plan = Self {
             name: name.to_owned(),
             ..Default::default()
@@ -89,6 +101,8 @@ impl DbPlan {
         };
         let schema: Schema = myfactory_dbschema::parse(sql).schema;
         let split: Option<Split> = split_json.and_then(|t| serde_json::from_str(t).ok());
+        let link: Option<myfactory_dbschema::Link> =
+            link_json.and_then(|t| serde_json::from_str(t).ok());
         let path = format!("{DATABASES_DIR}/{name}");
         let file = format!("{path}/{SCHEMA_FILE}");
         let id = |table: &str| format!("{name}:{table}");
@@ -115,6 +129,7 @@ impl DbPlan {
             let split_row = split
                 .as_ref()
                 .and_then(|sp| sp.tables.iter().find(|x| x.table == key));
+            let linked = link.as_ref().and_then(|l| l.table(&key));
             let columns: Vec<Value> = t
                 .columns
                 .iter()
@@ -179,6 +194,18 @@ impl DbPlan {
                 (
                     "reason",
                     s(split_row.map(|r| r.reason.clone()).unwrap_or_default()),
+                ),
+                (
+                    "linked_module",
+                    s(linked.map(|l| l.module.clone()).unwrap_or_default()),
+                ),
+                (
+                    "linked_term",
+                    s(linked.map(|l| l.term.clone()).unwrap_or_default()),
+                ),
+                (
+                    "linked_by",
+                    s(linked.map(|l| l.by.clone()).unwrap_or_default()),
                 ),
             ]));
         }
@@ -261,7 +288,9 @@ impl DbPlan {
              SET x.key = r.key, x.name = r.name, x.schema = r.schema, x.db = r.db, \
                  x.path = r.path, x.columns = r.columns, x.primary_key = r.primary_key, \
                  x.references = r.references, x.comment = r.comment, x.owner = r.owner, \
-                 x.status = r.status, x.confidence = r.confidence, x.reason = r.reason \
+                 x.status = r.status, x.confidence = r.confidence, x.reason = r.reason, \
+                 x.linked_module = r.linked_module, x.linked_term = r.linked_term, \
+                 x.linked_by = r.linked_by \
              MERGE (d)-[:HAS]->(x)",
             &self.tables,
         )?;
@@ -305,12 +334,19 @@ pub fn delete(c: &mut Client, name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `(:Term)-[:STORED_IN]->(:Table)` para todos los términos con `table`.
+/// `(:Term)-[:STORED_IN]->(:Table)` para todos los términos con `table` y
+/// `(:Table)-[:LINKED_TO]->(:Term)` para las tablas del enlace revisado.
 /// Va después de escribir reglas o bases de datos, en el orden que sea.
 pub fn link_terms(c: &mut Client) -> anyhow::Result<()> {
-    let q = "MATCH (t:Term) WHERE t.table IS NOT NULL AND t.table <> '' \
-             MATCH (b:Table {key: t.table}) MERGE (t)-[:STORED_IN]->(b)";
-    c.run(q).with_context(|| format!("falló: {q}"))?;
+    for q in [
+        "MATCH (t:Term) WHERE t.table IS NOT NULL AND t.table <> '' \
+         MATCH (b:Table {key: t.table}) MERGE (t)-[:STORED_IN]->(b)",
+        "MATCH (b:Table) WHERE b.linked_term IS NOT NULL AND b.linked_term <> '' \
+         MATCH (t:Term {key: b.linked_term, module: b.linked_module}) \
+         MERGE (b)-[x:LINKED_TO]->(t) SET x.by = b.linked_by",
+    ] {
+        c.run(q).with_context(|| format!("falló: {q}"))?;
+    }
     Ok(())
 }
 
@@ -396,7 +432,7 @@ mod tests {
 
     #[test]
     fn plan_from_schema_and_split() {
-        let plan = DbPlan::new("tienda", Some(SQL), Some(SPLIT));
+        let plan = DbPlan::new("tienda", Some(SQL), Some(SPLIT), None);
         assert!(plan.database.is_some());
         assert_eq!(plan.tables.len(), 3);
         assert_eq!(plan.modules.len(), 2);
@@ -437,7 +473,7 @@ mod tests {
 
     #[test]
     fn without_split_or_schema() {
-        let plan = DbPlan::new("tienda", Some(SQL), None);
+        let plan = DbPlan::new("tienda", Some(SQL), None, None);
         assert_eq!(plan.tables.len(), 3);
         assert!(plan.modules.is_empty());
         assert!(owned(&plan).is_empty());
@@ -446,7 +482,7 @@ mod tests {
                 .iter()
                 .all(|r| get(r, "cross") == &Value::Boolean(false))
         );
-        let gone = DbPlan::new("tienda", None, Some(SPLIT));
+        let gone = DbPlan::new("tienda", None, Some(SPLIT), None);
         assert!(gone.database.is_none() && gone.tables.is_empty());
     }
 
@@ -456,11 +492,12 @@ mod tests {
             databases_in(&[
                 "databases/tienda/schema.sql".into(),
                 "databases/tienda/split.json".into(),
+                "databases/enlazada/link.json".into(),
                 "databases/otra/split/pedidos.sql".into(),
                 "databases/otra/migration/README.md".into(),
                 "pedidos/rules/rules.json".into(),
             ]),
-            ["tienda"]
+            ["enlazada", "tienda"]
         );
     }
 

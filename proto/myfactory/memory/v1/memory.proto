@@ -635,6 +635,11 @@ service DatabaseService {
   // Verifica un reparto con la IR de cada módulo (qué tablas lee y escribe
   // cada servicio, sus columnas y tipos). No escribe nada.
   rpc VerifyDatabaseSplit(VerifyDatabaseSplitRequest) returns (VerifyDatabaseSplitResponse);
+  // Guarda el enlace revisado de las tablas y columnas legacy con los
+  // términos y atributos de cada módulo (databases/<nombre>/link.json). Se
+  // valida contra el schema y el vocabulario de los módulos. La migración
+  // de datos lo aplica sobre el vocabulario.
+  rpc SaveDatabaseLink(SaveDatabaseLinkRequest) returns (Database);
 }
 
 message Database {
@@ -660,6 +665,8 @@ message Database {
   repeated string migration_files = 14;
   // Copia con datos guardada (ImportDatabaseDump): su tamaño; 0 = no hay.
   int64 dump_bytes = 15;
+  // link.json (vacío si aún no hay enlace guardado).
+  string link_json = 16;
 }
 
 message DatabaseDumpChunk {
@@ -709,6 +716,13 @@ message SaveDatabaseSplitRequest {
   string project_id = 1;
   string name = 2;
   string split_json = 3;
+  string requested_by = 4;
+}
+
+message SaveDatabaseLinkRequest {
+  string project_id = 1;
+  string name = 2;
+  string link_json = 3;
   string requested_by = 4;
 }
 

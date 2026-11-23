@@ -10,13 +10,16 @@
 //! con el LLM. Es la única parte del servicio que escribe en el workspace
 //! (`<módulo>/rules/`, en su propio worktree).
 
+pub mod ai_call;
 pub mod analysis;
 pub mod database;
+pub mod database_link;
 pub mod extraction;
 pub mod pdf;
 pub mod plan;
 pub mod security;
 pub mod service;
+pub mod link_ai;
 pub mod split_ai;
 pub mod store;
 pub mod tracker;

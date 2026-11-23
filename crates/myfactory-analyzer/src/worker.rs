@@ -125,6 +125,8 @@ async fn execute(ctx: &Arc<Ctx>, job: &AnalysisRow) -> anyhow::Result<(String, S
         .into_inner();
     let result = if crate::database::is_database(&job.root) {
         crate::database::analyze(ctx, job, &wt.path, &wt.base_commit).await
+    } else if crate::database_link::is_database_link(&job.root) {
+        crate::database_link::analyze(ctx, job, &wt.path, &wt.base_commit).await
     } else {
         analyze_worktree(ctx, job, &wt.path, &wt.base_commit).await
     };
