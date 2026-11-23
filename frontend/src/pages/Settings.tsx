@@ -29,6 +29,8 @@ const PURPOSE_LABEL: Record<string, string> = {
   split_monolith: "Decidir si un monolito se divide",
   extract_rules: "Extraer reglas: reglas, decisiones, flujos y pantallas",
   extract_rules_light: "Extraer reglas: vocabulario, operaciones y reparación",
+  split_tables: "Base de datos: dueño de las tablas dudosas",
+  link_tables: "Base de datos: enlace de tablas y columnas legacy",
   ship: "Completar los Dockerfile (Ship)",
 };
 

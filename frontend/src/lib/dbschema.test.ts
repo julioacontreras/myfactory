@@ -13,6 +13,13 @@ import {
   diffIsEmpty,
   issuesByTable,
   tableChanges,
+  initialLink,
+  linkPath,
+  linksByModule,
+  setColumnAttribute,
+  setTableTerm,
+  takenTerms,
+  type Link,
 } from "./dbschema";
 
 const schema = {
@@ -208,5 +215,68 @@ describe("verificación con la IR", () => {
       "public.orders": { errors: 1, warnings: 1 },
       "public.customers": { errors: 0, warnings: 1 },
     });
+  });
+});
+
+describe("enlace con los servicios", () => {
+  const link: Link = {
+    version: "1",
+    tables: [
+      {
+        legacy_table: "public.orders",
+        module: "shop",
+        term: "order",
+        by: "ia",
+        confidence: "medium",
+        columns: [
+          { legacy_column: "total", attribute: "amount", by: "ia" },
+          { legacy_column: "user_id", attribute: "customer", by: "regla" },
+        ],
+      },
+    ],
+    unlinked: [{ legacy_table: "public.log", module: "shop", reason: "IA: log" }],
+  };
+
+  it("cambiar de término vacía las columnas y lo marca como tuyo", () => {
+    const l = setTableTerm(link, "public.orders", "shop", "invoice");
+    expect(l.tables[0]).toMatchObject({ term: "invoice", by: "usuario", columns: [] });
+    // El mismo término no cambia nada.
+    expect(setTableTerm(link, "public.orders", "shop", "order").tables[0]).toEqual(
+      link.tables[0],
+    );
+  });
+
+  it("quitar el término la pasa a sin enlazar y enlazar una sin enlazar la saca", () => {
+    const off = setTableTerm(link, "public.orders", null, null);
+    expect(off.tables).toHaveLength(0);
+    expect(off.unlinked?.map((u) => u.legacy_table)).toEqual([
+      "public.log",
+      "public.orders",
+    ]);
+    const on = setTableTerm(link, "public.log", "shop", "audit");
+    expect(on.unlinked).toHaveLength(0);
+    expect(on.tables.map((t) => t.legacy_table)).toEqual(["public.log", "public.orders"]);
+    expect(takenTerms(on, "shop", "public.log")).toEqual(new Set(["order"]));
+  });
+
+  it("una columna, un atributo; un atributo, una columna", () => {
+    let l = setColumnAttribute(link, "public.orders", "net_total", "amount");
+    expect(l.tables[0]?.columns).toEqual([
+      { legacy_column: "user_id", attribute: "customer", by: "regla" },
+      { legacy_column: "net_total", attribute: "amount", by: "usuario" },
+    ]);
+    l = setColumnAttribute(l, "public.orders", "user_id", null);
+    expect(l.tables[0]?.columns?.map((c) => c.legacy_column)).toEqual(["net_total"]);
+  });
+
+  it("agrupa por módulo y empieza por lo guardado", () => {
+    const two = setTableTerm(link, "public.users", "auth", "user");
+    expect(linksByModule(two).map(([m, t]) => [m, t.length])).toEqual([
+      ["auth", 1],
+      ["shop", 1],
+    ]);
+    expect(initialLink(null, null).tables).toEqual([]);
+    expect(initialLink(null, link)).toBe(link);
+    expect(linkPath("databases/tienda")).toBe("databases/tienda/link");
   });
 });

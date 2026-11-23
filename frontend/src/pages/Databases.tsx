@@ -5,7 +5,7 @@
 // DDL de cada servicio (databases/<nombre>/split/<módulo>.sql). También
 // compara dos bases de datos del proyecto y da el SQL de una a otra.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useOutletContext } from "react-router";
+import { useOutletContext, useSearchParams } from "react-router";
 
 import {
   api,
@@ -37,6 +37,19 @@ import {
   STATUS_LABEL,
   tableId,
   type DbReport,
+  initialLink,
+  linkByLabel,
+  linkPath,
+  linksByModule,
+  setColumnAttribute,
+  setTableTerm,
+  takenTerms,
+  type Link,
+  type LinkReport,
+  type Schema,
+  type Table,
+  type TableLink,
+  type Target,
   type SchemaDiff,
   type Split,
   type SplitCheck,
@@ -47,6 +60,12 @@ import {
 import { ANALYSIS_STATUS } from "../lib/report";
 
 const ACTIVE = new Set(["queued", "running"]);
+
+type Tab = "import" | "migrate";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "import", label: "Import" },
+  { id: "migrate", label: "Migrate" },
+];
 
 function Stat({ label, value }: { label: string; value: number | string }) {
   return (
@@ -144,12 +163,18 @@ function Upload({
   );
 }
 
-/** Leer el schema de una base de datos en marcha. La URL no se guarda. */
+/**
+ * Conectar a la base de datos legacy en vivo: lee su schema (solo lectura) y,
+ * al terminar, la IA lo enlaza con las bases de datos de los servicios. Con
+ * un nombre que ya existe, refresca su schema. La URL no se guarda.
+ */
 function ConnectCard({
   projectId,
+  known,
   onDone,
 }: {
   projectId: string;
+  known: string[];
   onDone: (name: string, a: Analysis) => void;
 }) {
   const [name, setName] = useState("");
@@ -174,11 +199,12 @@ function ConnectCard({
     }
   };
   return (
-    <Card title="Conectar a la base de datos">
+    <Card title="Conectar a la base de datos legacy">
       <p className="mb-3 text-sm text-muted">
-        Lee el schema de una base de datos PostgreSQL en marcha, en una
-        transacción de solo lectura (mejor con un usuario de solo lectura). La
-        URL no se guarda. Desde los contenedores, el equipo local es{" "}
+        Lee el schema de la base de datos PostgreSQL legacy en marcha, en una
+        transacción de solo lectura (mejor con un usuario de solo lectura), y la
+        IA lo enlaza con las bases de datos y tablas de cada servicio. La URL no
+        se guarda. Desde los contenedores, el equipo local es{" "}
         <span className="font-mono">host.docker.internal</span>.
       </p>
       <div className="grid items-start gap-3 sm:grid-cols-[1fr_14rem_auto]">
@@ -200,7 +226,11 @@ function ConnectCard({
           onChange={(e) => setName(e.target.value.toLowerCase())}
         />
         <Button onClick={connect} disabled={!ok || busy}>
-          {busy ? "Leyendo…" : "Leer y analizar"}
+          {busy
+            ? "Leyendo…"
+            : known.includes(name)
+              ? "Volver a conectar"
+              : "Conectar"}
         </Button>
       </div>
       <ErrorText error={error} />
@@ -662,17 +692,6 @@ function SplitCard({
       setBusy(false);
     }
   };
-  const migrate = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      onSaved(await api.writeDatabaseMigration(projectId, db.name));
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
   const verify = async () => {
     setBusy(true);
     setError(null);
@@ -928,28 +947,6 @@ function SplitCard({
             ))}
           </ul>
         </details>
-      )}
-      {db.split_commit && (
-        <div className="mt-4 rounded-lg border border-line px-3 py-2 text-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              Migración de datos: un{" "}
-              <span className="font-mono">INSERT … SELECT</span> por tabla desde
-              la BD legacy, con el vocabulario de cada módulo (
-              <span className="font-mono">table</span> y{" "}
-              <span className="font-mono">column</span>). Extrae antes las
-              reglas de cada módulo.
-            </span>
-            <Button variant="secondary" onClick={migrate} disabled={busy}>
-              Preparar migración de datos
-            </Button>
-          </div>
-          {db.migration_files.length > 0 && (
-            <p className="mt-2 text-xs text-muted">
-              <span className="font-mono">{db.migration_files.join(", ")}</span>
-            </p>
-          )}
-        </div>
       )}
       {db.ddl_files.length > 0 && (
         <p className="mt-3 text-xs text-muted">
@@ -1208,6 +1205,441 @@ function CompareCard({
   );
 }
 
+/** Una tabla legacy enlazada: su término y, desplegada, columna → atributo. */
+function LinkRow({
+  link,
+  row,
+  table,
+  target,
+  onChange,
+}: {
+  link: Link;
+  row: TableLink;
+  table: Table | undefined;
+  target: Target | undefined;
+  onChange: (l: Link) => void;
+}) {
+  const term = target?.terms.find((t) => t.id === row.term);
+  const taken = takenTerms(link, row.module, row.legacy_table);
+  const byColumn = new Map(
+    (row.columns ?? []).map((c) => [c.legacy_column, c]),
+  );
+  const usedAttrs = new Set((row.columns ?? []).map((c) => c.attribute));
+  const by = linkByLabel(row.by);
+  const missing = term
+    ? term.attributes.filter((a) => !usedAttrs.has(a.id)).length
+    : 0;
+  return (
+    <details className="rounded-lg border border-line">
+      <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2 text-sm">
+        <span className="font-mono">{row.legacy_table}</span>
+        <span className="text-muted">→</span>
+        <select
+          aria-label={`Término de ${row.legacy_table}`}
+          className={`${inputClass} w-48 py-1`}
+          value={row.term}
+          onClick={(e) => e.stopPropagation()}
+          onChange={(e) =>
+            onChange(
+              setTableTerm(
+                link,
+                row.legacy_table,
+                row.module,
+                e.target.value || null,
+              ),
+            )
+          }
+        >
+          <option value="">— sin enlazar</option>
+          {(target?.terms ?? []).map((t) => (
+            <option key={t.id} value={t.id} disabled={taken.has(t.id)}>
+              {t.id} · {t.name}
+            </option>
+          ))}
+        </select>
+        <span className={`rounded px-1.5 py-0.5 text-xs ${by.style}`}>
+          {by.label}
+        </span>
+        {row.by === "ia" && (
+          <span className="text-xs text-muted">
+            confianza {CONFIDENCE_LABEL[row.confidence]}
+          </span>
+        )}
+        <span className="text-xs text-muted">
+          {(row.columns ?? []).length} columnas
+          {missing > 0 && (
+            <span className="text-warn"> · {missing} atributos sin columna</span>
+          )}
+        </span>
+        {row.reason && (
+          <span className="w-full text-xs text-muted">{row.reason}</span>
+        )}
+      </summary>
+      <div className="border-t border-line px-3 py-2">
+        {!table && (
+          <p className="text-xs text-muted">
+            Analiza la base de datos para ver sus columnas.
+          </p>
+        )}
+        {table && term && (
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs text-muted">
+                <th className="py-1 font-normal">Columna legacy</th>
+                <th className="py-1 font-normal">Atributo de {term.id}</th>
+                <th className="py-1 font-normal" />
+              </tr>
+            </thead>
+            <tbody>
+              {table.columns.map((c) => {
+                const cur = byColumn.get(c.name);
+                const cb = cur ? linkByLabel(cur.by) : null;
+                return (
+                  <tr key={c.name} className="border-t border-line/50">
+                    <td className="py-1 font-mono text-xs">
+                      {c.name}{" "}
+                      <span className="text-muted">{c.type}</span>
+                      {table.primary_key?.includes(c.name) && (
+                        <span className="text-muted"> PK</span>
+                      )}
+                    </td>
+                    <td className="py-1">
+                      <select
+                        aria-label={`Atributo de ${row.legacy_table}.${c.name}`}
+                        className={`${inputClass} w-56 py-1`}
+                        value={cur?.attribute ?? ""}
+                        onChange={(e) =>
+                          onChange(
+                            setColumnAttribute(
+                              link,
+                              row.legacy_table,
+                              c.name,
+                              e.target.value || null,
+                            ),
+                          )
+                        }
+                      >
+                        <option value="">—</option>
+                        {term.attributes.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.id} ({a.type})
+                            {usedAttrs.has(a.id) && cur?.attribute !== a.id
+                              ? " · ya enlazado"
+                              : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="py-1">
+                      {cb && (
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-xs ${cb.style}`}
+                        >
+                          {cb.label}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </details>
+  );
+}
+
+const CONFIDENCE_LABEL: Record<string, string> = {
+  high: "alta",
+  medium: "media",
+  low: "baja",
+};
+
+/**
+ * Enlace de la BD legacy con las de los servicios: de qué término (tabla
+ * destino) de qué módulo (BD destino) es cada tabla legacy y de qué columna
+ * sale cada atributo. Lo propone un análisis (regla + IA); se corrige aquí y
+ * se guarda en databases/<nombre>/link.json.
+ */
+function LinkCard({
+  projectId,
+  db,
+  schema,
+  latest,
+  report,
+  progress,
+  running,
+  onRelink,
+  onSaved,
+}: {
+  projectId: string;
+  db: Database;
+  schema: Schema | null;
+  latest: Analysis | null;
+  report: LinkReport | null;
+  progress: { id: number; message: string }[];
+  running: boolean;
+  onRelink: () => void;
+  onSaved: (d: Database) => void;
+}) {
+  const saved = (db.link as Link | null | undefined) ?? null;
+  const [link, setLink] = useState<Link>(() => initialLink(report, saved));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setLink(initialLink(report, saved)), [report, saved]);
+
+  const dirty =
+    JSON.stringify(link) !== JSON.stringify(initialLink(report, saved));
+  const tables = useMemo(
+    () => new Map((schema?.tables ?? []).map((t) => [tableId(t), t])),
+    [schema],
+  );
+  const targets = report?.targets ?? [];
+  const target = (m: string) => targets.find((t) => t.module === m);
+  const groups = linksByModule(link);
+  const columns = link.tables.reduce((n, t) => n + (t.columns?.length ?? 0), 0);
+  const status = latest ? ANALYSIS_STATUS[latest.status] : null;
+  // Para enlazar una tabla sin término: los términos de todos los módulos.
+  const choices = targets.flatMap((t) =>
+    t.terms.map((x) => ({ module: t.module, term: x.id, name: x.name })),
+  );
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await api.saveDatabaseLink(projectId, db.name, link));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card
+      title="Enlace con las bases de datos de los servicios"
+      actions={
+        <div className="flex items-center gap-3">
+          {status && (
+            <span
+              className={`rounded px-1.5 py-0.5 text-xs font-medium ${status.style}`}
+            >
+              {status.label}
+            </span>
+          )}
+          <Button variant="secondary" onClick={onRelink} disabled={running}>
+            {running
+              ? "Enlazando…"
+              : report
+                ? "Enlazar de nuevo"
+                : "Enlazar con la IA"}
+          </Button>
+          <Button onClick={save} disabled={busy || running || !dirty}>
+            Guardar
+          </Button>
+        </div>
+      }
+    >
+      <p className="mb-3 text-sm text-muted">
+        Para cada tabla legacy, a qué servicio va (su base de datos), de qué
+        término es la tabla y qué atributo guarda cada columna. Primero lo que
+        dicen el vocabulario y los nombres; la IA propone el resto. La migración
+        de datos usa este enlace por encima del vocabulario.
+      </p>
+      {latest?.status === "failed" && (
+        <p className="mb-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
+          {latest.error || "El enlace falló."}
+        </p>
+      )}
+      {running && (
+        <ol className="mb-3 space-y-1 text-sm">
+          {progress.length === 0 && <li className="text-muted">En cola…</li>}
+          {progress.map((s) => (
+            <li key={s.id} className="text-muted">
+              {s.message}
+            </li>
+          ))}
+        </ol>
+      )}
+      {!report && !saved && !running && (
+        <p className="text-sm text-muted">
+          Aún no hay enlace. Conecta la base de datos legacy o pulsa «Enlazar con
+          la IA».
+        </p>
+      )}
+      {report && (
+        <>
+          <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <Stat label="tablas legacy" value={report.stats.tables} />
+            <Stat label="con término" value={link.tables.length} />
+            <Stat label="sin enlazar" value={link.unlinked?.length ?? 0} />
+            <Stat label="columnas enlazadas" value={columns} />
+            <Stat label="enlaces de la IA" value={report.stats.ai_links} />
+          </div>
+          {report.split_source === "proposal" && (
+            <p className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
+              El servicio de cada tabla sale del reparto propuesto: guarda el
+              reparto y vuelve a enlazar para usar el tuyo.
+            </p>
+          )}
+          {targets.every((t) => t.terms.length === 0) && (
+            <p className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
+              Ningún módulo tiene vocabulario todavía: extrae sus reglas para
+              tener tablas y columnas destino.
+            </p>
+          )}
+          {report.warnings.length > 0 && (
+            <ul className="mb-3 list-disc pl-5 text-xs text-warn">
+              {report.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          )}
+          {saved && !dirty && (
+            <p className="mb-3 text-xs text-muted">
+              Mostrando el enlace guardado.{" "}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => setLink(report.proposal)}
+              >
+                Ver la propuesta nueva
+              </button>
+            </p>
+          )}
+        </>
+      )}
+      <div className="space-y-4">
+        {groups.map(([module, rows]) => (
+          <section key={module}>
+            <h3 className="mb-2 text-sm font-medium">
+              Servicio <span className="font-mono">{module}</span>{" "}
+              <span className="font-normal text-muted">
+                ({rows.length} tablas)
+              </span>
+            </h3>
+            <div className="space-y-2">
+              {rows.map((row) => (
+                <LinkRow
+                  key={row.legacy_table}
+                  link={link}
+                  row={row}
+                  table={tables.get(row.legacy_table)}
+                  target={target(module)}
+                  onChange={setLink}
+                />
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+      {(link.unlinked?.length ?? 0) > 0 && (
+        <details className="mt-4 text-sm" open={link.tables.length === 0}>
+          <summary className="cursor-pointer text-muted">
+            Sin enlazar ({link.unlinked?.length})
+          </summary>
+          <ul className="mt-2 space-y-1">
+            {link.unlinked?.map((u) => (
+              <li
+                key={u.legacy_table}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <span className="font-mono">{u.legacy_table}</span>
+                {u.module && (
+                  <span className="text-xs text-muted">({u.module})</span>
+                )}
+                <span className="text-xs text-muted">{u.reason}</span>
+                {choices.length > 0 && (
+                  <select
+                    aria-label={`Enlazar ${u.legacy_table}`}
+                    className={`${inputClass} w-56 py-1`}
+                    value=""
+                    onChange={(e) => {
+                      const [m, t] = e.target.value.split("/");
+                      if (m && t)
+                        setLink(setTableTerm(link, u.legacy_table, m, t));
+                    }}
+                  >
+                    <option value="">Enlazar con…</option>
+                    {choices.map((c) => (
+                      <option
+                        key={`${c.module}/${c.term}`}
+                        value={`${c.module}/${c.term}`}
+                        disabled={takenTerms(link, c.module, u.legacy_table).has(
+                          c.term,
+                        )}
+                      >
+                        {c.module} · {c.term} ({c.name})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <ErrorText error={error} />
+    </Card>
+  );
+}
+
+/** Con el reparto aprobado: el SQL que copia los datos a cada servicio. */
+function MigrationCard({
+  projectId,
+  db,
+  onSaved,
+}: {
+  projectId: string;
+  db: Database;
+  onSaved: (d: Database) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const migrate = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await api.writeDatabaseMigration(projectId, db.name));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card
+      title="Migración de datos"
+      actions={
+        <Button
+          variant="secondary"
+          onClick={migrate}
+          disabled={busy || !db.split_commit}
+        >
+          Preparar migración de datos
+        </Button>
+      }
+    >
+      <p className="text-sm text-muted">
+        Un <span className="font-mono">INSERT … SELECT</span> por tabla desde la
+        BD legacy a la de cada servicio, con el enlace guardado
+        {db.link ? "" : " (aún no hay: se usa solo el vocabulario)"} y el
+        vocabulario de cada módulo (<span className="font-mono">table</span> y{" "}
+        <span className="font-mono">column</span>).
+        {!db.split_commit && " Aprueba antes el reparto."}
+      </p>
+      {db.migration_files.length > 0 && (
+        <p className="mt-2 text-xs text-muted">
+          <span className="font-mono">{db.migration_files.join(", ")}</span>
+        </p>
+      )}
+      <ErrorText error={error} />
+    </Card>
+  );
+}
+
 export function Databases() {
   const { project, modules } = useOutletContext<ProjectContext>();
   const [dbs, setDbs] = useState<Database[]>([]);
@@ -1269,175 +1701,278 @@ export function Databases() {
   );
   const status = latest ? ANALYSIS_STATUS[latest.status] : null;
 
+  // Pestañas: Import (traer el schema y verlo) y Migrate (conectar a la BD
+  // legacy en vivo, repartir, enlazar con los servicios y migrar).
+  const [params, setParams] = useSearchParams();
+  const tab: Tab = params.get("tab") === "migrate" ? "migrate" : "import";
+  const selectTab = (next: Tab) => setParams({ tab: next }, { replace: true });
+
+  // El análisis de enlace (databases/<nombre>/link) de la BD elegida.
+  const [linkLatest, setLinkLatest] = useState<Analysis | null>(null);
+  const [linkReport, setLinkReport] = useState<LinkReport | null>(null);
+  const dbPath = db?.path;
+  const loadLink = useCallback(async () => {
+    if (!dbPath) {
+      setLinkLatest(null);
+      setLinkReport(null);
+      return;
+    }
+    const path = linkPath(dbPath);
+    const analyses = await api.listAnalyses(project.id, 50);
+    const mine = analyses.analyses.filter((a) => a.path === path);
+    setLinkLatest(mine[0] ?? null);
+    const done = mine.find((a) => a.status === "succeeded");
+    setLinkReport(
+      done
+        ? ((await api.getAnalysis(done.id)).result as unknown as LinkReport)
+        : null,
+    );
+  }, [project.id, dbPath]);
+  useEffect(() => {
+    loadLink().catch((e: Error) => setError(e.message));
+  }, [loadLink]);
+  const linkProgress = useMemo(
+    () =>
+      linkLatest
+        ? steps
+            .filter((s) => s.job_id === linkLatest.id)
+            .sort((a, b) => a.id - b.id)
+        : [],
+    [steps, linkLatest],
+  );
+  const linkFinished = linkProgress.some((s) => s.action === "analysis.finish");
+  useEffect(() => {
+    if (linkFinished && linkLatest && ACTIVE.has(linkLatest.status))
+      loadLink().catch((e: Error) => setError(e.message));
+  }, [linkFinished, linkLatest, loadLink]);
+  const linkRunning =
+    linkLatest !== null && ACTIVE.has(linkLatest.status) && !linkFinished;
+  const relink = (name: string) =>
+    api
+      .linkDatabase(project.id, name)
+      .then(setLinkLatest)
+      .catch((e: Error) => setError(e.message));
+
+  const imported = (name: string, a: Analysis) => {
+    setSelected(name);
+    setLatest(a);
+    loadList().catch((e: Error) => setError(e.message));
+  };
+  const savedDb = (d: Database) => {
+    setDb(d);
+    loadList().catch(() => {});
+  };
+
+  const dbPanel = dbs.length > 0 && (
+      <Card
+        title="Base de datos"
+        actions={
+          <div className="flex items-center gap-3">
+            {status && (
+              <span
+                className={`rounded px-1.5 py-0.5 text-xs font-medium ${status.style}`}
+              >
+                {status.label}
+              </span>
+            )}
+            <Button
+              variant="secondary"
+              disabled={!db || running}
+              onClick={() =>
+                db &&
+                api
+                  .startAnalysis(project.id, db.path)
+                  .then(setLatest)
+                  .catch((e: Error) => setError(e.message))
+              }
+            >
+              {running ? "Analizando…" : "Analizar de nuevo"}
+            </Button>
+          </div>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <select
+            aria-label="Base de datos"
+            className={`${inputClass} w-56`}
+            value={selected}
+            onChange={(e) => setSelected(e.target.value)}
+          >
+            {dbs.map((d) => (
+              <option key={d.name} value={d.name}>
+                {d.name} ({d.tables} tablas)
+              </option>
+            ))}
+          </select>
+          {db && (
+            <span className="text-muted">
+              <span className="font-mono">{db.path}/schema.sql</span> ·{" "}
+              {db.source} · commit{" "}
+              <span className="font-mono">
+                {shortCommit(db.schema_commit)}
+              </span>{" "}
+              · {formatDate(db.updated_at)} ·{" "}
+              {db.dump_bytes > 0
+                ? `con datos (${formatBytes(db.dump_bytes)})`
+                : "solo la estructura"}
+            </span>
+          )}
+        </div>
+        {latest?.status === "failed" && (
+          <p className="mt-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
+            {latest.error || "El análisis falló."}
+          </p>
+        )}
+        {running && (
+          <ol className="mt-3 space-y-1 text-sm">
+            {progress.length === 0 && (
+              <li className="text-muted">En cola…</li>
+            )}
+            {progress.map((s) => (
+              <li key={s.id} className="text-muted">
+                {s.message}
+              </li>
+            ))}
+          </ol>
+        )}
+        {report && (
+          <>
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-6">
+              <Stat label="tablas" value={report.stats.tables} />
+              <Stat label="columnas" value={report.stats.columns} />
+              <Stat label="FKs" value={report.stats.foreign_keys} />
+              <Stat label="índices" value={report.stats.indexes} />
+              <Stat label="enums" value={report.stats.enums} />
+              <Stat label="vistas" value={report.stats.views} />
+            </div>
+            {report.usage.length === 0 && (
+              <p className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
+                No hay análisis de código del legacy: sin él no se sabe qué
+                módulo usa cada tabla. Importa y analiza el código en
+                Analyze y vuelve a analizar esta base de datos.
+              </p>
+            )}
+            {report.warnings.length > 0 && (
+              <ul className="mt-3 list-disc pl-5 text-xs text-warn">
+                {report.warnings.slice(0, 20).map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            )}
+            {report.ignored.length > 0 && (
+              <details className="mt-3 text-xs">
+                <summary className="cursor-pointer text-muted">
+                  Sentencias que no se modelan (
+                  {report.ignored.reduce((n, i) => n + i.count, 0)} de{" "}
+                  {report.stats.statements})
+                </summary>
+                <ul className="mt-1 space-y-0.5">
+                  {report.ignored.map((i) => (
+                    <li
+                      key={i.kind}
+                      className={i.unparsed ? "text-warn" : "text-muted"}
+                    >
+                      {i.kind} × {i.count}
+                      {i.unparsed ? " (no se entendió)" : ""} ·{" "}
+                      <span className="font-mono">{i.sample}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </>
+        )}
+      </Card>
+  );
+
   return (
     <>
       <PageHeader
         title="Database"
-        description="Sube el schema de una base de datos grande del legacy, revisa qué tablas van a cada servicio y apruébalo para tener el DDL de cada uno."
+        description="Import: trae el schema de una base de datos del legacy y revísalo. Migrate: conéctate a la base de datos legacy en vivo, reparte sus tablas por servicio, enlázalas con las de cada servicio y prepara la migración de datos."
       />
-      <div className="space-y-6">
-        <Upload
-          projectId={project.id}
-          onDone={(name, a) => {
-            setSelected(name);
-            setLatest(a);
-            loadList().catch((e: Error) => setError(e.message));
-          }}
-        />
-        <ConnectCard
-          projectId={project.id}
-          onDone={(name, a) => {
-            setSelected(name);
-            setLatest(a);
-            loadList().catch((e: Error) => setError(e.message));
-          }}
-        />
-        <LegacyCard
-          projectId={project.id}
-          known={dbs.map((d) => d.name)}
-          onDone={(name, a) => {
-            setSelected(name);
-            setLatest(a);
-            loadList().catch((e: Error) => setError(e.message));
-          }}
-        />
-        <ErrorText error={error} />
-        {dbs.length > 0 && (
-          <Card
-            title="Base de datos"
-            actions={
-              <div className="flex items-center gap-3">
-                {status && (
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-xs font-medium ${status.style}`}
-                  >
-                    {status.label}
-                  </span>
-                )}
-                <Button
-                  variant="secondary"
-                  disabled={!db || running}
-                  onClick={() =>
-                    db &&
-                    api
-                      .startAnalysis(project.id, db.path)
-                      .then(setLatest)
-                      .catch((e: Error) => setError(e.message))
-                  }
-                >
-                  {running ? "Analizando…" : "Analizar de nuevo"}
-                </Button>
-              </div>
-            }
+      <nav className="mb-6 flex gap-1 border-b border-line/60" role="tablist">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => selectTab(t.id)}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm ${
+              tab === t.id
+                ? "border-primary font-medium text-fg"
+                : "border-transparent text-muted hover:text-fg"
+            }`}
           >
-            <div className="flex flex-wrap items-center gap-3 text-sm">
-              <select
-                aria-label="Base de datos"
-                className={`${inputClass} w-56`}
-                value={selected}
-                onChange={(e) => setSelected(e.target.value)}
-              >
-                {dbs.map((d) => (
-                  <option key={d.name} value={d.name}>
-                    {d.name} ({d.tables} tablas)
-                  </option>
-                ))}
-              </select>
-              {db && (
-                <span className="text-muted">
-                  <span className="font-mono">{db.path}/schema.sql</span> ·{" "}
-                  {db.source} · commit{" "}
-                  <span className="font-mono">
-                    {shortCommit(db.schema_commit)}
-                  </span>{" "}
-                  · {formatDate(db.updated_at)} ·{" "}
-                  {db.dump_bytes > 0
-                    ? `con datos (${formatBytes(db.dump_bytes)})`
-                    : "solo la estructura"}
-                </span>
-              )}
-            </div>
-            {latest?.status === "failed" && (
-              <p className="mt-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
-                {latest.error || "El análisis falló."}
-              </p>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+      <div className="space-y-6">
+        {tab === "import" && (
+          <>
+            <Upload projectId={project.id} onDone={imported} />
+            <LegacyCard
+              projectId={project.id}
+              known={dbs.map((d) => d.name)}
+              onDone={imported}
+            />
+            <ErrorText error={error} />
+            {dbPanel}
+            {report && <TablesCard report={report} />}
+            {db && dbs.length > 1 && (
+              <CompareCard
+                projectId={project.id}
+                from={db.name}
+                others={others}
+              />
             )}
-            {running && (
-              <ol className="mt-3 space-y-1 text-sm">
-                {progress.length === 0 && (
-                  <li className="text-muted">En cola…</li>
-                )}
-                {progress.map((s) => (
-                  <li key={s.id} className="text-muted">
-                    {s.message}
-                  </li>
-                ))}
-              </ol>
-            )}
-            {report && (
-              <>
-                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-6">
-                  <Stat label="tablas" value={report.stats.tables} />
-                  <Stat label="columnas" value={report.stats.columns} />
-                  <Stat label="FKs" value={report.stats.foreign_keys} />
-                  <Stat label="índices" value={report.stats.indexes} />
-                  <Stat label="enums" value={report.stats.enums} />
-                  <Stat label="vistas" value={report.stats.views} />
-                </div>
-                {report.usage.length === 0 && (
-                  <p className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
-                    No hay análisis de código del legacy: sin él no se sabe qué
-                    módulo usa cada tabla. Importa y analiza el código en
-                    Analyze y vuelve a analizar esta base de datos.
-                  </p>
-                )}
-                {report.warnings.length > 0 && (
-                  <ul className="mt-3 list-disc pl-5 text-xs text-warn">
-                    {report.warnings.slice(0, 20).map((w) => (
-                      <li key={w}>{w}</li>
-                    ))}
-                  </ul>
-                )}
-                {report.ignored.length > 0 && (
-                  <details className="mt-3 text-xs">
-                    <summary className="cursor-pointer text-muted">
-                      Sentencias que no se modelan (
-                      {report.ignored.reduce((n, i) => n + i.count, 0)} de{" "}
-                      {report.stats.statements})
-                    </summary>
-                    <ul className="mt-1 space-y-0.5">
-                      {report.ignored.map((i) => (
-                        <li
-                          key={i.kind}
-                          className={i.unparsed ? "text-warn" : "text-muted"}
-                        >
-                          {i.kind} × {i.count}
-                          {i.unparsed ? " (no se entendió)" : ""} ·{" "}
-                          <span className="font-mono">{i.sample}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-              </>
-            )}
-          </Card>
+          </>
         )}
-        {report && <TablesCard report={report} />}
-        {db && dbs.length > 1 && (
-          <CompareCard projectId={project.id} from={db.name} others={others} />
-        )}
-        {report && db && (
-          <SplitCard
-            projectId={project.id}
-            report={report}
-            db={db}
-            modules={modules.map((m) => m.name)}
-            onSaved={(d) => {
-              setDb(d);
-              loadList().catch(() => {});
-            }}
-          />
+        {tab === "migrate" && (
+          <>
+            <ConnectCard
+              projectId={project.id}
+              known={dbs.map((d) => d.name)}
+              onDone={(name, a) => {
+                imported(name, a);
+                // Conectada: la IA enlaza enseguida su schema con los servicios.
+                relink(name);
+              }}
+            />
+            <ErrorText error={error} />
+            {dbPanel}
+            {report && db && (
+              <SplitCard
+                projectId={project.id}
+                report={report}
+                db={db}
+                modules={modules.map((m) => m.name)}
+                onSaved={savedDb}
+              />
+            )}
+            {db && (
+              <LinkCard
+                projectId={project.id}
+                db={db}
+                schema={report?.schema ?? null}
+                latest={linkLatest}
+                report={linkReport}
+                progress={linkProgress}
+                running={linkRunning}
+                onRelink={() => relink(db.name)}
+                onSaved={savedDb}
+              />
+            )}
+            {db && (
+              <MigrationCard
+                projectId={project.id}
+                db={db}
+                onSaved={savedDb}
+              />
+            )}
+          </>
         )}
       </div>
     </>

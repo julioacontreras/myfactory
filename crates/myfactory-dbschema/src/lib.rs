@@ -3,6 +3,8 @@
 //! - [`parse()`]: DDL de PostgreSQL (`pg_dump --schema-only`) → [`Schema`].
 //! - [`split()`]: qué tablas van a cada servicio, desde el código que las usa
 //!   y las claves foráneas, sin IA. La persona lo revisa y lo aprueba.
+//! - [`seed`] y [`link::check`]: el enlace de las tablas y columnas legacy con
+//!   los términos y atributos de cada módulo (`link.json`).
 //! - [`ddl_for`]: el DDL de cada servicio con su parte del reparto.
 //! - [`diff()`] y [`migration_sql`]: qué cambia de un schema a otro y el SQL
 //!   para pasar del primero al segundo.
@@ -14,6 +16,7 @@ pub mod ddl;
 pub mod diff;
 #[cfg(feature = "connect")]
 pub mod introspect;
+pub mod link;
 pub mod model;
 pub mod parse;
 pub mod prisma;
@@ -22,6 +25,10 @@ pub mod split;
 
 pub use ddl::{ddl_for, schema_ddl};
 pub use diff::{ColumnChange, EnumDiff, KeyChange, SchemaDiff, TableDiff, diff, migration_sql};
+pub use link::{
+    ColumnLink, Link, TableLink, Target, TargetAttribute, TargetTerm, Unlinked, needs_ai, seed,
+    seed_columns,
+};
 pub use model::*;
 pub use parse::{Ignored, Parsed, parse};
 pub use prisma::from_prisma;

@@ -22,7 +22,7 @@ use myfactory_proto::memory::v1::{
     ConnectDatabaseRequest, Database, DatabaseDumpChunk, DetectLegacyDatabasesRequest,
     DetectLegacyDatabasesResponse, GetDatabaseDumpRequest, GetDatabaseRequest,
     ImportDatabaseSchemaRequest, ImportLegacyDatabaseRequest, LegacyDatabase, ListDatabasesRequest,
-    ListDatabasesResponse, SaveDatabaseSplitRequest, VerifyDatabaseSplitRequest,
+    ListDatabasesResponse, SaveDatabaseLinkRequest, SaveDatabaseSplitRequest, VerifyDatabaseSplitRequest,
     VerifyDatabaseSplitResponse, WriteDatabaseMigrationRequest,
     database_service_server::DatabaseService,
 };
@@ -40,6 +40,7 @@ use crate::{Ctx, git, lock, modules, tracker};
 pub const DATABASES_DIR: &str = "databases";
 pub const SCHEMA_FILE: &str = "schema.sql";
 pub const SPLIT_FILE: &str = "split.json";
+pub const LINK_FILE: &str = "link.json";
 /// Tamaño máximo del DDL.
 pub const MAX_SCHEMA_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SPLIT_BYTES: u64 = 16 * 1024 * 1024;
@@ -99,12 +100,71 @@ impl Row_ {
             schema_sql: String::new(),
             migration_files: Vec::new(),
             dump_bytes: self.dump_bytes,
+            link_json: String::new(),
         }
     }
 }
 
 pub fn dir(name: &str) -> String {
     format!("{DATABASES_DIR}/{name}")
+}
+
+/// Lo que hay para enlazar en un módulo: los términos de su vocabulario
+/// (la misma conversión que hace myfactory-analyzer al proponer el enlace).
+pub fn link_target(
+    module: &str,
+    vocabulary: Option<&myfactory_rules::Vocabulary>,
+) -> myfactory_dbschema::Target {
+    let terms = vocabulary
+        .map(|v| v.terms.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|t| myfactory_dbschema::TargetTerm {
+            id: t.id.clone(),
+            name: t.name.clone(),
+            table: t.table.clone(),
+            attributes: t
+                .attributes
+                .iter()
+                .map(|a| myfactory_dbschema::TargetAttribute {
+                    id: a.id.clone(),
+                    value_type: serde_json::to_value(a.value_type)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .unwrap_or_default(),
+                    column: a.column.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+    myfactory_dbschema::Target {
+        module: module.to_owned(),
+        terms,
+    }
+}
+
+/// Aplica el enlace guardado sobre el vocabulario de `module`: lo que dice
+/// `link.json` manda sobre `table` y `column`. Devuelve cuántos términos
+/// cambió.
+pub fn apply_link(
+    vocabulary: &mut myfactory_rules::Vocabulary,
+    link: &myfactory_dbschema::Link,
+    module: &str,
+) -> usize {
+    let mut n = 0;
+    for l in link.tables.iter().filter(|l| l.module == module) {
+        let Some(term) = vocabulary.terms.iter_mut().find(|t| t.id == l.term) else {
+            continue;
+        };
+        term.table = Some(l.legacy_table.clone());
+        for c in &l.columns {
+            if let Some(a) = term.attributes.iter_mut().find(|a| a.id == c.attribute) {
+                a.column = Some(c.legacy_column.clone());
+            }
+        }
+        n += 1;
+    }
+    n
 }
 
 /// Donde se guarda la copia con datos de una base de datos (fuera de git).
@@ -200,6 +260,9 @@ impl Databases {
         let files = files_in(&repo, &main, &row.name, "split").await;
         let mut db = row.to_proto(split, files);
         db.migration_files = files_in(&repo, &main, &row.name, "migration").await;
+        db.link_json = read(&repo, &main, &format!("{}/{LINK_FILE}", dir(&row.name)))
+            .await?
+            .unwrap_or_default();
         Ok(db)
     }
 
@@ -677,6 +740,81 @@ impl Databases {
         self.proto(&row).await
     }
 
+    /// Lo que hay para enlazar en cada módulo (su vocabulario en `commit`).
+    async fn link_targets(
+        repo: &std::path::Path,
+        commit: &str,
+        modules: &[String],
+    ) -> Vec<myfactory_dbschema::Target> {
+        let mut out = Vec::new();
+        for m in modules {
+            let files = modules::Modules::read_rules(repo, commit, m)
+                .await
+                .unwrap_or_default();
+            let (set, _) = myfactory_rules::RuleSet::parse(&files);
+            out.push(link_target(m, set.vocabulary.as_ref()));
+        }
+        out
+    }
+
+    pub async fn save_link(&self, req: SaveDatabaseLinkRequest) -> Result<Database> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let name = validate_name(&req.name)?;
+        if req.link_json.len() as u64 > MAX_SPLIT_BYTES {
+            return Err(invalid("el enlace supera 16 MiB"));
+        }
+        let mut link: myfactory_dbschema::Link = serde_json::from_str(&req.link_json)
+            .map_err(|e| invalid(format!("el enlace no es válido: {e}")))?;
+        let who = who(&req.requested_by);
+        let mut tx = lock::project(&self.ctx.pool, project_id).await?;
+        let row = load_db(&mut *tx, project_id, &name).await?;
+        let project = load(&mut *tx, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let (schema, modules) = self
+            .schema_and_modules(&repo, &main, project_id, &name)
+            .await?;
+        let targets = Self::link_targets(&repo, &main, &modules).await;
+        let problems = myfactory_dbschema::link::check(&link, &schema, &targets);
+        if !problems.is_empty() {
+            return Err(invalid(format!(
+                "el enlace no es válido; no se ha guardado nada:\n{}",
+                problems.into_iter().take(30).collect::<Vec<_>>().join("\n")
+            )));
+        }
+        link.version = myfactory_dbschema::link::LINK_VERSION.into();
+        let mut text =
+            serde_json::to_string_pretty(&link).map_err(|e| Error::Internal(e.into()))?;
+        text.push('\n');
+        let ops = vec![git::TreeOp::WriteFile {
+            path: format!("{}/{LINK_FILE}", dir(&name)),
+            content: text.into_bytes(),
+        }];
+        let commit = self
+            .modules()
+            .commit_ops(
+                &repo,
+                &main,
+                &ops,
+                &format!("databases: enlace de {name} por {who}"),
+            )
+            .await?;
+        tx.commit().await?;
+        let mut step = tracker::step(
+            &project_id.to_string(),
+            "database.link_saved",
+            StepStatus::Succeeded,
+            format!(
+                "Enlace de {name} guardado por {who}: {} tablas con término",
+                link.tables.len()
+            ),
+        );
+        step.commit = commit.clone();
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+        self.sync_graph(&project, &main, &commit).await;
+        self.proto(&row).await
+    }
+
     pub async fn approve_split(&self, req: ApproveDatabaseSplitRequest) -> Result<Database> {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let name = validate_name(&req.name)?;
@@ -780,6 +918,16 @@ impl Databases {
             .await?
             .unwrap_or_default();
         let legacy = myfactory_dbschema::parse(&sql).schema;
+        // El enlace revisado (link.json), si lo hay: manda sobre el vocabulario.
+        let link: Option<myfactory_dbschema::Link> =
+            read(&repo, &main, &format!("{}/{LINK_FILE}", dir(&name)))
+                .await?
+                .map(|t| {
+                    serde_json::from_str(&t).map_err(|e| {
+                        Error::FailedPrecondition(format!("{LINK_FILE} no es válido: {e}"))
+                    })
+                })
+                .transpose()?;
 
         let mut ops = vec![git::TreeOp::Remove {
             path: format!("{}/migration", dir(&name)),
@@ -787,12 +935,17 @@ impl Databases {
         let mut readme = format!(
             "# Migración de datos de {name}\n\n\
              Generado por myfactory desde el reparto aprobado (commit {split_commit}) y el vocabulario de cada módulo \
-             (`table` y `column`). Cada `<módulo>.sql` copia sus tablas legacy a las del servicio, en orden de \
+             (`table` y `column`){link_note}. Cada `<módulo>.sql` copia sus tablas legacy a las del servicio, en orden de \
              dependencias, y se puede repetir.\n\n\
              1. Arranca el servicio con su base de datos vacía: crea sus tablas (`src/generated/schema.sql`).\n\
              2. Monta la BD legacy en esa base de datos como el esquema `legacy` (instrucciones al principio de cada fichero).\n\
              3. `psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f <módulo>.sql`.\n",
             split_commit = &row.split_commit[..row.split_commit.len().min(12)],
+            link_note = if link.is_some() {
+                format!(", con el enlace revisado de `{LINK_FILE}` por encima")
+            } else {
+                String::new()
+            },
         );
         let mut written = 0;
         for m in split.modules() {
@@ -809,13 +962,16 @@ impl Databases {
                 .await
                 .unwrap_or_default();
             let (set, issues) = myfactory_rules::RuleSet::parse(&rules);
-            let vocabulary =
+            let mut vocabulary =
                 set.vocabulary
                     .clone()
                     .unwrap_or_else(|| myfactory_rules::Vocabulary {
                         version: myfactory_rules::VERSION.into(),
                         terms: Vec::new(),
                     });
+            if let Some(link) = &link {
+                apply_link(&mut vocabulary, link, &m);
+            }
             if !vocabulary.terms.iter().any(|t| t.table.is_some()) {
                 readme.push_str(
                     "Pendiente: su vocabulario no dice de qué tablas sale. Vuelve a extraer sus reglas con el reparto aprobado.\n",
@@ -1218,6 +1374,13 @@ impl DatabaseService for Databases {
         Ok(Response::new(self.save_split(r.into_inner()).await?))
     }
 
+    async fn save_database_link(
+        &self,
+        r: Request<SaveDatabaseLinkRequest>,
+    ) -> std::result::Result<Response<Database>, Status> {
+        Ok(Response::new(self.save_link(r.into_inner()).await?))
+    }
+
     async fn write_database_migration(
         &self,
         r: Request<WriteDatabaseMigrationRequest>,
@@ -1271,6 +1434,61 @@ impl DatabaseService for Databases {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_completes_the_vocabulary_for_the_migration() {
+        let legacy = myfactory_dbschema::parse(
+            "CREATE TABLE public.tbl_ped (id bigint PRIMARY KEY, importe numeric);
+             CREATE TABLE public.users (id bigint PRIMARY KEY, email text);",
+        )
+        .schema;
+        let tr = serde_json::json!([{"file": "legacy/x", "line": 1}]);
+        // El vocabulario no dice de qué tabla sale el pedido.
+        let vocabulary = serde_json::json!({"version": "rules/v1", "terms": [
+            {"id": "order", "name": "Pedido", "attributes": [
+                {"id": "amount", "type": "decimal"}
+            ], "trace": tr, "confidence": "high", "status": "extracted"}
+        ]});
+        let files = std::collections::BTreeMap::from([(
+            "vocabulary.json".to_owned(),
+            vocabulary.to_string(),
+        )]);
+        let (set, issues) = myfactory_rules::RuleSet::parse(&files);
+        assert!(issues.is_empty(), "{issues:?}");
+        let ir = myfactory_ir::lower("tienda", &set).unwrap();
+        let mut vocab = set.vocabulary.clone().unwrap();
+        let before = myfactory_codegen_rust::migration::migration_sql(&ir, &vocab, &legacy);
+        assert!(before.mapped.is_empty(), "{before:?}");
+
+        let target = link_target("tienda", Some(&vocab));
+        assert_eq!(target.terms[0].attributes[0].value_type, "decimal");
+        let link = myfactory_dbschema::Link {
+            version: "1".into(),
+            tables: vec![myfactory_dbschema::TableLink {
+                legacy_table: "public.tbl_ped".into(),
+                module: "tienda".into(),
+                term: "order".into(),
+                by: "ia".into(),
+                confidence: myfactory_dbschema::Confidence::High,
+                reason: String::new(),
+                columns: vec![myfactory_dbschema::ColumnLink {
+                    legacy_column: "importe".into(),
+                    attribute: "amount".into(),
+                    by: "ia".into(),
+                    reason: String::new(),
+                }],
+            }],
+            unlinked: vec![],
+        };
+        assert!(myfactory_dbschema::link::check(&link, &legacy, &[target]).is_empty());
+        // De otro módulo: no se aplica.
+        assert_eq!(apply_link(&mut vocab, &link, "otro"), 0);
+        assert_eq!(apply_link(&mut vocab, &link, "tienda"), 1);
+        let after = myfactory_codegen_rust::migration::migration_sql(&ir, &vocab, &legacy);
+        assert_eq!(after.mapped.len(), 1, "{after:?}");
+        assert!(after.sql.contains("l.\"importe\""), "{}", after.sql);
+        assert!(after.sql.contains("FROM \"legacy\".\"tbl_ped\""), "{}", after.sql);
+    }
 
     #[test]
     fn groups_legacy_files() {

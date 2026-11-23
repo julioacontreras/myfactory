@@ -218,7 +218,7 @@ impl Graph for MyGraph {
             // Sin ficheros (se borró el módulo o sus reglas) el plan solo borra.
             rules.push(crate::rulesgraph::RulesPlan::new(&module, &files));
         }
-        // Bases de datos cuyo schema.sql o split.json cambió.
+        // Bases de datos cuyo schema.sql, split.json o link.json cambió.
         let mut dbs = Vec::new();
         for name in crate::dbgraph::databases_in(changed) {
             let dir = format!("{}/{name}", crate::databases::DATABASES_DIR);
@@ -236,10 +236,12 @@ impl Graph for MyGraph {
             };
             let schema = text(crate::databases::SCHEMA_FILE).await?;
             let split = text(crate::databases::SPLIT_FILE).await?;
+            let link = text(crate::databases::LINK_FILE).await?;
             dbs.push(crate::dbgraph::DbPlan::new(
                 &name,
                 schema.as_deref(),
                 split.as_deref(),
+                link.as_deref(),
             ));
         }
         let database = database.to_owned();

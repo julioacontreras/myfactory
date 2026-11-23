@@ -14,16 +14,11 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use myfactory_dbschema::{ModuleUsage, Schema, Split, Suggestion};
-use myfactory_llm::settings::LlmSettings;
-use myfactory_llm::{Effort, LlmError, Message, Request, StopReason};
-use myfactory_proto::memory::v1::GetLlmSettingsRequest;
-use myfactory_proto::tracking::v1::{LlmUsage, StepStatus};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::extraction::agent::parse_json;
-use crate::extraction::llm::{LIGHT_PURPOSE, PURPOSE as EXTRACT_PURPOSE, project_spend};
-use crate::{Ctx, tracker};
+use crate::Ctx;
+use crate::ai_call::Caller;
 
 /// Propósito de estas llamadas en los perfiles de IA. Si el proyecto no lo
 /// tiene, se usa el de las extracciones ligeras y, si no, el de extraer.
@@ -215,108 +210,24 @@ pub async fn suggest(
     if idx.is_empty() || modules.is_empty() {
         return Ok(0);
     }
-    let settings = ctx
-        .memory
-        .projects
-        .clone()
-        .get_llm_settings(GetLlmSettingsRequest {
-            project_id: project_id.to_string(),
-        })
-        .await
-        .map_err(|s| format!("no se pudieron leer los ajustes de IA: {}", s.message()))?
-        .into_inner();
-    let effective = settings
-        .effective
-        .as_ref()
-        .map(myfactory_rpc::json::struct_to_json)
-        .unwrap_or_default();
-    let settings =
-        LlmSettings::from_json(&effective).map_err(|e| format!("ajustes de IA no válidos: {e}"))?;
-    let choice = settings
-        .choose(PURPOSE)
-        .or_else(|_| settings.choose(LIGHT_PURPOSE))
-        .or_else(|_| settings.choose(EXTRACT_PURPOSE))
-        .map_err(|e| format!("sin modelo para proponer el reparto: {e}"))?;
-    let provider = ctx.providers.get(&choice.provider).ok_or_else(|| {
-        format!(
-            "el proveedor {} no está configurado: sin propuestas de la IA",
-            choice.provider
-        )
-    })?;
-    let schema_json = answer_schema(&modules);
-    let budget = (settings.limits.project_budget_usd * 1e6) as i64;
-    let (project, job) = (project_id.to_string(), job_id.to_string());
-
+    let mut caller = Caller::new(
+        ctx,
+        project_id,
+        job_id,
+        PURPOSE,
+        SYSTEM,
+        answer_schema(&modules),
+        "Reparto de tablas",
+    )
+    .await?;
     let mut total = 0;
-    let mut structured = true;
     for chunk in idx.chunks(BATCH) {
-        let spent = project_spend(ctx, project_id)
+        let answer = caller
+            .ask(prompt(schema, split, chunk, usage))
             .await
-            .map_err(|e| format!("no se pudo leer el gasto de IA: {e:#}"))?;
-        if budget > 0 && spent >= budget {
-            return Err(format!(
-                "se agotó el presupuesto del proyecto (${:.2}): {total} propuestas de la IA",
-                settings.limits.project_budget_usd
-            ));
-        }
-        let mut req = Request::new(&choice.model, SYSTEM);
-        req.messages
-            .push(Message::user_text(prompt(schema, split, chunk, usage)));
-        req.max_tokens = 16_000;
-        req.effort = Some(Effort::Medium);
-        req.json_schema = structured.then(|| schema_json.clone());
-        let mut response = provider.complete(&req).await;
-        // Claude Code no siempre devuelve la salida estructurada: se repite
-        // sin esquema y se lee como texto.
-        if req.json_schema.is_some()
-            && matches!(
-                &response,
-                Err(LlmError::InvalidRequest(_)
-                    | LlmError::Decode(_)
-                    | LlmError::Server { status: 0, .. })
-            )
-        {
-            structured = false;
-            req.json_schema = None;
-            response = provider.complete(&req).await;
-        }
-        let (usage_, model, status, message) = match &response {
-            Ok(r) => (
-                r.usage.clone(),
-                r.model.clone(),
-                StepStatus::Progress,
-                format!("Reparto de tablas con {}", r.model),
-            ),
-            Err(e) => (
-                Default::default(),
-                choice.model.clone(),
-                StepStatus::Failed,
-                format!("Reparto de tablas con {} falló: {e}", choice.model),
-            ),
-        };
-        let mut step = tracker::step(&project, &job, "llm.call", status, message);
-        step.llm_usage = Some(LlmUsage {
-            purpose: choice.purpose.clone(),
-            profile: choice.profile.clone(),
-            provider: choice.provider.clone(),
-            model,
-            input_tokens: usage_.input_tokens as i64,
-            output_tokens: usage_.output_tokens as i64,
-            cache_read_tokens: usage_.cache_read_tokens as i64,
-            cache_write_tokens: usage_.cache_write_tokens as i64,
-            cost_micros_usd: usage_.cost_micros_usd as i64,
-        });
-        tracker::record_best_effort(&ctx.tracker, step).await;
-
-        let r = response.map_err(|e| format!("la IA no respondió ({e}): {total} propuestas"))?;
-        if let StopReason::Refusal { .. } = r.stop_reason {
-            return Err(format!(
-                "la IA rechazó proponer el reparto: {total} propuestas"
-            ));
-        }
-        match parse_json(&r.text()) {
-            Ok(v) => total += apply(split, chunk, &v, &modules),
-            Err(e) => tracing::warn!(error = %e, "respuesta de la IA para el reparto no válida"),
+            .map_err(|w| format!("{w}: {total} propuestas de la IA"))?;
+        if let Some(v) = answer {
+            total += apply(split, chunk, &v, &modules);
         }
     }
     Ok(total)

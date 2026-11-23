@@ -352,3 +352,170 @@ export function issuesByTable(
   }
   return out;
 }
+
+// --- Enlace de la BD legacy con las de los servicios (`link.json`) ---------
+// Para cada tabla legacy, el término (la tabla destino) de su módulo (la BD
+// destino) y, por columna, el atributo (la columna destino). Lo propone un
+// análisis aparte (`kind: database_link`: sin IA lo que se sabe, la IA el
+// resto); la persona lo corrige y lo guarda.
+
+export type LinkBy = "regla" | "ia" | "usuario";
+export type ColumnLink = {
+  legacy_column: string;
+  attribute: string;
+  by: LinkBy | string;
+  reason?: string;
+};
+export type TableLink = {
+  legacy_table: string;
+  module: string;
+  term: string;
+  by: LinkBy | string;
+  confidence: "high" | "medium" | "low";
+  reason?: string;
+  columns?: ColumnLink[];
+};
+export type Unlinked = { legacy_table: string; module?: string | null; reason: string };
+export type Link = { version: string; tables: TableLink[]; unlinked?: Unlinked[] };
+
+export type TargetAttribute = { id: string; type: string; column?: string | null };
+export type TargetTerm = {
+  id: string;
+  name: string;
+  table?: string | null;
+  attributes: TargetAttribute[];
+};
+export type Target = { module: string; terms: TargetTerm[] };
+
+export type LinkReport = {
+  kind: "database_link";
+  database: string;
+  root: string;
+  commit: string;
+  /** De dónde salió el dueño de cada tabla: el reparto guardado o el propuesto. */
+  split_source: "saved" | "proposal";
+  targets: Target[];
+  proposal: Link;
+  saved_link?: Link | null;
+  problems: string[];
+  warnings: string[];
+  stats: {
+    tables: number;
+    linked: number;
+    unlinked: number;
+    columns: number;
+    by_rule: number;
+    ai_links: number;
+  };
+};
+
+export const LINK_BY_LABEL: Record<string, { label: string; style: string }> = {
+  regla: { label: "regla", style: "bg-muted/40 text-muted" },
+  ia: { label: "IA", style: "bg-primary/15 text-primary" },
+  usuario: { label: "tú", style: "bg-ok/15 text-ok" },
+};
+
+/** Etiqueta de quién puso un enlace. */
+export function linkByLabel(by: string): { label: string; style: string } {
+  return LINK_BY_LABEL[by] ?? { label: by, style: "bg-muted/40 text-muted" };
+}
+
+/** Ruta del análisis de enlace de una base de datos (`databases/<n>/link`). */
+export const linkPath = (dbPath: string) => `${dbPath}/link`;
+
+/** El enlace con el que se empieza: el guardado o, si no hay, la propuesta. */
+export function initialLink(report: LinkReport | null, saved: Link | null): Link {
+  return saved ?? report?.proposal ?? { version: "1", tables: [], unlinked: [] };
+}
+
+/**
+ * Pone (o quita, con `term` nulo) el término de una tabla legacy. Si cambia
+ * de término, sus columnas se vacían: eran atributos del otro.
+ */
+export function setTableTerm(
+  link: Link,
+  table: string,
+  module: string | null,
+  term: string | null,
+): Link {
+  const current = link.tables.find((t) => t.legacy_table === table);
+  const others = link.tables.filter((t) => t.legacy_table !== table);
+  const unlinked = (link.unlinked ?? []).filter((u) => u.legacy_table !== table);
+  if (!module || !term) {
+    return {
+      ...link,
+      tables: others,
+      unlinked: [
+        ...unlinked,
+        {
+          legacy_table: table,
+          module: module ?? current?.module ?? null,
+          reason: "sin término (lo quitaste tú)",
+        },
+      ].sort((a, b) => a.legacy_table.localeCompare(b.legacy_table)),
+    };
+  }
+  const same = current && current.module === module && current.term === term;
+  const next: TableLink = {
+    legacy_table: table,
+    module,
+    term,
+    by: same ? current.by : "usuario",
+    confidence: same ? current.confidence : "high",
+    reason: same ? current.reason : "",
+    columns: same ? current.columns : [],
+  };
+  return {
+    ...link,
+    tables: [...others, next].sort(
+      (a, b) =>
+        a.module.localeCompare(b.module) ||
+        a.legacy_table.localeCompare(b.legacy_table),
+    ),
+    unlinked,
+  };
+}
+
+/**
+ * Pone (o quita, con `attribute` nulo) el atributo de una columna legacy.
+ * Una columna da un solo atributo y un atributo sale de una sola columna.
+ */
+export function setColumnAttribute(
+  link: Link,
+  table: string,
+  column: string,
+  attribute: string | null,
+): Link {
+  return {
+    ...link,
+    tables: link.tables.map((t) => {
+      if (t.legacy_table !== table) return t;
+      const columns = (t.columns ?? []).filter(
+        (c) => c.legacy_column !== column && c.attribute !== attribute,
+      );
+      if (attribute)
+        columns.push({ legacy_column: column, attribute, by: "usuario" });
+      return { ...t, columns };
+    }),
+  };
+}
+
+/** Las tablas enlazadas por módulo (la BD destino), en orden. */
+export function linksByModule(link: Link): [string, TableLink[]][] {
+  const by = new Map<string, TableLink[]>();
+  for (const t of link.tables) {
+    const list = by.get(t.module) ?? [];
+    list.push(t);
+    by.set(t.module, list);
+  }
+  return [...by.entries()].sort(([a], [b]) => a.localeCompare(b));
+}
+
+/** Términos que ya salen de otra tabla del mismo módulo. */
+export function takenTerms(link: Link, module: string, except: string): Set<string> {
+  return new Set(
+    link.tables
+      .filter((t) => t.module === module && t.legacy_table !== except)
+      .map((t) => t.term),
+  );
+}

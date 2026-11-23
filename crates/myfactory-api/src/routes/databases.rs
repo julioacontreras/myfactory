@@ -33,6 +33,9 @@ pub struct Database {
     pub schema_commit: String,
     /// `split.json` (dbschema/v1); nulo si aún no se ha guardado.
     pub split: Option<Value>,
+    /// `link.json`: el enlace revisado de las tablas y columnas legacy con
+    /// los términos y atributos de cada módulo; nulo si no se ha guardado.
+    pub link: Option<Value>,
     /// Commit aprobado del reparto; vacío = sin aprobar.
     pub split_commit: String,
     pub approved_by: String,
@@ -61,6 +64,9 @@ impl From<mem::Database> for Database {
         Self {
             split: (!d.split_json.is_empty())
                 .then(|| serde_json::from_str(&d.split_json).ok())
+                .flatten(),
+            link: (!d.link_json.is_empty())
+                .then(|| serde_json::from_str(&d.link_json).ok())
                 .flatten(),
             name: d.name,
             path: d.path,
@@ -110,6 +116,12 @@ pub struct ImportQuery {
 pub struct SplitIn {
     /// El reparto revisado (`split.json`, dbschema/v1).
     pub split: Value,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct LinkIn {
+    /// El enlace revisado (`link.json`).
+    pub link: Value,
 }
 
 /// Formato de copia que entiende `pg_restore` (lo mismo que en
@@ -422,6 +434,66 @@ pub async fn save_database_split(
             project_id,
             name,
             split_json: body.split.to_string(),
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(d.into()))
+}
+
+/// Encola la propuesta de enlace de la base de datos con las de los
+/// servicios: para cada tabla legacy, el término (tabla destino) de su
+/// módulo dueño y, por columna, el atributo. Lo que no se sabe sin IA lo
+/// propone la IA. El resultado es un análisis (`kind: database_link`); la
+/// persona lo revisa y lo guarda con `PUT .../link`.
+#[utoipa::path(post, path = "/api/projects/{project_id}/databases/{name}/link", tag = TAG,
+    responses((status = 201, body = Analysis), (status = 404, body = ErrorBody)))]
+pub async fn link_database(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+) -> ApiResult<(StatusCode, Json<Analysis>)> {
+    let d = s
+        .databases
+        .clone()
+        .get_database(mem::GetDatabaseRequest {
+            project_id: project_id.clone(),
+            name,
+            ..Default::default()
+        })
+        .await?
+        .into_inner();
+    let analysis = s
+        .analyzer
+        .clone()
+        .start_analysis(an::StartAnalysisRequest {
+            project_id,
+            requested_by: USER.into(),
+            path: format!("{}/link", d.path),
+        })
+        .await?
+        .into_inner();
+    Ok((StatusCode::CREATED, Json(analysis.into())))
+}
+
+/// Guarda el enlace revisado (`databases/<nombre>/link.json`). Se valida
+/// contra el schema y el vocabulario de los módulos (400 con los
+/// problemas). La migración de datos lo aplica sobre el vocabulario.
+#[utoipa::path(put, path = "/api/projects/{project_id}/databases/{name}/link", tag = TAG,
+    request_body = LinkIn,
+    responses((status = 200, body = Database), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody)))]
+pub async fn save_database_link(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+    Json(body): Json<LinkIn>,
+) -> ApiResult<Json<Database>> {
+    let d = s
+        .databases
+        .clone()
+        .save_database_link(mem::SaveDatabaseLinkRequest {
+            project_id,
+            name,
+            link_json: body.link.to_string(),
             requested_by: USER.into(),
         })
         .await?

@@ -1,5 +1,5 @@
 //! JSON Schema de `dbschema/v1` (`schema.json` del análisis) y de
-//! `split.json`, generados desde los tipos. Los ficheros de
+//! `split.json` y `link.json`, generados desde los tipos. Los ficheros de
 //! `schemas/dbschema/v1/` son una copia; el test `schemas_are_up_to_date`
 //! falla si se desincronizan
 //! (`UPDATE_SCHEMAS=1 cargo test -p myfactory-dbschema schemas_are_up_to_date`).
@@ -7,6 +7,7 @@
 use schemars::{JsonSchema, schema_for};
 use serde_json::Value;
 
+use crate::link::Link;
 use crate::model::Schema;
 use crate::split::Split;
 
@@ -27,6 +28,7 @@ pub fn schemas() -> Vec<(&'static str, Value)> {
     vec![
         ("schema.schema.json", schema::<Schema>("schema.schema.json")),
         ("split.schema.json", schema::<Split>("split.schema.json")),
+        ("link.schema.json", schema::<Link>("link.schema.json")),
     ]
 }
 

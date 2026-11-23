@@ -22,6 +22,8 @@
     "split_monolith": "deep",
     "extract_rules": "deep",
     "extract_rules_light": "standard",
+    "split_tables": "standard",
+    "link_tables": "standard",
     "ship": "standard"
   },
   "limits": {

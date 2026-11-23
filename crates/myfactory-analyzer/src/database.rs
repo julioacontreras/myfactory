@@ -72,7 +72,7 @@ pub fn accesses(facts: &FactSet) -> Vec<Access> {
 }
 
 /// El uso de las tablas por módulo en el proyecto.
-async fn usage(ctx: &Arc<Ctx>, project_id: Uuid) -> anyhow::Result<(Vec<ModuleUsage>, Value)> {
+pub(crate) async fn usage(ctx: &Arc<Ctx>, project_id: Uuid) -> anyhow::Result<(Vec<ModuleUsage>, Value)> {
     let parts = store::latest_facts_by_source(&ctx.pool, project_id).await?;
     let modules = ctx
         .memory

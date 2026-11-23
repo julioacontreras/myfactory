@@ -99,6 +99,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(databases::compare_databases))
         .routes(routes!(databases::verify_database_split))
         .routes(routes!(databases::save_database_split))
+        .routes(routes!(databases::link_database, databases::save_database_link))
         .routes(routes!(databases::approve_database_split))
         .routes(routes!(databases::write_database_migration))
         .routes(routes!(databases::connect_database))

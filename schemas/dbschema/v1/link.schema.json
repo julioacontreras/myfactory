@@ -1,0 +1,129 @@
+{
+  "$defs": {
+    "ColumnLink": {
+      "additionalProperties": false,
+      "description": "Una columna legacy → un atributo del término.",
+      "properties": {
+        "attribute": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "legacy_column": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "legacy_column",
+        "attribute",
+        "by"
+      ],
+      "type": "object"
+    },
+    "Confidence": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "type": "string"
+    },
+    "TableLink": {
+      "additionalProperties": false,
+      "description": "Una tabla legacy → un término de un módulo.",
+      "properties": {
+        "by": {
+          "description": "`regla`, `ia` o `usuario`.",
+          "type": "string"
+        },
+        "columns": {
+          "items": {
+            "$ref": "#/$defs/ColumnLink"
+          },
+          "type": "array"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "legacy_table": {
+          "description": "`public.users`.",
+          "type": "string"
+        },
+        "module": {
+          "description": "El módulo: su base de datos es la destino.",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "term": {
+          "description": "El término: su tabla es la destino.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "legacy_table",
+        "module",
+        "term",
+        "by",
+        "confidence"
+      ],
+      "type": "object"
+    },
+    "Unlinked": {
+      "additionalProperties": false,
+      "properties": {
+        "legacy_table": {
+          "type": "string"
+        },
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "legacy_table",
+        "reason"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://myfactory.local/schemas/dbschema/v1/link.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`link.json`.",
+  "properties": {
+    "tables": {
+      "description": "Tablas legacy enlazadas con un término.",
+      "items": {
+        "$ref": "#/$defs/TableLink"
+      },
+      "type": "array"
+    },
+    "unlinked": {
+      "description": "Tablas legacy sin término, con el motivo.",
+      "items": {
+        "$ref": "#/$defs/Unlinked"
+      },
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "tables"
+  ],
+  "title": "Link",
+  "type": "object"
+}

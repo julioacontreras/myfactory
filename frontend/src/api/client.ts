@@ -220,6 +220,12 @@ export const api = {
     request<DatabaseImported>("POST", `${p(id)}/legacy-databases`, body),
   writeDatabaseMigration: (id: string, name: string) =>
     request<Database>("POST", `${p(id)}/databases/${enc(name)}/migration`),
+  /** Encola la propuesta de enlace de la BD con las de los servicios (análisis `databases/<n>/link`). */
+  linkDatabase: (id: string, name: string) =>
+    request<Analysis>("POST", `${p(id)}/databases/${enc(name)}/link`),
+  /** Guarda el enlace revisado (`link.json`). */
+  saveDatabaseLink: (id: string, name: string, link: unknown) =>
+    request<Database>("PUT", `${p(id)}/databases/${enc(name)}/link`, { link }),
 
   /** Analiza una carpeta: legacy/<importación> o la de un módulo. */
   startAnalysis: (id: string, path = "") =>

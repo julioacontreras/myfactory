@@ -2129,6 +2129,117 @@
         }
       }
     },
+    "/api/projects/{project_id}/databases/{name}/link": {
+      "put": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Guarda el enlace revisado (`databases/<nombre>/link.json`). Se valida\ncontra el schema y el vocabulario de los módulos (400 con los\nproblemas). La migración de datos lo aplica sobre el vocabulario.",
+        "operationId": "save_database_link",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Database"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Encola la propuesta de enlace de la base de datos con las de los\nservicios: para cada tabla legacy, el término (tabla destino) de su\nmódulo dueño y, por columna, el atributo. Lo que no se sabe sin IA lo\npropone la IA. El resultado es un análisis (`kind: database_link`); la\npersona lo revisa y lo guarda con `PUT .../link`.",
+        "operationId": "link_database",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Analysis"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/databases/{name}/migration": {
       "post": {
         "tags": [
@@ -4505,6 +4616,9 @@
             "format": "int64",
             "description": "Tamaño de la copia con datos guardada (subida como `.dump` de pg_dump);\n0 = solo la estructura. Con ella, la validación prueba los servicios\ncon los datos reales."
           },
+          "link": {
+            "description": "`link.json`: el enlace revisado de las tablas y columnas legacy con\nlos términos y atributos de cada módulo; nulo si no se ha guardado."
+          },
           "migration_files": {
             "type": "array",
             "items": {
@@ -5123,6 +5237,17 @@
             "items": {
               "$ref": "#/components/schemas/LegacyDatabase"
             }
+          }
+        }
+      },
+      "LinkIn": {
+        "type": "object",
+        "required": [
+          "link"
+        ],
+        "properties": {
+          "link": {
+            "description": "El enlace revisado (`link.json`)."
           }
         }
       },
