@@ -9,7 +9,7 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 
 use crate::error::{ApiResult, ErrorBody};
-use crate::models::{StartValidation, Validation, ValidationList};
+use crate::models::{Preview, StartValidation, Validation, ValidationList};
 use crate::state::AppState;
 
 const TAG: &str = "validation";
@@ -100,4 +100,40 @@ pub async fn cancel_validation(
         .await?
         .into_inner();
     Ok(Json(v.into()))
+}
+
+/// Vista previa de un módulo frontend (`none` si nunca se ha compilado).
+#[utoipa::path(get, path = "/api/modules/{module_id}/preview", tag = TAG,
+    responses((status = 200, body = Preview), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn get_preview(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+) -> ApiResult<Json<Preview>> {
+    let p = s
+        .validation
+        .clone()
+        .get_preview(val::GetPreviewRequest { module_id })
+        .await?
+        .into_inner();
+    Ok(Json(p.into()))
+}
+
+/// Compila la vista previa de un módulo frontend con el commit actual de main
+/// (en el sandbox) y la publica en `http://<host>.localhost`. Si ya se está
+/// compilando, devuelve esa.
+#[utoipa::path(post, path = "/api/modules/{module_id}/preview", tag = TAG,
+    responses((status = 202, body = Preview), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn start_preview(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+) -> ApiResult<(StatusCode, Json<Preview>)> {
+    let p = s
+        .validation
+        .clone()
+        .start_preview(val::StartPreviewRequest { module_id })
+        .await?
+        .into_inner();
+    Ok((StatusCode::ACCEPTED, Json(p.into())))
 }

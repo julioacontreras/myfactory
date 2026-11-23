@@ -133,6 +133,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(validation::get_validation))
         .routes(routes!(validation::cancel_validation))
+        .routes(routes!(validation::get_preview, validation::start_preview))
         .routes(routes!(logs::list_logs))
         .routes(routes!(logs::get_flow))
         .routes(routes!(logs::log_events))

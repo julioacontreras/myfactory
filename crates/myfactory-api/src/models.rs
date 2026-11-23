@@ -1275,6 +1275,46 @@ pub struct StartValidation {
     pub module_ids: Vec<String>,
 }
 
+/// Vista previa de un módulo frontend: su build servido por el NGINX de la
+/// fábrica, sin backend.
+#[derive(Serialize, ToSchema)]
+pub struct Preview {
+    pub module_id: String,
+    /// none (nunca se ha compilado), building, ready o failed.
+    pub status: String,
+    /// `<módulo>.<proyecto>`: se abre en `http://<host>.localhost:<puerto de la fábrica>/`.
+    pub host: String,
+    /// Commit de main compilado.
+    pub commit: String,
+    pub error: String,
+    /// El final de la salida, si falló.
+    pub output: String,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+impl From<myfactory_proto::validation::v1::Preview> for Preview {
+    fn from(p: myfactory_proto::validation::v1::Preview) -> Self {
+        use myfactory_proto::validation::v1::PreviewStatus as S;
+        let status = match p.status() {
+            S::Building => "building",
+            S::Ready => "ready",
+            S::Failed => "failed",
+            S::None | S::Unspecified => "none",
+        };
+        Self {
+            module_id: p.module_id,
+            status: status.into(),
+            host: p.host,
+            commit: p.commit,
+            error: p.error,
+            output: p.output,
+            started_at: ts(p.started_at),
+            finished_at: ts(p.finished_at),
+        }
+    }
+}
+
 impl From<myfactory_proto::validation::v1::Validation> for Validation {
     fn from(v: myfactory_proto::validation::v1::Validation) -> Self {
         use myfactory_proto::validation::v1::ValidationStatus as S;

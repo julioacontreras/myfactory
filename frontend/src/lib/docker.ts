@@ -108,3 +108,15 @@ export function projectSlug(name: string): string {
     .replace(/^-+|-+$/g, "");
   return s || "proyecto";
 }
+
+/**
+ * URL de la vista previa de un frontend (`host` = `<módulo>.<proyecto>`): un
+ * subdominio de `localhost` (el navegador lo resuelve sin DNS) en el puerto
+ * de la fábrica, que solo escucha en local.
+ */
+export function previewUrl(
+  host: string,
+  loc: { protocol: string; port: string },
+): string {
+  return `${loc.protocol}//${host}.localhost${loc.port ? `:${loc.port}` : ""}/`;
+}

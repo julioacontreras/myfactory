@@ -807,6 +807,100 @@
         }
       }
     },
+    "/api/modules/{module_id}/preview": {
+      "get": {
+        "tags": [
+          "validation"
+        ],
+        "summary": "Vista previa de un módulo frontend (`none` si nunca se ha compilado).",
+        "operationId": "get_preview",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "validation"
+        ],
+        "summary": "Compila la vista previa de un módulo frontend con el commit actual de main\n(en el sandbox) y la publica en `http://<host>.localhost`. Si ya se está\ncompilando, devuelve esa.",
+        "operationId": "start_preview",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/modules/{module_id}/rename": {
       "post": {
         "tags": [
@@ -5781,6 +5875,56 @@
               "$ref": "#/components/schemas/ModuleIn"
             },
             "minItems": 1
+          }
+        }
+      },
+      "Preview": {
+        "type": "object",
+        "description": "Vista previa de un módulo frontend: su build servido por el NGINX de la\nfábrica, sin backend.",
+        "required": [
+          "module_id",
+          "status",
+          "host",
+          "commit",
+          "error",
+          "output"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "Commit de main compilado."
+          },
+          "error": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "host": {
+            "type": "string",
+            "description": "`<módulo>.<proyecto>`: se abre en `http://<host>.localhost:<puerto de la fábrica>/`."
+          },
+          "module_id": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string",
+            "description": "El final de la salida, si falló."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "none (nunca se ha compilado), building, ready o failed."
           }
         }
       },

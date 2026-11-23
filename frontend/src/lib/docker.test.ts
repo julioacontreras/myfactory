@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ShipModule } from "../api/client";
-import { composeServices, projectSlug } from "./docker";
+import { composeServices, previewUrl, projectSlug } from "./docker";
 
 const mod = (m: Partial<ShipModule>): ShipModule =>
   ({
@@ -57,5 +57,16 @@ describe("nombre del proyecto en Docker", () => {
   it("como myfactory-ship", () => {
     expect(projectSlug("Mi Tienda!")).toBe("mi-tienda");
     expect(projectSlug("ñ")).toBe("proyecto");
+  });
+});
+
+describe("URL de la vista previa", () => {
+  it("un subdominio de localhost en el puerto de la fábrica", () => {
+    expect(
+      previewUrl("frontend-login.maia", { protocol: "http:", port: "8080" }),
+    ).toBe("http://frontend-login.maia.localhost:8080/");
+    expect(previewUrl("web.maia", { protocol: "http:", port: "" })).toBe(
+      "http://web.maia.localhost/",
+    );
   });
 });

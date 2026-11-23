@@ -255,6 +255,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/modules/{module_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Vista previa de un módulo frontend (`none` si nunca se ha compilado). */
+        get: operations["get_preview"];
+        put?: never;
+        /**
+         * Compila la vista previa de un módulo frontend con el commit actual de main
+         *     (en el sandbox) y la publica en `http://<host>.localhost`. Si ya se está
+         *     compilando, devuelve esa.
+         */
+        post: operations["start_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/modules/{module_id}/rename": {
         parameters: {
             query?: never;
@@ -1926,6 +1948,26 @@ export interface components {
             analysis_id?: string | null;
             modules: components["schemas"]["ModuleIn"][];
         };
+        /**
+         * @description Vista previa de un módulo frontend: su build servido por el NGINX de la
+         *     fábrica, sin backend.
+         */
+        Preview: {
+            /** @description Commit de main compilado. */
+            commit: string;
+            error: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** @description `<módulo>.<proyecto>`: se abre en `http://<host>.localhost:<puerto de la fábrica>/`. */
+            host: string;
+            module_id: string;
+            /** @description El final de la salida, si falló. */
+            output: string;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** @description none (nunca se ha compilado), building, ready o failed. */
+            status: string;
+        };
         Project: {
             /** Format: date-time */
             created_at?: string | null;
@@ -2850,6 +2892,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodePlan"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preview"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    start_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preview"];
                 };
             };
             404: {

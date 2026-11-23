@@ -7,6 +7,7 @@ import { Link, useOutletContext } from "react-router";
 import { api, type ShipModule, type ShipRun } from "../api/client";
 import { DeployCard } from "../components/DeployCard";
 import { BackingBadges } from "../components/ModuleDocker";
+import { PreviewPanel } from "../components/PreviewPanel";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, PageHeader } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
@@ -101,6 +102,9 @@ function ModuleRow({ m }: { m: ShipModule }) {
             </li>
           ))}
         </ul>
+      )}
+      {m.kind === "frontend" && m.module_id && (
+        <PreviewPanel moduleId={m.module_id} />
       )}
     </li>
   );

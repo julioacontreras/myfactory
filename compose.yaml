@@ -282,6 +282,12 @@ services:
         target: /workspaces/sandbox
         volume:
           subpath: sandbox
+      # Vistas previas de los frontends (las sirve el NGINX de frontend).
+      - type: volume
+        source: workspaces
+        target: /workspaces/previews
+        volume:
+          subpath: previews
     depends_on:
       postgres:
         condition: service_healthy
@@ -348,6 +354,15 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${MYFACTORY_PORT:-8080}:8080"
+    # Solo las vistas previas de los frontends (http://<módulo>.<proyecto>.localhost),
+    # en solo lectura: ni repositorios ni sandbox.
+    volumes:
+      - type: volume
+        source: workspaces
+        target: /previews
+        read_only: true
+        volume:
+          subpath: previews
     depends_on:
       myfactory-api:
         condition: service_healthy

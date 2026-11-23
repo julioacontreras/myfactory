@@ -222,7 +222,7 @@ type Running = BTreeMap<String, String>;
 
 impl Runner {
     #[allow(clippy::too_many_arguments)]
-    fn base_spec(
+    pub(crate) fn base_spec(
         &self,
         image: &str,
         subpath: &str,
