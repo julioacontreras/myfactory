@@ -160,6 +160,8 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
         .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
         .into_inner();
     let scratch = ctx.sandbox.root.join(&project).join("validation");
+    // Data en develop tiene su base de datos sobre estos ficheros: fuera.
+    ctx.devdata.stop_project(&ctx.runner, &project).await;
     let (src, dst) = (std::path::PathBuf::from(&wt.path), scratch.clone());
     let copied = tokio::task::spawn_blocking(move || myfactory_sandbox::mirror(&src, &dst)).await;
     if let Err(e) = ctx

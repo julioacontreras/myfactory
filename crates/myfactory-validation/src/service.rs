@@ -5,14 +5,15 @@ use std::sync::Arc;
 use myfactory_proto::memory::v1::GetProjectRequest;
 use myfactory_proto::tracking::v1::StepStatus;
 use myfactory_proto::validation::v1::{
-    CancelValidationRequest, GetPreviewRequest, GetValidationRequest, ListValidationsRequest,
-    ListValidationsResponse, Preview, StartPreviewRequest, StartValidationRequest, Validation,
+    CancelValidationRequest, GetPreviewRequest, GetServiceDataRequest, GetServiceRowsRequest,
+    GetValidationRequest, ListValidationsRequest, ListValidationsResponse, Preview, ServiceData,
+    ServiceRows, StartPreviewRequest, StartValidationRequest, Validation,
     validation_service_server::ValidationService,
 };
 use tonic::{Code, Request, Response, Status};
 use uuid::Uuid;
 
-use crate::{Context, preview, store};
+use crate::{Context, devdata, preview, store};
 
 pub struct Validator {
     pub ctx: Arc<Context>,
@@ -26,6 +27,35 @@ fn uuid(v: &str, field: &str) -> Result<Uuid, Status> {
 fn db(e: sqlx::Error) -> Status {
     tracing::error!(error = %e, "error de Postgres");
     Status::internal("error de base de datos")
+}
+
+fn data_status(e: devdata::DataError) -> Status {
+    match e {
+        devdata::DataError::NotFound(m) => Status::not_found(m),
+        devdata::DataError::Failed(m) => Status::failed_precondition(m),
+    }
+}
+
+impl Validator {
+    /// Data en develop: el proyecto sin validación en marcha y un nombre de
+    /// módulo que sirve como carpeta.
+    async fn data_check(&self, project_id: &str, module: &str) -> Result<(), Status> {
+        let id = uuid(project_id, "project_id")?;
+        let ok = !module.is_empty()
+            && module.len() <= 100
+            && module
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !ok {
+            return Err(Status::invalid_argument("module no es un nombre de módulo"));
+        }
+        if store::active(&self.ctx.pool, id).await.map_err(db)? {
+            return Err(Status::failed_precondition(
+                "hay una validación en marcha: su base de datos se ve cuando acabe",
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[tonic::async_trait]
@@ -144,6 +174,52 @@ impl ValidationService for Validator {
         request: Request<GetPreviewRequest>,
     ) -> Result<Response<Preview>, Status> {
         let id = uuid(&request.into_inner().module_id, "module_id")?;
-        Ok(Response::new(preview::get(&self.ctx, &id.to_string()).await?))
+        Ok(Response::new(
+            preview::get(&self.ctx, &id.to_string()).await?,
+        ))
+    }
+
+    async fn get_service_data(
+        &self,
+        request: Request<GetServiceDataRequest>,
+    ) -> Result<Response<ServiceData>, Status> {
+        let req = request.into_inner();
+        let module = req.module.trim().to_owned();
+        self.data_check(&req.project_id, &module).await?;
+        let body = self
+            .ctx
+            .devdata
+            .tables(&self.ctx.runner, &req.project_id, &module)
+            .await
+            .map_err(data_status)?;
+        Ok(Response::new(ServiceData {
+            module,
+            data_json: body.to_string(),
+        }))
+    }
+
+    async fn get_service_rows(
+        &self,
+        request: Request<GetServiceRowsRequest>,
+    ) -> Result<Response<ServiceRows>, Status> {
+        let req = request.into_inner();
+        let module = req.module.trim().to_owned();
+        self.data_check(&req.project_id, &module).await?;
+        let body = self
+            .ctx
+            .devdata
+            .rows(
+                &self.ctx.runner,
+                &req.project_id,
+                &module,
+                &req.table,
+                req.limit,
+                req.offset,
+            )
+            .await
+            .map_err(data_status)?;
+        Ok(Response::new(ServiceRows {
+            rows_json: body.to_string(),
+        }))
     }
 }

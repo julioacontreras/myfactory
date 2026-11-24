@@ -29,6 +29,36 @@ service ValidationService {
   // ficheros estáticos. Si ya se está compilando, devuelve esa.
   rpc StartPreview(StartPreviewRequest) returns (Preview);
   rpc GetPreview(GetPreviewRequest) returns (Preview);
+
+  // Data en develop: la base de datos de un servicio que dejó la última
+  // validación (sus ficheros en el sandbox), en solo lectura. Se arranca
+  // Postgres sobre ellos y la lee la sonda en una red interna.
+  rpc GetServiceData(GetServiceDataRequest) returns (ServiceData);
+  rpc GetServiceRows(GetServiceRowsRequest) returns (ServiceRows);
+}
+
+message GetServiceDataRequest {
+  string project_id = 1;
+  string module = 2;                      // nombre del módulo
+}
+
+message ServiceData {
+  string module = 1;
+  // {connector: {name, url_hint}, tables, warnings}, en JSON (como en memory).
+  string data_json = 2;
+}
+
+message GetServiceRowsRequest {
+  string project_id = 1;
+  string module = 2;
+  string table = 3;                       // esquema.tabla
+  int64 limit = 4;                        // 1..200 (por defecto 50)
+  int64 offset = 5;
+}
+
+message ServiceRows {
+  // {table, structure, rows, total, limit, offset}, en JSON.
+  string rows_json = 1;
 }
 
 enum PreviewStatus {

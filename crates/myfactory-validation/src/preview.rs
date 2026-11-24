@@ -166,8 +166,7 @@ pub fn valid_label(s: &str) -> bool {
         && s.len() <= 63
         && !s.starts_with('-')
         && !s.ends_with('-')
-        && s
-            .chars()
+        && s.chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
@@ -426,10 +425,7 @@ async fn build(ctx: &Context, t: &Target) -> Result<String, Failure> {
     match runner.docker.run(spec, timeout).await {
         Ok((0, _)) => {}
         Ok((_, o)) => {
-            return Err((
-                "npm run build falló".into(),
-                myfactory_sandbox::tail(&o),
-            ));
+            return Err(("npm run build falló".into(), myfactory_sandbox::tail(&o)));
         }
         Err(e) => return Err(fail(format!("sandbox: {e:#}"))),
     }
@@ -492,7 +488,13 @@ mod tests {
 
     #[test]
     fn slug_matches_ship() {
-        for name in ["Maia", "Mi Proyecto 2", "  --Á ñ--  ", "", "x".repeat(60).as_str()] {
+        for name in [
+            "Maia",
+            "Mi Proyecto 2",
+            "  --Á ñ--  ",
+            "",
+            "x".repeat(60).as_str(),
+        ] {
             assert_eq!(slug(name), myfactory_ship::worker::slug(name), "{name:?}");
         }
     }
@@ -515,12 +517,18 @@ mod tests {
         std::fs::write(dist.join("assets/a.js"), "a").unwrap();
         let out = tmp.path().join("previews/maia/web");
         publish(&dist, &out).unwrap();
-        assert_eq!(std::fs::read_to_string(out.join("index.html")).unwrap(), "v1");
+        assert_eq!(
+            std::fs::read_to_string(out.join("index.html")).unwrap(),
+            "v1"
+        );
 
         std::fs::remove_file(dist.join("assets/a.js")).unwrap();
         std::fs::write(dist.join("index.html"), "v2").unwrap();
         publish(&dist, &out).unwrap();
-        assert_eq!(std::fs::read_to_string(out.join("index.html")).unwrap(), "v2");
+        assert_eq!(
+            std::fs::read_to_string(out.join("index.html")).unwrap(),
+            "v2"
+        );
         assert!(!out.join("assets/a.js").exists());
         // Solo queda la carpeta servida.
         let names: Vec<_> = std::fs::read_dir(tmp.path().join("previews/maia"))
@@ -531,7 +539,10 @@ mod tests {
 
         std::fs::remove_file(dist.join("index.html")).unwrap();
         assert!(publish(&dist, &out).is_err());
-        assert!(out.join("index.html").exists(), "si falla, se queda la anterior");
+        assert!(
+            out.join("index.html").exists(),
+            "si falla, se queda la anterior"
+        );
     }
 
     #[test]

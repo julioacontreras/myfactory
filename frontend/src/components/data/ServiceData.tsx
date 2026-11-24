@@ -1,10 +1,12 @@
 // Data: las tablas de la base de datos de cada servicio, leídas en vivo y en
-// solo lectura: la del módulo desplegado (por SSH, desde ship) o la de su
-// conector de servicio si tiene. A la izquierda sus tablas; a la
+// solo lectura, por entorno: develop (por defecto) = la que dejó la última
+// validación en el sandbox; production = la del módulo desplegado (por SSH,
+// desde ship) o la de su conector de servicio si tiene. A la izquierda sus tablas; a la
 // derecha, la estructura de la elegida y sus filas, por páginas.
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 
-import { api, type Module } from "../../api/client";
+import { api, type DataEnv, type Module } from "../../api/client";
 import { Button, Card, ErrorText, inputClass } from "../ui";
 
 type TableSummary = {
@@ -66,6 +68,18 @@ export function ServiceData({
   useEffect(() => {
     if (!module && modules[0]) setModule(modules[0].name);
   }, [module, modules]);
+  const [params, setParams] = useSearchParams();
+  const env: DataEnv = params.get("env") === "production" ? "production" : "develop";
+  const setEnv = (e: DataEnv) =>
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p);
+        if (e === "develop") n.delete("env");
+        else n.set("env", e);
+        return n;
+      },
+      { replace: true },
+    );
   const [info, setInfo] = useState<DataInfo | null>(null);
   const [filter, setFilter] = useState("");
   const [table, setTable] = useState<string | null>(null);
@@ -82,14 +96,14 @@ export function ServiceData({
     setTable(null);
     setPage(null);
     try {
-      const r = await api.getServiceData(projectId, module);
+      const r = await api.getServiceData(projectId, module, env);
       setInfo(r.data as unknown as DataInfo);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(null);
     }
-  }, [projectId, module]);
+  }, [projectId, module, env]);
   useEffect(() => {
     loadInfo();
   }, [loadInfo]);
@@ -99,7 +113,7 @@ export function ServiceData({
       setLoading("rows");
       setError(null);
       try {
-        const r = (await api.getServiceRows(projectId, module, id, PAGE, from)) as RowsPage;
+        const r = (await api.getServiceRows(projectId, module, env, id, PAGE, from)) as RowsPage;
         setPage(r);
         setOffset(from);
       } catch (e) {
@@ -108,7 +122,7 @@ export function ServiceData({
         setLoading(null);
       }
     },
-    [projectId, module],
+    [projectId, module, env],
   );
 
   const shown = useMemo(() => {
@@ -146,6 +160,16 @@ export function ServiceData({
               {m.name} ({m.kind})
             </option>
           ))}
+        </select>
+        <select
+          aria-label="Environment"
+          title="develop: la base de datos de la última validación (sandbox) · production: la del servidor"
+          className={`${inputClass} w-40`}
+          value={env}
+          onChange={(e) => setEnv(e.target.value as DataEnv)}
+        >
+          <option value="develop">develop</option>
+          <option value="production">production</option>
         </select>
         {info && (
           <span className="text-sm text-muted">

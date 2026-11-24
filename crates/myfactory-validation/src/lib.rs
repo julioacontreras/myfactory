@@ -13,6 +13,7 @@
 //!   NGINX de la fábrica.
 
 pub mod cases;
+pub mod devdata;
 pub mod grpc;
 pub mod legacy;
 pub mod preview;
@@ -66,6 +67,8 @@ pub struct Context {
     pub runner: run::Runner,
     pub sandbox: run::Sandbox,
     pub previews: preview::Previews,
+    /// Data en develop: la base de datos de la última validación.
+    pub devdata: devdata::DevData,
     pub poll_interval: Duration,
     pub wake: tokio::sync::Notify,
 }
@@ -90,6 +93,17 @@ pub async fn serve(
         .await;
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let worker = tokio::spawn(worker::run(ctx.clone(), stop_rx));
+    // Data en develop: para las bases de datos que nadie usa.
+    let reaper = {
+        let ctx = ctx.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                tick.tick().await;
+                ctx.devdata.reap(&ctx.runner).await;
+            }
+        })
+    };
     let incoming = myfactory_rpc::uds::bind(socket)?;
     tracing::info!(socket = %socket.display(), "myfactory-validation escuchando");
     let shutdown = async move {
@@ -98,9 +112,13 @@ pub async fn serve(
     };
     Server::builder()
         .add_service(health_service)
-        .add_service(ValidationServiceServer::new(service::Validator { ctx }))
+        .add_service(ValidationServiceServer::new(service::Validator {
+            ctx: ctx.clone(),
+        }))
         .serve_with_incoming_shutdown(incoming, shutdown)
         .await?;
+    reaper.abort();
+    ctx.devdata.stop_all(&ctx.runner).await;
     let _ = worker.await;
     let _ = std::fs::remove_file(socket);
     tracing::info!("myfactory-validation parado");
