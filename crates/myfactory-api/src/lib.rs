@@ -22,8 +22,8 @@ pub use config::Config;
 pub use state::AppState;
 
 use routes::{
-    analysis, code, databases, ir, logs, migration, modules, projects, ship, tickets, tracking,
-    validation,
+    analysis, code, data, databases, ir, logs, migration, modules, projects, ship, tickets,
+    tracking, validation,
     values, workspace,
 };
 
@@ -116,6 +116,8 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(migration::refresh_connector))
         .routes(routes!(migration::get_module_migration))
         .routes(routes!(migration::save_module_links))
+        .routes(routes!(data::get_service_data))
+        .routes(routes!(data::get_service_rows))
         .routes(routes!(
             databases::detect_legacy_databases,
             databases::import_legacy_database

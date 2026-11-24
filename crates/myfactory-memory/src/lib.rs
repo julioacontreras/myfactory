@@ -20,6 +20,7 @@ pub mod modules;
 pub mod pgdump;
 pub mod projects;
 pub mod rulesgraph;
+pub mod servicedata;
 pub mod splitcheck;
 pub mod tracker;
 pub mod values;

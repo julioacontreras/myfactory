@@ -55,6 +55,7 @@ export type Connector = S["Connector"];
 export type ConnectorIn = S["ConnectorIn"];
 export type ConnectorSaved = S["ConnectorSaved"];
 export type ModuleMigrationOut = S["ModuleMigration"];
+export type ServiceDataOut = S["ServiceData"];
 export type Flow = S["Flow"];
 export type FlowHop = S["FlowHop"];
 export type LogCollection = S["LogCollection"];
@@ -249,6 +250,16 @@ export const api = {
   /** Sustituye las tablas legacy enlazadas con el servicio (de cualquier BD). */
   saveModuleLinks: (id: string, module: string, link: unknown) =>
     request<ModuleMigrationOut>("PUT", `${p(id)}/migration/${enc(module)}/links`, { link }),
+
+  /** Las tablas de la BD de un servicio, en vivo con su conector (solo lectura). */
+  getServiceData: (id: string, module: string) =>
+    request<ServiceDataOut>("GET", `${p(id)}/data/${enc(module)}`),
+  /** Una página de filas de una tabla del servicio, con su estructura. */
+  getServiceRows: (id: string, module: string, table: string, limit: number, offset: number) =>
+    request<unknown>(
+      "GET",
+      `${p(id)}/data/${enc(module)}/rows${qs({ table, limit, offset })}`,
+    ),
 
   /** Analiza una carpeta: legacy/<importación> o la de un módulo. */
   startAnalysis: (id: string, path = "") =>
