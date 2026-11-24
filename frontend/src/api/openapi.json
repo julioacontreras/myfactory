@@ -2115,9 +2115,21 @@
         "tags": [
           "data"
         ],
-        "summary": "Las tablas de la base de datos del servicio: con su conector de\nservicio, o la del módulo desplegado en el servidor del proyecto.",
+        "summary": "Las tablas de la base de datos del servicio: en `develop`, la de la\núltima validación; en `production`, con su conector de servicio o la del\nmódulo desplegado en el servidor del proyecto.",
         "operationId": "get_service_data",
         "parameters": [
+          {
+            "name": "env",
+            "in": "query",
+            "description": "`develop` (por defecto) o `production`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           {
             "name": "project_id",
             "in": "path",
@@ -2174,6 +2186,18 @@
         "summary": "Una página de filas de una tabla del servicio, en el orden de su clave\nprimaria: `{table, structure, rows, total, limit, offset}`. Los textos\nlargos van recortados; `total` es -1 si contar tardó demasiado.",
         "operationId": "get_service_rows",
         "parameters": [
+          {
+            "name": "env",
+            "in": "query",
+            "description": "`develop` (por defecto) o `production`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           {
             "name": "table",
             "in": "query",

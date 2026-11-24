@@ -244,6 +244,17 @@ pub async fn enqueue(
     Ok((ValidationRow::from_row(&r)?, false))
 }
 
+/// ¿Tiene el proyecto una validación pendiente o en marcha?
+pub async fn active(pool: &PgPool, project_id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM validations WHERE project_id = $1 \
+         AND status IN ('queued', 'running'))",
+    )
+    .bind(project_id)
+    .fetch_one(pool)
+    .await
+}
+
 pub async fn claim(pool: &PgPool) -> sqlx::Result<Option<ValidationRow>> {
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE validations SET status = 'running', started_at = now() \

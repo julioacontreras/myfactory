@@ -641,8 +641,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Las tablas de la base de datos del servicio: con su conector de
-         *     servicio, o la del módulo desplegado en el servidor del proyecto.
+         * Las tablas de la base de datos del servicio: en `develop`, la de la
+         *     última validación; en `production`, con su conector de servicio o la del
+         *     módulo desplegado en el servidor del proyecto.
          */
         get: operations["get_service_data"];
         put?: never;
@@ -4101,7 +4102,10 @@ export interface operations {
     };
     get_service_data: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `develop` (por defecto) o `production`. */
+                env?: string | null;
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -4140,6 +4144,8 @@ export interface operations {
     get_service_rows: {
         parameters: {
             query: {
+                /** @description `develop` (por defecto) o `production`. */
+                env?: string | null;
                 /** @description `esquema.tabla`. */
                 table: string;
                 /** @description 1..200 (por defecto 50). */

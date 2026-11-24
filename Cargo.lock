@@ -2353,6 +2353,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "myfactory-codegen-rust",
+ "myfactory-dbschema",
  "myfactory-ir",
  "myfactory-memory",
  "myfactory-proto",

@@ -1327,7 +1327,7 @@ export function Databases() {
     <>
       <PageHeader
         title="Database"
-        description="Import: trae el schema de una base de datos del legacy y revísalo. Migrate: por servicio, sus conectores, qué tablas legacy (de una o varias bases de datos) llenan las suyas y de qué columna sale cada campo; queda guardado para generar la migración cuantas veces haga falta. Data: las tablas de la base de datos de cada servicio, en vivo y en solo lectura (la del servidor del proyecto, o la de su conector de servicio si tiene)."
+        description="Import: trae el schema de una base de datos del legacy y revísalo. Migrate: por servicio, sus conectores, qué tablas legacy (de una o varias bases de datos) llenan las suyas y de qué columna sale cada campo; queda guardado para generar la migración cuantas veces haga falta. Data: las tablas de la base de datos de cada servicio, en vivo y en solo lectura: develop, la de la última validación en el sandbox; production, la del servidor del proyecto (o la de su conector de servicio)."
       />
       <nav className="mb-6 flex gap-1 border-b border-line/60" role="tablist">
         {TABS.map((t) => (

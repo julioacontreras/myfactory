@@ -5,6 +5,8 @@
 //! - `probe <plan.json> <resultados.json>`: la sonda (en un contenedor de la
 //!   red interna de una validación).
 //! - `wait <segundos> <host:puerto>...`: espera a que escuchen (fase `stack`).
+//! - `data <petición.json> <respuesta.json>`: lee la base de datos de un
+//!   servicio para Data en develop (ver `devdata`).
 //!
 //! Variables de entorno:
 //! - `DATABASE_URL`: conexión con el rol `myfactory_validation`.
@@ -37,6 +39,12 @@ async fn main() -> anyhow::Result<()> {
             anyhow::bail!("uso: myfactory-validation probe <plan.json> <resultados.json>");
         };
         return myfactory_validation::probe::main(plan, out).await;
+    }
+    if args.get(1).map(String::as_str) == Some("data") {
+        let (Some(req), Some(out)) = (args.get(2), args.get(3)) else {
+            anyhow::bail!("uso: myfactory-validation data <petición.json> <respuesta.json>");
+        };
+        return myfactory_validation::devdata::probe_main(req, out).await;
     }
     if args.get(1).map(String::as_str) == Some("wait") {
         return myfactory_validation::probe::wait_main(&args[2..]).await;
@@ -112,6 +120,7 @@ async fn main() -> anyhow::Result<()> {
         previews: myfactory_validation::preview::Previews::new(
             env("PREVIEWS_ROOT").unwrap_or_else(|| "/workspaces/previews".into()),
         ),
+        devdata: Default::default(),
         poll_interval: Duration::from_secs(5),
         wake: tokio::sync::Notify::new(),
     });

@@ -254,7 +254,7 @@ impl Runner {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn validate_spec(
+    pub(crate) fn validate_spec(
         &self,
         image: &str,
         subpath: &str,

@@ -9,6 +9,8 @@ export type Module = S["Module"];
 export type ModuleIn = S["ModuleIn"];
 export type ModuleList = S["ModuleList"];
 export type ModuleKind = "frontend" | "api" | "service";
+/** Entorno de Data: el sandbox (última validación) o el servidor. */
+export type DataEnv = "develop" | "production";
 export type LlmSettings = S["LlmSettings"];
 export type LlmUsage = S["LlmUsageSummary"];
 export type Value = S["ProjectValue"];
@@ -251,14 +253,23 @@ export const api = {
   saveModuleLinks: (id: string, module: string, link: unknown) =>
     request<ModuleMigrationOut>("PUT", `${p(id)}/migration/${enc(module)}/links`, { link }),
 
-  /** Las tablas de la BD de un servicio, en vivo con su conector (solo lectura). */
-  getServiceData: (id: string, module: string) =>
-    request<ServiceDataOut>("GET", `${p(id)}/data/${enc(module)}`),
+  /** Las tablas de la BD de un servicio, en vivo y en solo lectura:
+   *  develop = la de la última validación; production = la del servidor
+   *  (o la de su conector de servicio). */
+  getServiceData: (id: string, module: string, env: DataEnv) =>
+    request<ServiceDataOut>("GET", `${p(id)}/data/${enc(module)}${qs({ env })}`),
   /** Una página de filas de una tabla del servicio, con su estructura. */
-  getServiceRows: (id: string, module: string, table: string, limit: number, offset: number) =>
+  getServiceRows: (
+    id: string,
+    module: string,
+    env: DataEnv,
+    table: string,
+    limit: number,
+    offset: number,
+  ) =>
     request<unknown>(
       "GET",
-      `${p(id)}/data/${enc(module)}/rows${qs({ table, limit, offset })}`,
+      `${p(id)}/data/${enc(module)}/rows${qs({ env, table, limit, offset })}`,
     ),
 
   /** Analiza una carpeta: legacy/<importación> o la de un módulo. */
