@@ -7,7 +7,7 @@
 //!
 //! 1. `legacy-restore` (la sonda, en la red interna): restaura la copia en
 //!    la base de datos del módulo y renombra sus esquemas a como los lee la
-//!    migración (`public` → `legacy`, `<x>` → `legacy_<x>`, ver
+//!    migración (`public` → `legacy__<bd>`, `<x>` → `legacy__<bd>__<x>`, ver
 //!    `myfactory_codegen_rust::migration::legacy_schema`). Va antes de
 //!    arrancar el módulo, que crea sus tablas en su propio esquema.
 //! 2. `legacy-migrate`, con el módulo ya en marcha: la migración y los
@@ -230,11 +230,16 @@ pub fn migration_case(item: &Item) -> CaseOut {
     )
 }
 
-/// Los esquemas que crea la copia, a como los lee la migración. `before`:
-/// los que ya había. `public` siempre (la copia deja ahí sus tablas).
-pub fn renames(before: &[String], after: &[String]) -> Vec<String> {
+/// Los esquemas que crea la copia de la BD legacy `db`, a como los lee la
+/// migración. `before`: los que ya había. `public` siempre (la copia deja
+/// ahí sus tablas).
+pub fn renames(db: &str, before: &[String], after: &[String]) -> Vec<String> {
+    use myfactory_codegen_rust::migration::legacy_schema;
     let mut sql = vec![
-        "ALTER SCHEMA public RENAME TO legacy".to_owned(),
+        format!(
+            "ALTER SCHEMA public RENAME TO {}",
+            quote(&legacy_schema(db, "public"))
+        ),
         "CREATE SCHEMA public".to_owned(),
     ];
     for s in after {
@@ -242,7 +247,7 @@ pub fn renames(before: &[String], after: &[String]) -> Vec<String> {
             sql.push(format!(
                 "ALTER SCHEMA {} RENAME TO {}",
                 quote(s),
-                quote(&format!("legacy_{s}"))
+                quote(&legacy_schema(db, s))
             ));
         }
     }
@@ -311,7 +316,7 @@ async fn restore_one(item: &Item, timeout: Duration) -> CaseOut {
             short(&String::from_utf8_lossy(&output.stderr), 600)
         };
         let after = schemas(&mut conn).await?;
-        for stmt in renames(&before, &after) {
+        for stmt in renames(&item.database, &before, &after) {
             sqlx::query(sqlx::AssertSqlSafe(stmt.clone()))
                 .execute(&mut conn)
                 .await
@@ -551,11 +556,11 @@ mod tests {
             "public".to_owned(),
         ];
         assert_eq!(
-            renames(&before, &after),
+            renames("tienda", &before, &after),
             [
-                "ALTER SCHEMA public RENAME TO legacy",
+                "ALTER SCHEMA public RENAME TO \"legacy__tienda\"",
                 "CREATE SCHEMA public",
-                "ALTER SCHEMA \"billing\" RENAME TO \"legacy_billing\"",
+                "ALTER SCHEMA \"billing\" RENAME TO \"legacy__tienda__billing\"",
             ]
         );
     }

@@ -50,6 +50,7 @@ fn copies_legacy_rows_into_the_generated_tables() {
         &ir,
         set.vocabulary.as_ref().unwrap(),
         &legacy,
+        "",
     );
 
     psql(

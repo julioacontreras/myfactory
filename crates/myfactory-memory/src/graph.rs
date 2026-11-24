@@ -35,12 +35,23 @@ pub trait Graph: Send + Sync + 'static {
     async fn drop_database(&self, database: &str) -> anyhow::Result<()>;
     /// Lleva el grafo al estado del commit `commit`: reindexa los ficheros
     /// `changed` (los que ya no existen en ese commit se borran del grafo).
+    /// `links`: el enlace guardado (en Postgres) de las bases de datos legacy
+    /// que cambian.
     async fn sync(
         &self,
         database: &str,
         repo: &Path,
         commit: &str,
         changed: &[String],
+        links: &BTreeMap<String, myfactory_dbschema::Link>,
+    ) -> anyhow::Result<()>;
+    /// Rehace lo enlazado de la base de datos legacy `name` (al guardar su
+    /// enlace, que no pasa por git).
+    async fn set_links(
+        &self,
+        database: &str,
+        name: &str,
+        link: &myfactory_dbschema::Link,
     ) -> anyhow::Result<()>;
     /// Sustituye la información de código bajo `prefix` (ver [`codegraph`]).
     async fn write_code(
@@ -80,7 +91,18 @@ impl Graph for NoGraph {
         Ok(())
     }
 
-    async fn sync(&self, _: &str, _: &Path, _: &str, _: &[String]) -> anyhow::Result<()> {
+    async fn sync(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &[String],
+        _: &BTreeMap<String, myfactory_dbschema::Link>,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    async fn set_links(&self, _: &str, _: &str, _: &myfactory_dbschema::Link) -> anyhow::Result<()> {
         Ok(())
     }
 
@@ -180,12 +202,27 @@ impl Graph for MyGraph {
         .await
     }
 
+    async fn set_links(
+        &self,
+        database: &str,
+        name: &str,
+        link: &myfactory_dbschema::Link,
+    ) -> anyhow::Result<()> {
+        let (database, name, link) = (database.to_owned(), name.to_owned(), link.clone());
+        self.with_client(move |c| {
+            c.use_database(&database)?;
+            crate::dbgraph::set_links(c, &name, &link)
+        })
+        .await
+    }
+
     async fn sync(
         &self,
         database: &str,
         repo: &Path,
         commit: &str,
         changed: &[String],
+        links: &BTreeMap<String, myfactory_dbschema::Link>,
     ) -> anyhow::Result<()> {
         // Estado del commit: todos sus ficheros con su tamaño.
         let listing: HashMap<String, i64> = crate::git::ls_tree(repo, commit, "", true)
@@ -218,7 +255,7 @@ impl Graph for MyGraph {
             // Sin ficheros (se borró el módulo o sus reglas) el plan solo borra.
             rules.push(crate::rulesgraph::RulesPlan::new(&module, &files));
         }
-        // Bases de datos cuyo schema.sql, split.json o link.json cambió.
+        // Bases de datos cuyo schema.sql o split.json cambió.
         let mut dbs = Vec::new();
         for name in crate::dbgraph::databases_in(changed) {
             let dir = format!("{}/{name}", crate::databases::DATABASES_DIR);
@@ -236,12 +273,11 @@ impl Graph for MyGraph {
             };
             let schema = text(crate::databases::SCHEMA_FILE).await?;
             let split = text(crate::databases::SPLIT_FILE).await?;
-            let link = text(crate::databases::LINK_FILE).await?;
             dbs.push(crate::dbgraph::DbPlan::new(
                 &name,
                 schema.as_deref(),
                 split.as_deref(),
-                link.as_deref(),
+                links.get(&name),
             ));
         }
         let database = database.to_owned();

@@ -6,12 +6,14 @@
 
 pub mod codegraph;
 pub mod config;
+pub mod connectors;
 pub mod databases;
 pub mod dbgraph;
 pub mod error;
 pub mod git;
 pub mod graph;
 pub mod graphsvc;
+pub mod links;
 pub mod llm;
 pub mod lock;
 pub mod modules;

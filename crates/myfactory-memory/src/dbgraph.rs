@@ -18,15 +18,15 @@
 //!   el código legacy de cada módulo hace con la tabla).
 //! - `(:Term)-[:STORED_IN]->(:Table)` desde el `table` de cada término del
 //!   vocabulario ([`link_terms`]).
-//! - `(:Table)-[:LINKED_TO {by}]->(:Term)` desde el enlace revisado
-//!   (`link.json`): de qué término de qué módulo es la tabla legacy. Va en
-//!   `linked_module`, `linked_term` y `linked_by` de la tabla, y
-//!   [`link_terms`] pone la relación (así sobrevive a que se rehagan las
-//!   reglas).
+//! - `(:Table)-[:LINKED_TO {by}]->(:Term)` desde el enlace revisado (en
+//!   Postgres, ver [`crate::links`]): de qué término de qué módulo es la
+//!   tabla legacy. Va en `linked_module`, `linked_term` y `linked_by` de la
+//!   tabla, y [`link_terms`] pone la relación (así sobrevive a que se rehagan
+//!   las reglas).
 //!
-//! Se reescribe entero cada vez que cambia `schema.sql`, `split.json` o
-//! `link.json`. Git
-//! es la fuente de verdad: lo que no se puede leer se salta.
+//! Se reescribe entero cada vez que cambia `schema.sql` o `split.json` (git
+//! es la fuente de verdad: lo que no se puede leer se salta). Al guardar el
+//! enlace, que no pasa por git, solo se rehace lo enlazado ([`set_links`]).
 
 use std::collections::BTreeSet;
 
@@ -35,7 +35,7 @@ use myfactory_dbschema::{Schema, Split};
 use mygraph_client::{Client, Value};
 
 use crate::codegraph::{map, params, run_batches, s};
-use crate::databases::{DATABASES_DIR, LINK_FILE, SCHEMA_FILE, SPLIT_FILE};
+use crate::databases::{DATABASES_DIR, SCHEMA_FILE, SPLIT_FILE};
 
 pub const SCHEMA: &[&str] = &[
     "CREATE CONSTRAINT IF NOT EXISTS FOR (x:Database) REQUIRE x.id IS UNIQUE",
@@ -55,7 +55,7 @@ pub fn databases_in(changed: &[String]) -> Vec<String> {
             (parts.next()? == DATABASES_DIR).then_some(())?;
             let name = parts.next()?;
             let file = parts.next()?;
-            (parts.next().is_none() && [SCHEMA_FILE, SPLIT_FILE, LINK_FILE].contains(&file))
+            (parts.next().is_none() && [SCHEMA_FILE, SPLIT_FILE].contains(&file))
                 .then(|| name.to_owned())
         })
         .collect();
@@ -84,13 +84,13 @@ pub struct DbPlan {
 
 impl DbPlan {
     /// `schema_sql`: el contenido de `schema.sql` (`None` si no está);
-    /// `split_json` y `link_json`: los de `split.json` y `link.json`, si los
-    /// hay y se pueden leer.
+    /// `split_json`: el de `split.json`, si lo hay y se puede leer; `link`: el
+    /// enlace guardado de la base de datos.
     pub fn new(
         name: &str,
         schema_sql: Option<&str>,
         split_json: Option<&str>,
-        link_json: Option<&str>,
+        link: Option<&myfactory_dbschema::Link>,
     ) -> Self {
         let mut plan = Self {
             name: name.to_owned(),
@@ -101,8 +101,6 @@ impl DbPlan {
         };
         let schema: Schema = myfactory_dbschema::parse(sql).schema;
         let split: Option<Split> = split_json.and_then(|t| serde_json::from_str(t).ok());
-        let link: Option<myfactory_dbschema::Link> =
-            link_json.and_then(|t| serde_json::from_str(t).ok());
         let path = format!("{DATABASES_DIR}/{name}");
         let file = format!("{path}/{SCHEMA_FILE}");
         let id = |table: &str| format!("{name}:{table}");
@@ -129,7 +127,7 @@ impl DbPlan {
             let split_row = split
                 .as_ref()
                 .and_then(|sp| sp.tables.iter().find(|x| x.table == key));
-            let linked = link.as_ref().and_then(|l| l.table(&key));
+            let linked = link.and_then(|l| l.table(&key));
             let columns: Vec<Value> = t
                 .columns
                 .iter()
@@ -334,6 +332,37 @@ pub fn delete(c: &mut Client, name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Rehace lo enlazado de las tablas de la base de datos `name` con `link`
+/// (sus `linked_*` y sus `LINKED_TO`), sin tocar lo demás.
+pub fn set_links(c: &mut Client, name: &str, link: &myfactory_dbschema::Link) -> anyhow::Result<()> {
+    for q in [
+        "MATCH (x:Table {db: $db})-[r:LINKED_TO]->() DELETE r",
+        "MATCH (x:Table {db: $db}) SET x.linked_module = '', x.linked_term = '', x.linked_by = ''",
+    ] {
+        c.run_with(q, params([("db", s(name))]))
+            .with_context(|| format!("falló: {q}"))?;
+    }
+    let rows: Vec<Value> = link
+        .tables
+        .iter()
+        .map(|l| {
+            map([
+                ("id", s(format!("{name}:{}", l.legacy_table))),
+                ("module", s(&l.module)),
+                ("term", s(&l.term)),
+                ("by", s(&l.by)),
+            ])
+        })
+        .collect();
+    run_batches(
+        c,
+        "UNWIND $rows AS r MATCH (x:Table {id: r.id}) \
+         SET x.linked_module = r.module, x.linked_term = r.term, x.linked_by = r.by",
+        &rows,
+    )?;
+    link_terms(c)
+}
+
 /// `(:Term)-[:STORED_IN]->(:Table)` para todos los términos con `table` y
 /// `(:Table)-[:LINKED_TO]->(:Term)` para las tablas del enlace revisado.
 /// Va después de escribir reglas o bases de datos, en el orden que sea.
@@ -497,7 +526,7 @@ mod tests {
                 "databases/otra/migration/README.md".into(),
                 "pedidos/rules/rules.json".into(),
             ]),
-            ["enlazada", "tienda"]
+            ["tienda"]
         );
     }
 

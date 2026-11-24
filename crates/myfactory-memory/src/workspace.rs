@@ -813,9 +813,21 @@ pub async fn sync_graph(ctx: &Ctx, project: &ProjectRow, from: &str, to: &str, c
         if from == to {
             return;
         }
+        // El enlace de las BD legacy que cambian está en Postgres, no en git.
+        let dbs = crate::dbgraph::databases_in(changed);
+        let links = if dbs.is_empty() {
+            Default::default()
+        } else {
+            crate::links::by_database(&ctx.pool, project.id, &dbs)
+                .await
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "no se pudo leer el enlace para el grafo");
+                    Default::default()
+                })
+        };
         if let Err(e) = ctx
             .graph
-            .sync(&project.graph_database, &project.repo(), to, changed)
+            .sync(&project.graph_database, &project.repo(), to, changed, &links)
             .await
         {
             tracing::warn!(error = format!("{e:#}"), project = %project.id, "no se pudo actualizar el grafo");

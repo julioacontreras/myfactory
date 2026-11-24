@@ -20,6 +20,12 @@ import {
   setTableTerm,
   takenTerms,
   type Link,
+  moduleSuggestions,
+  seedColumns,
+  setModuleColumn,
+  setModuleTable,
+  type LinkReport,
+  type ModuleMigration,
 } from "./dbschema";
 
 const schema = {
@@ -278,5 +284,100 @@ describe("enlace con los servicios", () => {
     expect(initialLink(null, null).tables).toEqual([]);
     expect(initialLink(null, link)).toBe(link);
     expect(linkPath("databases/tienda")).toBe("databases/tienda/link");
+  });
+});
+
+describe("migración por servicio", () => {
+  const mig: ModuleMigration = {
+    module: "pedidos",
+    link: { version: "2", tables: [] },
+    target: {
+      module: "pedidos",
+      terms: [
+        {
+          id: "order",
+          name: "Pedido",
+          attributes: [
+            { id: "total", type: "decimal" },
+            { id: "customer", type: "ref" },
+          ],
+        },
+        { id: "customer", name: "Cliente", attributes: [{ id: "email", type: "string" }] },
+      ],
+    },
+    databases: [
+      {
+        name: "erp",
+        source: "connection",
+        connector: "u@h:5432/erp",
+        approved: true,
+        owned: ["public.orders"],
+        tables: [
+          {
+            id: "public.orders",
+            columns: [
+              { name: "id", data_type: "bigint" },
+              { name: "Total", data_type: "numeric" },
+              { name: "customer_id", data_type: "bigint" },
+            ],
+          },
+        ],
+      },
+      {
+        name: "crm",
+        source: "connection",
+        connector: null,
+        approved: false,
+        owned: [],
+        tables: [{ id: "public.clients", columns: [{ name: "mail", data_type: "text" }] }],
+      },
+    ],
+    problems: [],
+  };
+
+  it("propone columnas por nombre al emparejar", () => {
+    const cols = seedColumns(mig.databases[0]!.tables[0]!, mig.target.terms[0]!);
+    expect(cols.map((c) => [c.legacy_column, c.attribute])).toEqual([
+      ["Total", "total"],
+      ["customer_id", "customer"],
+    ]);
+  });
+
+  it("empareja tablas de dos BD y un término sale de una sola", () => {
+    let link = setModuleTable(mig, mig.link, "erp", "public.orders", "order");
+    link = setModuleTable(mig, link, "crm", "public.clients", "customer");
+    expect(link.tables.map((t) => `${t.legacy_db}.${t.legacy_table}→${t.term}`)).toEqual([
+      "crm.public.clients→customer",
+      "erp.public.orders→order",
+    ]);
+    // crm.clients pasa a order: erp.orders se suelta.
+    const moved = setModuleTable(mig, link, "crm", "public.clients", "order");
+    expect(moved.tables.map((t) => t.legacy_db)).toEqual(["crm"]);
+    expect(setModuleTable(mig, link, "erp", "public.orders", null).tables).toHaveLength(1);
+  });
+
+  it("una columna, un atributo", () => {
+    let link = setModuleTable(mig, mig.link, "erp", "public.orders", "order");
+    link = setModuleColumn(link, "erp", "public.orders", "id", "total");
+    const cols = link.tables[0]!.columns!.map((c) => `${c.legacy_column}→${c.attribute}`);
+    expect(cols).toEqual(["customer_id→customer", "id→total"]);
+    link = setModuleColumn(link, "erp", "public.orders", "id", null);
+    expect(link.tables[0]!.columns).toHaveLength(1);
+  });
+
+  it("sugerencias de la IA de cada BD, sin lo ya enlazado", () => {
+    const report = (database: string, tables: Link["tables"]) =>
+      ({ database, proposal: { version: "2", tables } }) as unknown as LinkReport;
+    const link = setModuleTable(mig, mig.link, "erp", "public.orders", "order");
+    const s = moduleSuggestions(mig, link, [
+      report("erp", [
+        { legacy_table: "public.orders", module: "pedidos", term: "order", by: "ia", confidence: "high" },
+      ]),
+      report("crm", [
+        { legacy_table: "public.clients", module: "pedidos", term: "customer", by: "ia", confidence: "medium" },
+        { legacy_table: "public.x", module: "otro", term: "x", by: "ia", confidence: "low" },
+      ]),
+    ]);
+    expect(s.map((t) => `${t.legacy_db}.${t.legacy_table}`)).toEqual(["crm.public.clients"]);
   });
 });

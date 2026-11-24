@@ -1809,6 +1809,307 @@
         }
       }
     },
+    "/api/projects/{project_id}/connectors": {
+      "get": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Los conectores del proyecto.",
+        "operationId": "list_connectors",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Crea un conector. Uno legacy se lee enseguida (su schema va a\n`databases/<nombre>`) y se encola su análisis; si no se pudo leer, el\nconector queda guardado con `last_error`.",
+        "operationId": "create_connector",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/connectors/{name}": {
+      "put": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Cambia un conector (sin `url`, se queda la que tenía).",
+        "operationId": "update_connector",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Borra el conector (la base de datos leída y su enlace se quedan).",
+        "operationId": "delete_connector",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/connectors/{name}/refresh": {
+      "post": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Vuelve a leer el schema de un conector legacy y encola su análisis.",
+        "operationId": "refresh_connector",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/connectors/{name}/test": {
+      "post": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Prueba la conexión (solo lectura). El resultado queda en `last_ok_at` o\n`last_error`.",
+        "operationId": "test_connector",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connector"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/databases": {
       "get": {
         "tags": [
@@ -2134,7 +2435,7 @@
         "tags": [
           "databases"
         ],
-        "summary": "Guarda el enlace revisado (`databases/<nombre>/link.json`). Se valida\ncontra el schema y el vocabulario de los módulos (400 con los\nproblemas). La migración de datos lo aplica sobre el vocabulario.",
+        "summary": "Guarda el enlace revisado de la BD (en Postgres; sustituye al suyo). Se valida\ncontra el schema y el vocabulario de los módulos (400 con los\nproblemas). La migración de datos lo aplica sobre el vocabulario.",
         "operationId": "save_database_link",
         "parameters": [
           {
@@ -3069,6 +3370,119 @@
             "description": "Eventos log",
             "content": {
               "text/event-stream": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/migration/{module}": {
+      "get": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Lo que hace falta para enlazar un servicio con las BD legacy.",
+        "operationId": "get_module_migration",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleMigration"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/migration/{module}/links": {
+      "put": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Sustituye las tablas legacy (de cualquier BD) enlazadas con el servicio.\nSe valida contra el schema de cada BD y el vocabulario (400 con los\nproblemas). Una tabla enlazada con otro servicio pasa a este.",
+        "operationId": "save_module_links",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleLinksIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleMigration"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
             }
           }
         }
@@ -4568,6 +4982,112 @@
           }
         }
       },
+      "Connector": {
+        "type": "object",
+        "description": "Una conexión guardada. La URL no sale nunca: solo `url_hint`.",
+        "required": [
+          "name",
+          "kind",
+          "module",
+          "url_hint",
+          "last_error"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`legacy` (su nombre es el de la base de datos que se lee) o `service`."
+          },
+          "last_error": {
+            "type": "string",
+            "description": "El último error al usarlo (vacío si fue bien)."
+          },
+          "last_ok_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "module": {
+            "type": "string",
+            "description": "El módulo de un conector `service`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "url_hint": {
+            "type": "string",
+            "description": "`usuario@host:puerto/bd`, sin clave."
+          }
+        }
+      },
+      "ConnectorIn": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`legacy` o `service`."
+          },
+          "module": {
+            "type": "string",
+            "description": "Obligatorio con `service`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "`postgres://usuario:clave@host:5432/bd`. Se guarda cifrada. Vacía al\ncambiar uno que existe: se queda la que tenía."
+          }
+        }
+      },
+      "ConnectorList": {
+        "type": "object",
+        "required": [
+          "connectors"
+        ],
+        "properties": {
+          "connectors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Connector"
+            }
+          }
+        }
+      },
+      "ConnectorSaved": {
+        "type": "object",
+        "description": "El conector y, si se leyó una BD legacy, su análisis (ya en cola).",
+        "required": [
+          "connector"
+        ],
+        "properties": {
+          "analysis": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Analysis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connector": {
+            "$ref": "#/components/schemas/Connector"
+          }
+        }
+      },
       "CreatePlanIn": {
         "type": "object",
         "properties": {
@@ -4617,7 +5137,7 @@
             "description": "Tamaño de la copia con datos guardada (subida como `.dump` de pg_dump);\n0 = solo la estructura. Con ella, la validación prueba los servicios\ncon los datos reales."
           },
           "link": {
-            "description": "`link.json`: el enlace revisado de las tablas y columnas legacy con\nlos términos y atributos de cada módulo; nulo si no se ha guardado."
+            "description": "El enlace revisado de las tablas y columnas legacy de esta BD con los\ntérminos y atributos de cada módulo (guardado en Postgres); nulo si no\nhay."
           },
           "migration_files": {
             "type": "array",
@@ -5247,7 +5767,7 @@
         ],
         "properties": {
           "link": {
-            "description": "El enlace revisado (`link.json`)."
+            "description": "El enlace revisado de esta BD (Link de dbschema)."
           }
         }
       },
@@ -5800,6 +6320,18 @@
           }
         }
       },
+      "ModuleLinksIn": {
+        "type": "object",
+        "required": [
+          "link"
+        ],
+        "properties": {
+          "link": {
+            "type": "object",
+            "description": "Link (dbschema): tablas con `legacy_db`, todas hacia el módulo."
+          }
+        }
+      },
       "ModuleList": {
         "type": "object",
         "required": [
@@ -5818,6 +6350,22 @@
             "items": {
               "$ref": "#/components/schemas/Module"
             }
+          }
+        }
+      },
+      "ModuleMigration": {
+        "type": "object",
+        "description": "Lo que hace falta para enlazar un servicio (ver `ModuleMigration` en\nmemory.proto): `link`, `target` (sus términos y atributos), `databases`\n(las BD legacy con su conector, sus tablas y columnas, y las tablas que\nel reparto le da) y `problems`.",
+        "required": [
+          "module",
+          "migration"
+        ],
+        "properties": {
+          "migration": {
+            "type": "object"
+          },
+          "module": {
+            "type": "string"
           }
         }
       },

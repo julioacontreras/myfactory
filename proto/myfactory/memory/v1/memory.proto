@@ -635,11 +635,91 @@ service DatabaseService {
   // Verifica un reparto con la IR de cada módulo (qué tablas lee y escribe
   // cada servicio, sus columnas y tipos). No escribe nada.
   rpc VerifyDatabaseSplit(VerifyDatabaseSplitRequest) returns (VerifyDatabaseSplitResponse);
-  // Guarda el enlace revisado de las tablas y columnas legacy con los
-  // términos y atributos de cada módulo (databases/<nombre>/link.json). Se
-  // valida contra el schema y el vocabulario de los módulos. La migración
-  // de datos lo aplica sobre el vocabulario.
+  // Guarda el enlace revisado de las tablas y columnas legacy de esta BD con
+  // los términos y atributos de cada módulo (en Postgres; sustituye al de la
+  // BD). Se valida contra el schema y el vocabulario de los módulos. La
+  // migración de datos lo aplica sobre el vocabulario.
   rpc SaveDatabaseLink(SaveDatabaseLinkRequest) returns (Database);
+
+  // Conectores: las bases de datos legacy y las de los servicios, con la URL
+  // cifrada (solo myfactory-memory la descifra). La URL no sale nunca.
+  rpc ListConnectors(ListConnectorsRequest) returns (ListConnectorsResponse);
+  // Crea o cambia un conector. Uno legacy se lee al guardarlo (como
+  // ConnectDatabase, con su mismo nombre); si falla, queda en last_error.
+  rpc SaveConnector(SaveConnectorRequest) returns (Connector);
+  // Borra el conector (no la base de datos importada ni su enlace).
+  rpc DeleteConnector(ConnectorRequest) returns (DeleteConnectorResponse);
+  // Abre una conexión de solo lectura y la cierra.
+  rpc TestConnector(ConnectorRequest) returns (Connector);
+  // Vuelve a leer el schema de un conector legacy (como ConnectDatabase).
+  rpc RefreshConnector(ConnectorRequest) returns (Connector);
+  // Lo que hace falta para enlazar un servicio: sus conectores, las BD
+  // legacy con sus tablas, sus términos y lo que ya está enlazado.
+  rpc GetModuleMigration(GetModuleMigrationRequest) returns (ModuleMigration);
+  // Sustituye las tablas legacy (de cualquier BD) enlazadas con el módulo.
+  rpc SaveModuleLinks(SaveModuleLinksRequest) returns (ModuleMigration);
+}
+
+message Connector {
+  string project_id = 1;
+  string name = 2;
+  // legacy o service.
+  string kind = 3;
+  // El módulo de un conector service.
+  string module = 4;
+  // usuario@host:puerto/bd, sin clave.
+  string url_hint = 5;
+  google.protobuf.Timestamp last_ok_at = 6;
+  string last_error = 7;
+  google.protobuf.Timestamp updated_at = 8;
+}
+
+message ListConnectorsRequest {
+  string project_id = 1;
+}
+
+message ListConnectorsResponse {
+  repeated Connector connectors = 1;
+}
+
+message SaveConnectorRequest {
+  string project_id = 1;
+  string name = 2;
+  string kind = 3;
+  string module = 4;
+  // postgres://usuario:clave@host:5432/bd. Vacía al cambiar uno que ya
+  // existe: se queda la que tenía.
+  string url = 5;
+  string requested_by = 6;
+}
+
+message ConnectorRequest {
+  string project_id = 1;
+  string name = 2;
+  string requested_by = 3;
+}
+
+message DeleteConnectorResponse {}
+
+message GetModuleMigrationRequest {
+  string project_id = 1;
+  string module = 2;
+}
+
+message ModuleMigration {
+  string project_id = 1;
+  string module = 2;
+  // {module, link, target, databases: [{name, connector, tables: [{id,
+  // columns: [{name, data_type}]}], owned: [tabla]}], problems}, en JSON.
+  string migration_json = 3;
+}
+
+message SaveModuleLinksRequest {
+  string project_id = 1;
+  string module = 2;
+  // Link (dbschema): tablas con legacy_db, todas hacia `module`.
+  string link_json = 3;
+  string requested_by = 4;
 }
 
 message Database {
@@ -665,7 +745,7 @@ message Database {
   repeated string migration_files = 14;
   // Copia con datos guardada (ImportDatabaseDump): su tamaño; 0 = no hay.
   int64 dump_bytes = 15;
-  // link.json (vacío si aún no hay enlace guardado).
+  // El enlace guardado de esta BD (Link en JSON; vacío si no hay).
   string link_json = 16;
 }
 

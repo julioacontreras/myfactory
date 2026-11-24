@@ -74,6 +74,11 @@ services:
     environment:
       DATABASE_URL: postgres://myfactory_memory:${MEMORY_DB_PASSWORD}@postgres:5432/myfactory
       MYGRAPH_ADDR: mygraph:6660
+      # Cifra y descifra la URL de los conectores (área de migración). Es otra
+      # clave, no la de los secretos de despliegue ni la del token de Jira.
+      CONNECTORS_AGE_KEY_FILE: /run/secrets/connectors_age_key
+    secrets:
+      - connectors_age_key
     volumes:
       - sockets:/run/myfactory
       - workspaces:/workspaces
@@ -376,6 +381,10 @@ secrets:
   #   sudo chown 10001 secrets/age.key
   age_private_key:
     file: ./secrets/age.key
+  # Clave de los conectores: solo la monta myfactory-memory. En Linux:
+  #   sudo chown 10001 secrets/connectors/age.key
+  connectors_age_key:
+    file: ./secrets/connectors/age.key
   # Clave global de Claude: la variable CLAUDE_KEY del .env. Llega a los
   # servicios como secreto de Docker (/run/secrets/anthropic_api_key), no
   # como variable de entorno, así no aparece en docker inspect.

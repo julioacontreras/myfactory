@@ -28,6 +28,9 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// Tamaño máximo de una copia con datos (`DATABASE_DUMP_MAX_BYTES`).
     pub dump_max_bytes: u64,
+    /// Clave privada age de los conectores (`CONNECTORS_AGE_KEY_FILE`): cifra
+    /// y descifra sus URL. Sin ella no se pueden guardar conectores.
+    pub connectors_key_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -73,6 +76,7 @@ impl Config {
             pg_restore: crate::pgdump::PgRestoreConfig::default(),
             data_dir: workspaces.join("data"),
             dump_max_bytes: 5 * 1024 * 1024 * 1024,
+            connectors_key_file: None,
         }
     }
 
@@ -81,7 +85,8 @@ impl Config {
     /// `WORKTREE_MAX_TTL_SECONDS`, `ZIP_MAX_BYTES`, `ZIP_MAX_TOTAL_BYTES`,
     /// `ZIP_MAX_FILE_BYTES`, `ZIP_MAX_FILES`, `READ_MAX_BYTES` y
     /// `LLM_DEFAULTS_FILE` (si no, los incluidos en el binario),
-    /// `PG_RESTORE_BIN`, `PG_RESTORE_TIMEOUT_SECONDS` y `DATABASE_DUMP_MAX_BYTES`.
+    /// `PG_RESTORE_BIN`, `PG_RESTORE_TIMEOUT_SECONDS`, `DATABASE_DUMP_MAX_BYTES` y
+    /// `CONNECTORS_AGE_KEY_FILE`.
     pub fn from_env() -> anyhow::Result<Self> {
         let workspaces =
             std::env::var("WORKSPACES_DIR").unwrap_or_else(|_| "/workspaces".to_owned());
@@ -123,6 +128,13 @@ impl Config {
                 .map_err(|e| anyhow::anyhow!("LLM_DEFAULTS_FILE no es JSON válido: {e}"))?;
         }
         crate::llm::validate_defaults(&c.llm_defaults)?;
+        c.connectors_key_file = std::env::var("CONNECTORS_AGE_KEY_FILE")
+            .ok()
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from);
+        if c.connectors_key_file.is_none() {
+            tracing::warn!("sin CONNECTORS_AGE_KEY_FILE: no se podrán guardar conectores");
+        }
         Ok(c)
     }
 }

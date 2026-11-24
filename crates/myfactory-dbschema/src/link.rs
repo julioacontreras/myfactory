@@ -21,8 +21,9 @@ use serde::{Deserialize, Serialize};
 use crate::model::{Schema, Table};
 use crate::split::{Confidence, entity_key};
 
-/// Versión de `link.json`.
-pub const LINK_VERSION: &str = "1";
+/// Versión del enlace. La 2 añade `legacy_db`: un servicio puede recibir
+/// tablas de varias bases de datos legacy.
+pub const LINK_VERSION: &str = "2";
 
 /// Quién puso un enlace.
 pub const BY_RULE: &str = "regla";
@@ -45,6 +46,10 @@ pub struct Link {
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TableLink {
+    /// La base de datos legacy (`databases/<nombre>`). Vacío: la del
+    /// contexto (el enlace de una sola base de datos).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub legacy_db: String,
     /// `public.users`.
     pub legacy_table: String,
     /// El módulo: su base de datos es la destino.
@@ -74,6 +79,8 @@ pub struct ColumnLink {
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Unlinked {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub legacy_db: String,
     pub legacy_table: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
@@ -194,6 +201,7 @@ pub fn seed(schema: &Schema, owner: impl Fn(&str) -> Option<String>, targets: &[
         let id = t.id();
         let Some(module) = owner(&id) else {
             link.unlinked.push(Unlinked {
+                legacy_db: String::new(),
                 legacy_table: id,
                 module: None,
                 reason: "sin módulo dueño en el reparto".into(),
@@ -206,6 +214,7 @@ pub fn seed(schema: &Schema, owner: impl Fn(&str) -> Option<String>, targets: &[
             .filter(|x| !x.terms.is_empty())
         else {
             link.unlinked.push(Unlinked {
+                legacy_db: String::new(),
                 legacy_table: id,
                 reason: format!("{module} no tiene vocabulario: extrae primero sus reglas"),
                 module: Some(module),
@@ -228,6 +237,7 @@ pub fn seed(schema: &Schema, owner: impl Fn(&str) -> Option<String>, targets: &[
         };
         match by_vocabulary.or_else(by_name) {
             Some((term, reason)) => link.tables.push(TableLink {
+                legacy_db: String::new(),
                 legacy_table: id,
                 module,
                 term: term.id.clone(),
@@ -237,6 +247,7 @@ pub fn seed(schema: &Schema, owner: impl Fn(&str) -> Option<String>, targets: &[
                 columns: seed_columns(t, term),
             }),
             None => link.unlinked.push(Unlinked {
+                legacy_db: String::new(),
                 legacy_table: id,
                 module: Some(module),
                 reason: "ningún término con ese nombre".into(),
@@ -292,18 +303,54 @@ pub fn needs_ai(schema: &Schema, link: &Link, targets: &[Target]) -> Vec<String>
 /// Problemas de un enlace guardado: tablas o columnas que no están en el
 /// schema, módulos, términos o atributos que no existen, repetidos.
 pub fn check(link: &Link, schema: &Schema, targets: &[Target]) -> Vec<String> {
+    check_with(link, &|_| Some(schema), targets)
+}
+
+/// Como [`check`], con varias bases de datos legacy: cada fila se valida
+/// contra el schema de su `legacy_db`.
+pub fn check_multi(
+    link: &Link,
+    schemas: &BTreeMap<String, Schema>,
+    targets: &[Target],
+) -> Vec<String> {
+    check_with(link, &|db| schemas.get(db), targets)
+}
+
+/// `db.tabla`, o solo la tabla si no hay base de datos.
+fn label(db: &str, table: &str) -> String {
+    if db.is_empty() {
+        table.to_owned()
+    } else {
+        format!("{db}.{table}")
+    }
+}
+
+fn check_with<'a>(
+    link: &Link,
+    schema_of: &dyn Fn(&str) -> Option<&'a Schema>,
+    targets: &[Target],
+) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     let mut terms: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for l in &link.tables {
-        let id = &l.legacy_table;
-        if !seen.insert(id.clone()) {
+        let id = label(&l.legacy_db, &l.legacy_table);
+        if !seen.insert((l.legacy_db.clone(), l.legacy_table.clone())) {
             out.push(format!("{id}: repetida"));
         }
-        let table = schema.table(id);
-        if table.is_none() {
-            out.push(format!("{id}: no está en el schema"));
-        }
+        let table = match schema_of(&l.legacy_db) {
+            Some(schema) => {
+                let t = schema.table(&l.legacy_table);
+                if t.is_none() {
+                    out.push(format!("{id}: no está en el schema"));
+                }
+                t
+            }
+            None => {
+                out.push(format!("{id}: la base de datos {} no existe", l.legacy_db));
+                None
+            }
+        };
         let Some(target) = targets.iter().find(|t| t.module == l.module) else {
             out.push(format!("{id}: el módulo {} no existe", l.module));
             continue;
@@ -353,8 +400,8 @@ pub fn check(link: &Link, schema: &Schema, targets: &[Target]) -> Vec<String> {
         }
     }
     for u in &link.unlinked {
-        if !seen.insert(u.legacy_table.clone()) {
-            out.push(format!("{}: repetida", u.legacy_table));
+        if !seen.insert((u.legacy_db.clone(), u.legacy_table.clone())) {
+            out.push(format!("{}: repetida", label(&u.legacy_db, &u.legacy_table)));
         }
     }
     out
@@ -481,6 +528,7 @@ mod tests {
             reason: String::new(),
         });
         link.tables.push(TableLink {
+            legacy_db: String::new(),
             legacy_table: "public.audit".into(),
             module: "shop".into(),
             term: "order".into(),
@@ -490,6 +538,7 @@ mod tests {
             columns: vec![],
         });
         link.tables.push(TableLink {
+            legacy_db: String::new(),
             legacy_table: "public.ghost".into(),
             module: "auth".into(),
             term: "nope".into(),
@@ -506,5 +555,42 @@ mod tests {
         assert!(problems.contains("el término nope no está"), "{problems}");
         // audit estaba en unlinked y ahora también enlazada.
         assert!(problems.contains("public.audit: repetida"), "{problems}");
+    }
+
+    #[test]
+    fn check_multi_validates_each_db() {
+        let mut schemas = BTreeMap::new();
+        schemas.insert("legacy".to_owned(), crate::parse(DDL).schema);
+        schemas.insert(
+            "legacy2".to_owned(),
+            crate::parse("CREATE TABLE clients (id int PRIMARY KEY, mail text);").schema,
+        );
+        let row = |db: &str, table: &str, term: &str, col: &str| TableLink {
+            legacy_db: db.into(),
+            legacy_table: table.into(),
+            module: if term == "user" { "auth" } else { "shop" }.into(),
+            term: term.into(),
+            by: BY_USER.into(),
+            confidence: Confidence::High,
+            reason: String::new(),
+            columns: vec![ColumnLink {
+                legacy_column: col.into(),
+                attribute: if term == "user" { "email" } else { "user" }.into(),
+                by: BY_USER.into(),
+                reason: String::new(),
+            }],
+        };
+        let mut link = Link::empty();
+        link.tables.push(row("legacy", "public.users", "user", "email"));
+        link.tables.push(row("legacy2", "public.clients", "order", "mail"));
+        assert!(check_multi(&link, &schemas, &targets()).is_empty());
+
+        // La misma tabla en otra BD no es repetida; una columna de otra BD no vale.
+        link.tables.push(row("legacy2", "public.users", "customer", "email"));
+        link.tables.push(row("nope", "public.users", "customer", "email"));
+        let problems = check_multi(&link, &schemas, &targets()).join("\n");
+        assert!(problems.contains("legacy2.public.users: no está en el schema"), "{problems}");
+        assert!(problems.contains("la base de datos nope no existe"), "{problems}");
+        assert!(!problems.contains("repetida"), "{problems}");
     }
 }

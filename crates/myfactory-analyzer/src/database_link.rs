@@ -8,16 +8,17 @@
 //! 3. Enlaza lo que se sabe sin IA ([`myfactory_dbschema::seed`]) y pregunta
 //!    a la IA por el resto ([`crate::link_ai`]).
 //!
-//! El informe (`kind: database_link`) lleva la propuesta y el enlace ya
-//! guardado (`link.json`), si lo hay. La persona lo revisa y lo guarda en
-//! memory; la migración de datos lo aplica sobre el vocabulario.
+//! El informe (`kind: database_link`) lleva la propuesta. El enlace ya
+//! guardado está en memory (en Postgres, no en el workspace): la persona
+//! compara, lo revisa y lo guarda allí; la migración de datos lo aplica
+//! sobre el vocabulario.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Context;
-use myfactory_dbschema::{Link, Target, TargetAttribute, TargetTerm};
+use myfactory_dbschema::{Target, TargetAttribute, TargetTerm};
 use myfactory_proto::memory::v1::ListModulesRequest;
 use myfactory_proto::tracking::v1::StepStatus;
 use serde_json::json;
@@ -185,9 +186,6 @@ pub async fn analyze(
     link.tables.sort_by(|a, b| {
         (a.module.as_str(), a.legacy_table.as_str()).cmp(&(b.module.as_str(), b.legacy_table.as_str()))
     });
-    let saved: Option<Link> = std::fs::read_to_string(dir.join("link.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok());
     let problems = myfactory_dbschema::link::check(&link, &schema, &targets);
     let columns: usize = link.tables.iter().map(|t| t.columns.len()).sum();
 
@@ -202,7 +200,6 @@ pub async fn analyze(
         "split_source": split_source,
         "targets": targets,
         "proposal": link,
-        "saved_link": saved,
         "problems": problems,
         "warnings": warnings,
         "stats": {

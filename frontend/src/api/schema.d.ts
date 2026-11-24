@@ -556,6 +556,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Los conectores del proyecto. */
+        get: operations["list_connectors"];
+        put?: never;
+        /**
+         * Crea un conector. Uno legacy se lee enseguida (su schema va a
+         *     `databases/<nombre>`) y se encola su análisis; si no se pudo leer, el
+         *     conector queda guardado con `last_error`.
+         */
+        post: operations["create_connector"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/connectors/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Cambia un conector (sin `url`, se queda la que tenía). */
+        put: operations["update_connector"];
+        post?: never;
+        /** Borra el conector (la base de datos leída y su enlace se quedan). */
+        delete: operations["delete_connector"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/connectors/{name}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Vuelve a leer el schema de un conector legacy y encola su análisis. */
+        post: operations["refresh_connector"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/connectors/{name}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prueba la conexión (solo lectura). El resultado queda en `last_ok_at` o
+         *     `last_error`.
+         */
+        post: operations["test_connector"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/databases": {
         parameters: {
             query?: never;
@@ -668,7 +745,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Guarda el enlace revisado (`databases/<nombre>/link.json`). Se valida
+         * Guarda el enlace revisado de la BD (en Postgres; sustituye al suyo). Se valida
          *     contra el schema y el vocabulario de los módulos (400 con los
          *     problemas). La migración de datos lo aplica sobre el vocabulario.
          */
@@ -932,6 +1009,44 @@ export interface paths {
         /** Líneas nuevas en vivo (eventos `log`). */
         get: operations["log_events"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/migration/{module}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lo que hace falta para enlazar un servicio con las BD legacy. */
+        get: operations["get_module_migration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/migration/{module}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Sustituye las tablas legacy (de cualquier BD) enlazadas con el servicio.
+         *     Se valida contra el schema de cada BD y el vocabulario (400 con los
+         *     problemas). Una tabla enlazada con otro servicio pasa a este.
+         */
+        put: operations["save_module_links"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1481,6 +1596,42 @@ export interface components {
             /** @description `postgres://usuario:clave@host:5432/bd`. No se guarda ni se registra. */
             url: string;
         };
+        /** @description Una conexión guardada. La URL no sale nunca: solo `url_hint`. */
+        Connector: {
+            /** @description `legacy` (su nombre es el de la base de datos que se lee) o `service`. */
+            kind: string;
+            /** @description El último error al usarlo (vacío si fue bien). */
+            last_error: string;
+            /** Format: date-time */
+            last_ok_at?: string | null;
+            /** @description El módulo de un conector `service`. */
+            module: string;
+            name: string;
+            /** Format: date-time */
+            updated_at?: string | null;
+            /** @description `usuario@host:puerto/bd`, sin clave. */
+            url_hint: string;
+        };
+        ConnectorIn: {
+            /** @description `legacy` o `service`. */
+            kind: string;
+            /** @description Obligatorio con `service`. */
+            module?: string;
+            name: string;
+            /**
+             * @description `postgres://usuario:clave@host:5432/bd`. Se guarda cifrada. Vacía al
+             *     cambiar uno que existe: se queda la que tenía.
+             */
+            url?: string;
+        };
+        ConnectorList: {
+            connectors: components["schemas"]["Connector"][];
+        };
+        /** @description El conector y, si se leyó una BD legacy, su análisis (ya en cola). */
+        ConnectorSaved: {
+            analysis?: components["schemas"]["Analysis"] | null;
+            connector: components["schemas"]["Connector"];
+        };
         CreatePlanIn: {
             /**
              * @description Cambio pedido con un prompt sobre el código que ya tiene el módulo.
@@ -1503,8 +1654,9 @@ export interface components {
              */
             dump_bytes: number;
             /**
-             * @description `link.json`: el enlace revisado de las tablas y columnas legacy con
-             *     los términos y atributos de cada módulo; nulo si no se ha guardado.
+             * @description El enlace revisado de las tablas y columnas legacy de esta BD con los
+             *     términos y atributos de cada módulo (guardado en Postgres); nulo si no
+             *     hay.
              */
             link?: unknown;
             /** @description `migration/<módulo>.sql` y `migration/README.md` (plan de migración). */
@@ -1708,7 +1860,7 @@ export interface components {
             databases: components["schemas"]["LegacyDatabase"][];
         };
         LinkIn: {
-            /** @description El enlace revisado (`link.json`). */
+            /** @description El enlace revisado de esta BD (Link de dbschema). */
             link: unknown;
         };
         LlmSettings: {
@@ -1919,10 +2071,24 @@ export interface components {
             /** @description Por qué no hay IR (reglas que no pasan el validador o los tipos). */
             problems: string[];
         };
+        ModuleLinksIn: {
+            /** @description Link (dbschema): tablas con `legacy_db`, todas hacia el módulo. */
+            link: Record<string, never>;
+        };
         ModuleList: {
             /** @description Commit que crea las carpetas (solo al crear). */
             commit?: string | null;
             modules: components["schemas"]["Module"][];
+        };
+        /**
+         * @description Lo que hace falta para enlazar un servicio (ver `ModuleMigration` en
+         *     memory.proto): `link`, `target` (sus términos y atributos), `databases`
+         *     (las BD legacy con su conector, sus tablas y columnas, y las tablas que
+         *     el reparto le da) y `problems`.
+         */
+        ModuleMigration: {
+            migration: Record<string, never>;
+            module: string;
         };
         ModulePatch: {
             /** @description frontend, api o service. */
@@ -3676,6 +3842,214 @@ export interface operations {
             };
         };
     };
+    list_connectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_connector: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorSaved"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_connector: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorSaved"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_connector: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    refresh_connector: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorSaved"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_connector: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connector"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_databases: {
         parameters: {
             query?: never;
@@ -4470,6 +4844,78 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": unknown;
+                };
+            };
+        };
+    };
+    get_module_migration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                module: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleMigration"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    save_module_links: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                module: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleLinksIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleMigration"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
