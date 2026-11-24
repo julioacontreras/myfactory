@@ -2110,6 +2110,146 @@
         }
       }
     },
+    "/api/projects/{project_id}/data/{module}": {
+      "get": {
+        "tags": [
+          "data"
+        ],
+        "summary": "Las tablas de la base de datos del servicio (con su conector de servicio;\n404 si no tiene).",
+        "operationId": "get_service_data",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceData"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/data/{module}/rows": {
+      "get": {
+        "tags": [
+          "data"
+        ],
+        "summary": "Una página de filas de una tabla del servicio, en el orden de su clave\nprimaria: `{table, structure, rows, total, limit, offset}`. Los textos\nlargos van recortados; `total` es -1 si contar tardó demasiado.",
+        "operationId": "get_service_rows",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "query",
+            "description": "`esquema.tabla`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1..200 (por defecto 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/databases": {
       "get": {
         "tags": [
@@ -6889,6 +7029,22 @@
               "minimum": 0
             },
             "contentMediaType": "application/sql"
+          }
+        }
+      },
+      "ServiceData": {
+        "type": "object",
+        "description": "Las tablas del servicio: `connector` ({name, url_hint}), `tables`\n([{id, schema, name, columns, rows_estimate}]) y `warnings`.",
+        "required": [
+          "module",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object"
+          },
+          "module": {
+            "type": "string"
           }
         }
       },

@@ -633,6 +633,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/data/{module}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Las tablas de la base de datos del servicio (con su conector de servicio;
+         *     404 si no tiene).
+         */
+        get: operations["get_service_data"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/data/{module}/rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Una página de filas de una tabla del servicio, en el orden de su clave
+         *     primaria: `{table, structure, rows, total, limit, offset}`. Los textos
+         *     largos van recortados; `total` es -1 si contar tardó demasiado.
+         */
+        get: operations["get_service_rows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/databases": {
         parameters: {
             query?: never;
@@ -2263,6 +2304,14 @@ export interface components {
          */
         SchemaForm: {
             file: number[];
+        };
+        /**
+         * @description Las tablas del servicio: `connector` ({name, url_hint}), `tables`
+         *     ([{id, schema, name, columns, rows_estimate}]) y `warnings`.
+         */
+        ServiceData: {
+            data: Record<string, never>;
+            module: string;
         };
         ServiceUsage: {
             /** Format: int64 */
@@ -4041,6 +4090,88 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_service_data: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                module: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceData"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_service_rows: {
+        parameters: {
+            query: {
+                /** @description `esquema.tabla`. */
+                table: string;
+                /** @description 1..200 (por defecto 50). */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                module: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

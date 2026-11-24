@@ -149,7 +149,7 @@ fn validate_name(name: &str) -> Result<String> {
 }
 
 impl Databases {
-    fn connector_identity(&self) -> Result<age::x25519::Identity> {
+    pub(crate) fn connector_identity(&self) -> Result<age::x25519::Identity> {
         identity(self.ctx.config.connectors_key_file.as_deref())
     }
 
@@ -166,7 +166,7 @@ impl Databases {
     }
 
     /// Apunta el resultado de usar el conector.
-    async fn connector_result(
+    pub(crate) async fn connector_result(
         &self,
         project_id: Uuid,
         name: &str,

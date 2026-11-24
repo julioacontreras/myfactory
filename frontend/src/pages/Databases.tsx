@@ -15,6 +15,7 @@ import {
   type LegacyDatabase,
 } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
+import { ServiceData } from "../components/data/ServiceData";
 import { ServiceMigration } from "../components/migration/ServiceMigration";
 import {
   Button,
@@ -49,10 +50,11 @@ import { ANALYSIS_STATUS } from "../lib/report";
 
 const ACTIVE = new Set(["queued", "running"]);
 
-type Tab = "import" | "migrate";
+type Tab = "import" | "migrate" | "data";
 const TABS: { id: Tab; label: string }[] = [
   { id: "import", label: "Import" },
   { id: "migrate", label: "Migrate" },
+  { id: "data", label: "Data" },
 ];
 
 function Stat({ label, value }: { label: string; value: number | string }) {
@@ -1182,7 +1184,9 @@ export function Databases() {
   // Pestañas: Import (traer el schema y verlo) y Migrate (conectar a la BD
   // legacy en vivo, repartir, enlazar con los servicios y migrar).
   const [params, setParams] = useSearchParams();
-  const tab: Tab = params.get("tab") === "migrate" ? "migrate" : "import";
+  const tab: Tab = TABS.some((t) => t.id === params.get("tab"))
+    ? (params.get("tab") as Tab)
+    : "import";
   const selectTab = (next: Tab) => setParams({ tab: next }, { replace: true });
 
   const imported = (name: string, a: Analysis) => {
@@ -1321,7 +1325,7 @@ export function Databases() {
     <>
       <PageHeader
         title="Database"
-        description="Import: trae el schema de una base de datos del legacy y revísalo. Migrate: por servicio, sus conectores, qué tablas legacy (de una o varias bases de datos) llenan las suyas y de qué columna sale cada campo; queda guardado para generar la migración cuantas veces haga falta."
+        description="Import: trae el schema de una base de datos del legacy y revísalo. Migrate: por servicio, sus conectores, qué tablas legacy (de una o varias bases de datos) llenan las suyas y de qué columna sale cada campo; queda guardado para generar la migración cuantas veces haga falta. Data: las tablas de la base de datos de cada servicio, en vivo y en solo lectura."
       />
       <nav className="mb-6 flex gap-1 border-b border-line/60" role="tablist">
         {TABS.map((t) => (
@@ -1361,6 +1365,13 @@ export function Databases() {
               />
             )}
           </>
+        )}
+        {tab === "data" && (
+          <ServiceData
+            projectId={project.id}
+            modules={modules}
+            initialModule={module?.name ?? null}
+          />
         )}
         {tab === "migrate" && (
           <>

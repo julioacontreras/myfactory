@@ -24,7 +24,8 @@ use myfactory_proto::memory::v1::{
     ApproveDatabaseSplitRequest, CompareDatabasesRequest, CompareDatabasesResponse,
     ConnectDatabaseRequest, Connector, ConnectorRequest, Database, DeleteConnectorResponse,
     GetModuleMigrationRequest, ListConnectorsRequest, ListConnectorsResponse, ModuleMigration,
-    SaveConnectorRequest, SaveModuleLinksRequest, DatabaseDumpChunk, DetectLegacyDatabasesRequest,
+    GetServiceDataRequest, GetServiceRowsRequest, SaveConnectorRequest, SaveModuleLinksRequest,
+    ServiceData, ServiceRows, DatabaseDumpChunk, DetectLegacyDatabasesRequest,
     DetectLegacyDatabasesResponse, GetDatabaseDumpRequest, GetDatabaseRequest,
     ImportDatabaseSchemaRequest, ImportLegacyDatabaseRequest, LegacyDatabase, ListDatabasesRequest,
     ListDatabasesResponse, SaveDatabaseLinkRequest, SaveDatabaseSplitRequest, VerifyDatabaseSplitRequest,
@@ -1720,6 +1721,20 @@ impl DatabaseService for Databases {
         r: Request<SaveModuleLinksRequest>,
     ) -> std::result::Result<Response<ModuleMigration>, Status> {
         Ok(Response::new(self.save_module_links(r.into_inner()).await?))
+    }
+
+    async fn get_service_data(
+        &self,
+        r: Request<GetServiceDataRequest>,
+    ) -> std::result::Result<Response<ServiceData>, Status> {
+        Ok(Response::new(self.service_data(r.into_inner()).await?))
+    }
+
+    async fn get_service_rows(
+        &self,
+        r: Request<GetServiceRowsRequest>,
+    ) -> std::result::Result<Response<ServiceRows>, Status> {
+        Ok(Response::new(self.service_rows(r.into_inner()).await?))
     }
 
     async fn connect_database(

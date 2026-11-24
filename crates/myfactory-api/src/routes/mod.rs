@@ -2,6 +2,7 @@
 
 pub mod analysis;
 pub mod code;
+pub mod data;
 pub mod databases;
 pub mod ir;
 pub mod logs;

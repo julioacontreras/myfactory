@@ -463,3 +463,106 @@ async fn old_link_file_moves_to_postgres() {
     assert!(!w.join("databases/vieja/link.json").exists());
     h.stop().await;
 }
+
+/// Data: las tablas de la BD de un servicio, en vivo con su conector.
+#[tokio::test]
+async fn service_tables_and_rows() {
+    use myfactory_proto::memory::v1::{GetServiceDataRequest, GetServiceRowsRequest};
+    let key_dir = tempfile::tempdir().unwrap();
+    let key = key_dir.path().join("connectors.key");
+    {
+        use age::secrecy::ExposeSecret;
+        let id = age::x25519::Identity::generate();
+        std::fs::write(&key, format!("{}\n", id.to_string().expose_secret())).unwrap();
+    }
+    let key_path = key.clone();
+    let Some(h) = common::start_with(move |c| c.connectors_key_file = Some(key_path)).await else {
+        return;
+    };
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let (p, _) = project_with_module(&h).await;
+    let mut dbs = DatabaseServiceClient::new(h.channel.clone());
+
+    // Sin conector: NOT_FOUND con lo que hay que hacer.
+    let err = dbs
+        .get_service_data(GetServiceDataRequest {
+            project_id: p.clone(),
+            module: "pedidos".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::NotFound);
+    assert!(err.message().contains("Migrate"), "{}", err.message());
+
+    let schema = format!("data_{}", uuid::Uuid::new_v4().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SCHEMA {schema}; CREATE TABLE {schema}.orders (id int PRIMARY KEY, total numeric); \
+         INSERT INTO {schema}.orders VALUES (2, 20), (1, 10), (3, 30);"
+    )))
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    dbs.save_connector(SaveConnectorRequest {
+        project_id: p.clone(),
+        name: "pedidos-db".into(),
+        kind: "service".into(),
+        module: "pedidos".into(),
+        url: url.clone(),
+        requested_by: "ana".into(),
+    })
+    .await
+    .unwrap();
+    let data = dbs
+        .get_service_data(GetServiceDataRequest {
+            project_id: p.clone(),
+            module: "pedidos".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let body: serde_json::Value = serde_json::from_str(&data.data_json).unwrap();
+    let id = format!("{schema}.orders");
+    let table = body["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id.as_str())
+        .unwrap_or_else(|| panic!("{body}"));
+    assert_eq!(table["columns"], 2);
+    assert!(!data.data_json.contains(&url));
+
+    let rows = dbs
+        .get_service_rows(GetServiceRowsRequest {
+            project_id: p.clone(),
+            module: "pedidos".into(),
+            table: id.clone(),
+            limit: 2,
+            offset: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let page: serde_json::Value = serde_json::from_str(&rows.rows_json).unwrap();
+    assert_eq!(page["total"], 3);
+    assert_eq!(page["structure"]["primary_key"], serde_json::json!(["id"]));
+    assert_eq!(page["rows"][0]["id"], 1);
+    assert_eq!(page["rows"].as_array().unwrap().len(), 2);
+
+    // Una tabla que no está: NOT_FOUND, sin tocar nada.
+    let err = dbs
+        .get_service_rows(GetServiceRowsRequest {
+            project_id: p.clone(),
+            module: "pedidos".into(),
+            table: format!("{schema}.orders; DROP TABLE x"),
+            limit: 2,
+            offset: 0,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::NotFound);
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    h.stop().await;
+}

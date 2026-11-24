@@ -658,6 +658,40 @@ service DatabaseService {
   rpc GetModuleMigration(GetModuleMigrationRequest) returns (ModuleMigration);
   // Sustituye las tablas legacy (de cualquier BD) enlazadas con el módulo.
   rpc SaveModuleLinks(SaveModuleLinksRequest) returns (ModuleMigration);
+  // Las tablas de la base de datos de un servicio, leídas en vivo (solo
+  // lectura) con su conector: estructura y filas aproximadas.
+  rpc GetServiceData(GetServiceDataRequest) returns (ServiceData);
+  // Una página de filas de una tabla de la base de datos de un servicio.
+  rpc GetServiceRows(GetServiceRowsRequest) returns (ServiceRows);
+}
+
+message GetServiceDataRequest {
+  string project_id = 1;
+  string module = 2;
+}
+
+message ServiceData {
+  string project_id = 1;
+  string module = 2;
+  // {connector: {name, url_hint}, tables: [{id, schema, name, columns (n.º),
+  // rows_estimate}], warnings}, en JSON (la estructura de cada tabla va con
+  // sus filas).
+  string data_json = 3;
+}
+
+message GetServiceRowsRequest {
+  string project_id = 1;
+  string module = 2;
+  // esquema.tabla
+  string table = 3;
+  int64 limit = 4;                        // 1..200 (por defecto 50)
+  int64 offset = 5;
+}
+
+message ServiceRows {
+  // {table, structure (Table de dbschema), rows: [objeto], total, limit,
+  // offset}, en JSON.
+  string rows_json = 1;
 }
 
 message Connector {

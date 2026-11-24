@@ -218,6 +218,143 @@ async fn read(conn: &mut sqlx::PgConnection) -> Result<String, sqlx::Error> {
     Ok(out)
 }
 
+/// Conexión de solo lectura a `url`, con un límite de tiempo por sentencia.
+async fn connect_read_only(url: &str) -> Result<sqlx::PgConnection, String> {
+    let opts: sqlx::postgres::PgConnectOptions = url
+        .parse()
+        .map_err(|e| format!("la URL no es válida: {}", clean(e, url)))?;
+    let mut conn = tokio::time::timeout(
+        Duration::from_secs(15),
+        sqlx::PgConnection::connect_with(&opts),
+    )
+    .await
+    .map_err(|_| "no responde en 15 s".to_owned())?
+    .map_err(|e| format!("no se pudo conectar: {}", clean(e, url)))?;
+    sqlx::query("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        .execute(&mut conn)
+        .await
+        .map_err(|e| clean(e, url))?;
+    sqlx::query("SET statement_timeout = '20s'")
+        .execute(&mut conn)
+        .await
+        .map_err(|e| clean(e, url))?;
+    Ok(conn)
+}
+
+/// Filas aproximadas de cada tabla (`schema.tabla` → filas), del catálogo:
+/// no recorre las tablas. -1 si Postgres aún no lo sabe (sin ANALYZE).
+pub async fn row_estimates(url: &str) -> Result<Vec<(String, i64)>, String> {
+    let mut conn = connect_read_only(url).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT n.nspname || '.' || c.relname, c.reltuples::bigint \
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN {SYSTEM}"
+    )))
+    .fetch_all(&mut conn)
+    .await
+    .map_err(|e| clean(e, url));
+    let _ = conn.close().await;
+    rows?
+        .into_iter()
+        .map(|r| Ok((r.try_get(0)?, r.try_get(1)?)))
+        .collect::<Result<_, sqlx::Error>>()
+        .map_err(|e| clean(e, url))
+}
+
+/// Una página de filas de una tabla.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RowsPage {
+    /// `schema.tabla`.
+    pub table: String,
+    /// Las filas, como objetos JSON (columna → valor). Los textos muy largos
+    /// se recortan.
+    pub rows: Vec<serde_json::Value>,
+    /// Todas las filas de la tabla; -1 si contarlas tardó demasiado.
+    pub total: i64,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// Largo máximo de un texto en una celda.
+const MAX_CELL: usize = 500;
+
+fn trim_cells(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) if s.chars().count() > MAX_CELL => {
+            *s = format!("{}…", s.chars().take(MAX_CELL).collect::<String>());
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(trim_cells),
+        serde_json::Value::Object(o) => o.values_mut().for_each(trim_cells),
+        _ => {}
+    }
+}
+
+/// Las filas `offset..offset+limit` de `table` (`schema.tabla`), en el
+/// orden de `order_by` (su clave primaria), en solo lectura.
+pub async fn table_rows(
+    url: &str,
+    table: &str,
+    order_by: &[String],
+    limit: i64,
+    offset: i64,
+) -> Result<RowsPage, String> {
+    let (schema, name) = table
+        .split_once('.')
+        .ok_or_else(|| format!("{table}: debe ser esquema.tabla"))?;
+    let from = format!("{}.{}", q(schema), q(name));
+    let order = if order_by.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " ORDER BY {}",
+            order_by.iter().map(|c| q(c)).collect::<Vec<_>>().join(", ")
+        )
+    };
+    let limit = limit.clamp(1, 200);
+    let offset = offset.max(0);
+    let mut conn = connect_read_only(url).await?;
+    let result = async {
+        let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM {from}{order} LIMIT $1 OFFSET $2) t"
+        )))
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut conn)
+        .await?;
+        // Contar puede tardar en una tabla grande: con su propio límite.
+        sqlx::query("SET statement_timeout = '5s'")
+            .execute(&mut conn)
+            .await?;
+        let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM {from}"
+        )))
+        .fetch_one(&mut conn)
+        .await
+        .unwrap_or(-1);
+        Ok::<_, sqlx::Error>((rows, total))
+    }
+    .await
+    .map_err(|e| clean(e, url));
+    let _ = conn.close().await;
+    let (rows, total) = result?;
+    let rows = rows
+        .iter()
+        .map(|r| {
+            let mut v: serde_json::Value =
+                serde_json::from_str(r).unwrap_or(serde_json::Value::Null);
+            trim_cells(&mut v);
+            v
+        })
+        .collect();
+    Ok(RowsPage {
+        table: table.to_owned(),
+        rows,
+        total,
+        limit,
+        offset,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,5 +437,39 @@ mod tests {
             "{:?}",
             read.ignored
         );
+    }
+
+    /// Filas en orden, paginadas, con el total; los textos largos, recortados.
+    #[tokio::test]
+    async fn reads_rows_read_only() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            eprintln!("sin TEST_DATABASE_URL: no se ejecuta");
+            return;
+        };
+        let mut c = sqlx::PgConnection::connect(&url).await.unwrap();
+        sqlx::raw_sql(
+            "DROP SCHEMA IF EXISTS mfdb_rows CASCADE; CREATE SCHEMA mfdb_rows; \
+             CREATE TABLE mfdb_rows.\"Items\" (id int PRIMARY KEY, note text); \
+             INSERT INTO mfdb_rows.\"Items\" SELECT g, repeat('x', 600) FROM generate_series(1, 5) g; \
+             ANALYZE mfdb_rows.\"Items\";",
+        )
+        .execute(&mut c)
+        .await
+        .unwrap();
+        let page = table_rows(&url, "mfdb_rows.Items", &["id".into()], 2, 2)
+            .await
+            .unwrap();
+        let estimates = row_estimates(&url).await.unwrap();
+        let missing = table_rows(&url, "mfdb_rows.nope", &[], 10, 0).await;
+        sqlx::raw_sql("DROP SCHEMA mfdb_rows CASCADE")
+            .execute(&mut c)
+            .await
+            .unwrap();
+        assert_eq!(page.total, 5);
+        let ids: Vec<i64> = page.rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
+        assert_eq!(ids, [3, 4]);
+        assert!(page.rows[0]["note"].as_str().unwrap().ends_with('…'));
+        assert!(estimates.contains(&("mfdb_rows.Items".to_owned(), 5)));
+        assert!(missing.is_err());
     }
 }
