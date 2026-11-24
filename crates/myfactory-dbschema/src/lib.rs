@@ -26,8 +26,8 @@ pub mod split;
 pub use ddl::{ddl_for, schema_ddl};
 pub use diff::{ColumnChange, EnumDiff, KeyChange, SchemaDiff, TableDiff, diff, migration_sql};
 pub use link::{
-    ColumnLink, Link, TableLink, Target, TargetAttribute, TargetTerm, Unlinked, needs_ai, seed,
-    seed_columns,
+    ColumnLink, Link, TableLink, Target, TargetAttribute, TargetTerm, Unlinked, check_multi,
+    needs_ai, seed, seed_columns,
 };
 pub use model::*;
 pub use parse::{Ignored, Parsed, parse};

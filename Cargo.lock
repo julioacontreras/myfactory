@@ -2149,6 +2149,7 @@ dependencies = [
 name = "myfactory-memory"
 version = "0.1.0"
 dependencies = [
+ "age",
  "anyhow",
  "chrono",
  "myfactory-codegen-rust",

@@ -706,3 +706,90 @@ async fn legacy_databases_are_in_the_graph() {
         );
     }
 }
+
+/// El enlace guardado en Postgres (sin commit) llega al grafo: LINKED_TO.
+#[tokio::test]
+async fn saved_links_are_in_the_graph() {
+    use myfactory_proto::memory::v1::{
+        CreateModulesRequest, ImportDatabaseSchemaRequest, ModuleKind, NewModule,
+        SaveModuleLinksRequest, SaveRulesRequest, database_service_client::DatabaseServiceClient,
+        module_service_client::ModuleServiceClient,
+    };
+    let Ok(addr) = std::env::var("TEST_MYGRAPH_ADDR") else {
+        eprintln!("TEST_MYGRAPH_ADDR no definida: prueba saltada");
+        return;
+    };
+    let Some(h) = common::start_full(|_| {}, Arc::new(MyGraph::new(addr.clone()))).await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: format!("Enlace {}", uuid::Uuid::new_v4()),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut modules = ModuleServiceClient::new(h.channel.clone());
+    let m = modules
+        .create_modules(CreateModulesRequest {
+            project_id: p.id.clone(),
+            modules: vec![NewModule {
+                name: "pedidos".into(),
+                kind: ModuleKind::Service as i32,
+                ..Default::default()
+            }],
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let voc = serde_json::json!({"version": "rules/v1", "terms": [
+        {"id": "order", "name": "Pedido", "attributes": [
+            {"id": "total", "type": "decimal", "required": true}
+        ], "trace": [], "confidence": "high", "status": "edited"}
+    ]});
+    modules
+        .save_rules(SaveRulesRequest {
+            module_id: m.modules[0].id.clone(),
+            files: [("vocabulary.json".to_owned(), voc.to_string())].into(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap();
+    let mut dbs = DatabaseServiceClient::new(h.channel.clone());
+    dbs.import_database_schema(ImportDatabaseSchemaRequest {
+        project_id: p.id.clone(),
+        name: "erp".into(),
+        sql: b"CREATE TABLE public.orders (id bigint PRIMARY KEY, total numeric);".to_vec(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let save = |tables: serde_json::Value| SaveModuleLinksRequest {
+        project_id: p.id.clone(),
+        module: "pedidos".into(),
+        link_json: serde_json::json!({"version": "2", "tables": tables}).to_string(),
+        requested_by: "ana".into(),
+    };
+    dbs.save_module_links(save(serde_json::json!([{
+        "legacy_db": "erp", "legacy_table": "public.orders", "module": "pedidos",
+        "term": "order", "by": "usuario", "confidence": "high"
+    }])))
+    .await
+    .unwrap();
+    let db = p.graph_database.clone();
+    let q = |cypher: &str| query(&addr, &db, cypher);
+    assert_eq!(
+        q("MATCH (b:Table)-[r:LINKED_TO]->(t:Term) RETURN b.id + ' → ' + t.id + ' ' + r.by AS k"),
+        ["erp:public.orders → pedidos:order usuario"]
+    );
+    dbs.save_module_links(save(serde_json::json!([])))
+        .await
+        .unwrap();
+    assert_eq!(q("MATCH ()-[r:LINKED_TO]->() RETURN count(r) AS n"), ["0"]);
+    assert_eq!(
+        q("MATCH (b:Table {id: 'erp:public.orders'}) RETURN b.linked_term AS k"),
+        [""]
+    );
+    h.stop().await;
+}

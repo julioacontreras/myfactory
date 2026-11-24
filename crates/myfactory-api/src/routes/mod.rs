@@ -5,6 +5,7 @@ pub mod code;
 pub mod databases;
 pub mod ir;
 pub mod logs;
+pub mod migration;
 pub mod modules;
 pub mod projects;
 pub mod ship;

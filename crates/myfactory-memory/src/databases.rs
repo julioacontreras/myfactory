@@ -8,7 +8,10 @@
 //!   reparto (en el mismo commit que la aprobación).
 //!
 //! En la tabla `databases` solo va lo que no es contenido: de dónde salió el
-//! DDL, cuántas tablas tiene y la aprobación del reparto.
+//! DDL, cuántas tablas tiene y la aprobación del reparto. El enlace de sus
+//! tablas y columnas con los servicios está en Postgres ([`crate::links`]):
+//! un `link.json` que quede de antes se pasa allí y se borra de git
+//! ([`Databases::import_link_files`]).
 //!
 //! Una copia de pg_dump con datos (`ImportDatabaseDump`) se guarda además
 //! fuera de git, en `<workspaces>/data/<proyecto>/databases/<nombre>.dump`
@@ -19,7 +22,9 @@ use anyhow::Context;
 use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
     ApproveDatabaseSplitRequest, CompareDatabasesRequest, CompareDatabasesResponse,
-    ConnectDatabaseRequest, Database, DatabaseDumpChunk, DetectLegacyDatabasesRequest,
+    ConnectDatabaseRequest, Connector, ConnectorRequest, Database, DeleteConnectorResponse,
+    GetModuleMigrationRequest, ListConnectorsRequest, ListConnectorsResponse, ModuleMigration,
+    SaveConnectorRequest, SaveModuleLinksRequest, DatabaseDumpChunk, DetectLegacyDatabasesRequest,
     DetectLegacyDatabasesResponse, GetDatabaseDumpRequest, GetDatabaseRequest,
     ImportDatabaseSchemaRequest, ImportLegacyDatabaseRequest, LegacyDatabase, ListDatabasesRequest,
     ListDatabasesResponse, SaveDatabaseLinkRequest, SaveDatabaseSplitRequest, VerifyDatabaseSplitRequest,
@@ -32,6 +37,7 @@ use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
 use crate::error::{Error, Result, invalid, not_found, parse_uuid};
+use crate::links::{self, Scope};
 use crate::projects::{load, timestamp};
 use crate::workspace::{SLUG, sync_graph};
 use crate::{Ctx, git, lock, modules, tracker};
@@ -40,6 +46,7 @@ use crate::{Ctx, git, lock, modules, tracker};
 pub const DATABASES_DIR: &str = "databases";
 pub const SCHEMA_FILE: &str = "schema.sql";
 pub const SPLIT_FILE: &str = "split.json";
+/// Donde estaba el enlace antes de pasar a Postgres.
 pub const LINK_FILE: &str = "link.json";
 /// Tamaño máximo del DDL.
 pub const MAX_SCHEMA_BYTES: usize = 32 * 1024 * 1024;
@@ -260,10 +267,93 @@ impl Databases {
         let files = files_in(&repo, &main, &row.name, "split").await;
         let mut db = row.to_proto(split, files);
         db.migration_files = files_in(&repo, &main, &row.name, "migration").await;
-        db.link_json = read(&repo, &main, &format!("{}/{LINK_FILE}", dir(&row.name)))
-            .await?
-            .unwrap_or_default();
+        let mut conn = self.ctx.pool.acquire().await?;
+        let link = links::load(&mut conn, row.project_id, Scope::Database(&row.name)).await?;
+        if !(link.tables.is_empty() && link.unlinked.is_empty()) {
+            db.link_json = serde_json::to_string(&link).map_err(|e| Error::Internal(e.into()))?;
+        }
         Ok(db)
+    }
+
+    /// Pasa a Postgres el `link.json` que quede en git de antes (si la BD aún
+    /// no tiene enlace guardado allí) y lo borra de git, en un commit.
+    pub async fn import_link_files(&self, project_id: Uuid) -> Result<()> {
+        let project = load(&self.ctx.pool, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let names: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM databases WHERE project_id = $1 ORDER BY name")
+                .bind(project_id)
+                .fetch_all(&self.ctx.pool)
+                .await?;
+        let mut found = Vec::new();
+        for n in names {
+            if let Some(text) = read(&repo, &main, &format!("{}/{LINK_FILE}", dir(&n))).await? {
+                found.push((n, text));
+            }
+        }
+        if found.is_empty() {
+            return Ok(());
+        }
+        let mut tx = lock::project(&self.ctx.pool, project_id).await?;
+        let main = git::head(&repo).await?;
+        let mut ops = Vec::new();
+        for (name, text) in &found {
+            ops.push(git::TreeOp::Remove {
+                path: format!("{}/{LINK_FILE}", dir(name)),
+            });
+            if links::has_any(&mut tx, project_id, name).await? {
+                continue;
+            }
+            let imported = async {
+                let mut link: myfactory_dbschema::Link = serde_json::from_str(text)
+                    .map_err(|e| invalid(format!("{LINK_FILE} no es válido: {e}")))?;
+                links::normalize(&mut link, Scope::Database(name))?;
+                // En un punto de guardado: si falla, se sigue con las demás.
+                let mut sp = sqlx::Acquire::begin(&mut *tx).await?;
+                links::replace(&mut sp, project_id, Scope::Database(name), &link, LINK_FILE)
+                    .await?;
+                sp.commit().await?;
+                Ok::<_, Error>(())
+            }
+            .await;
+            if let Err(e) = imported {
+                tracing::warn!(database = %name, error = %e, "no se pudo pasar link.json a Postgres");
+            }
+        }
+        let commit = self
+            .modules()
+            .commit_ops(
+                &repo,
+                &main,
+                &ops,
+                "databases: el enlace pasa de link.json a la base de datos de myfactory",
+            )
+            .await?;
+        tx.commit().await?;
+        self.sync_graph(&project, &main, &commit).await;
+        Ok(())
+    }
+
+    /// Rehace en el grafo lo enlazado de la BD legacy `name`.
+    async fn graph_links(&self, project: &crate::projects::ProjectRow, name: &str) {
+        let link = async {
+            let mut conn = self.ctx.pool.acquire().await?;
+            links::load(&mut conn, project.id, Scope::Database(name)).await
+        }
+        .await;
+        let result = match link {
+            Ok(link) => self
+                .ctx
+                .graph
+                .set_links(&project.graph_database, name, &link)
+                .await
+                .map_err(|e| format!("{e:#}")),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = result {
+            tracing::warn!(database = %name, error = %e, "no se pudo actualizar el enlace en el grafo");
+        }
     }
 
     /// Verifica un reparto (el dado o el guardado) con la IR de cada módulo.
@@ -627,6 +717,7 @@ impl Databases {
     pub async fn get(&self, req: GetDatabaseRequest) -> Result<Database> {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let row = load_db(&self.ctx.pool, project_id, req.name.trim()).await?;
+        self.import_link_files(project_id).await?;
         let mut db = self.proto(&row).await?;
         if req.with_schema {
             let project = load(&self.ctx.pool, project_id).await?;
@@ -765,7 +856,9 @@ impl Databases {
         }
         let mut link: myfactory_dbschema::Link = serde_json::from_str(&req.link_json)
             .map_err(|e| invalid(format!("el enlace no es válido: {e}")))?;
+        links::normalize(&mut link, Scope::Database(&name))?;
         let who = who(&req.requested_by);
+        self.import_link_files(project_id).await?;
         let mut tx = lock::project(&self.ctx.pool, project_id).await?;
         let row = load_db(&mut *tx, project_id, &name).await?;
         let project = load(&mut *tx, project_id).await?;
@@ -783,24 +876,9 @@ impl Databases {
             )));
         }
         link.version = myfactory_dbschema::link::LINK_VERSION.into();
-        let mut text =
-            serde_json::to_string_pretty(&link).map_err(|e| Error::Internal(e.into()))?;
-        text.push('\n');
-        let ops = vec![git::TreeOp::WriteFile {
-            path: format!("{}/{LINK_FILE}", dir(&name)),
-            content: text.into_bytes(),
-        }];
-        let commit = self
-            .modules()
-            .commit_ops(
-                &repo,
-                &main,
-                &ops,
-                &format!("databases: enlace de {name} por {who}"),
-            )
-            .await?;
+        links::replace(&mut tx, project_id, Scope::Database(&name), &link, &who).await?;
         tx.commit().await?;
-        let mut step = tracker::step(
+        let step = tracker::step(
             &project_id.to_string(),
             "database.link_saved",
             StepStatus::Succeeded,
@@ -809,10 +887,183 @@ impl Databases {
                 link.tables.len()
             ),
         );
-        step.commit = commit.clone();
         tracker::record_best_effort(&self.ctx.tracker, step).await;
-        self.sync_graph(&project, &main, &commit).await;
+        self.graph_links(&project, &name).await;
         self.proto(&row).await
+    }
+
+    /// Las BD legacy del proyecto con su schema (en `commit`).
+    async fn legacy_schemas(
+        &self,
+        repo: &std::path::Path,
+        commit: &str,
+        project_id: Uuid,
+    ) -> Result<Vec<(Row_, myfactory_dbschema::Schema)>> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM databases WHERE project_id = $1 ORDER BY name"
+        )))
+        .bind(project_id)
+        .fetch_all(&self.ctx.pool)
+        .await?;
+        let mut out = Vec::new();
+        for r in rows {
+            let row = Row_::from_row(&r)?;
+            let sql = read(repo, commit, &format!("{}/{SCHEMA_FILE}", dir(&row.name)))
+                .await?
+                .unwrap_or_default();
+            out.push((row, myfactory_dbschema::parse(&sql).schema));
+        }
+        Ok(out)
+    }
+
+    async fn module_exists(&self, project_id: Uuid, module: &str) -> Result<()> {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM modules WHERE project_id = $1 AND name = $2)",
+        )
+        .bind(project_id)
+        .bind(module)
+        .fetch_one(&self.ctx.pool)
+        .await?;
+        if exists {
+            Ok(())
+        } else {
+            Err(not_found(format!("el módulo {module} no existe")))
+        }
+    }
+
+    /// Lo que hace falta para enlazar el módulo: sus términos, las BD legacy
+    /// con sus tablas y conector, y lo que ya está enlazado.
+    pub async fn module_migration(&self, req: GetModuleMigrationRequest) -> Result<ModuleMigration> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let module = req.module.trim().to_owned();
+        self.module_exists(project_id, &module).await?;
+        self.import_link_files(project_id).await?;
+        let project = load(&self.ctx.pool, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let target = Self::link_targets(&repo, &main, std::slice::from_ref(&module))
+            .await
+            .remove(0);
+        let mut conn = self.ctx.pool.acquire().await?;
+        let link = links::load(&mut conn, project_id, Scope::Module(&module)).await?;
+        drop(conn);
+        let connectors = self.legacy_connectors(project_id).await?;
+        let mut schemas = std::collections::BTreeMap::new();
+        let mut databases = Vec::new();
+        for (row, schema) in self.legacy_schemas(&repo, &main, project_id).await? {
+            let split: Option<myfactory_dbschema::Split> =
+                read(&repo, &main, &format!("{}/{SPLIT_FILE}", dir(&row.name)))
+                    .await?
+                    .and_then(|t| serde_json::from_str(&t).ok());
+            let owned: Vec<String> = split
+                .map(|sp| {
+                    sp.tables
+                        .into_iter()
+                        .filter(|t| t.owner.as_deref() == Some(module.as_str()))
+                        .map(|t| t.table)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let tables: Vec<serde_json::Value> = schema
+                .tables
+                .iter()
+                .map(|t| {
+                    serde_json::json!({
+                        "id": t.id(),
+                        "columns": t.columns.iter().map(|c| serde_json::json!({
+                            "name": c.name,
+                            "data_type": c.data_type,
+                        })).collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            databases.push(serde_json::json!({
+                "name": row.name,
+                "source": row.source,
+                "connector": connectors.get(&row.name),
+                "approved": !row.split_commit.is_empty(),
+                "tables": tables,
+                "owned": owned,
+            }));
+            schemas.insert(row.name.clone(), schema);
+        }
+        let problems =
+            myfactory_dbschema::check_multi(&link, &schemas, std::slice::from_ref(&target));
+        let body = serde_json::json!({
+            "module": module,
+            "link": link,
+            "target": target,
+            "databases": databases,
+            "problems": problems,
+        });
+        Ok(ModuleMigration {
+            project_id: project_id.to_string(),
+            module,
+            migration_json: body.to_string(),
+        })
+    }
+
+    /// Sustituye las tablas legacy enlazadas con el módulo (de cualquier BD).
+    pub async fn save_module_links(&self, req: SaveModuleLinksRequest) -> Result<ModuleMigration> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let module = req.module.trim().to_owned();
+        if req.link_json.len() as u64 > MAX_SPLIT_BYTES {
+            return Err(invalid("el enlace supera 16 MiB"));
+        }
+        let mut link: myfactory_dbschema::Link = serde_json::from_str(&req.link_json)
+            .map_err(|e| invalid(format!("el enlace no es válido: {e}")))?;
+        links::normalize(&mut link, Scope::Module(&module))?;
+        self.module_exists(project_id, &module).await?;
+        let who = who(&req.requested_by);
+        self.import_link_files(project_id).await?;
+        let mut tx = lock::project(&self.ctx.pool, project_id).await?;
+        let project = load(&mut *tx, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let targets = Self::link_targets(&repo, &main, std::slice::from_ref(&module)).await;
+        let schemas: std::collections::BTreeMap<String, myfactory_dbschema::Schema> = self
+            .legacy_schemas(&repo, &main, project_id)
+            .await?
+            .into_iter()
+            .map(|(r, s)| (r.name, s))
+            .collect();
+        let problems = myfactory_dbschema::check_multi(&link, &schemas, &targets);
+        if !problems.is_empty() {
+            return Err(invalid(format!(
+                "el enlace no es válido; no se ha guardado nada:\n{}",
+                problems.into_iter().take(30).collect::<Vec<_>>().join("\n")
+            )));
+        }
+        // Las BD que cambian en el grafo: las de antes y las de ahora.
+        let before = links::load(&mut tx, project_id, Scope::Module(&module)).await?;
+        let mut touched: std::collections::BTreeSet<String> =
+            before.tables.iter().map(|t| t.legacy_db.clone()).collect();
+        touched.extend(link.tables.iter().map(|t| t.legacy_db.clone()));
+        links::replace(&mut tx, project_id, Scope::Module(&module), &link, &who).await?;
+        tx.commit().await?;
+        let step = tracker::step(
+            &project_id.to_string(),
+            "database.module_links_saved",
+            StepStatus::Succeeded,
+            format!(
+                "Enlace de {module} guardado por {who}: {} tablas legacy de {} bases de datos",
+                link.tables.len(),
+                link.tables
+                    .iter()
+                    .map(|t| t.legacy_db.as_str())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+            ),
+        );
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+        for db in &touched {
+            self.graph_links(&project, db).await;
+        }
+        self.module_migration(GetModuleMigrationRequest {
+            project_id: req.project_id,
+            module,
+        })
+        .await
     }
 
     pub async fn approve_split(&self, req: ApproveDatabaseSplitRequest) -> Result<Database> {
@@ -899,6 +1150,7 @@ impl Databases {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let name = validate_name(&req.name)?;
         let who = who(&req.requested_by);
+        self.import_link_files(project_id).await?;
         let mut tx = lock::project(&self.ctx.pool, project_id).await?;
         let row = load_db(&mut *tx, project_id, &name).await?;
         if row.split_commit.is_empty() {
@@ -918,16 +1170,14 @@ impl Databases {
             .await?
             .unwrap_or_default();
         let legacy = myfactory_dbschema::parse(&sql).schema;
-        // El enlace revisado (link.json), si lo hay: manda sobre el vocabulario.
-        let link: Option<myfactory_dbschema::Link> =
-            read(&repo, &main, &format!("{}/{LINK_FILE}", dir(&name)))
-                .await?
-                .map(|t| {
-                    serde_json::from_str(&t).map_err(|e| {
-                        Error::FailedPrecondition(format!("{LINK_FILE} no es válido: {e}"))
-                    })
-                })
-                .transpose()?;
+        // El enlace revisado de esta BD, si lo hay: manda sobre el vocabulario.
+        let link = links::load(&mut tx, project_id, Scope::Database(&name)).await?;
+        let link = (!link.tables.is_empty()).then_some(link);
+        // Los módulos del reparto y los que reciben tablas de esta BD por el
+        // enlace (un servicio puede recibir tablas de varias BD legacy).
+        let mut targets: std::collections::BTreeSet<String> = split.modules().into_iter().collect();
+        targets.extend(links::modules_of(&mut tx, project_id, &name).await?);
+        let schema_name = myfactory_codegen_rust::migration::legacy_schema(&name, "public");
 
         let mut ops = vec![git::TreeOp::Remove {
             path: format!("{}/migration", dir(&name)),
@@ -938,22 +1188,27 @@ impl Databases {
              (`table` y `column`){link_note}. Cada `<módulo>.sql` copia sus tablas legacy a las del servicio, en orden de \
              dependencias, y se puede repetir.\n\n\
              1. Arranca el servicio con su base de datos vacía: crea sus tablas (`src/generated/schema.sql`).\n\
-             2. Monta la BD legacy en esa base de datos como el esquema `legacy` (instrucciones al principio de cada fichero).\n\
+             2. Monta la BD legacy en esa base de datos como el esquema `{schema_name}` (instrucciones al principio de cada fichero).\n\
              3. `psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f <módulo>.sql`.\n",
             split_commit = &row.split_commit[..row.split_commit.len().min(12)],
             link_note = if link.is_some() {
-                format!(", con el enlace revisado de `{LINK_FILE}` por encima")
+                ", con el enlace revisado por encima".to_owned()
             } else {
                 String::new()
             },
         );
         let mut written = 0;
-        for m in split.modules() {
-            let tables = split
+        for m in targets {
+            let owned = split
                 .tables
                 .iter()
                 .filter(|t| t.owner.as_deref() == Some(m.as_str()))
                 .count();
+            let linked = link
+                .as_ref()
+                .map(|l| l.tables.iter().filter(|t| t.module == m).count())
+                .unwrap_or_default();
+            let tables = owned.max(linked);
             let _ = std::fmt::Write::write_fmt(
                 &mut readme,
                 format_args!("\n## {m} ({tables} tablas)\n\n"),
@@ -987,7 +1242,8 @@ impl Databases {
                 readme.push_str("Pendiente: sus reglas tienen problemas; corrígelas y vuelve a generar la migración.\n");
                 continue;
             };
-            let mig = myfactory_codegen_rust::migration::migration_sql(&ir, &vocabulary, &legacy);
+            let mig =
+                myfactory_codegen_rust::migration::migration_sql(&ir, &vocabulary, &legacy, &name);
             for l in &mig.mapped {
                 let _ = std::fmt::Write::write_fmt(&mut readme, format_args!("- {l}\n"));
             }
@@ -1416,6 +1672,56 @@ impl DatabaseService for Databases {
         Ok(Response::new(self.import_legacy(r.into_inner()).await?))
     }
 
+    async fn list_connectors(
+        &self,
+        r: Request<ListConnectorsRequest>,
+    ) -> std::result::Result<Response<ListConnectorsResponse>, Status> {
+        Ok(Response::new(self.list_connectors(r.into_inner()).await?))
+    }
+
+    async fn save_connector(
+        &self,
+        r: Request<SaveConnectorRequest>,
+    ) -> std::result::Result<Response<Connector>, Status> {
+        Ok(Response::new(self.save_connector(r.into_inner()).await?))
+    }
+
+    async fn delete_connector(
+        &self,
+        r: Request<ConnectorRequest>,
+    ) -> std::result::Result<Response<DeleteConnectorResponse>, Status> {
+        self.delete_connector(r.into_inner()).await?;
+        Ok(Response::new(DeleteConnectorResponse {}))
+    }
+
+    async fn test_connector(
+        &self,
+        r: Request<ConnectorRequest>,
+    ) -> std::result::Result<Response<Connector>, Status> {
+        Ok(Response::new(self.test_connector(r.into_inner()).await?))
+    }
+
+    async fn refresh_connector(
+        &self,
+        r: Request<ConnectorRequest>,
+    ) -> std::result::Result<Response<Connector>, Status> {
+        Ok(Response::new(self.refresh_connector(r.into_inner()).await?))
+    }
+
+    async fn get_module_migration(
+        &self,
+        r: Request<GetModuleMigrationRequest>,
+    ) -> std::result::Result<Response<ModuleMigration>, Status> {
+        Ok(Response::new(self.module_migration(r.into_inner()).await?))
+    }
+
+    async fn save_module_links(
+        &self,
+        r: Request<SaveModuleLinksRequest>,
+    ) -> std::result::Result<Response<ModuleMigration>, Status> {
+        Ok(Response::new(self.save_module_links(r.into_inner()).await?))
+    }
+
     async fn connect_database(
         &self,
         r: Request<ConnectDatabaseRequest>,
@@ -1457,14 +1763,15 @@ mod tests {
         assert!(issues.is_empty(), "{issues:?}");
         let ir = myfactory_ir::lower("tienda", &set).unwrap();
         let mut vocab = set.vocabulary.clone().unwrap();
-        let before = myfactory_codegen_rust::migration::migration_sql(&ir, &vocab, &legacy);
+        let before = myfactory_codegen_rust::migration::migration_sql(&ir, &vocab, &legacy, "");
         assert!(before.mapped.is_empty(), "{before:?}");
 
         let target = link_target("tienda", Some(&vocab));
         assert_eq!(target.terms[0].attributes[0].value_type, "decimal");
         let link = myfactory_dbschema::Link {
-            version: "1".into(),
+            version: "2".into(),
             tables: vec![myfactory_dbschema::TableLink {
+                legacy_db: String::new(),
                 legacy_table: "public.tbl_ped".into(),
                 module: "tienda".into(),
                 term: "order".into(),
@@ -1484,7 +1791,7 @@ mod tests {
         // De otro módulo: no se aplica.
         assert_eq!(apply_link(&mut vocab, &link, "otro"), 0);
         assert_eq!(apply_link(&mut vocab, &link, "tienda"), 1);
-        let after = myfactory_codegen_rust::migration::migration_sql(&ir, &vocab, &legacy);
+        let after = myfactory_codegen_rust::migration::migration_sql(&ir, &vocab, &legacy, "");
         assert_eq!(after.mapped.len(), 1, "{after:?}");
         assert!(after.sql.contains("l.\"importe\""), "{}", after.sql);
         assert!(after.sql.contains("FROM \"legacy\".\"tbl_ped\""), "{}", after.sql);

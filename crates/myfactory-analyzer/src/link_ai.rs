@@ -213,6 +213,7 @@ pub fn apply(
                 }
                 link.unlinked.retain(|u| u.legacy_table != id);
                 link.tables.push(TableLink {
+                    legacy_db: String::new(),
                     legacy_table: id.to_owned(),
                     module: target.module.clone(),
                     term: term.id.clone(),

@@ -357,7 +357,8 @@ async fn import_save_and_approve_split() {
         "{readme}"
     );
     assert!(sql.contains("INSERT INTO \"pedidos\".\"order\""), "{sql}");
-    assert!(sql.contains("FROM \"legacy\".\"orders\" AS l"), "{sql}");
+    assert!(sql.contains("FROM \"legacy__tienda\".\"orders\" AS l"), "{sql}");
+    assert!(readme.contains("`legacy__tienda`"), "{readme}");
     h.stop().await;
 }
 

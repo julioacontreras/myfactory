@@ -33,8 +33,9 @@ pub struct Database {
     pub schema_commit: String,
     /// `split.json` (dbschema/v1); nulo si aún no se ha guardado.
     pub split: Option<Value>,
-    /// `link.json`: el enlace revisado de las tablas y columnas legacy con
-    /// los términos y atributos de cada módulo; nulo si no se ha guardado.
+    /// El enlace revisado de las tablas y columnas legacy de esta BD con los
+    /// términos y atributos de cada módulo (guardado en Postgres); nulo si no
+    /// hay.
     pub link: Option<Value>,
     /// Commit aprobado del reparto; vacío = sin aprobar.
     pub split_commit: String,
@@ -120,7 +121,7 @@ pub struct SplitIn {
 
 #[derive(Deserialize, ToSchema)]
 pub struct LinkIn {
-    /// El enlace revisado (`link.json`).
+    /// El enlace revisado de esta BD (Link de dbschema).
     pub link: Value,
 }
 
@@ -475,7 +476,7 @@ pub async fn link_database(
     Ok((StatusCode::CREATED, Json(analysis.into())))
 }
 
-/// Guarda el enlace revisado (`databases/<nombre>/link.json`). Se valida
+/// Guarda el enlace revisado de la BD (en Postgres; sustituye al suyo). Se valida
 /// contra el schema y el vocabulario de los módulos (400 con los
 /// problemas). La migración de datos lo aplica sobre el vocabulario.
 #[utoipa::path(put, path = "/api/projects/{project_id}/databases/{name}/link", tag = TAG,

@@ -2,9 +2,10 @@
 //! generado: un `INSERT ... SELECT` por término con tabla legacy.
 //!
 //! - El origen es la tabla del término (`table` en el vocabulario) y cada
-//!   atributo sale de su `column`. La BD legacy se lee como el esquema
-//!   `legacy` (las tablas de `public`) o `legacy_<esquema>` (las de otro),
-//!   por ejemplo con `postgres_fdw` e `IMPORT FOREIGN SCHEMA`.
+//!   atributo sale de su `column`. La BD legacy `<bd>` se lee como el
+//!   esquema `legacy__<bd>` (las tablas de `public`) o `legacy__<bd>__<esquema>`
+//!   (las de otro), por ejemplo con `postgres_fdw` e `IMPORT FOREIGN SCHEMA`:
+//!   un servicio puede recibir datos de varias BD legacy a la vez.
 //! - `_key` es la clave primaria legacy como texto (las compuestas, unidas
 //!   con `:`), así los `ref` (`<atributo>_key`) son la FK legacy como texto.
 //! - Los valores se convierten al tipo de la columna generada; los enums, a
@@ -71,12 +72,14 @@ impl Migration {
     }
 }
 
-/// Esquema en el que se lee la BD legacy.
-pub fn legacy_schema(schema: &str) -> String {
-    if schema == "public" {
-        "legacy".to_owned()
-    } else {
-        format!("legacy_{schema}")
+/// Esquema en el que se lee el esquema `schema` de la BD legacy `db`.
+/// Sin `db` (una sola BD legacy, como antes): `legacy` / `legacy_<esquema>`.
+pub fn legacy_schema(db: &str, schema: &str) -> String {
+    match (db.is_empty(), schema == "public") {
+        (true, true) => "legacy".to_owned(),
+        (true, false) => format!("legacy_{schema}"),
+        (false, true) => format!("legacy__{db}"),
+        (false, false) => format!("legacy__{db}__{schema}"),
     }
 }
 
@@ -137,12 +140,16 @@ fn order<'a>(types: &[&'a TypeDef]) -> Vec<&'a TypeDef> {
     out
 }
 
-/// La migración del módulo `ir` desde `legacy`.
+/// La migración del módulo `ir` desde la BD legacy `db` (su schema,
+/// `legacy`). Vacío `db`: el esquema `legacy`, como con una sola BD.
 pub fn migration_sql(
     ir: &Ir,
     vocabulary: &Vocabulary,
     legacy: &myfactory_dbschema::Schema,
+    db: &str,
 ) -> Migration {
+    let public = q(&legacy_schema(db, "public"));
+    let from = if db.is_empty() { "legacy" } else { db };
     let schema = q(&crate_name(&ir.module));
     let mut m = Migration::default();
     let mut with_table: Vec<&TypeDef> = Vec::new();
@@ -164,13 +171,13 @@ pub fn migration_sql(
     }
     let _ = writeln!(
         m.sql,
-        "-- Generado por myfactory desde el vocabulario de {module} y el schema legacy.\n\
-         -- Copia los datos de la base de datos legacy a la del servicio {module}.\n\
-         -- La BD legacy se lee como el esquema \"legacy\" (sus tablas de public), por ejemplo:\n\
+        "-- Generado por myfactory desde el vocabulario de {module} y el schema legacy {from}.\n\
+         -- Copia los datos de la base de datos legacy {from} a la del servicio {module}.\n\
+         -- La BD legacy se lee como el esquema {public} (sus tablas de public), por ejemplo:\n\
          --   CREATE EXTENSION IF NOT EXISTS postgres_fdw;\n\
-         --   CREATE SERVER legacy FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host '...', dbname '...');\n\
-         --   CREATE USER MAPPING FOR CURRENT_USER SERVER legacy OPTIONS (user '...', password '...');\n\
-         --   CREATE SCHEMA legacy; IMPORT FOREIGN SCHEMA public FROM SERVER legacy INTO legacy;\n\
+         --   CREATE SERVER {public} FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host '...', dbname '...');\n\
+         --   CREATE USER MAPPING FOR CURRENT_USER SERVER {public} OPTIONS (user '...', password '...');\n\
+         --   CREATE SCHEMA {public}; IMPORT FOREIGN SCHEMA public FROM SERVER {public} INTO {public};\n\
          -- Antes: el servicio ha creado sus tablas (src/generated/schema.sql). Se puede repetir.\n\n\
          BEGIN;\n",
         module = ir.module
@@ -184,7 +191,7 @@ pub fn migration_sql(
         let lt = legacy
             .table(term.table.as_deref().unwrap_or_default())
             .expect("comprobada");
-        let src = format!("{}.{}", q(&legacy_schema(&lt.schema)), q(&lt.name));
+        let src = format!("{}.{}", q(&legacy_schema(db, &lt.schema)), q(&lt.name));
         let key = match lt.primary_key.as_slice() {
             [] => {
                 m.pending.push(format!(
@@ -318,8 +325,11 @@ mod tests {
             {"id": "coupon", "name": "Cupón", "attributes": [], "trace": tr, "confidence": "high", "status": "extracted"}
         ]}));
         let ir = myfactory_ir::lower("tienda-pedidos", &s).unwrap();
-        let m = migration_sql(&ir, s.vocabulary.as_ref().unwrap(), &legacy);
+        let m = migration_sql(&ir, s.vocabulary.as_ref().unwrap(), &legacy, "");
         let sql = &m.sql;
+        // Con nombre de BD, sus tablas en su propio esquema.
+        let named = migration_sql(&ir, s.vocabulary.as_ref().unwrap(), &legacy, "erp");
+        assert!(named.sql.contains("FROM \"legacy__erp\".\"orders\" AS l"), "{}", named.sql);
         // Los clientes antes que los pedidos (el pedido los referencia).
         assert!(
             sql.find("INSERT INTO \"tienda_pedidos\".\"customer\"")
@@ -368,5 +378,13 @@ mod tests {
             "{:?}",
             m.pending
         );
+    }
+
+    #[test]
+    fn legacy_schema_per_database() {
+        assert_eq!(legacy_schema("", "public"), "legacy");
+        assert_eq!(legacy_schema("", "billing"), "legacy_billing");
+        assert_eq!(legacy_schema("erp", "public"), "legacy__erp");
+        assert_eq!(legacy_schema("erp", "billing"), "legacy__erp__billing");
     }
 }

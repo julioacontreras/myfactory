@@ -37,6 +37,7 @@ tempfile.workspace = true
 zip.workspace = true
 regex.workspace = true
 mygraph-client.workspace = true
+age.workspace = true
 
 [dev-dependencies]
 myfactory-tracking = { path = "../myfactory-tracking" }

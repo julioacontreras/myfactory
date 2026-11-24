@@ -51,6 +51,10 @@ export type DatabaseImported = S["DatabaseImported"];
 export type LegacyDatabase = S["LegacyDatabase"];
 export type DatabaseComparison = S["DatabaseComparison"];
 export type SplitVerification = S["SplitVerification"];
+export type Connector = S["Connector"];
+export type ConnectorIn = S["ConnectorIn"];
+export type ConnectorSaved = S["ConnectorSaved"];
+export type ModuleMigrationOut = S["ModuleMigration"];
 export type Flow = S["Flow"];
 export type FlowHop = S["FlowHop"];
 export type LogCollection = S["LogCollection"];
@@ -223,9 +227,28 @@ export const api = {
   /** Encola la propuesta de enlace de la BD con las de los servicios (análisis `databases/<n>/link`). */
   linkDatabase: (id: string, name: string) =>
     request<Analysis>("POST", `${p(id)}/databases/${enc(name)}/link`),
-  /** Guarda el enlace revisado (`link.json`). */
+  /** Guarda el enlace revisado de la BD (en Postgres). */
   saveDatabaseLink: (id: string, name: string, link: unknown) =>
     request<Database>("PUT", `${p(id)}/databases/${enc(name)}/link`, { link }),
+
+  /** Conectores: BD legacy y de los servicios. La URL se guarda cifrada y no vuelve. */
+  listConnectors: (id: string) => request<{ connectors: Connector[] }>("GET", `${p(id)}/connectors`),
+  createConnector: (id: string, body: ConnectorIn) =>
+    request<ConnectorSaved>("POST", `${p(id)}/connectors`, body),
+  updateConnector: (id: string, name: string, body: ConnectorIn) =>
+    request<ConnectorSaved>("PUT", `${p(id)}/connectors/${enc(name)}`, body),
+  deleteConnector: (id: string, name: string) =>
+    request<void>("DELETE", `${p(id)}/connectors/${enc(name)}`),
+  testConnector: (id: string, name: string) =>
+    request<Connector>("POST", `${p(id)}/connectors/${enc(name)}/test`),
+  refreshConnector: (id: string, name: string) =>
+    request<ConnectorSaved>("POST", `${p(id)}/connectors/${enc(name)}/refresh`),
+  /** Lo que hace falta para enlazar un servicio con las BD legacy. */
+  getModuleMigration: (id: string, module: string) =>
+    request<ModuleMigrationOut>("GET", `${p(id)}/migration/${enc(module)}`),
+  /** Sustituye las tablas legacy enlazadas con el servicio (de cualquier BD). */
+  saveModuleLinks: (id: string, module: string, link: unknown) =>
+    request<ModuleMigrationOut>("PUT", `${p(id)}/migration/${enc(module)}/links`, { link }),
 
   /** Analiza una carpeta: legacy/<importación> o la de un módulo. */
   startAnalysis: (id: string, path = "") =>

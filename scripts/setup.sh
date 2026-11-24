@@ -4,6 +4,7 @@
 #   falten de servicios nuevos);
 # - las imágenes del sandbox de myfactory-code (el proxy no deja descargarlas).
 # - secrets/age.key y secrets/age.pub (si no existen).
+# - secrets/connectors/age.key, la clave de los conectores (si no existe).
 # No sobrescribe nada que ya exista.
 set -eu
 cd "$(dirname "$0")/.."
@@ -51,6 +52,20 @@ if [ ! -f secrets/age.pub ]; then
   chmod 644 secrets/age.pub
 else
   echo "secrets/age.pub ya existe: no se toca"
+fi
+
+# Clave de los conectores del área de migración (solo myfactory-memory).
+if [ ! -f secrets/connectors/age.key ]; then
+  mkdir -p secrets/connectors
+  if command -v cargo >/dev/null 2>&1; then
+    cargo run -q -p myfactory-api -- keygen secrets/connectors
+  else
+    docker compose build myfactory-api
+    docker compose run --rm --no-deps --user "$(id -u):$(id -g)" \
+      -v "$PWD/secrets/connectors:/out" --entrypoint /usr/local/bin/app myfactory-api keygen /out
+  fi
+else
+  echo "secrets/connectors/age.key ya existe: no se toca"
 fi
 
 # La clave de Claude va en CLAUDE_KEY del .env (Compose la pasa como secreto).

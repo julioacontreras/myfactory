@@ -353,11 +353,13 @@ export function issuesByTable(
   return out;
 }
 
-// --- Enlace de la BD legacy con las de los servicios (`link.json`) ---------
+// --- Enlace de la BD legacy con las de los servicios (en Postgres) ---------
 // Para cada tabla legacy, el término (la tabla destino) de su módulo (la BD
 // destino) y, por columna, el atributo (la columna destino). Lo propone un
 // análisis aparte (`kind: database_link`: sin IA lo que se sabe, la IA el
 // resto); la persona lo corrige y lo guarda.
+
+export const LINK_VERSION = "2";
 
 export type LinkBy = "regla" | "ia" | "usuario";
 export type ColumnLink = {
@@ -367,6 +369,8 @@ export type ColumnLink = {
   reason?: string;
 };
 export type TableLink = {
+  /** La BD legacy; vacía en el enlace de una sola BD (la del contexto). */
+  legacy_db?: string;
   legacy_table: string;
   module: string;
   term: string;
@@ -375,7 +379,12 @@ export type TableLink = {
   reason?: string;
   columns?: ColumnLink[];
 };
-export type Unlinked = { legacy_table: string; module?: string | null; reason: string };
+export type Unlinked = {
+  legacy_db?: string;
+  legacy_table: string;
+  module?: string | null;
+  reason: string;
+};
 export type Link = { version: string; tables: TableLink[]; unlinked?: Unlinked[] };
 
 export type TargetAttribute = { id: string; type: string; column?: string | null };
@@ -396,7 +405,6 @@ export type LinkReport = {
   split_source: "saved" | "proposal";
   targets: Target[];
   proposal: Link;
-  saved_link?: Link | null;
   problems: string[];
   warnings: string[];
   stats: {
@@ -425,7 +433,7 @@ export const linkPath = (dbPath: string) => `${dbPath}/link`;
 
 /** El enlace con el que se empieza: el guardado o, si no hay, la propuesta. */
 export function initialLink(report: LinkReport | null, saved: Link | null): Link {
-  return saved ?? report?.proposal ?? { version: "1", tables: [], unlinked: [] };
+  return saved ?? report?.proposal ?? { version: LINK_VERSION, tables: [], unlinked: [] };
 }
 
 /**
@@ -518,4 +526,158 @@ export function takenTerms(link: Link, module: string, except: string): Set<stri
       .filter((t) => t.module === module && t.legacy_table !== except)
       .map((t) => t.term),
   );
+}
+
+// --- Migración por servicio -------------------------------------------------
+// Un servicio recibe tablas de una o varias BD legacy: cada fila lleva su
+// `legacy_db`. Es lo que devuelve GET /migration/{módulo}.
+
+export type LegacyColumn = { name: string; data_type: string };
+export type LegacyTable = { id: string; columns: LegacyColumn[] };
+export type LegacyDb = {
+  name: string;
+  source: string;
+  /** `usuario@host:puerto/bd` del conector legacy, si lo hay. */
+  connector: string | null;
+  /** Si su reparto está aprobado (hace falta para generar la migración). */
+  approved: boolean;
+  tables: LegacyTable[];
+  /** Las tablas que el reparto de esta BD da al servicio. */
+  owned: string[];
+};
+export type ModuleMigration = {
+  module: string;
+  link: Link;
+  target: Target;
+  databases: LegacyDb[];
+  problems: string[];
+};
+
+const same = (t: { legacy_db?: string; legacy_table: string }, db: string, table: string) =>
+  (t.legacy_db ?? "") === db && t.legacy_table === table;
+
+/** La tabla legacy `db.tabla` de las BD de un servicio. */
+export function legacyTable(dbs: LegacyDb[], db: string, table: string): LegacyTable | undefined {
+  return dbs.find((d) => d.name === db)?.tables.find((t) => t.id === table);
+}
+
+function norm(s: string): string {
+  return s.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+}
+
+/**
+ * Columnas que se enlazan solas al emparejar una tabla con un término (como
+ * `seed_columns` en Rust): la que dice el vocabulario o la del mismo nombre
+ * (`<atributo>_id` para un `ref`).
+ */
+export function seedColumns(table: LegacyTable, term: TargetTerm): ColumnLink[] {
+  const used = new Set<string>();
+  const out: ColumnLink[] = [];
+  for (const a of term.attributes) {
+    const byVocabulary =
+      a.column && table.columns.some((c) => c.name === a.column) ? a.column : null;
+    const wanted = a.type === "ref" ? [norm(`${a.id}_id`), norm(a.id)] : [norm(a.id)];
+    const byName =
+      wanted
+        .map((w) => table.columns.find((c) => norm(c.name) === w)?.name)
+        .find(Boolean) ?? null;
+    const column = byVocabulary ?? byName;
+    if (!column || used.has(column)) continue;
+    used.add(column);
+    out.push({
+      legacy_column: column,
+      attribute: a.id,
+      by: "regla",
+      reason: byVocabulary ? "lo dice el vocabulario" : "mismo nombre",
+    });
+  }
+  return out;
+}
+
+/**
+ * Empareja (o, con `term` nulo, suelta) la tabla `db.tabla` con un término
+ * del servicio. Un término sale de una sola tabla: si ya salía de otra, esa
+ * se suelta. Las columnas se proponen por nombre.
+ */
+export function setModuleTable(
+  mig: ModuleMigration,
+  link: Link,
+  db: string,
+  table: string,
+  term: string | null,
+): Link {
+  const current = link.tables.find((t) => same(t, db, table));
+  let tables = link.tables.filter((t) => !same(t, db, table));
+  if (term) {
+    tables = tables.filter((t) => t.term !== term);
+    const keep = current && current.term === term;
+    const legacy = legacyTable(mig.databases, db, table);
+    const target = mig.target.terms.find((t) => t.id === term);
+    tables.push(
+      keep
+        ? current
+        : {
+            legacy_db: db,
+            legacy_table: table,
+            module: mig.module,
+            term,
+            by: "usuario",
+            confidence: "high",
+            reason: "",
+            columns: legacy && target ? seedColumns(legacy, target) : [],
+          },
+    );
+  }
+  tables.sort(
+    (a, b) =>
+      (a.legacy_db ?? "").localeCompare(b.legacy_db ?? "") ||
+      a.legacy_table.localeCompare(b.legacy_table),
+  );
+  return { ...link, version: LINK_VERSION, tables };
+}
+
+/**
+ * Empareja (o suelta, con `attribute` nulo) la columna legacy de `db.tabla`
+ * con un atributo. Una columna da un atributo y un atributo sale de una columna.
+ */
+export function setModuleColumn(
+  link: Link,
+  db: string,
+  table: string,
+  column: string,
+  attribute: string | null,
+): Link {
+  return {
+    ...link,
+    tables: link.tables.map((t) => {
+      if (!same(t, db, table)) return t;
+      const columns = (t.columns ?? []).filter(
+        (c) => c.legacy_column !== column && (attribute === null || c.attribute !== attribute),
+      );
+      if (attribute) columns.push({ legacy_column: column, attribute, by: "usuario" });
+      return { ...t, columns };
+    }),
+  };
+}
+
+/**
+ * Lo que la IA (el análisis de enlace de cada BD) propone para el servicio y
+ * aún no está: tablas de cualquier BD con un término libre.
+ */
+export function moduleSuggestions(
+  mig: ModuleMigration,
+  link: Link,
+  reports: LinkReport[],
+): TableLink[] {
+  const taken = new Set(link.tables.map((t) => t.term));
+  const out: TableLink[] = [];
+  for (const r of reports) {
+    for (const t of r.proposal.tables) {
+      if (t.module !== mig.module || taken.has(t.term)) continue;
+      if (link.tables.some((x) => same(x, r.database, t.legacy_table))) continue;
+      out.push({ ...t, legacy_db: r.database });
+      taken.add(t.term);
+    }
+  }
+  return out;
 }

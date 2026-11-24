@@ -49,6 +49,10 @@
         "confidence": {
           "$ref": "#/$defs/Confidence"
         },
+        "legacy_db": {
+          "description": "La base de datos legacy (`databases/<nombre>`). Vacío: la del\ncontexto (el enlace de una sola base de datos).",
+          "type": "string"
+        },
         "legacy_table": {
           "description": "`public.users`.",
           "type": "string"
@@ -77,6 +81,9 @@
     "Unlinked": {
       "additionalProperties": false,
       "properties": {
+        "legacy_db": {
+          "type": "string"
+        },
         "legacy_table": {
           "type": "string"
         },
