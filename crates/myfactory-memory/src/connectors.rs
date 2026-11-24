@@ -123,16 +123,7 @@ pub fn url_hint(url: &str) -> Result<String> {
 
 /// Un error sin la URL ni su clave.
 pub fn scrub(message: &str, url: &str) -> String {
-    let mut out = message.replace(url, "<url>");
-    // La clave, tal cual va en la URL (entre `usuario:` y `@`).
-    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or_default();
-    if let Some((user_info, _)) = rest.rsplit_once('@')
-        && let Some((_, pass)) = user_info.split_once(':')
-        && !pass.is_empty()
-    {
-        out = out.replace(pass, "****");
-    }
-    out
+    myfactory_dbschema::live::scrub(message, url)
 }
 
 fn validate_name(name: &str) -> Result<String> {

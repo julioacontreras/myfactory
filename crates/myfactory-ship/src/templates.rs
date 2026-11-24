@@ -567,6 +567,8 @@ jobs:
 pub const POSTGRES_IMAGE: &str = "postgres:17-alpine";
 /// La clave sale de `POSTGRES_PASSWORD` (variable del módulo) al desplegar.
 pub const POSTGRES_PASSWORD: &str = "${POSTGRES_PASSWORD:-cambia-esta-clave}";
+/// La clave de su base de datos si el módulo no tiene `POSTGRES_PASSWORD`.
+pub const POSTGRES_DEFAULT_PASSWORD: &str = "cambia-esta-clave";
 
 /// Compose de un módulo.
 pub fn module_compose(module: &str) -> String {

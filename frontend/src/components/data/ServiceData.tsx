@@ -1,5 +1,6 @@
-// Data: las tablas de la base de datos de cada servicio, leídas en vivo con
-// su conector de servicio (solo lectura). A la izquierda sus tablas; a la
+// Data: las tablas de la base de datos de cada servicio, leídas en vivo y en
+// solo lectura: la del módulo desplegado (por SSH, desde ship) o la de su
+// conector de servicio si tiene. A la izquierda sus tablas; a la
 // derecha, la estructura de la elegida y sus filas, por páginas.
 import { useCallback, useEffect, useMemo, useState } from "react";
 

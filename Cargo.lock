@@ -2272,6 +2272,7 @@ dependencies = [
  "bcrypt",
  "chrono",
  "flate2",
+ "myfactory-dbschema",
  "myfactory-llm",
  "myfactory-memory",
  "myfactory-proto",

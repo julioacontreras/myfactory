@@ -641,8 +641,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Las tablas de la base de datos del servicio (con su conector de servicio;
-         *     404 si no tiene).
+         * Las tablas de la base de datos del servicio: con su conector de
+         *     servicio, o la del módulo desplegado en el servidor del proyecto.
          */
         get: operations["get_service_data"];
         put?: never;
