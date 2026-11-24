@@ -20,6 +20,7 @@ pub mod detect;
 pub mod fill;
 pub mod remote;
 pub mod service;
+pub mod servicedb;
 pub mod store;
 pub mod templates;
 pub mod tracker;

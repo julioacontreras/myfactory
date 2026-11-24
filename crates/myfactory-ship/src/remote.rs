@@ -164,6 +164,31 @@ pub trait Remote: Send + Sync + 'static {
         stdin: Option<Vec<u8>>,
         timeout: Duration,
     ) -> anyhow::Result<Output>;
+
+    /// Un túnel a `host:port` visto desde el servidor: escucha en
+    /// `127.0.0.1:<puerto>` de aquí mientras viva el [`Tunnel`].
+    async fn forward(&self, _target: &Target, _host: &str, _port: u16) -> anyhow::Result<Tunnel> {
+        anyhow::bail!("este servidor no admite túneles")
+    }
+}
+
+/// Un túnel SSH abierto: se cierra al soltarlo.
+pub struct Tunnel {
+    /// Puerto local (en 127.0.0.1).
+    pub port: u16,
+    _child: Option<tokio::process::Child>,
+    _dir: Option<tempfile::TempDir>,
+}
+
+impl Tunnel {
+    /// Un túnel que no es de SSH (pruebas): solo el puerto.
+    pub fn local(port: u16) -> Self {
+        Self {
+            port,
+            _child: None,
+            _dir: None,
+        }
+    }
 }
 
 /// Salida máxima que se guarda de una orden.
@@ -192,19 +217,23 @@ impl Default for Ssh {
     }
 }
 
-#[tonic::async_trait]
-impl Remote for Ssh {
-    async fn run(
+fn spawn_error(e: std::io::Error) -> anyhow::Error {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        anyhow::anyhow!("no está instalado el cliente ssh")
+    } else {
+        anyhow::anyhow!("no se pudo ejecutar ssh: {e}")
+    }
+}
+
+impl Ssh {
+    /// `ssh` con la clave y el known_hosts del servidor en ficheros
+    /// temporales (viven lo que la carpeta devuelta), sin el destino.
+    fn command(
         &self,
         target: &Target,
-        script: &str,
-        stdin: Option<Vec<u8>>,
-        timeout: Duration,
-    ) -> anyhow::Result<Output> {
+    ) -> anyhow::Result<(tokio::process::Command, tempfile::TempDir)> {
         use std::io::Write;
-        use tokio::io::AsyncWriteExt;
 
-        // Ficheros temporales de la conexión: la clave y el known_hosts.
         let dir = tempfile::Builder::new().prefix("ssh-").tempdir()?;
         let key_path = dir.path().join("key");
         {
@@ -240,8 +269,27 @@ impl Remote for Ssh {
             .arg("-p")
             .arg(target.port.to_string())
             .arg("-l")
-            .arg(&target.user)
-            .arg("--")
+            .arg(&target.user);
+        Ok((cmd, dir))
+    }
+}
+
+/// Cuánto se espera a que el túnel acepte conexiones.
+const TUNNEL_WAIT: Duration = Duration::from_secs(25);
+
+#[tonic::async_trait]
+impl Remote for Ssh {
+    async fn run(
+        &self,
+        target: &Target,
+        script: &str,
+        stdin: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> anyhow::Result<Output> {
+        use tokio::io::AsyncWriteExt;
+
+        let (mut cmd, _dir) = self.command(target)?;
+        cmd.arg("--")
             .arg(&target.host)
             .arg(script)
             .stdin(if stdin.is_some() {
@@ -252,13 +300,7 @@ impl Remote for Ssh {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        let mut child = cmd.spawn().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                anyhow::anyhow!("no está instalado el cliente ssh")
-            } else {
-                anyhow::anyhow!("no se pudo ejecutar ssh: {e}")
-            }
-        })?;
+        let mut child = cmd.spawn().map_err(spawn_error)?;
         if let Some(data) = stdin {
             let mut pipe = child.stdin.take().expect("stdin configurado");
             tokio::spawn(async move {
@@ -277,6 +319,61 @@ impl Remote for Ssh {
             text: tail(&all),
             ssh_error: out.status.code() == Some(255),
         })
+    }
+
+    async fn forward(&self, target: &Target, host: &str, port: u16) -> anyhow::Result<Tunnel> {
+        use tokio::io::AsyncReadExt;
+
+        if !valid_host(host) {
+            anyhow::bail!("{host} no es un destino válido para el túnel");
+        }
+        // Un puerto libre de aquí para el extremo local.
+        let local = std::net::TcpListener::bind("127.0.0.1:0")?
+            .local_addr()?
+            .port();
+        let (mut cmd, dir) = self.command(target)?;
+        cmd.args(["-o", "ExitOnForwardFailure=yes"])
+            .arg("-N")
+            .arg("-L")
+            .arg(format!("127.0.0.1:{local}:{host}:{port}"))
+            .arg("--")
+            .arg(&target.host)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd.spawn().map_err(spawn_error)?;
+        let deadline = tokio::time::Instant::now() + TUNNEL_WAIT;
+        loop {
+            if let Some(status) = child.try_wait()? {
+                let mut err = String::new();
+                if let Some(mut e) = child.stderr.take() {
+                    let _ = e.read_to_string(&mut err).await;
+                }
+                if status.code() == Some(255) {
+                    anyhow::bail!(explain_ssh_error(&err, target));
+                }
+                anyhow::bail!("no se pudo abrir el túnel SSH: {}", err.trim());
+            }
+            if tokio::net::TcpStream::connect(("127.0.0.1", local))
+                .await
+                .is_ok()
+            {
+                return Ok(Tunnel {
+                    port: local,
+                    _child: Some(child),
+                    _dir: Some(dir),
+                });
+            }
+            if tokio::time::Instant::now() >= deadline {
+                anyhow::bail!(
+                    "el túnel SSH con {} no respondió en {} s",
+                    target.host,
+                    TUNNEL_WAIT.as_secs()
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 }
 

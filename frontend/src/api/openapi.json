@@ -2115,7 +2115,7 @@
         "tags": [
           "data"
         ],
-        "summary": "Las tablas de la base de datos del servicio (con su conector de servicio;\n404 si no tiene).",
+        "summary": "Las tablas de la base de datos del servicio: con su conector de\nservicio, o la del módulo desplegado en el servidor del proyecto.",
         "operationId": "get_service_data",
         "parameters": [
           {

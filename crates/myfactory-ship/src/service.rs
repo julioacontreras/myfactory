@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use myfactory_proto::memory::v1::{GetProjectRequest, ListModulesRequest};
 use myfactory_proto::ship::v1::{
-    Deploy, FetchLogsRequest, FetchLogsResponse, GetDeployRequest, GetShipRequest,
-    ListDeploysRequest, ListDeploysResponse, ListShipsRequest, ListShipsResponse, ShipRun,
-    StartDeployAllRequest, StartDeployAllResponse, StartDeployRequest, StartShipRequest,
-    ship_service_server::ShipService,
+    Deploy, FetchLogsRequest, FetchLogsResponse, GetDeployRequest, GetServiceDataRequest,
+    GetServiceRowsRequest, GetShipRequest, ListDeploysRequest, ListDeploysResponse,
+    ListShipsRequest, ListShipsResponse, ServiceData, ServiceRows, ShipRun, StartDeployAllRequest,
+    StartDeployAllResponse, StartDeployRequest, StartShipRequest, ship_service_server::ShipService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use tonic::{Code, Request, Response, Status};
@@ -45,6 +45,13 @@ impl Shipper {
                 _ => Status::unavailable("myfactory-memory no responde"),
             })?;
         Ok(())
+    }
+}
+
+fn data_status(e: crate::servicedb::DataError) -> Status {
+    match e {
+        crate::servicedb::DataError::NotFound(m) => Status::not_found(m),
+        crate::servicedb::DataError::Failed(m) => Status::failed_precondition(m),
     }
 }
 
@@ -404,5 +411,37 @@ impl ShipService for Shipper {
         .await
         .map_err(|e| Status::failed_precondition(format!("{e:#}")))?;
         Ok(Response::new(FetchLogsResponse { module, lines }))
+    }
+
+    async fn get_service_data(
+        &self,
+        request: Request<GetServiceDataRequest>,
+    ) -> Result<Response<ServiceData>, Status> {
+        let req = request.into_inner();
+        uuid(&req.project_id, "project_id")?;
+        let module = req.module.trim().to_owned();
+        let data_json = crate::servicedb::tables(&self.ctx, &req.project_id, &module)
+            .await
+            .map_err(data_status)?;
+        Ok(Response::new(ServiceData { module, data_json }))
+    }
+
+    async fn get_service_rows(
+        &self,
+        request: Request<GetServiceRowsRequest>,
+    ) -> Result<Response<ServiceRows>, Status> {
+        let req = request.into_inner();
+        uuid(&req.project_id, "project_id")?;
+        let rows_json = crate::servicedb::rows(
+            &self.ctx,
+            &req.project_id,
+            req.module.trim(),
+            &req.table,
+            req.limit,
+            req.offset,
+        )
+        .await
+        .map_err(data_status)?;
+        Ok(Response::new(ServiceRows { rows_json }))
     }
 }

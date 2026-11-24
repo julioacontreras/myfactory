@@ -921,7 +921,7 @@ async fn progress(ctx: &Ctx, job: &DeployRow, message: impl Into<String>) {
 
 /// Valores del proyecto en claro: los `DEPLOY_*` y las variables de entorno
 /// (destino `deploy`). Los secretos se descifran aquí.
-async fn values(
+pub(crate) async fn values(
     ctx: &Ctx,
     project: &str,
     module_id: &str,

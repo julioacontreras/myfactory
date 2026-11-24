@@ -36,6 +36,38 @@ service ShipService {
   // --timestamps` por SSH). Lo usa myfactory-logs: la clave SSH no sale de
   // myfactory-ship.
   rpc FetchLogs(FetchLogsRequest) returns (FetchLogsResponse);
+
+  // Data: la base de datos Postgres del módulo desplegado (`<módulo>-db`),
+  // en solo lectura, por un túnel SSH al servidor del proyecto. Para los
+  // servicios sin conector de servicio en memory: la clave SSH y la de la
+  // base de datos no salen de myfactory-ship.
+  rpc GetServiceData(GetServiceDataRequest) returns (ServiceData);
+  rpc GetServiceRows(GetServiceRowsRequest) returns (ServiceRows);
+}
+
+message GetServiceDataRequest {
+  string project_id = 1;
+  string module = 2;                      // nombre del módulo
+}
+
+message ServiceData {
+  string module = 1;
+  // {connector: {name, url_hint}, tables: [{id, schema, name, columns,
+  // rows_estimate}], warnings}, en JSON (como en memory).
+  string data_json = 2;
+}
+
+message GetServiceRowsRequest {
+  string project_id = 1;
+  string module = 2;
+  string table = 3;                       // esquema.tabla
+  int64 limit = 4;                        // 1..200 (por defecto 50)
+  int64 offset = 5;
+}
+
+message ServiceRows {
+  // {table, structure, rows, total, limit, offset}, en JSON.
+  string rows_json = 1;
 }
 
 message FetchLogsRequest {

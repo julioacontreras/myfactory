@@ -18,6 +18,7 @@ path = "src/main.rs"
 myfactory-proto.workspace = true
 myfactory-rpc.workspace = true
 myfactory-llm.workspace = true
+myfactory-dbschema = { workspace = true, features = ["connect"] }
 tonic.workspace = true
 tonic-health.workspace = true
 prost-types.workspace = true

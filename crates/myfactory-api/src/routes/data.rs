@@ -1,9 +1,11 @@
 //! Data: las tablas de la base de datos de cada servicio, leídas en vivo
-//! (solo lectura) con su conector de servicio. La URL no sale nunca.
+//! (solo lectura). Con conector de servicio, las lee memory con él; sin
+//! él, ship lee la del módulo desplegado por SSH. La URL no sale nunca.
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use myfactory_proto::memory::v1 as mem;
+use myfactory_proto::ship::v1 as ship;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
@@ -37,8 +39,24 @@ pub struct RowsQuery {
     offset: i64,
 }
 
-/// Las tablas de la base de datos del servicio (con su conector de servicio;
-/// 404 si no tiene).
+/// ¿Tiene `module` conector de servicio?
+async fn has_connector(s: &AppState, project_id: &str, module: &str) -> ApiResult<bool> {
+    let list = s
+        .databases
+        .clone()
+        .list_connectors(mem::ListConnectorsRequest {
+            project_id: project_id.to_owned(),
+        })
+        .await?
+        .into_inner()
+        .connectors;
+    Ok(list
+        .iter()
+        .any(|c| c.kind == "service" && c.module == module.trim()))
+}
+
+/// Las tablas de la base de datos del servicio: con su conector de
+/// servicio, o la del módulo desplegado en el servidor del proyecto.
 #[utoipa::path(get, path = "/api/projects/{project_id}/data/{module}", tag = TAG,
     responses((status = 200, body = ServiceData), (status = 404, body = ErrorBody),
               (status = 409, body = ErrorBody)))]
@@ -46,15 +64,26 @@ pub async fn get_service_data(
     State(s): State<AppState>,
     Path((project_id, module)): Path<(String, String)>,
 ) -> ApiResult<Json<ServiceData>> {
-    let r = s
-        .databases
-        .clone()
-        .get_service_data(mem::GetServiceDataRequest { project_id, module })
-        .await?
-        .into_inner();
+    let (module, data_json) = if has_connector(&s, &project_id, &module).await? {
+        let r = s
+            .databases
+            .clone()
+            .get_service_data(mem::GetServiceDataRequest { project_id, module })
+            .await?
+            .into_inner();
+        (r.module, r.data_json)
+    } else {
+        let r = s
+            .ship
+            .clone()
+            .get_service_data(ship::GetServiceDataRequest { project_id, module })
+            .await?
+            .into_inner();
+        (r.module, r.data_json)
+    };
     Ok(Json(ServiceData {
-        module: r.module,
-        data: json(&r.data_json)?,
+        module,
+        data: json(&data_json)?,
     }))
 }
 
@@ -70,17 +99,32 @@ pub async fn get_service_rows(
     Path((project_id, module)): Path<(String, String)>,
     Query(q): Query<RowsQuery>,
 ) -> ApiResult<Json<Value>> {
-    let r = s
-        .databases
-        .clone()
-        .get_service_rows(mem::GetServiceRowsRequest {
-            project_id,
-            module,
-            table: q.table,
-            limit: q.limit,
-            offset: q.offset,
-        })
-        .await?
-        .into_inner();
-    Ok(Json(json(&r.rows_json)?))
+    let rows_json = if has_connector(&s, &project_id, &module).await? {
+        s.databases
+            .clone()
+            .get_service_rows(mem::GetServiceRowsRequest {
+                project_id,
+                module,
+                table: q.table,
+                limit: q.limit,
+                offset: q.offset,
+            })
+            .await?
+            .into_inner()
+            .rows_json
+    } else {
+        s.ship
+            .clone()
+            .get_service_rows(ship::GetServiceRowsRequest {
+                project_id,
+                module,
+                table: q.table,
+                limit: q.limit,
+                offset: q.offset,
+            })
+            .await?
+            .into_inner()
+            .rows_json
+    };
+    Ok(Json(json(&rows_json)?))
 }

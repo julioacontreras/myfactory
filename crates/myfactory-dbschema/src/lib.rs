@@ -17,6 +17,8 @@ pub mod diff;
 #[cfg(feature = "connect")]
 pub mod introspect;
 pub mod link;
+#[cfg(feature = "connect")]
+pub mod live;
 pub mod model;
 pub mod parse;
 pub mod prisma;
