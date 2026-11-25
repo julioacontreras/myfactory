@@ -931,6 +931,12 @@ pub struct ApproveIn {
     pub max_cycles: std::collections::HashMap<i32, i32>,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct CyclesIn {
+    /// Ciclos de la tarea (de 1 a 20).
+    pub max_cycles: i32,
+}
+
 #[derive(Deserialize, ToSchema, Default)]
 pub struct RetryIn {
     /// Ciclos del reintento (de 1 a 20). Sin él, los que ya tenía.

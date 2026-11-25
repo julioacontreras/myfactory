@@ -859,7 +859,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     let mut choice = settings.choose(&format!("code_{}", task.complexity))?;
     let review_choice = settings.choose("review")?;
     // Los ciclos elegidos al aprobarla o, si no, el límite del proyecto.
-    let max_cycles = if task.max_cycles > 0 {
+    let mut max_cycles = if task.max_cycles > 0 {
         task.max_cycles as u32
     } else {
         limits.cycles_per_task.max(1)
@@ -1001,7 +1001,17 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             brief.push_str("\n\n");
             brief.push_str(&note);
         }
-        for cycle in 1..=max_cycles {
+        let mut cycle = 0u32;
+        loop {
+            cycle += 1;
+            // Los ciclos se pueden cambiar con la tarea en marcha: el límite
+            // nuevo cuenta desde el ciclo siguiente.
+            if let Some(n) = store::max_cycles(&ctx.pool, task.id).await? {
+                max_cycles = n as u32;
+            }
+            if cycle > max_cycles {
+                break;
+            }
             store::set_task_cycles(&ctx.pool, task.id, cycle as i32).await?;
             store::set_task_status(&ctx.pool, task.id, "running", "").await?;
             record(

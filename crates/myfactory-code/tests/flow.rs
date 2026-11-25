@@ -14,7 +14,7 @@ use myfactory_llm::scripted::{self, Scripted};
 use myfactory_llm::{Block, StopReason};
 use myfactory_proto::code::v1::{
     ApprovePlanRequest, CreatePlanRequest, GetPlanRequest, PlanStatus, RetryTaskRequest,
-    TaskStatus, code_service_client::CodeServiceClient,
+    SetTaskCyclesRequest, TaskStatus, code_service_client::CodeServiceClient,
 };
 use myfactory_proto::memory::v1::{
     AcquireWorktreeRequest, ApproveRulesRequest, CreateModulesRequest, CreateProjectRequest,
@@ -615,6 +615,16 @@ async fn plan_approve_program_verify_integrate() {
     })
     .await;
     assert_eq!(plan.tasks[1].changed_paths, ["tienda/src/resta.ts"]);
+    // Una tarea terminada ya no cambia sus ciclos.
+    let e = code
+        .set_task_cycles(SetTaskCyclesRequest {
+            task_id: t2.id.clone(),
+            max_cycles: 10,
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), tonic::Code::FailedPrecondition, "{}", e.message());
     assert_eq!(
         plan.module_name, "tienda",
         "la copia del plan sigue al módulo"

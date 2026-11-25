@@ -36,6 +36,9 @@ service CodeService {
   // sustituyen en el plan (si está en marcha, primero se para). Las que
   // dependían de ella pasan a depender de las subtareas.
   rpc SplitTask(SplitTaskRequest) returns (Task);
+  // Cambia los ciclos de una tarea aprobada que no ha terminado (en cola, en
+  // marcha, bloqueada…). Si está en marcha, cuentan desde el ciclo siguiente.
+  rpc SetTaskCycles(SetTaskCyclesRequest) returns (Task);
 }
 
 enum PlanStatus {
@@ -154,6 +157,12 @@ message RetryTaskRequest {
   string task_id = 1;
   string requested_by = 2;
   int32 max_cycles = 3;  // ciclos del reintento (1-20); 0 = los que ya tenía
+}
+
+message SetTaskCyclesRequest {
+  string task_id = 1;
+  int32 max_cycles = 2;  // de 1 a 20
+  string requested_by = 3;
 }
 
 message CancelTaskRequest {

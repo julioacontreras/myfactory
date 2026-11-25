@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use myfactory_proto::code::v1::{
     ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetPlanRequest, ListPlansRequest,
-    ListPlansResponse, Plan, RetryTaskRequest, SplitTaskRequest, StartTaskRequest, StopPlanRequest,
-    Task, code_service_server::CodeService,
+    ListPlansResponse, Plan, RetryTaskRequest, SetTaskCyclesRequest, SplitTaskRequest,
+    StartTaskRequest, StopPlanRequest, Task, code_service_server::CodeService,
 };
 use myfactory_proto::memory::v1::{
     GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest, ListFilesRequest, ModuleKind,
@@ -540,6 +540,48 @@ impl CodeService for Coder {
         )
         .await;
         self.ctx.wake.notify_waiters();
+        Ok(Response::new(self.task(id).await?.to_proto()))
+    }
+
+    async fn set_task_cycles(
+        &self,
+        request: Request<SetTaskCyclesRequest>,
+    ) -> Result<Response<Task>, Status> {
+        let req = request.into_inner();
+        let id = uuid(&req.task_id, "task_id")?;
+        if !(1..=20).contains(&req.max_cycles) {
+            return Err(Status::invalid_argument("los ciclos van de 1 a 20"));
+        }
+        let task = self.task(id).await?;
+        match task.status.as_str() {
+            "proposed" => {
+                return Err(Status::failed_precondition(
+                    "los ciclos de una tarea propuesta se eligen al aprobar el plan",
+                ));
+            }
+            "integrated" | "split" => {
+                return Err(Status::failed_precondition(
+                    "la tarea ya terminó: sus ciclos no se pueden cambiar",
+                ));
+            }
+            _ => {}
+        }
+        store::set_max_cycles(&self.ctx.pool, id, req.max_cycles)
+            .await
+            .map_err(db)?;
+        self.step(
+            &task.project_id.to_string(),
+            &task.id.to_string(),
+            "task.cycles",
+            StepStatus::Progress,
+            format!(
+                "Tarea {}: {} ciclos, por {}",
+                task.seq,
+                req.max_cycles,
+                who(&req.requested_by)
+            ),
+        )
+        .await;
         Ok(Response::new(self.task(id).await?.to_proto()))
     }
 

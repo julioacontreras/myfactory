@@ -7,7 +7,9 @@ use myfactory_proto::code::v1 as code;
 use myfactory_proto::memory::v1 as mem;
 
 use crate::error::{ApiResult, ErrorBody};
-use crate::models::{ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn, RetryIn, SplitIn};
+use crate::models::{
+    ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn, CyclesIn, RetryIn, SplitIn,
+};
 use crate::state::AppState;
 
 const TAG: &str = "code";
@@ -201,6 +203,29 @@ pub async fn retry_task(
             task_id,
             requested_by: USER.into(),
             max_cycles: body.max_cycles.unwrap_or(0),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(t.into()))
+}
+
+/// Cambia los ciclos de una tarea aprobada que no ha terminado. Si está en
+/// marcha, cuentan desde el ciclo siguiente.
+#[utoipa::path(post, path = "/api/tasks/{task_id}/cycles", tag = TAG,
+    request_body = CyclesIn,
+    responses((status = 200, body = CodeTask), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn set_task_cycles(
+    State(s): State<AppState>,
+    Path(task_id): Path<String>,
+    Json(body): Json<CyclesIn>,
+) -> ApiResult<Json<CodeTask>> {
+    let t = s
+        .code
+        .clone()
+        .set_task_cycles(code::SetTaskCyclesRequest {
+            task_id,
+            max_cycles: body.max_cycles,
+            requested_by: USER.into(),
         })
         .await?
         .into_inner();

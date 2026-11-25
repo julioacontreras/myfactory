@@ -780,6 +780,15 @@ pub async fn set_max_cycles(pool: &PgPool, id: Uuid, cycles: i32) -> sqlx::Resul
     Ok(())
 }
 
+/// Los ciclos elegidos para una tarea; `None` si usa el límite del proyecto.
+pub async fn max_cycles(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<i32>> {
+    let n: i32 = sqlx::query_scalar("SELECT max_cycles FROM tasks WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    Ok((n > 0).then_some(n))
+}
+
 /// Pide cancelar: si estaba pendiente o en cola, queda cancelada ya; si
 /// está en marcha, el trabajador la para en el siguiente turno.
 pub async fn request_cancel(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {
