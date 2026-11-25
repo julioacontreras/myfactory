@@ -750,6 +750,19 @@ pub async fn integrated(
     Ok(())
 }
 
+/// La tarea ya estaba hecha: cuenta como integrada, sin commit propio.
+pub async fn already_done(pool: &PgPool, id: Uuid, reason: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tasks SET status = 'integrated', status_reason = $2, commit = '', \
+         changed_paths = '[]'::jsonb, finished_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(reason)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Vuelve a encolar (conflicto al integrar, o reintento pedido).
 pub async fn requeue(
     pool: &PgPool,
