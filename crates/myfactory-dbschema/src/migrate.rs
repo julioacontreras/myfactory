@@ -1,0 +1,431 @@
+//! Migrar: pasar los datos de la copia de una base de datos legacy a la de
+//! un servicio, con el script que escribe memory
+//! (`databases/<bd>/migration/<módulo>.sql`).
+//!
+//! El script lee la BD legacy `<bd>` como el esquema `legacy__<bd>` (y
+//! `legacy__<bd>__<x>` el esquema `<x>`). Por cada BD legacy, en la base de
+//! datos del servicio:
+//!
+//! 1. Se borran los esquemas `legacy__<bd>*` que quedaran de otra vez.
+//! 2. `public` tiene que estar vacío: la copia se carga ahí (`pg_restore`) y
+//!    luego se renombra ([`renames`]). Los servicios generados tienen sus
+//!    tablas en su propio esquema, así que `public` no se usa; si tiene algo,
+//!    no se migra, para no mezclarlo con el legacy.
+//! 3. El script (una transacción; lo que ya está no se vuelve a copiar) y
+//!    los recuentos de `checks.json` (legacy contra servicio).
+//! 4. Se borran otra vez los esquemas `legacy__<bd>*`: en el servicio solo
+//!    quedan sus tablas.
+//!
+//! Lo usan la validación (develop, en el sandbox), memory (con un conector
+//! de servicio) y ship (el servidor del proyecto, por SSH). En el informe
+//! van recuentos y errores, nunca filas; los errores, sin la URL ([`scrub`]).
+
+use serde::{Deserialize, Serialize};
+
+/// Esquema en el que se lee el esquema `schema` de la BD legacy `db`.
+/// Sin `db` (una sola BD legacy, como antes): `legacy` / `legacy_<esquema>`.
+pub fn legacy_schema(db: &str, schema: &str) -> String {
+    match (db.is_empty(), schema == "public") {
+        (true, true) => "legacy".to_owned(),
+        (true, false) => format!("legacy_{schema}"),
+        (false, true) => format!("legacy__{db}"),
+        (false, false) => format!("legacy__{db}__{schema}"),
+    }
+}
+
+/// ¿Es `schema` uno de los esquemas en los que se lee la BD legacy `db`?
+pub fn is_legacy_schema(db: &str, schema: &str) -> bool {
+    let base = legacy_schema(db, "public");
+    schema == base || schema.starts_with(&format!("{base}__"))
+}
+
+pub fn quote(s: &str) -> String {
+    format!("\"{}\"", s.replace('"', "\"\""))
+}
+
+/// Los esquemas que crea la copia de la BD legacy `db`, a como los lee la
+/// migración. `before`: los que ya había. `public` siempre (la copia deja
+/// ahí sus tablas).
+pub fn renames(db: &str, before: &[String], after: &[String]) -> Vec<String> {
+    let mut sql = vec![
+        format!(
+            "ALTER SCHEMA public RENAME TO {}",
+            quote(&legacy_schema(db, "public"))
+        ),
+        "CREATE SCHEMA public".to_owned(),
+    ];
+    for s in after {
+        if !before.contains(s) && s != "public" {
+            sql.push(format!(
+                "ALTER SCHEMA {} RENAME TO {}",
+                quote(s),
+                quote(&legacy_schema(db, s))
+            ));
+        }
+    }
+    sql
+}
+
+/// Un recuento de `checks.json`: devuelve una fila con `legacy` y `service`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Check {
+    pub term: String,
+    pub legacy_table: String,
+    pub query: String,
+}
+
+/// `migration/<módulo>.checks.json`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Checks {
+    #[serde(default)]
+    pub checks: Vec<Check>,
+}
+
+/// Lo que se migra de una BD legacy a un servicio.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Source {
+    /// Nombre de la BD legacy (`databases/<bd>`).
+    pub database: String,
+    /// `databases/<bd>/migration/<módulo>.sql`.
+    pub sql: String,
+    #[serde(default)]
+    pub checks: Vec<Check>,
+}
+
+/// Un recuento después de migrar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CheckResult {
+    pub term: String,
+    pub legacy_table: String,
+    pub legacy: Option<i64>,
+    pub service: Option<i64>,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Cómo fue una BD legacy.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseReport {
+    pub database: String,
+    /// Sin error y con todos los recuentos iguales.
+    pub ok: bool,
+    /// Tablas que dejó la copia.
+    pub tables: i64,
+    /// Avisos de `pg_restore` (acaba con error con una versión más nueva,
+    /// extensiones...; lo que cuenta es lo que queda).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub warnings: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub checks: Vec<CheckResult>,
+    pub ms: i64,
+}
+
+/// El informe de una migración a un servicio.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    pub ok: bool,
+    pub databases: Vec<DatabaseReport>,
+}
+
+/// Recorta un texto largo (la salida de pg_restore, un error de SQL).
+pub fn short(s: &str, max: usize) -> String {
+    let s = s.trim();
+    if s.chars().count() <= max {
+        s.to_owned()
+    } else {
+        let mut out: String = s.chars().take(max).collect();
+        out.push('…');
+        out
+    }
+}
+
+#[cfg(feature = "connect")]
+pub use run::*;
+
+#[cfg(feature = "connect")]
+mod run {
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    use sqlx::Connection;
+
+    use super::*;
+    use crate::live::scrub;
+
+    /// Cómo se llama a `pg_restore`.
+    #[derive(Clone, Debug)]
+    pub struct Restore {
+        pub bin: String,
+        pub timeout: Duration,
+    }
+
+    impl Default for Restore {
+        fn default() -> Self {
+            Self {
+                bin: "pg_restore".into(),
+                timeout: Duration::from_secs(1800),
+            }
+        }
+    }
+
+    async fn connect(url: &str) -> Result<sqlx::PgConnection, String> {
+        sqlx::PgConnection::connect(url).await.map_err(|e| {
+            format!(
+                "no se pudo conectar a la base de datos del servicio: {}",
+                scrub(&e.to_string(), url)
+            )
+        })
+    }
+
+    pub async fn schemas(conn: &mut sqlx::PgConnection) -> Result<Vec<String>, String> {
+        sqlx::query_scalar(
+            "SELECT nspname::text FROM pg_namespace \
+             WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' ORDER BY 1",
+        )
+        .fetch_all(conn)
+        .await
+        .map_err(|e| e.to_string())
+    }
+
+    async fn exec(conn: &mut sqlx::PgConnection, stmt: String) -> Result<(), String> {
+        sqlx::query(sqlx::AssertSqlSafe(stmt.clone()))
+            .execute(conn)
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("{stmt}: {e}"))
+    }
+
+    /// Borra los esquemas en los que se lee la BD legacy `db`.
+    pub async fn drop_legacy(conn: &mut sqlx::PgConnection, db: &str) -> Result<(), String> {
+        for s in schemas(conn).await? {
+            if is_legacy_schema(db, &s) {
+                exec(conn, format!("DROP SCHEMA {} CASCADE", quote(&s))).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Los objetos que hay en `public` (tablas, vistas, secuencias,
+    /// funciones, tipos); lo crea si no está.
+    async fn public_objects(conn: &mut sqlx::PgConnection) -> Result<i64, String> {
+        if !schemas(conn).await?.iter().any(|s| s == "public") {
+            exec(conn, "CREATE SCHEMA public".into()).await?;
+            return Ok(0);
+        }
+        sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace) \
+                  + (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) \
+                  + (SELECT count(*) FROM pg_type WHERE typnamespace = 'public'::regnamespace \
+                       AND typtype IN ('e', 'd', 'r', 'm') )",
+        )
+        .fetch_one(conn)
+        .await
+        .map_err(|e| e.to_string())
+    }
+
+    /// Carga la copia `dump` de la BD legacy `db` en la base de datos de
+    /// `url` y la deja en los esquemas `legacy__<db>*`: (tablas, avisos).
+    /// `public` tiene que estar vacío.
+    pub async fn restore(
+        url: &str,
+        db: &str,
+        dump: &Path,
+        cfg: &Restore,
+    ) -> Result<(i64, String), String> {
+        let mut conn = connect(url).await?;
+        drop_legacy(&mut conn, db).await?;
+        let n = public_objects(&mut conn).await?;
+        if n > 0 {
+            return Err(format!(
+                "el esquema public de la base de datos del servicio no está vacío ({n} objetos): \
+                 la copia de {db} se carga ahí antes de pasarla a {}, así que no se migra para no \
+                 mezclarla con lo que hay",
+                legacy_schema(db, "public")
+            ));
+        }
+        let before = schemas(&mut conn).await?;
+        let mut cmd = tokio::process::Command::new(&cfg.bin);
+        cmd.args(["--no-owner", "--no-privileges", "--dbname"])
+            .arg(url)
+            .arg(dump)
+            .kill_on_drop(true);
+        let output = match tokio::time::timeout(cfg.timeout, cmd.output()).await {
+            Err(_) => {
+                return Err(format!(
+                    "pg_restore tardó más de {} s",
+                    cfg.timeout.as_secs()
+                ));
+            }
+            Ok(Err(e)) => return Err(format!("no se pudo ejecutar pg_restore: {e}")),
+            Ok(Ok(o)) => o,
+        };
+        let warnings = if output.status.success() {
+            String::new()
+        } else {
+            short(&scrub(&String::from_utf8_lossy(&output.stderr), url), 600)
+        };
+        let after = schemas(&mut conn).await?;
+        for stmt in renames(db, &before, &after) {
+            exec(&mut conn, stmt).await?;
+        }
+        let names: Vec<String> = after
+            .iter()
+            .filter(|s| !before.contains(s) || s.as_str() == "public")
+            .map(|s| legacy_schema(db, s))
+            .collect();
+        let tables: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM pg_tables WHERE schemaname = ANY($1)")
+                .bind(&names)
+                .fetch_one(&mut conn)
+                .await
+                .map_err(|e| e.to_string())?;
+        Ok((tables, warnings))
+    }
+
+    /// El script y, si fue bien, los recuentos.
+    pub async fn apply(url: &str, source: &Source) -> Result<Vec<CheckResult>, String> {
+        let mut conn = connect(url).await?;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(source.sql.clone()))
+            .execute(&mut conn)
+            .await
+            .map_err(|e| short(&scrub(&e.to_string(), url), 1000))?;
+        let mut out = Vec::new();
+        for c in &source.checks {
+            let mut r = CheckResult {
+                term: c.term.clone(),
+                legacy_table: c.legacy_table.clone(),
+                ..Default::default()
+            };
+            match sqlx::query_as::<_, (i64, i64)>(sqlx::AssertSqlSafe(c.query.clone()))
+                .fetch_one(&mut conn)
+                .await
+            {
+                Ok((legacy, service)) => {
+                    r.ok = legacy == service;
+                    r.legacy = Some(legacy);
+                    r.service = Some(service);
+                }
+                Err(e) => r.error = Some(short(&e.to_string(), 500)),
+            }
+            out.push(r);
+        }
+        Ok(out)
+    }
+
+    /// Migra cada BD legacy de `sources` (con su copia en `dumps`, por el
+    /// mismo orden) a la base de datos de `url`, una tras otra. Una que falla
+    /// no para las demás.
+    pub async fn migrate(
+        url: &str,
+        sources: &[(Source, std::path::PathBuf)],
+        cfg: &Restore,
+    ) -> Report {
+        let mut report = Report {
+            ok: !sources.is_empty(),
+            databases: Vec::new(),
+        };
+        for (source, dump) in sources {
+            let start = Instant::now();
+            let mut r = DatabaseReport {
+                database: source.database.clone(),
+                ..Default::default()
+            };
+            let result = async {
+                if source.database.is_empty() {
+                    return Err("falta el nombre de la base de datos legacy".to_owned());
+                }
+                let (tables, warnings) = restore(url, &source.database, dump, cfg).await?;
+                r.tables = tables;
+                r.warnings = warnings;
+                if tables == 0 {
+                    return Err("la copia no dejó ninguna tabla".to_owned());
+                }
+                apply(url, source).await
+            }
+            .await;
+            match result {
+                Ok(checks) => {
+                    r.ok = checks.iter().all(|c| c.ok);
+                    r.checks = checks;
+                }
+                Err(e) => r.error = Some(e),
+            }
+            // En el servicio solo quedan sus tablas.
+            if let Ok(mut conn) = connect(url).await
+                && let Err(e) = drop_legacy(&mut conn, &source.database).await
+            {
+                let msg = format!("no se pudieron borrar los esquemas legacy: {e}");
+                r.ok = false;
+                r.error = Some(match r.error.take() {
+                    Some(prev) => format!("{prev}; {msg}"),
+                    None => msg,
+                });
+            }
+            r.ms = start.elapsed().as_millis() as i64;
+            report.ok &= r.ok;
+            report.databases.push(r);
+        }
+        report
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_schema_per_database() {
+        assert_eq!(legacy_schema("", "public"), "legacy");
+        assert_eq!(legacy_schema("", "billing"), "legacy_billing");
+        assert_eq!(legacy_schema("tienda", "public"), "legacy__tienda");
+        assert_eq!(
+            legacy_schema("tienda", "billing"),
+            "legacy__tienda__billing"
+        );
+    }
+
+    #[test]
+    fn only_the_schemas_of_that_database() {
+        assert!(is_legacy_schema("tienda", "legacy__tienda"));
+        assert!(is_legacy_schema("tienda", "legacy__tienda__billing"));
+        assert!(!is_legacy_schema("tienda", "legacy__tienda2"));
+        assert!(!is_legacy_schema("tienda", "legacy__otra"));
+        assert!(!is_legacy_schema("tienda", "tienda"));
+        assert!(!is_legacy_schema("tienda", "public"));
+    }
+
+    #[test]
+    fn renames_new_schemas_only() {
+        let before = vec!["public".to_owned(), "pedidos".to_owned()];
+        let after = vec![
+            "public".to_owned(),
+            "pedidos".to_owned(),
+            "billing".to_owned(),
+        ];
+        assert_eq!(
+            renames("tienda", &before, &after),
+            vec![
+                "ALTER SCHEMA public RENAME TO \"legacy__tienda\"",
+                "CREATE SCHEMA public",
+                "ALTER SCHEMA \"billing\" RENAME TO \"legacy__tienda__billing\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn report_round_trip() {
+        let r = Report {
+            ok: false,
+            databases: vec![DatabaseReport {
+                database: "tienda".into(),
+                error: Some("x".into()),
+                ..Default::default()
+            }],
+        };
+        let text = serde_json::to_string(&r).unwrap();
+        assert!(!text.contains("warnings"), "{text}");
+        assert_eq!(serde_json::from_str::<Report>(&text).unwrap(), r);
+    }
+}

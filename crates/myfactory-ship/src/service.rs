@@ -6,8 +6,9 @@ use myfactory_proto::memory::v1::{GetProjectRequest, ListModulesRequest};
 use myfactory_proto::ship::v1::{
     Deploy, FetchLogsRequest, FetchLogsResponse, GetDeployRequest, GetServiceDataRequest,
     GetServiceRowsRequest, GetShipRequest, ListDeploysRequest, ListDeploysResponse,
-    ListShipsRequest, ListShipsResponse, ServiceData, ServiceRows, ShipRun, StartDeployAllRequest,
-    StartDeployAllResponse, StartDeployRequest, StartShipRequest, ship_service_server::ShipService,
+    ListShipsRequest, ListShipsResponse, MigrateServiceRequest, MigrateServiceResponse,
+    ServiceData, ServiceRows, ShipRun, StartDeployAllRequest, StartDeployAllResponse,
+    StartDeployRequest, StartShipRequest, ship_service_server::ShipService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use tonic::{Code, Request, Response, Status};
@@ -443,5 +444,25 @@ impl ShipService for Shipper {
         .await
         .map_err(data_status)?;
         Ok(Response::new(ServiceRows { rows_json }))
+    }
+
+    async fn migrate_service(
+        &self,
+        request: Request<MigrateServiceRequest>,
+    ) -> Result<Response<MigrateServiceResponse>, Status> {
+        let req = request.into_inner();
+        uuid(&req.project_id, "project_id")?;
+        let module = req.module.trim().to_owned();
+        let sources: Vec<myfactory_dbschema::migrate::Source> =
+            serde_json::from_str(&req.sources_json).map_err(|e| {
+                Status::invalid_argument(format!("sources_json no se entiende: {e}"))
+            })?;
+        let report_json = crate::servicedb::migrate(&self.ctx, &req.project_id, &module, sources)
+            .await
+            .map_err(data_status)?;
+        Ok(Response::new(MigrateServiceResponse {
+            module,
+            report_json,
+        }))
     }
 }

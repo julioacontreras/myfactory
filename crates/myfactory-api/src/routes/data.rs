@@ -5,10 +5,15 @@
 //! - `production`: con conector de servicio, la lee memory con él; sin él,
 //!   ship lee la del módulo desplegado por SSH.
 //!
+//! Migrar (`POST .../migration/{módulo}/migrate`) escribe en esa misma base
+//! de datos, por el mismo camino: la copia con datos de cada BD legacy y su
+//! script de main (`databases/<bd>/migration/<módulo>.sql`).
+//!
 //! La URL no sale nunca.
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use myfactory_proto::memory::v1 as mem;
 use myfactory_proto::ship::v1 as ship;
 use myfactory_proto::validation::v1 as val;
@@ -180,4 +185,170 @@ pub async fn get_service_rows(
             .rows_json
     };
     Ok(Json(json(&rows_json)?))
+}
+
+/// Lo que pasó al migrar un servicio.
+#[derive(Serialize, ToSchema)]
+pub struct MigrationRun {
+    pub module: String,
+    /// `develop` o `production`.
+    pub env: String,
+    /// `{ok, databases: [{database, ok, tables, warnings, error, checks:
+    /// [{term, legacy_table, legacy, service, ok, error}], ms}]}`.
+    #[schema(value_type = Object)]
+    pub report: Value,
+}
+
+/// Los scripts de migración de `module` en main, uno por BD legacy, con sus
+/// recuentos.
+async fn sources(
+    s: &AppState,
+    project_id: &str,
+    module: &str,
+) -> ApiResult<Vec<myfactory_dbschema::migrate::Source>> {
+    use myfactory_dbschema::migrate::{Checks, Source};
+    let entries = match s
+        .workspace
+        .clone()
+        .list_files(mem::ListFilesRequest {
+            project_id: project_id.to_owned(),
+            commit: String::new(),
+            prefix: "databases".into(),
+            recursive: true,
+        })
+        .await
+    {
+        Ok(r) => r.into_inner().entries,
+        Err(e) if e.code() == tonic::Code::NotFound => Vec::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let sql_name = format!("{module}.sql");
+    let dbs: Vec<String> = entries
+        .iter()
+        .filter(|e| !e.is_dir)
+        .filter_map(|e| {
+            let parts: Vec<&str> = e.path.split('/').collect();
+            match parts.as_slice() {
+                ["databases", db, "migration", f] if *f == sql_name => Some((*db).to_owned()),
+                _ => None,
+            }
+        })
+        .collect();
+    if dbs.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            format!("{module} no tiene migración generada: pulsa Generar migración primero"),
+        ));
+    }
+    let checks_name = format!("{module}.checks.json");
+    let mut paths = Vec::new();
+    for db in &dbs {
+        paths.push(format!("databases/{db}/migration/{sql_name}"));
+        let checks = format!("databases/{db}/migration/{checks_name}");
+        if entries.iter().any(|e| e.path == checks) {
+            paths.push(checks);
+        }
+    }
+    let files = s
+        .workspace
+        .clone()
+        .read_files(mem::ReadFilesRequest {
+            project_id: project_id.to_owned(),
+            commit: String::new(),
+            paths,
+        })
+        .await?
+        .into_inner()
+        .files;
+    let mut out = Vec::new();
+    for db in dbs {
+        let file = |name: &str| {
+            let path = format!("databases/{db}/migration/{name}");
+            files.iter().find(|f| f.path == path)
+        };
+        let sql = file(&sql_name).ok_or_else(|| {
+            anyhow::anyhow!("no se pudo leer databases/{db}/migration/{sql_name}")
+        })?;
+        if sql.truncated {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                format!("databases/{db}/migration/{sql_name} es demasiado grande para leerlo"),
+            ));
+        }
+        let checks = match file(&checks_name) {
+            Some(f) if !f.truncated => {
+                serde_json::from_slice::<Checks>(&f.content)
+                    .map_err(|e| anyhow::anyhow!("{checks_name} de {db} no se entiende: {e}"))?
+                    .checks
+            }
+            _ => Vec::new(),
+        };
+        out.push(Source {
+            database: db,
+            sql: String::from_utf8_lossy(&sql.content).into_owned(),
+            checks,
+        });
+    }
+    Ok(out)
+}
+
+/// Migrar: pasa los datos de la copia de cada BD legacy a la base de datos
+/// del servicio con su script de main. En `develop`, la de la última
+/// validación en el sandbox; en `production`, la del servidor del proyecto
+/// (o la de su conector de servicio). Se puede repetir: lo que ya está no se
+/// vuelve a copiar. Las copias se borran de la base de datos al acabar.
+#[utoipa::path(post, path = "/api/projects/{project_id}/migration/{module}/migrate", tag = TAG,
+    params(EnvQuery),
+    responses((status = 200, body = MigrationRun), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn migrate_service(
+    State(s): State<AppState>,
+    Path((project_id, module)): Path<(String, String)>,
+    Query(q): Query<EnvQuery>,
+) -> ApiResult<Json<MigrationRun>> {
+    let module = module.trim().to_owned();
+    let sources_json = serde_json::to_string(&sources(&s, &project_id, &module).await?)
+        .map_err(anyhow::Error::from)?;
+    let report_json = if q.env == Env::Develop {
+        s.validation
+            .clone()
+            .migrate_service(val::MigrateServiceRequest {
+                project_id,
+                module: module.clone(),
+                sources_json,
+            })
+            .await?
+            .into_inner()
+            .report_json
+    } else if has_connector(&s, &project_id, &module).await? {
+        s.databases
+            .clone()
+            .migrate_service(mem::MigrateServiceRequest {
+                project_id,
+                module: module.clone(),
+                sources_json,
+            })
+            .await?
+            .into_inner()
+            .report_json
+    } else {
+        s.ship
+            .clone()
+            .migrate_service(ship::MigrateServiceRequest {
+                project_id,
+                module: module.clone(),
+                sources_json,
+            })
+            .await?
+            .into_inner()
+            .report_json
+    };
+    Ok(Json(MigrationRun {
+        module,
+        env: match q.env {
+            Env::Develop => "develop".into(),
+            Env::Production => "production".into(),
+        },
+        report: json(&report_json)?,
+    }))
 }

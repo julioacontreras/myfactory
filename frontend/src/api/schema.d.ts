@@ -1096,6 +1096,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/migration/{module}/migrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Migrar: pasa los datos de la copia de cada BD legacy a la base de datos
+         *     del servicio con su script de main. En `develop`, la de la última
+         *     validación en el sandbox; en `production`, la del servidor del proyecto
+         *     (o la de su conector de servicio). Se puede repetir: lo que ya está no se
+         *     vuelve a copiar. Las copias se borran de la base de datos al acabar.
+         */
+        post: operations["migrate_service"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/modules": {
         parameters: {
             query?: never;
@@ -1987,6 +2010,17 @@ export interface components {
             lines: components["schemas"]["LogLine"][];
             /** Format: int64 */
             next_before_id?: number | null;
+        };
+        /** @description Lo que pasó al migrar un servicio. */
+        MigrationRun: {
+            /** @description `develop` o `production`. */
+            env: string;
+            module: string;
+            /**
+             * @description `{ok, databases: [{database, ok, tables, warnings, error, checks:
+             *     [{term, legacy_table, legacy, service, ok, error}], ms}]}`.
+             */
+            report: Record<string, never>;
         };
         Module: {
             /** @description Parte del informe del análisis que le corresponde. */
@@ -5048,6 +5082,47 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    migrate_service: {
+        parameters: {
+            query?: {
+                /** @description `develop` (por defecto) o `production`. */
+                env?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                module: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationRun"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

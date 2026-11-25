@@ -6,6 +6,8 @@
 //! - [`seed`] y [`link::check`]: el enlace de las tablas y columnas legacy con
 //!   los términos y atributos de cada módulo (`link.json`).
 //! - [`ddl_for`]: el DDL de cada servicio con su parte del reparto.
+//! - [`migrate`]: pasar los datos de una copia legacy a la base de datos de
+//!   un servicio, con el script de migración.
 //! - [`diff()`] y [`migration_sql`]: qué cambia de un schema a otro y el SQL
 //!   para pasar del primero al segundo.
 //!
@@ -19,6 +21,7 @@ pub mod introspect;
 pub mod link;
 #[cfg(feature = "connect")]
 pub mod live;
+pub mod migrate;
 pub mod model;
 pub mod parse;
 pub mod prisma;

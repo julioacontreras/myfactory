@@ -2012,6 +2012,7 @@ dependencies = [
  "futures-util",
  "myfactory-analyzer",
  "myfactory-code",
+ "myfactory-dbschema",
  "myfactory-ir",
  "myfactory-llm",
  "myfactory-memory",
@@ -2097,6 +2098,7 @@ dependencies = [
  "serde_json",
  "sqlparser",
  "sqlx",
+ "tempfile",
  "tokio",
 ]
 

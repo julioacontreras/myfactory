@@ -3,10 +3,16 @@
 //! descifra solo para esta lectura y no sale en las respuestas ni en los
 //! errores. Sin conector, la API lee la base de datos del servidor del
 //! proyecto con myfactory-ship (por SSH).
+//!
+//! Migrar con el conector: la copia con datos de cada BD legacy (la que se
+//! guarda aquí) se carga en la base de datos del servicio, se ejecuta su
+//! script y se borra la copia (`dbschema::migrate`).
 
 use myfactory_dbschema::live::{self, RowsError};
+use myfactory_dbschema::migrate::{self, Source};
 use myfactory_proto::memory::v1::{
-    GetServiceDataRequest, GetServiceRowsRequest, ServiceData, ServiceRows,
+    GetServiceDataRequest, GetServiceRowsRequest, MigrateServiceRequest, MigrateServiceResponse,
+    ServiceData, ServiceRows,
 };
 use sqlx::Row;
 use uuid::Uuid;
@@ -71,4 +77,52 @@ impl Databases {
             rows_json: body.to_string(),
         })
     }
+
+    pub async fn migrate_service(
+        &self,
+        req: MigrateServiceRequest,
+    ) -> Result<MigrateServiceResponse> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let module = req.module.trim().to_owned();
+        let sources = parse_sources(&req.sources_json)?;
+        let (name, _, url) = self.service_url(project_id, &module).await?;
+        let mut with_dumps = Vec::new();
+        for s in sources {
+            let dump =
+                crate::databases::dump_path(&self.ctx.config.data_dir, project_id, &s.database);
+            if !dump.is_file() {
+                return Err(Error::FailedPrecondition(format!(
+                    "{} no tiene copia con datos: súbela como .dump de pg_dump (-Fc o -Ft) en Import",
+                    s.database
+                )));
+            }
+            with_dumps.push((s, dump));
+        }
+        let cfg = migrate::Restore {
+            bin: self.ctx.config.pg_restore.bin.clone(),
+            ..Default::default()
+        };
+        let report = migrate::migrate(&url, &with_dumps, &cfg).await;
+        drop(url);
+        let failed = report.databases.iter().find_map(|d| d.error.clone());
+        let _ = self
+            .connector_result(project_id, &name, failed.as_deref())
+            .await;
+        Ok(MigrateServiceResponse {
+            module,
+            report_json: serde_json::to_string(&report).expect("JSON válido"),
+        })
+    }
+}
+
+/// Las BD legacy que se migran a un servicio, como llegan en la petición.
+pub fn parse_sources(json: &str) -> Result<Vec<Source>> {
+    let sources: Vec<Source> = serde_json::from_str(json)
+        .map_err(|e| Error::InvalidArgument(format!("sources_json no se entiende: {e}")))?;
+    if sources.is_empty() {
+        return Err(Error::FailedPrecondition(
+            "no hay migración generada para este servicio".into(),
+        ));
+    }
+    Ok(sources)
 }

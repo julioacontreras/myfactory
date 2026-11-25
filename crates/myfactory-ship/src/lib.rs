@@ -32,8 +32,9 @@ use std::time::Duration;
 
 use myfactory_llm::Providers;
 use myfactory_proto::memory::v1::{
-    module_service_client::ModuleServiceClient, project_service_client::ProjectServiceClient,
-    value_service_client::ValueServiceClient, workspace_service_client::WorkspaceServiceClient,
+    database_service_client::DatabaseServiceClient, module_service_client::ModuleServiceClient,
+    project_service_client::ProjectServiceClient, value_service_client::ValueServiceClient,
+    workspace_service_client::WorkspaceServiceClient,
 };
 use myfactory_proto::ship::v1::ship_service_server::ShipServiceServer;
 use tonic::transport::{Channel, Server};
@@ -75,6 +76,8 @@ pub struct Memory {
     pub modules: ModuleServiceClient<Channel>,
     pub workspace: WorkspaceServiceClient<Channel>,
     pub values: ValueServiceClient<Channel>,
+    /// Las copias con datos de las BD legacy (para migrar).
+    pub databases: DatabaseServiceClient<Channel>,
 }
 
 impl Memory {
@@ -83,6 +86,7 @@ impl Memory {
             projects: ProjectServiceClient::new(channel.clone()),
             modules: ModuleServiceClient::new(channel.clone()),
             values: ValueServiceClient::new(channel.clone()),
+            databases: DatabaseServiceClient::new(channel.clone()),
             workspace: WorkspaceServiceClient::new(channel),
         }
     }

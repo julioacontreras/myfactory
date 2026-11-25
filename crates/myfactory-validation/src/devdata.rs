@@ -9,6 +9,10 @@
 //! entra en esa red. La base de datos sigue en marcha mientras se usa (para
 //! paginar sin esperar) y se para a los [`IDLE`] sin uso o al empezar una
 //! validación del proyecto.
+//!
+//! Migrar en develop escribe en ella: las copias con datos de las BD legacy
+//! (de memory, a `.validation/dumps`), su script y los recuentos, con la
+//! sonda (`dbschema::migrate`). Lo migrado se ve después en Data.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -24,6 +28,10 @@ use crate::stack;
 
 /// Tiempo sin uso tras el que se para la base de datos.
 pub const IDLE: Duration = Duration::from_secs(300);
+/// Lo que puede tardar la sonda en leer.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Y en migrar (cargar las copias y el script).
+const MIGRATE_TIMEOUT: Duration = Duration::from_secs(3600);
 /// Fases cuyos ficheros sirven, por orden de preferencia si son igual de
 /// recientes: `legacy` trae los datos del legacy migrados.
 const PHASES: &[&str] = &["legacy", "stack"];
@@ -93,6 +101,12 @@ pub enum Request {
         limit: i64,
         offset: i64,
     },
+    /// `dumps`: la copia de cada BD de `sources`, por el mismo orden.
+    Migrate {
+        url: String,
+        sources: Vec<myfactory_dbschema::migrate::Source>,
+        dumps: Vec<String>,
+    },
 }
 
 /// Respuesta de la sonda.
@@ -140,6 +154,23 @@ pub async fn probe_main(request: &str, out: &str) -> anyhow::Result<()> {
                 error: Some(e.to_string()),
             },
         },
+        Request::Migrate {
+            url,
+            sources,
+            dumps,
+        } => {
+            use myfactory_dbschema::migrate;
+            let with_dumps: Vec<_> = sources
+                .into_iter()
+                .zip(dumps.into_iter().map(PathBuf::from))
+                .collect();
+            let report = migrate::migrate(&url, &with_dumps, &migrate::Restore::default()).await;
+            Response {
+                body: Some(serde_json::to_value(&report)?),
+                error: None,
+                not_found: false,
+            }
+        }
     };
     let tmp = format!("{out}.tmp");
     std::fs::write(&tmp, serde_json::to_vec(&resp)?)?;
@@ -218,15 +249,17 @@ impl DevData {
         project_id: &str,
         module: &str,
     ) -> Result<Value, DataError> {
-        self.read(runner, project_id, module, |url, found| Request::Tables {
-            url,
-            connector: serde_json::json!({
-                "name": "sandbox",
-                "url_hint": format!(
-                    "{} de la última validación (fase {}, {})",
-                    found.service, found.phase, when_text(found.when)
-                ),
-            }),
+        self.read(runner, project_id, module, PROBE_TIMEOUT, |url, found| {
+            Request::Tables {
+                url,
+                connector: serde_json::json!({
+                    "name": "sandbox",
+                    "url_hint": format!(
+                        "{} de la última validación (fase {}, {})",
+                        found.service, found.phase, when_text(found.when)
+                    ),
+                }),
+            }
         })
         .await
     }
@@ -242,12 +275,61 @@ impl DevData {
         offset: i64,
     ) -> Result<Value, DataError> {
         let table = table.to_owned();
-        self.read(runner, project_id, module, move |url, _| Request::Rows {
-            url,
-            table,
-            limit,
-            offset,
+        self.read(runner, project_id, module, PROBE_TIMEOUT, move |url, _| {
+            Request::Rows {
+                url,
+                table,
+                limit,
+                offset,
+            }
         })
+        .await
+    }
+
+    /// Migra a la base de datos de `module`: baja de memory la copia con
+    /// datos de cada BD de `sources` y la sonda hace el resto.
+    pub async fn migrate(
+        &self,
+        runner: &Runner,
+        memory: &crate::Memory,
+        project_id: &str,
+        module: &str,
+        sources: Vec<myfactory_dbschema::migrate::Source>,
+    ) -> Result<Value, DataError> {
+        if sources.is_empty() {
+            return Err(DataError::NotFound(format!(
+                "{module} no tiene migración generada"
+            )));
+        }
+        let scratch = runner.sandbox.root.join(project_id).join("validation");
+        let mut dumps = Vec::new();
+        for s in &sources {
+            let rel = format!("{}/{}.dump", crate::legacy::DUMPS_DIR, s.database);
+            let path = scratch.join(&rel);
+            // Sin copia en memory no se queda la de otra validación.
+            let _ = tokio::fs::remove_file(&path).await;
+            crate::worker::download_dump(memory, project_id, &s.database, &path)
+                .await
+                .map_err(|e| DataError::Failed(format!("{e:#}")))?;
+            if !path.is_file() {
+                return Err(DataError::NotFound(format!(
+                    "{} no tiene copia con datos: súbela como .dump de pg_dump (-Fc o -Ft) en Import",
+                    s.database
+                )));
+            }
+            dumps.push(format!("{WORKDIR}/{rel}"));
+        }
+        self.read(
+            runner,
+            project_id,
+            module,
+            MIGRATE_TIMEOUT,
+            move |url, _| Request::Migrate {
+                url,
+                sources,
+                dumps,
+            },
+        )
         .await
     }
 
@@ -256,6 +338,7 @@ impl DevData {
         runner: &Runner,
         project_id: &str,
         module: &str,
+        timeout: Duration,
         request: impl FnOnce(String, &Found) -> Request,
     ) -> Result<Value, DataError> {
         let scratch = runner.sandbox.root.join(project_id).join("validation");
@@ -281,7 +364,7 @@ impl DevData {
         let s = map.get_mut(project_id).expect("recién puesta");
         s.last_used = Instant::now();
         let req = request(s.url.clone(), &s.found);
-        match ask(runner, &scratch, &subpath, &s.network, &req).await {
+        match ask(runner, &scratch, &subpath, &s.network, &req, timeout).await {
             Ok(r) => {
                 if let Some(b) = r.body {
                     return Ok(b);
@@ -430,6 +513,7 @@ async fn ask(
     subpath: &str,
     network: &str,
     req: &Request,
+    timeout: Duration,
 ) -> Result<Response, DataError> {
     let dir: PathBuf = scratch.join(".validation");
     std::fs::create_dir_all(&dir).map_err(|e| DataError::Failed(e.to_string()))?;
@@ -453,7 +537,7 @@ async fn ask(
         ],
         vec!["HOME=/tmp".into(), "RUST_LOG=warn".into()],
     );
-    let ran = runner.docker.run(spec, Duration::from_secs(90)).await;
+    let ran = runner.docker.run(spec, timeout).await;
     let _ = std::fs::remove_file(dir.join(&req_file));
     let text = std::fs::read_to_string(dir.join(&out_file));
     let _ = std::fs::remove_file(dir.join(&out_file));

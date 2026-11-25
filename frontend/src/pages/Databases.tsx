@@ -16,6 +16,7 @@ import {
 } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
 import { ServiceData } from "../components/data/ServiceData";
+import { MigrateCard } from "../components/migration/MigrateCard";
 import { ServiceMigration } from "../components/migration/ServiceMigration";
 import {
   Button,
@@ -1384,6 +1385,7 @@ export function Databases() {
               steps={steps}
               onImported={imported}
             />
+            <MigrateCard projectId={project.id} modules={modules} initialModule={module?.name ?? null} />
             <h2 className="pt-4 text-lg font-semibold">Reparto de cada base de datos legacy</h2>
             <p className="-mt-4 text-sm text-muted">
               Qué servicio es dueño de cada tabla legacy. Hay que aprobarlo para

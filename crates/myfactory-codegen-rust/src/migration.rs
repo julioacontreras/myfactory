@@ -72,16 +72,9 @@ impl Migration {
     }
 }
 
-/// Esquema en el que se lee el esquema `schema` de la BD legacy `db`.
-/// Sin `db` (una sola BD legacy, como antes): `legacy` / `legacy_<esquema>`.
-pub fn legacy_schema(db: &str, schema: &str) -> String {
-    match (db.is_empty(), schema == "public") {
-        (true, true) => "legacy".to_owned(),
-        (true, false) => format!("legacy_{schema}"),
-        (false, true) => format!("legacy__{db}"),
-        (false, false) => format!("legacy__{db}__{schema}"),
-    }
-}
+/// Esquema en el que se lee el esquema `schema` de la BD legacy `db` (está
+/// en dbschema, que también migra).
+pub use myfactory_dbschema::migrate::legacy_schema;
 
 fn cast(ty: &IrType) -> String {
     match ty {
@@ -329,7 +322,11 @@ mod tests {
         let sql = &m.sql;
         // Con nombre de BD, sus tablas en su propio esquema.
         let named = migration_sql(&ir, s.vocabulary.as_ref().unwrap(), &legacy, "erp");
-        assert!(named.sql.contains("FROM \"legacy__erp\".\"orders\" AS l"), "{}", named.sql);
+        assert!(
+            named.sql.contains("FROM \"legacy__erp\".\"orders\" AS l"),
+            "{}",
+            named.sql
+        );
         // Los clientes antes que los pedidos (el pedido los referencia).
         assert!(
             sql.find("INSERT INTO \"tienda_pedidos\".\"customer\"")
