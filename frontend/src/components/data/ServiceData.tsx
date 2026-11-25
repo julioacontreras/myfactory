@@ -81,7 +81,6 @@ export function ServiceData({
       { replace: true },
     );
   const [info, setInfo] = useState<DataInfo | null>(null);
-  const [filter, setFilter] = useState("");
   const [table, setTable] = useState<string | null>(null);
   const [page, setPage] = useState<RowsPage | null>(null);
   const [offset, setOffset] = useState(0);
@@ -125,15 +124,11 @@ export function ServiceData({
     [projectId, module, env],
   );
 
-  const shown = useMemo(() => {
-    const f = filter.trim().toLowerCase();
-    return (info?.tables ?? []).filter((t) => !f || t.id.toLowerCase().includes(f));
-  }, [info, filter]);
   const bySchema = useMemo(() => {
     const m = new Map<string, TableSummary[]>();
-    for (const t of shown) m.set(t.schema, [...(m.get(t.schema) ?? []), t]);
+    for (const t of info?.tables ?? []) m.set(t.schema, [...(m.get(t.schema) ?? []), t]);
     return [...m.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [shown]);
+  }, [info]);
 
   const columns = page?.structure.columns.map((c) => c.name) ?? [];
   const pk = new Set(page?.structure.primary_key ?? []);
@@ -188,158 +183,149 @@ export function ServiceData({
         </p>
       ))}
       {info && (
-        <div className="grid gap-6 lg:grid-cols-[18rem_1fr]">
-          <Card title={`Tablas (${info.tables.length})`}>
-            <input
-              aria-label="Buscar tabla"
-              className={`${inputClass} mb-3`}
-              placeholder="buscar…"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-            {info.tables.length === 0 && (
+        <div className="space-y-6">
+          {info.tables.length === 0 ? (
+            <Card>
               <p className="text-sm text-muted">
                 La base de datos no tiene tablas: ¿ha arrancado ya el servicio (crea las suyas al empezar)?
               </p>
-            )}
-            <div className="max-h-[32rem] space-y-3 overflow-y-auto">
+            </Card>
+          ) : (
+            <select
+              aria-label="Tabla"
+              className={`${inputClass} w-full max-w-xl font-mono`}
+              value={table ?? ""}
+              onChange={(e) => {
+                const id = e.target.value;
+                if (!id) return;
+                setTable(id);
+                loadRows(id, 0);
+              }}
+            >
+              <option value="" disabled>
+                Elige una tabla ({info.tables.length})…
+              </option>
               {bySchema.map(([schema, tables]) => (
-                <div key={schema}>
-                  <h3 className="mb-1 font-mono text-xs text-muted">{schema}</h3>
-                  <ul>
-                    {tables.map((t) => (
-                      <li key={t.id}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTable(t.id);
-                            loadRows(t.id, 0);
-                          }}
-                          className={`flex w-full justify-between rounded px-2 py-1 text-left font-mono text-sm ${
-                            table === t.id ? "bg-primary/15 text-fg" : "text-muted hover:bg-elevated"
-                          }`}
-                        >
-                          <span className="truncate">{t.name}</span>
-                          <span className="text-xs" title="filas aproximadas · columnas">
-                            {count(t.rows_estimate)} · {t.columns}c
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                <optgroup key={schema} label={schema}>
+                  {tables.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} · {count(t.rows_estimate)} filas · {t.columns} columnas
+                    </option>
+                  ))}
+                </optgroup>
               ))}
-            </div>
-          </Card>
+            </select>
+          )}
           <div className="min-w-0 space-y-6">
-            {!table && (
+            {!table && info.tables.length > 0 && (
               <Card>
                 <p className="text-sm text-muted">Elige una tabla para ver su estructura y sus filas.</p>
               </Card>
             )}
             {table && page && page.table === table && (
-              <>
-                <Card title={`Estructura de ${table}`}>
-                  {page.structure.comment && <p className="mb-2 text-sm text-muted">{page.structure.comment}</p>}
-                  <table className="w-full text-sm">
-                    <thead className="text-left text-xs text-muted">
-                      <tr>
-                        <th className="py-1">columna</th>
-                        <th>tipo</th>
-                        <th>nulo</th>
-                        <th>por defecto</th>
-                        <th>clave</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {page.structure.columns.map((c) => {
-                        const fk = fkOf(c.name);
-                        return (
-                          <tr key={c.name} className="border-t border-line/60">
-                            <td className="py-1 font-mono">{c.name}</td>
-                            <td className="font-mono text-muted">{c.type}</td>
-                            <td>{c.nullable ? "sí" : "no"}</td>
-                            <td className="font-mono text-xs text-muted">{c.default ?? ""}</td>
-                            <td className="text-xs">
-                              {pk.has(c.name) && <span className="mr-1 rounded bg-primary/15 px-1 text-primary">PK</span>}
-                              {fk && (
-                                <span className="font-mono text-muted">→ {fk.ref_table}</span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </Card>
-                <Card
-                  title={`Filas (${count(page.total)})`}
-                  actions={
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="text-muted">
-                        {page.rows.length === 0 ? "0" : `${page.offset + 1}–${last}`}
-                      </span>
-                      <Button
-                        variant="secondary"
-                        disabled={loading !== null || offset === 0}
-                        onClick={() => loadRows(table, Math.max(0, offset - PAGE))}
-                      >
-                        ←
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        disabled={
-                          loading !== null ||
-                          page.rows.length < PAGE ||
-                          (page.total >= 0 && last >= page.total)
-                        }
-                        onClick={() => loadRows(table, offset + PAGE)}
-                      >
-                        →
-                      </Button>
-                    </div>
-                  }
-                >
-                  {page.rows.length === 0 ? (
-                    <p className="text-sm text-muted">Sin filas.</p>
-                  ) : (
-                    <div className="max-h-[36rem] overflow-auto">
-                      <table className="text-sm">
-                        <thead className="sticky top-0 bg-surface text-left text-xs text-muted">
-                          <tr>
+              <Card
+                title={`Filas (${count(page.total)})`}
+                actions={
+                  <div className="flex items-center gap-2 text-sm">
+                    <span className="text-muted">
+                      {page.rows.length === 0 ? "0" : `${page.offset + 1}–${last}`}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      disabled={loading !== null || offset === 0}
+                      onClick={() => loadRows(table, Math.max(0, offset - PAGE))}
+                    >
+                      ←
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      disabled={
+                        loading !== null ||
+                        page.rows.length < PAGE ||
+                        (page.total >= 0 && last >= page.total)
+                      }
+                      onClick={() => loadRows(table, offset + PAGE)}
+                    >
+                      →
+                    </Button>
+                  </div>
+                }
+              >
+                {page.rows.length === 0 ? (
+                  <p className="text-sm text-muted">Sin filas.</p>
+                ) : (
+                  <div className="max-h-[36rem] overflow-auto">
+                    <table className="text-sm">
+                      <thead className="sticky top-0 bg-surface text-left text-xs text-muted">
+                        <tr>
+                          {columns.map((c) => (
+                            <th key={c} className="whitespace-nowrap px-2 py-1 font-mono">
+                              {c}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {page.rows.map((r, i) => (
+                          <tr key={i} className="border-t border-line/60">
                             {columns.map((c) => (
-                              <th key={c} className="whitespace-nowrap px-2 py-1 font-mono">
-                                {c}
-                              </th>
+                              <td
+                                key={c}
+                                className={`max-w-xs truncate whitespace-nowrap px-2 py-1 font-mono ${
+                                  r[c] === null ? "text-muted/60" : ""
+                                }`}
+                                title={cell(r[c])}
+                              >
+                                {r[c] === null ? "NULL" : cell(r[c])}
+                              </td>
                             ))}
                           </tr>
-                        </thead>
-                        <tbody>
-                          {page.rows.map((r, i) => (
-                            <tr key={i} className="border-t border-line/60">
-                              {columns.map((c) => (
-                                <td
-                                  key={c}
-                                  className={`max-w-xs truncate whitespace-nowrap px-2 py-1 font-mono ${
-                                    r[c] === null ? "text-muted/60" : ""
-                                  }`}
-                                  title={cell(r[c])}
-                                >
-                                  {r[c] === null ? "NULL" : cell(r[c])}
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </Card>
-              </>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
             )}
             {table && loading === "rows" && !page && <p className="text-sm text-muted">Leyendo…</p>}
           </div>
         </div>
+      )}
+      {/* La estructura, debajo y a todo el ancho. */}
+      {info && table && page && page.table === table && (
+        <Card title={`Estructura de ${table}`}>
+          {page.structure.comment && <p className="mb-2 text-sm text-muted">{page.structure.comment}</p>}
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-muted">
+              <tr>
+                <th className="py-1">columna</th>
+                <th>tipo</th>
+                <th>nulo</th>
+                <th>por defecto</th>
+                <th>clave</th>
+              </tr>
+            </thead>
+            <tbody>
+              {page.structure.columns.map((c) => {
+                const fk = fkOf(c.name);
+                return (
+                  <tr key={c.name} className="border-t border-line/60">
+                    <td className="py-1 font-mono">{c.name}</td>
+                    <td className="font-mono text-muted">{c.type}</td>
+                    <td>{c.nullable ? "sí" : "no"}</td>
+                    <td className="font-mono text-xs text-muted">{c.default ?? ""}</td>
+                    <td className="text-xs">
+                      {pk.has(c.name) && <span className="mr-1 rounded bg-primary/15 px-1 text-primary">PK</span>}
+                      {fk && (
+                        <span className="font-mono text-muted">→ {fk.ref_table}</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </Card>
       )}
     </>
   );
