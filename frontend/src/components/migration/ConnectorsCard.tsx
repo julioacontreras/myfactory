@@ -41,9 +41,11 @@ function Row({
   const [editing, setEditing] = useState(false);
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const run = async (what: string, f: () => Promise<unknown>) => {
     setBusy(what);
     setError(null);
+    setNote(null);
     try {
       await f();
       onChanged();
@@ -90,6 +92,21 @@ function Row({
               }
             >
               {busy === "refresh" ? "Leyendo…" : "Releer schema"}
+            </Button>
+          )}
+          {c.kind === "legacy" && (
+            <Button
+              variant="secondary"
+              title="pg_dump de la base de datos: la copia con datos que usan Migrar y la validación"
+              disabled={busy !== null}
+              onClick={() =>
+                run("snapshot", async () => {
+                  const d = await api.snapshotConnector(projectId, c.name);
+                  setNote(`Copia con datos guardada: ${(d.dump_bytes / 1024 / 1024).toFixed(1)} MiB.`);
+                })
+              }
+            >
+              {busy === "snapshot" ? "Copiando…" : "Guardar copia con datos"}
             </Button>
           )}
           <Button variant="secondary" disabled={busy !== null} onClick={() => setEditing((e) => !e)}>
@@ -139,6 +156,7 @@ function Row({
           </Button>
         </div>
       )}
+      {note && <p className="mt-2 text-sm text-ok">{note}</p>}
       <ErrorText error={error} />
     </li>
   );

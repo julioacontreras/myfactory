@@ -23,6 +23,9 @@ pub struct Config {
     pub llm_defaults: serde_json::Value,
     /// `pg_restore`, para leer copias `.dump` de PostgreSQL.
     pub pg_restore: crate::pgdump::PgRestoreConfig,
+    /// `pg_dump` (`PG_DUMP_BIN`), para guardar la copia con datos de un
+    /// conector legacy.
+    pub pg_dump_bin: String,
     /// Datos de los proyectos que no van en git: `<workspaces>/data/<id>/`
     /// (las copias con datos de sus bases de datos).
     pub data_dir: PathBuf,
@@ -74,6 +77,7 @@ impl Config {
             llm_defaults: serde_json::from_str(BUILTIN_LLM_DEFAULTS)
                 .expect("llm-defaults.json es JSON válido"),
             pg_restore: crate::pgdump::PgRestoreConfig::default(),
+            pg_dump_bin: "pg_dump".into(),
             data_dir: workspaces.join("data"),
             dump_max_bytes: 5 * 1024 * 1024 * 1024,
             connectors_key_file: None,
@@ -114,6 +118,9 @@ impl Config {
         }
         if let Ok(bin) = std::env::var("PG_RESTORE_BIN") {
             c.pg_restore.bin = bin;
+        }
+        if let Ok(bin) = std::env::var("PG_DUMP_BIN") {
+            c.pg_dump_bin = bin;
         }
         if let Some(v) = env_u64("PG_RESTORE_TIMEOUT_SECONDS")? {
             c.pg_restore.timeout = Duration::from_secs(v);

@@ -247,6 +247,9 @@ export const api = {
     request<Connector>("POST", `${p(id)}/connectors/${enc(name)}/test`),
   refreshConnector: (id: string, name: string) =>
     request<ConnectorSaved>("POST", `${p(id)}/connectors/${enc(name)}/refresh`),
+  /** Guarda la copia con datos (pg_dump) de la BD de un conector legacy. */
+  snapshotConnector: (id: string, name: string) =>
+    request<Database>("POST", `${p(id)}/connectors/${enc(name)}/snapshot`),
   /** Lo que hace falta para enlazar un servicio con las BD legacy. */
   getModuleMigration: (id: string, module: string) =>
     request<ModuleMigrationOut>("GET", `${p(id)}/migration/${enc(module)}`),

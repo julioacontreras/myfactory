@@ -66,6 +66,7 @@ RUN apt-get update \
  && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
  && apt-get install -y --no-install-recommends postgresql-client-${PG_CLIENT_VERSION} \
  && ln -s /usr/lib/postgresql/${PG_CLIENT_VERSION}/bin/pg_restore /usr/local/bin/pg_restore \
+ && ln -s /usr/lib/postgresql/${PG_CLIENT_VERSION}/bin/pg_dump /usr/local/bin/pg_dump \
  && pg_restore --version \
  && rm -rf /var/lib/apt/lists/*
 

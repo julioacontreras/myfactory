@@ -222,6 +222,28 @@ async fn sources(
         Err(e) if e.code() == tonic::Code::NotFound => Vec::new(),
         Err(e) => return Err(e.into()),
     };
+    // Solo las BD legacy con las que el servicio está enlazado ahora: el
+    // script de una que ya no enlaza se queda en main hasta que se borre.
+    let linked: std::collections::BTreeSet<String> = {
+        let m = s
+            .databases
+            .clone()
+            .get_module_migration(mem::GetModuleMigrationRequest {
+                project_id: project_id.to_owned(),
+                module: module.to_owned(),
+            })
+            .await?
+            .into_inner();
+        let v: Value = json(&m.migration_json)?;
+        v["link"]["tables"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["legacy_db"].as_str())
+            .filter(|d| !d.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
     let sql_name = format!("{module}.sql");
     let dbs: Vec<String> = entries
         .iter()
@@ -229,7 +251,9 @@ async fn sources(
         .filter_map(|e| {
             let parts: Vec<&str> = e.path.split('/').collect();
             match parts.as_slice() {
-                ["databases", db, "migration", f] if *f == sql_name => Some((*db).to_owned()),
+                ["databases", db, "migration", f] if *f == sql_name && linked.contains(*db) => {
+                    Some((*db).to_owned())
+                }
                 _ => None,
             }
         })

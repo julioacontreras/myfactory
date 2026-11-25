@@ -2063,6 +2063,71 @@
         }
       }
     },
+    "/api/projects/{project_id}/connectors/{name}/snapshot": {
+      "post": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Guarda la copia con datos de la BD de un conector legacy (`pg_dump\n-Fc`): la que usan Migrar y la fase legacy de la validación. Sustituye la\nque hubiera.",
+        "operationId": "snapshot_connector",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Database"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/connectors/{name}/test": {
       "post": {
         "tags": [

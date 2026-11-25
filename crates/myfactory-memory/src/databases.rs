@@ -1713,6 +1713,15 @@ impl DatabaseService for Databases {
         Ok(Response::new(self.refresh_connector(r.into_inner()).await?))
     }
 
+    async fn snapshot_connector(
+        &self,
+        r: Request<ConnectorRequest>,
+    ) -> std::result::Result<Response<Database>, Status> {
+        Ok(Response::new(
+            self.snapshot_connector(r.into_inner()).await?,
+        ))
+    }
+
     async fn get_module_migration(
         &self,
         r: Request<GetModuleMigrationRequest>,

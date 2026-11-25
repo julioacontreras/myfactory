@@ -32,6 +32,8 @@ use crate::workspace::SLUG;
 const COLUMNS: &str =
     "project_id, name, kind, module, url_hint, last_ok_at, last_error, updated_at";
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Lo que puede tardar `pg_dump` en copiar una BD legacy.
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(3600);
 
 pub const LEGACY: &str = "legacy";
 pub const SERVICE: &str = "service";
@@ -344,6 +346,111 @@ impl Databases {
         let error = result.err().map(|e| scrub(&e.to_string(), &url));
         self.connector_result(project_id, &name, error.as_deref())
             .await
+    }
+
+    /// Guarda la copia con datos de la BD del conector legacy `name`
+    /// (`pg_dump -Fc`), donde se guardan las subidas: la usan Migrar y la
+    /// fase legacy de la validación. La BD tiene que estar ya leída.
+    pub async fn snapshot_connector(
+        &self,
+        req: ConnectorRequest,
+    ) -> Result<myfactory_proto::memory::v1::Database> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let name = req.name.trim().to_owned();
+        let (c, sealed) = self.connector_row(project_id, &name).await?;
+        if c.kind != LEGACY {
+            return Err(invalid(
+                "solo se guarda la copia de un conector legacy: la base de datos de un servicio se migra, no se copia",
+            ));
+        }
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM databases WHERE project_id = $1 AND name = $2)",
+        )
+        .bind(project_id)
+        .bind(&name)
+        .fetch_one(&self.ctx.pool)
+        .await?;
+        if !exists {
+            return Err(Error::FailedPrecondition(format!(
+                "{name} aún no está leída: pulsa Releer schema primero"
+            )));
+        }
+        let url = decrypt(&self.connector_identity()?, &sealed)?;
+        let result = self.dump_to_disk(project_id, &name, &url).await;
+        let error = result.as_ref().err().map(|e| scrub(&e.to_string(), &url));
+        drop(url);
+        let _ = self
+            .connector_result(project_id, &name, error.as_deref())
+            .await;
+        if let Some(e) = error {
+            return Err(Error::FailedPrecondition(e));
+        }
+        self.get(myfactory_proto::memory::v1::GetDatabaseRequest {
+            project_id: project_id.to_string(),
+            name,
+            with_schema: false,
+        })
+        .await
+    }
+
+    async fn dump_to_disk(&self, project_id: Uuid, name: &str, url: &str) -> Result<()> {
+        use anyhow::Context;
+        let target = crate::databases::dump_path(&self.ctx.config.data_dir, project_id, name);
+        let parent = target.parent().expect("dump_path tiene carpeta");
+        tokio::fs::create_dir_all(parent)
+            .await
+            .context("no se pudo crear la carpeta de datos")?;
+        let tmp = tempfile::Builder::new()
+            .prefix(".snapshot-")
+            .tempfile_in(parent)
+            .context("no se pudo crear el fichero temporal")?
+            .into_temp_path();
+        let mut cmd = tokio::process::Command::new(&self.ctx.config.pg_dump_bin);
+        cmd.args(["-Fc", "--no-owner", "--no-privileges", "--file"])
+            .arg(&*tmp)
+            .arg(url)
+            .kill_on_drop(true);
+        let output = match tokio::time::timeout(SNAPSHOT_TIMEOUT, cmd.output()).await {
+            Err(_) => {
+                return Err(Error::FailedPrecondition(format!(
+                    "pg_dump tardó más de {} s",
+                    SNAPSHOT_TIMEOUT.as_secs()
+                )));
+            }
+            Ok(Err(e)) => {
+                return Err(Error::FailedPrecondition(format!(
+                    "no se pudo ejecutar pg_dump: {e}"
+                )));
+            }
+            Ok(Ok(o)) => o,
+        };
+        if !output.status.success() {
+            let text = String::from_utf8_lossy(&output.stderr);
+            return Err(Error::FailedPrecondition(format!(
+                "pg_dump falló: {}",
+                myfactory_dbschema::migrate::short(&text, 600)
+            )));
+        }
+        let size = tokio::fs::metadata(&tmp)
+            .await
+            .context("no se pudo leer la copia")?
+            .len();
+        let max = self.ctx.config.dump_max_bytes;
+        if size > max {
+            return Err(Error::FailedPrecondition(format!(
+                "la copia supera {} MiB (DATABASE_DUMP_MAX_BYTES)",
+                max / 1024 / 1024
+            )));
+        }
+        tmp.persist(&target)
+            .map_err(|e| Error::Internal(anyhow::anyhow!("no se pudo guardar la copia: {e}")))?;
+        sqlx::query("UPDATE databases SET dump_bytes = $3 WHERE project_id = $1 AND name = $2")
+            .bind(project_id)
+            .bind(name)
+            .bind(size as i64)
+            .execute(&self.ctx.pool)
+            .await?;
+        Ok(())
     }
 
     /// El conector legacy de cada BD del proyecto (nombre → url_hint).
