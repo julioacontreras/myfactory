@@ -17,7 +17,7 @@ use futures_util::FutureExt;
 use myfactory_llm::Message;
 use myfactory_llm::settings::LlmSettings;
 use myfactory_proto::memory::v1::{
-    AcquireWorktreeRequest, GetModuleRequest, IntegrateRequest, ListFilesRequest,
+    AcquireWorktreeRequest, GetModuleRequest, IntegrateRequest, ListFilesRequest, ReadFilesRequest,
     ReleaseWorktreeRequest, WorktreeMode, integrate_response::Result as IntegrateResult,
 };
 use myfactory_proto::tracking::v1::StepStatus;
@@ -205,8 +205,17 @@ async fn split_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             spent_micros: 0,
             settings,
         };
-        let prompt =
-            agents::split_prompt(&plan.module_name, &task, &files, &problem, &task.split_hint);
+        // Lo que ya hay en los ficheros de la tarea: sin esto, quien la quiebra
+        // solo ve nombres y redacta como pendiente lo que ya está escrito.
+        let current = current_contents(ctx, &project, &task.files, &files).await;
+        let prompt = agents::split_prompt(
+            &plan.module_name,
+            &task,
+            &files,
+            &current,
+            &problem,
+            &task.split_hint,
+        );
         let module = plan.module_name.clone();
         agents::plan(&mut caller, &choice, agents::SPLIT_SYSTEM, prompt, |t| {
             agents::check_split(t)?;
@@ -1365,6 +1374,64 @@ async fn block(ctx: &Arc<Ctx>, task: &TaskRow, reason: &str) -> anyhow::Result<O
     )
     .await;
     Ok(Outcome::Stopped)
+}
+
+/// Máximo de bytes por fichero (y en total) del contenido actual que se
+/// enseña al quebrar una tarea.
+const SPLIT_FILE_BYTES: usize = 20_000;
+const SPLIT_TOTAL_BYTES: usize = 120_000;
+
+/// El contenido en main de los ficheros de una tarea que ya existen (los
+/// demás se omiten: ReadFiles falla entero si falta alguno). Si no se puede
+/// leer, vacío: quebrar sigue funcionando solo con los nombres.
+async fn current_contents(
+    ctx: &Arc<Ctx>,
+    project: &str,
+    task_files: &[String],
+    existing: &[String],
+) -> Vec<(String, String)> {
+    let paths: Vec<String> = task_files
+        .iter()
+        .filter(|f| existing.contains(f))
+        .take(50)
+        .cloned()
+        .collect();
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let read = ctx
+        .memory
+        .workspace
+        .clone()
+        .read_files(ReadFilesRequest {
+            project_id: project.to_owned(),
+            commit: String::new(),
+            paths,
+        })
+        .await;
+    let files = match read {
+        Ok(r) => r.into_inner().files,
+        Err(e) => {
+            tracing::warn!(error = %e.message(), "no se pudo leer los ficheros de la tarea");
+            return Vec::new();
+        }
+    };
+    let mut total = 0;
+    let mut out = Vec::new();
+    for f in files {
+        let mut body = String::from_utf8_lossy(&f.content).into_owned();
+        let cut = f.truncated || body.len() > SPLIT_FILE_BYTES;
+        crate::tools::truncate_bytes(&mut body, SPLIT_FILE_BYTES);
+        if cut {
+            body.push_str("\n[… recortado]");
+        }
+        if total + body.len() > SPLIT_TOTAL_BYTES {
+            break;
+        }
+        total += body.len();
+        out.push((f.path, body));
+    }
+    out
 }
 
 /// La tarea ya estaba hecha en el código: se cierra sin commit.
