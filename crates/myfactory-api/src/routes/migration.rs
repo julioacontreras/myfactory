@@ -263,6 +263,30 @@ pub async fn refresh_connector(
     }))
 }
 
+/// Guarda la copia con datos de la BD de un conector legacy (`pg_dump
+/// -Fc`): la que usan Migrar y la fase legacy de la validación. Sustituye la
+/// que hubiera.
+#[utoipa::path(post, path = "/api/projects/{project_id}/connectors/{name}/snapshot", tag = TAG,
+    responses((status = 200, body = crate::routes::databases::Database),
+              (status = 400, body = ErrorBody), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn snapshot_connector(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+) -> ApiResult<Json<crate::routes::databases::Database>> {
+    let d = s
+        .databases
+        .clone()
+        .snapshot_connector(mem::ConnectorRequest {
+            project_id,
+            name,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(d.into()))
+}
+
 /// Lo que hace falta para enlazar un servicio con las BD legacy.
 #[utoipa::path(get, path = "/api/projects/{project_id}/migration/{module}", tag = TAG,
     responses((status = 200, body = ModuleMigration), (status = 404, body = ErrorBody)))]

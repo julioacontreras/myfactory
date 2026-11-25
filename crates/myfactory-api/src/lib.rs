@@ -116,6 +116,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(migration::test_connector))
         .routes(routes!(migration::refresh_connector))
+        .routes(routes!(migration::snapshot_connector))
         .routes(routes!(migration::get_module_migration))
         .routes(routes!(migration::save_module_links))
         .routes(routes!(data::get_service_data))

@@ -264,6 +264,36 @@ async fn connectors_keep_the_url_encrypted() {
         .unwrap()
         .into_inner();
     assert_eq!(db.source, "connection");
+    assert_eq!(db.dump_bytes, 0);
+
+    // La copia con datos, con pg_dump: la que usan Migrar y la validación.
+    let snap = dbs
+        .snapshot_connector(ConnectorRequest {
+            project_id: p.clone(),
+            name: "viva".into(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(snap.dump_bytes > 0, "{snap:?}");
+    let mut stream = dbs
+        .get_database_dump(myfactory_proto::memory::v1::GetDatabaseDumpRequest {
+            project_id: p.clone(),
+            name: "viva".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut head = Vec::new();
+    while let Some(chunk) = stream.message().await.unwrap() {
+        if let Some(myfactory_proto::memory::v1::database_dump_chunk::Payload::Data(d)) =
+            chunk.payload
+        {
+            head.extend(d);
+        }
+    }
+    assert!(head.starts_with(b"PGDMP"), "formato propio de pg_dump");
 
     // Del servicio: solo de un módulo que existe, uno por módulo.
     let err = dbs
@@ -300,6 +330,16 @@ async fn connectors_keep_the_url_encrypted() {
     assert_eq!(tested.last_error, "");
     let err = dbs
         .refresh_connector(ConnectorRequest {
+            project_id: p.clone(),
+            name: "pedidos-db".into(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    // De un servicio no se guarda copia.
+    let err = dbs
+        .snapshot_connector(ConnectorRequest {
             project_id: p.clone(),
             name: "pedidos-db".into(),
             requested_by: "ana".into(),
@@ -492,7 +532,11 @@ async fn service_tables_and_rows() {
         .await
         .unwrap_err();
     assert_eq!(err.code(), Code::NotFound);
-    assert!(err.message().contains("Migrate"), "{}", err.message());
+    assert!(
+        err.message().contains("conector de servicio"),
+        "{}",
+        err.message()
+    );
 
     let schema = format!("data_{}", uuid::Uuid::new_v4().simple());
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(

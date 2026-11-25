@@ -653,6 +653,10 @@ service DatabaseService {
   rpc TestConnector(ConnectorRequest) returns (Connector);
   // Vuelve a leer el schema de un conector legacy (como ConnectDatabase).
   rpc RefreshConnector(ConnectorRequest) returns (Connector);
+  // Guarda la copia con datos de la BD de un conector legacy (pg_dump -Fc):
+  // la que usan Migrar y la fase legacy de la validación. Sustituye la que
+  // hubiera. La BD tiene que estar leída (su schema).
+  rpc SnapshotConnector(ConnectorRequest) returns (Database);
   // Lo que hace falta para enlazar un servicio: sus conectores, las BD
   // legacy con sus tablas, sus términos y lo que ya está enlazado.
   rpc GetModuleMigration(GetModuleMigrationRequest) returns (ModuleMigration);
