@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use myfactory_proto::code::v1::{
     ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetPlanRequest, ListPlansRequest,
-    ListPlansResponse, Plan, RetryTaskRequest, Task, TaskStatus,
+    ListPlansResponse, Plan, RetryTaskRequest, SetTaskCyclesRequest, Task, TaskStatus,
     code_service_server::{CodeService, CodeServiceServer},
 };
 use myfactory_proto::memory::v1::{
@@ -124,6 +124,12 @@ impl FakeCode {
 
 #[tonic::async_trait]
 impl CodeService for FakeCode {
+    async fn set_task_cycles(
+        &self,
+        _: Request<SetTaskCyclesRequest>,
+    ) -> Result<Response<Task>, Status> {
+        Err(Status::unimplemented(""))
+    }
     async fn create_plan(&self, _: Request<CreatePlanRequest>) -> Result<Response<Plan>, Status> {
         Err(Status::unimplemented(""))
     }

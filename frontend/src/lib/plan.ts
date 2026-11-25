@@ -25,6 +25,8 @@ export const PLAN_STATUS: Record<string, { label: string; style: string }> = {
 export const COMPLEXITY_LABEL: Record<string, string> = { low: "Baja", medium: "Media", high: "Alta" };
 
 export const canRetry = (t: CodeTask) => ["blocked", "failed", "cancelled"].includes(t.status);
+/** Sus ciclos se cambian ya (las propuestas, al aprobar; las terminadas, no). */
+export const canSetCycles = (t: CodeTask) => !t.split_requested && !["proposed", "integrated", "split"].includes(t.status);
 export const canCancel = (t: CodeTask) => ["queued", "running", "verifying"].includes(t.status);
 
 /** Se puede quebrar en subtareas: no integrada, ni quebrada, ni quebrándose. */

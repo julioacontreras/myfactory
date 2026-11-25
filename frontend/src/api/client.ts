@@ -325,6 +325,9 @@ export const api = {
   /** Reintenta una tarea; `max_cycles` (1–20) cambia sus ciclos. */
   retryTask: (taskId: string, max_cycles?: number) =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/retry`, max_cycles ? { max_cycles } : {}),
+  /** Cambia los ciclos (1–20) de una tarea aprobada que no ha terminado. */
+  setTaskCycles: (taskId: string, max_cycles: number) =>
+    request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cycles`, { max_cycles }),
   cancelTask: (taskId: string) =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cancel`),
   /** Quiebra una tarea en subtareas; `hint` dice cómo (opcional). */

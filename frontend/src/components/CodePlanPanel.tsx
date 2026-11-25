@@ -13,6 +13,7 @@ import {
   canCancel,
   canStop,
   canRetry,
+  canSetCycles,
   canStart,
   canSplit,
   startBlockedBy,
@@ -133,8 +134,6 @@ function TaskRow({
   // Formulario de quebrar: abierto y la indicación opcional.
   const [splitting, setSplitting] = useState(false);
   const [hint, setHint] = useState("");
-  // Ciclos del reintento: por defecto, los que ya tenía.
-  const [retryCycles, setRetryCycles] = useState(task.max_cycles || defaultCycles);
   const inProgress = task.status === "running" || task.status === "verifying";
   const waiting = waitingOn(task, tasks);
   const stage = taskStage(task, steps);
@@ -289,6 +288,14 @@ function TaskRow({
               label={`Ciclos de la tarea ${task.seq}`}
             />
           )}
+          {!selectable && canSetCycles(task) && (
+            <CyclesSelect
+              value={task.max_cycles || defaultCycles}
+              defaultCycles={defaultCycles}
+              onChange={(n) => act(() => api.setTaskCycles(task.id, n))}
+              label={`Ciclos de la tarea ${task.seq}`}
+            />
+          )}
           {canStart(task) && !task.split_requested && (
             <Button
               onClick={() => act(() => api.startTask(task.id))}
@@ -303,17 +310,9 @@ function TaskRow({
             </Button>
           )}
           {canRetry(task) && !task.split_requested && (
-            <>
-              <CyclesSelect
-                value={retryCycles}
-                defaultCycles={defaultCycles}
-                onChange={setRetryCycles}
-                label={`Ciclos del reintento de la tarea ${task.seq}`}
-              />
-              <Button variant="secondary" onClick={() => act(() => api.retryTask(task.id, retryCycles))}>
-                Reintentar
-              </Button>
-            </>
+            <Button variant="secondary" onClick={() => act(() => api.retryTask(task.id))}>
+              Reintentar
+            </Button>
           )}
           {canSplit(task) && !splitting && (
             <Button

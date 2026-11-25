@@ -4700,6 +4700,64 @@
         }
       }
     },
+    "/api/tasks/{task_id}/cycles": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Cambia los ciclos de una tarea aprobada que no ha terminado. Si está en\nmarcha, cuentan desde el ciclo siguiente.",
+        "operationId": "set_task_cycles",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CyclesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tasks/{task_id}/retry": {
       "post": {
         "tags": [
@@ -5493,6 +5551,19 @@
           "request": {
             "type": "string",
             "description": "Cambio pedido con un prompt sobre el código que ya tiene el módulo.\nVacío o sin cuerpo = el plan completo del módulo."
+          }
+        }
+      },
+      "CyclesIn": {
+        "type": "object",
+        "required": [
+          "max_cycles"
+        ],
+        "properties": {
+          "max_cycles": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ciclos de la tarea (de 1 a 20)."
           }
         }
       },
