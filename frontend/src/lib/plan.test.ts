@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { CodeTask } from "../api/client";
-import { approvable, canStart, canStop, startBlockedBy, toggleSelection, waitingOn } from "./plan";
+import { approvable, canSplit, canStart, canStop, orderTasks, startBlockedBy, toggleSelection, waitingOn } from "./plan";
 
 const task = (seq: number, depends_on: number[] = [], status = "proposed"): CodeTask =>
   ({ seq, depends_on, status }) as unknown as CodeTask;
@@ -45,5 +45,23 @@ describe("empezar una tarea omitida", () => {
     expect(canStart(tasks[0]!)).toBe(false);
     expect(startBlockedBy(tasks[1]!, tasks)).toEqual([1]);
     expect(startBlockedBy(tasks[3]!, tasks)).toEqual([]);
+  });
+});
+
+describe("quebrar", () => {
+  const sub = (seq: number, split_from: number | null, status = "queued") =>
+    ({ seq, depends_on: [], status, split_from, split_requested: false }) as unknown as CodeTask;
+
+  it("pone las subtareas justo después de la tarea de la que salen", () => {
+    const tasks = [sub(1, null, "split"), sub(2, null), sub(3, 1), sub(4, 1, "split"), sub(5, 4), sub(6, 4)];
+    expect(orderTasks(tasks).map((t) => t.seq)).toEqual([1, 3, 4, 5, 6, 2]);
+  });
+
+  it("no se quiebra una integrada, una quebrada ni una que se está quebrando", () => {
+    expect(canSplit(sub(1, null, "running"))).toBe(true);
+    expect(canSplit(sub(1, null, "blocked"))).toBe(true);
+    expect(canSplit(sub(1, null, "integrated"))).toBe(false);
+    expect(canSplit(sub(1, null, "split"))).toBe(false);
+    expect(canSplit({ ...sub(1, null), split_requested: true } as CodeTask)).toBe(false);
   });
 });

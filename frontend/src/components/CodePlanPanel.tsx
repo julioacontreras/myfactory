@@ -14,8 +14,11 @@ import {
   canStop,
   canRetry,
   canStart,
+  canSplit,
   startBlockedBy,
   COMPLEXITY_LABEL,
+  NOT_COUNTED,
+  orderTasks,
   PLAN_STATUS,
   TASK_STATUS,
   toggleSelection,
@@ -23,7 +26,7 @@ import {
 } from "../lib/plan";
 import { ProgressBar, useNow } from "./ProgressBar";
 import { TimingsTable } from "./Timings";
-import { Button, ErrorText } from "./ui";
+import { Button, ErrorText, inputClass } from "./ui";
 
 function Badge({ map, value }: { map: Record<string, { label: string; style: string }>; value: string }) {
   const s = map[value] ?? { label: value, style: "bg-elevated text-muted" };
@@ -93,6 +96,10 @@ function TaskRow({
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Formulario de quebrar: abierto y la indicación opcional.
+  const [splitting, setSplitting] = useState(false);
+  const [hint, setHint] = useState("");
+  const inProgress = task.status === "running" || task.status === "verifying";
   const waiting = waitingOn(task, tasks);
   const stage = taskStage(task, steps);
   const spent = taskSeconds(task, now);
@@ -107,7 +114,7 @@ function TaskRow({
     }
   };
   return (
-    <li className="py-3">
+    <li className={`py-3 ${task.split_from != null ? "pl-6" : ""} ${task.status === "split" ? "opacity-60" : ""}`}>
       <div className="flex items-start gap-3">
         {selectable && (
           <input
@@ -125,11 +132,18 @@ function TaskRow({
               {task.title}
             </button>
             <Badge map={TASK_STATUS} value={task.status} />
+            {task.split_requested && (
+              <span className="inline-flex items-center gap-1.5 rounded bg-violet/20 px-2 py-0.5 text-xs text-[#c4a1ff]">
+                <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-violet" />
+                {inProgress ? "Parando para quebrarla…" : "Quebrando…"}
+              </span>
+            )}
             <TicketLink ticket={ticket} />
             <span className="text-xs text-muted">Complejidad {COMPLEXITY_LABEL[task.complexity] ?? task.complexity}</span>
             {task.depends_on.length > 0 && (
               <span className="text-xs text-muted">· depende de {task.depends_on.join(", ")}</span>
             )}
+            {task.split_from != null && <span className="text-xs text-muted">· sale de la tarea {task.split_from}</span>}
           </div>
           <p className="mt-0.5 text-xs text-muted">
             {task.model && `${task.model} · `}
@@ -193,6 +207,41 @@ function TaskRow({
               </Link>
             </div>
           )}
+          {splitting && (
+            <div className="mt-2 space-y-2 rounded-lg border border-line bg-bg/40 p-3">
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs text-muted">
+                  ¿Cómo quebrarla? (opcional; si lo dejas vacío, decide la IA)
+                </span>
+                <textarea
+                  className={`${inputClass} h-20 text-sm`}
+                  value={hint}
+                  onChange={(e) => setHint(e.target.value)}
+                  placeholder="Por ejemplo: separa la configuración del hash de contraseñas"
+                  aria-label={`Cómo quebrar la tarea ${task.seq}`}
+                />
+              </label>
+              {inProgress && (
+                <p className="text-xs text-warn">Se para la tarea y se descarta lo que lleva hecho en este intento.</p>
+              )}
+              <div className="flex gap-2">
+                <Button
+                  onClick={() =>
+                    act(async () => {
+                      await api.splitTask(task.id, hint.trim());
+                      setSplitting(false);
+                      setHint("");
+                    })
+                  }
+                >
+                  Quebrar
+                </Button>
+                <Button variant="secondary" onClick={() => setSplitting(false)}>
+                  Cerrar
+                </Button>
+              </div>
+            </div>
+          )}
           <ErrorText error={error} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -214,7 +263,7 @@ function TaskRow({
               </select>
             </label>
           )}
-          {canStart(task) && (
+          {canStart(task) && !task.split_requested && (
             <Button
               onClick={() => act(() => api.startTask(task.id))}
               disabled={startBlockedBy(task, tasks).length > 0}
@@ -227,12 +276,21 @@ function TaskRow({
               Start
             </Button>
           )}
-          {canRetry(task) && (
+          {canRetry(task) && !task.split_requested && (
             <Button variant="secondary" onClick={() => act(() => api.retryTask(task.id))}>
               Reintentar
             </Button>
           )}
-          {canCancel(task) && (
+          {canSplit(task) && !splitting && (
+            <Button
+              variant="secondary"
+              onClick={() => setSplitting(true)}
+              title="Divide la tarea en subtareas más pequeñas que la sustituyen"
+            >
+              Quebrar
+            </Button>
+          )}
+          {canCancel(task) && !task.split_requested && (
             <Button variant="secondary" onClick={() => act(() => api.cancelTask(task.id))}>
               Cancelar
             </Button>
@@ -353,7 +411,7 @@ export function CodePlanPanel({
         </span>
         {tasks.length > 0 && !proposed && (
           <span className="text-muted">
-            {counts.integrated ?? 0}/{tasks.filter((t) => t.status !== "skipped").length} integradas
+            {counts.integrated ?? 0}/{tasks.filter((t) => !NOT_COUNTED.has(t.status)).length} integradas
             {counts.blocked ? ` · ${counts.blocked} bloqueadas` : ""}
           </span>
         )}
@@ -422,7 +480,7 @@ export function CodePlanPanel({
       )}
       {tasks.length > 0 && (
         <ol className="divide-y divide-line/60">
-          {tasks.map((t) => (
+          {orderTasks(tasks).map((t) => (
             <TaskRow
               key={t.id}
               task={t}

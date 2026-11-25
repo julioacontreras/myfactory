@@ -32,6 +32,10 @@ service CodeService {
   // Empieza una tarea que no se aprobó (omitida) de un plan ya aprobado: la
   // pone en cola. Sus dependencias tienen que estar integradas o en marcha.
   rpc StartTask(StartTaskRequest) returns (Task);
+  // Quiebra una tarea demasiado grande: la IA la divide en subtareas que la
+  // sustituyen en el plan (si está en marcha, primero se para). Las que
+  // dependían de ella pasan a depender de las subtareas.
+  rpc SplitTask(SplitTaskRequest) returns (Task);
 }
 
 enum PlanStatus {
@@ -54,6 +58,7 @@ enum TaskStatus {
   TASK_STATUS_FAILED = 7;       // error no recuperable
   TASK_STATUS_CANCELLED = 8;
   TASK_STATUS_SKIPPED = 9;      // no aprobada
+  TASK_STATUS_SPLIT = 10;       // quebrada: la sustituyen sus subtareas
 }
 
 message Task {
@@ -84,6 +89,8 @@ message Task {
   int64 review_ms = 24;                   // revisión del diff
   int64 integrate_ms = 25;                // integración en main
   int32 max_cycles = 26;                  // ciclos que puede gastar; 0 = el límite del proyecto
+  bool split_requested = 27;              // se va a quebrar (o se está quebrando)
+  int32 split_from = 28;                  // seq de la tarea de la que sale; 0 = ninguna
 }
 
 message Plan {
@@ -156,6 +163,13 @@ message CancelTaskRequest {
 message StartTaskRequest {
   string task_id = 1;
   string requested_by = 2;
+}
+
+message SplitTaskRequest {
+  string task_id = 1;
+  string requested_by = 2;
+  // Indicación opcional de cómo quebrarla; vacía = decide la IA.
+  string hint = 3;
 }
 
 message StopPlanRequest {

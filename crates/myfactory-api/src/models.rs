@@ -763,7 +763,8 @@ pub struct CodeTask {
     /// low, medium o high.
     pub complexity: String,
     pub depends_on: Vec<i32>,
-    /// proposed, queued, running, verifying, integrated, blocked, failed, cancelled o skipped.
+    /// proposed, queued, running, verifying, integrated, blocked, failed,
+    /// cancelled, skipped o split (quebrada: la sustituyen sus subtareas).
     pub status: String,
     pub status_reason: String,
     pub cycles: i32,
@@ -784,6 +785,10 @@ pub struct CodeTask {
     pub integrate_seconds: f64,
     pub commit: String,
     pub changed_paths: Vec<String>,
+    /// Se va a quebrar (o se está quebrando) en subtareas.
+    pub split_requested: bool,
+    /// seq de la tarea de la que sale, si es una subtarea.
+    pub split_from: Option<i32>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
 }
@@ -801,6 +806,7 @@ impl From<myfactory_proto::code::v1::Task> for CodeTask {
             S::Failed => "failed",
             S::Cancelled => "cancelled",
             S::Skipped => "skipped",
+            S::Split => "split",
             S::Unspecified => "unknown",
         };
         Self {
@@ -830,6 +836,8 @@ impl From<myfactory_proto::code::v1::Task> for CodeTask {
             model: t.model,
             commit: t.commit,
             changed_paths: t.changed_paths,
+            split_requested: t.split_requested,
+            split_from: (t.split_from > 0).then_some(t.split_from),
         }
     }
 }
@@ -921,6 +929,13 @@ pub struct ApproveIn {
     /// límite del proyecto.
     #[serde(default)]
     pub max_cycles: std::collections::HashMap<i32, i32>,
+}
+
+#[derive(Deserialize, ToSchema, Default)]
+pub struct SplitIn {
+    /// Cómo quebrarla (opcional); vacío = decide la IA.
+    #[serde(default)]
+    pub hint: String,
 }
 
 // --- Despliegue ---------------------------------------------------------------

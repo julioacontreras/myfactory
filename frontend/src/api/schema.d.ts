@@ -1467,6 +1467,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/{task_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Quiebra una tarea demasiado grande: la IA la divide en subtareas que la
+         *     sustituyen en el plan (si está en marcha, primero se para). `hint` dice,
+         *     si se quiere, cómo quebrarla.
+         */
+        post: operations["split_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/{task_id}/start": {
         parameters: {
             query?: never;
@@ -1660,9 +1681,19 @@ export interface components {
              * @description Orden en el plan (1, 2, 3...).
              */
             seq: number;
+            /**
+             * Format: int32
+             * @description seq de la tarea de la que sale, si es una subtarea.
+             */
+            split_from?: number | null;
+            /** @description Se va a quebrar (o se está quebrando) en subtareas. */
+            split_requested: boolean;
             /** Format: date-time */
             started_at?: string | null;
-            /** @description proposed, queued, running, verifying, integrated, blocked, failed, cancelled o skipped. */
+            /**
+             * @description proposed, queued, running, verifying, integrated, blocked, failed,
+             *     cancelled, skipped o split (quebrada: la sustituyen sus subtareas).
+             */
             status: string;
             status_reason: string;
             title: string;
@@ -2451,8 +2482,8 @@ export interface components {
             runs: components["schemas"]["ShipRun"][];
         };
         SplitIn: {
-            /** @description El reparto revisado (`split.json`, dbschema/v1). */
-            split: unknown;
+            /** @description Cómo quebrarla (opcional); vacío = decide la IA. */
+            hint?: string;
         };
         /** @description Verificación de un reparto con la IR de cada servicio. */
         SplitVerification: {
@@ -5821,6 +5852,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodeTask"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    split_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SplitIn"] | null;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeTask"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             409: {

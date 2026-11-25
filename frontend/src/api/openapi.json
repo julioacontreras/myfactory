@@ -4739,6 +4739,70 @@
         }
       }
     },
+    "/api/tasks/{task_id}/split": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Quiebra una tarea demasiado grande: la IA la divide en subtareas que la\nsustituyen en el plan (si está en marcha, primero se para). `hint` dice,\nsi se quiere, cómo quebrarla.",
+        "operationId": "split_task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SplitIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeTask"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tasks/{task_id}/start": {
       "post": {
         "tags": [
@@ -5142,7 +5206,8 @@
           "review_seconds",
           "integrate_seconds",
           "commit",
-          "changed_paths"
+          "changed_paths",
+          "split_requested"
         ],
         "properties": {
           "acceptance_criteria": {
@@ -5234,6 +5299,18 @@
             "format": "int32",
             "description": "Orden en el plan (1, 2, 3...)."
           },
+          "split_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "seq de la tarea de la que sale, si es una subtarea."
+          },
+          "split_requested": {
+            "type": "boolean",
+            "description": "Se va a quebrar (o se está quebrando) en subtareas."
+          },
           "started_at": {
             "type": [
               "string",
@@ -5243,7 +5320,7 @@
           },
           "status": {
             "type": "string",
-            "description": "proposed, queued, running, verifying, integrated, blocked, failed, cancelled o skipped."
+            "description": "proposed, queued, running, verifying, integrated, blocked, failed,\ncancelled, skipped o split (quebrada: la sustituyen sus subtareas)."
           },
           "status_reason": {
             "type": "string"
@@ -7461,12 +7538,10 @@
       },
       "SplitIn": {
         "type": "object",
-        "required": [
-          "split"
-        ],
         "properties": {
-          "split": {
-            "description": "El reparto revisado (`split.json`, dbschema/v1)."
+          "hint": {
+            "type": "string",
+            "description": "Cómo quebrarla (opcional); vacío = decide la IA."
           }
         }
       },

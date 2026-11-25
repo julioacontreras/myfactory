@@ -138,6 +138,12 @@ pub struct TaskRow {
     pub commit: String,
     pub changed_paths: Vec<String>,
     pub cancel_requested: bool,
+    /// Se va a quebrar en subtareas (ver [`split`]).
+    pub split_requested: bool,
+    /// Indicación de la persona sobre cómo quebrarla.
+    pub split_hint: String,
+    /// seq de la tarea de la que sale, si es una subtarea.
+    pub split_from: Option<i32>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
 }
@@ -145,7 +151,8 @@ pub struct TaskRow {
 const TASK_COLUMNS: &str = "id, plan_id, project_id, seq, title, description, files, acceptance, \
     complexity, depends_on, status, status_reason, cycles, profile, model, cost_micros, \
     extra_budget_micros, commit, changed_paths, cancel_requested, started_at, finished_at, \
-    tokens_read, tokens_written, program_ms, checks_ms, review_ms, integrate_ms, max_cycles";
+    tokens_read, tokens_written, program_ms, checks_ms, review_ms, integrate_ms, max_cycles, \
+    split_requested, split_hint, split_from";
 
 fn strings(v: serde_json::Value) -> Vec<String> {
     serde_json::from_value(v).unwrap_or_default()
@@ -162,6 +169,7 @@ pub fn task_status(s: &str) -> TaskStatus {
         "failed" => TaskStatus::Failed,
         "cancelled" => TaskStatus::Cancelled,
         "skipped" => TaskStatus::Skipped,
+        "split" => TaskStatus::Split,
         _ => TaskStatus::Unspecified,
     }
 }
@@ -198,6 +206,9 @@ impl TaskRow {
             commit: r.try_get("commit")?,
             changed_paths: strings(r.try_get("changed_paths")?),
             cancel_requested: r.try_get("cancel_requested")?,
+            split_requested: r.try_get("split_requested")?,
+            split_hint: r.try_get("split_hint")?,
+            split_from: r.try_get("split_from")?,
             started_at: r.try_get("started_at")?,
             finished_at: r.try_get("finished_at")?,
         })
@@ -229,6 +240,8 @@ impl TaskRow {
             integrate_ms: self.times.integrate_ms,
             commit: self.commit.clone(),
             changed_paths: self.changed_paths.clone(),
+            split_requested: self.split_requested,
+            split_from: self.split_from.unwrap_or(0),
             started_at: self.started_at.map(timestamp),
             finished_at: self.finished_at.map(timestamp),
         }
@@ -619,7 +632,8 @@ pub async fn get_task(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<TaskRow>> 
 /// Tareas en cola cuyas dependencias ya están integradas, por orden de llegada.
 pub async fn ready_tasks(pool: &PgPool, limit: i64) -> sqlx::Result<Vec<TaskRow>> {
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {TASK_COLUMNS} FROM tasks t WHERE status = 'queued' AND NOT EXISTS ( \
+        "SELECT {TASK_COLUMNS} FROM tasks t WHERE status = 'queued' AND NOT t.split_requested \
+         AND NOT EXISTS ( \
            SELECT 1 FROM tasks d WHERE d.plan_id = t.plan_id AND d.seq = ANY(t.depends_on) \
            AND d.status <> 'integrated') \
          ORDER BY queued_at, seq LIMIT $1"
@@ -664,7 +678,7 @@ pub async fn set_task_status(
 ) -> sqlx::Result<()> {
     let finished = matches!(
         status,
-        "integrated" | "blocked" | "failed" | "cancelled" | "skipped"
+        "integrated" | "blocked" | "failed" | "cancelled" | "skipped" | "split"
     );
     sqlx::query(
         "UPDATE tasks SET status = $2, status_reason = $3, \
@@ -783,6 +797,196 @@ pub async fn cancel_requested(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
         .try_get("cancel_requested")
 }
 
+// --- Quebrar ---------------------------------------------------------------------
+
+/// Estados en los que se puede pedir quebrar una tarea.
+pub const SPLITTABLE: &[&str] = &[
+    "proposed",
+    "queued",
+    "running",
+    "verifying",
+    "blocked",
+    "failed",
+    "cancelled",
+    "skipped",
+];
+
+/// Pide quebrar una tarea: queda marcada (no se despacha) y, si está en
+/// marcha, se le pide que pare. El runner la quiebra cuando está parada.
+/// `false` si su estado no lo permite o ya estaba pedido.
+pub async fn request_split(pool: &PgPool, id: Uuid, hint: &str) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE tasks SET split_requested = true, split_hint = $2, \
+         cancel_requested = cancel_requested OR status IN ('running', 'verifying') \
+         WHERE id = $1 AND NOT split_requested AND status = ANY($3)",
+    )
+    .bind(id)
+    .bind(hint)
+    .bind(SPLITTABLE)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// La siguiente tarea por quebrar que ya está parada.
+pub async fn next_split(pool: &PgPool, skip: &[Uuid]) -> sqlx::Result<Option<TaskRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TASK_COLUMNS} FROM tasks WHERE split_requested \
+         AND status NOT IN ('running', 'verifying') AND NOT (id = ANY($1)) \
+         ORDER BY finished_at NULLS FIRST, seq LIMIT 1"
+    )))
+    .bind(skip)
+    .fetch_optional(pool)
+    .await?
+    .map(|r| TaskRow::from_row(&r))
+    .transpose()
+}
+
+/// No se quiebra: se quita la marca y se dice por qué.
+pub async fn clear_split(pool: &PgPool, id: Uuid, reason: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tasks SET split_requested = false, split_hint = '', cancel_requested = false, \
+         status_reason = $2 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(reason)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Numera las subtareas a partir de `base`: sus dependencias entre ellas
+/// pasan a los seqs nuevos y todas heredan las de la original (`parent_deps`).
+/// Devuelve las subtareas y las «hojas» (las que ninguna otra subtarea
+/// espera), de las que pasan a depender las que esperaban a la original.
+pub fn layout_split(parent_deps: &[i32], base: i32, subs: &[NewTask]) -> (Vec<NewTask>, Vec<i32>) {
+    let new_seq = |local: i32| base + local - 1;
+    let tasks: Vec<NewTask> = subs
+        .iter()
+        .map(|t| {
+            let mut deps: Vec<i32> = parent_deps.to_vec();
+            for d in &t.depends_on {
+                let d = new_seq(*d);
+                if !deps.contains(&d) {
+                    deps.push(d);
+                }
+            }
+            NewTask {
+                seq: new_seq(t.seq),
+                depends_on: deps,
+                ..t.clone()
+            }
+        })
+        .collect();
+    let leaves = subs
+        .iter()
+        .filter(|t| !subs.iter().any(|o| o.depends_on.contains(&t.seq)))
+        .map(|t| new_seq(t.seq))
+        .collect();
+    (tasks, leaves)
+}
+
+/// Quiebra `parent` en `subs` (numeradas 1..n, como las da el planificador):
+/// las subtareas se añaden al final del plan, las tareas que dependían de la
+/// original pasan a depender de las hojas y la original queda en `split`.
+/// Las subtareas quedan propuestas si el plan está pendiente de aprobación,
+/// omitidas si la original lo estaba y, si no, en cola. Devuelve los seqs
+/// nuevos; `None` si la tarea ya no está para quebrar.
+pub async fn split(
+    pool: &PgPool,
+    parent: &TaskRow,
+    subs: &[NewTask],
+) -> sqlx::Result<Option<Vec<i32>>> {
+    let mut tx = pool.begin().await?;
+    let plan_status: String =
+        sqlx::query_scalar("SELECT status FROM plans WHERE id = $1 FOR UPDATE")
+            .bind(parent.plan_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM tasks WHERE id = $1 AND split_requested \
+         AND status NOT IN ('running', 'verifying', 'integrated', 'split') FOR UPDATE",
+    )
+    .bind(parent.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(status) = status else {
+        return Ok(None);
+    };
+    let last: i32 = sqlx::query_scalar(
+        "SELECT seq FROM tasks WHERE plan_id = $1 ORDER BY seq DESC LIMIT 1 FOR UPDATE",
+    )
+    .bind(parent.plan_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let (tasks, leaves) = layout_split(&parent.depends_on, last + 1, subs);
+    let new_status = if plan_status == "proposed" {
+        "proposed"
+    } else if status == "skipped" {
+        "skipped"
+    } else {
+        "queued"
+    };
+    for t in &tasks {
+        sqlx::query(
+            "INSERT INTO tasks (id, plan_id, project_id, seq, title, description, files, acceptance, \
+             complexity, depends_on, status, max_cycles, split_from, queued_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, \
+             CASE WHEN $11 = 'queued' THEN now() END)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(parent.plan_id)
+        .bind(parent.project_id)
+        .bind(t.seq)
+        .bind(&t.title)
+        .bind(&t.description)
+        .bind(serde_json::json!(t.files))
+        .bind(serde_json::json!(t.acceptance))
+        .bind(&t.complexity)
+        .bind(&t.depends_on)
+        .bind(new_status)
+        .bind(parent.max_cycles)
+        .bind(parent.seq)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "UPDATE tasks SET depends_on = array_remove(depends_on, $2) || $3::int[] \
+         WHERE plan_id = $1 AND $2 = ANY(depends_on) AND id <> $4 AND status <> 'integrated'",
+    )
+    .bind(parent.plan_id)
+    .bind(parent.seq)
+    .bind(&leaves)
+    .bind(parent.id)
+    .execute(&mut *tx)
+    .await?;
+    let seqs: Vec<i32> = tasks.iter().map(|t| t.seq).collect();
+    sqlx::query(
+        "UPDATE tasks SET status = 'split', status_reason = $2, split_requested = false, \
+         cancel_requested = false, finished_at = now() WHERE id = $1",
+    )
+    .bind(parent.id)
+    .bind(format!(
+        "Quebrada en las tareas {}",
+        seqs.iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+    .execute(&mut *tx)
+    .await?;
+    if new_status == "queued" {
+        sqlx::query(
+            "UPDATE plans SET status = 'running', updated_at = now() WHERE id = $1 AND status = 'done'",
+        )
+        .bind(parent.plan_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Some(seqs))
+}
+
 /// Gasto total del proyecto en myfactory-code (planificador y tareas).
 pub async fn project_spend(pool: &PgPool, project_id: Uuid) -> sqlx::Result<i64> {
     sqlx::query(
@@ -801,7 +1005,7 @@ pub async fn finish_plans(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
     sqlx::query_scalar(
         "UPDATE plans p SET status = 'done', updated_at = now() WHERE status = 'running' \
          AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.plan_id = p.id \
-                         AND t.status IN ('queued', 'running', 'verifying')) \
+                         AND (t.status IN ('queued', 'running', 'verifying') OR t.split_requested)) \
          RETURNING id",
     )
     .fetch_all(pool)
@@ -903,4 +1107,41 @@ pub async fn reopen_plan(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<()> {
     .execute(pool)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sub(seq: i32, deps: &[i32]) -> NewTask {
+        NewTask {
+            seq,
+            title: format!("t{seq}"),
+            description: String::new(),
+            files: vec![],
+            acceptance: vec![],
+            complexity: "low".into(),
+            depends_on: deps.to_vec(),
+        }
+    }
+
+    #[test]
+    fn layout_split_renumbers_and_inherits_dependencies() {
+        // 1 y 2 en paralelo, 3 espera a las dos; la original esperaba a la 4.
+        let subs = [sub(1, &[]), sub(2, &[]), sub(3, &[1, 2])];
+        let (tasks, leaves) = layout_split(&[4], 11, &subs);
+        let seqs: Vec<i32> = tasks.iter().map(|t| t.seq).collect();
+        assert_eq!(seqs, [11, 12, 13]);
+        assert_eq!(tasks[0].depends_on, [4]);
+        assert_eq!(tasks[1].depends_on, [4]);
+        assert_eq!(tasks[2].depends_on, [4, 11, 12]);
+        assert_eq!(leaves, [13]);
+    }
+
+    #[test]
+    fn layout_split_independent_subtasks_are_all_leaves() {
+        let (tasks, leaves) = layout_split(&[], 5, &[sub(1, &[]), sub(2, &[])]);
+        assert!(tasks.iter().all(|t| t.depends_on.is_empty()));
+        assert_eq!(leaves, [5, 6]);
+    }
 }

@@ -102,6 +102,106 @@ proto/ y src/generated/ del módulo no se tocan: no las pongas en `files`. Si el
 cambiar una regla o el contrato, explica en la descripción que hay que cambiar las reglas y \
 regenerar, y limita la tarea al código que sí se puede tocar.";
 
+/// Quebrar una tarea demasiado grande en subtareas.
+pub const SPLIT_SYSTEM: &str = "Eres el planificador de una fábrica de software. Una tarea \
+de un módulo (<tarea>) es demasiado grande para que un agente la programe y la revise de una \
+vez. La quiebras en subtareas más pequeñas que la sustituyen. Cada subtarea la programa un \
+agente en su propia rama y sin ver el trabajo de las demás hasta que se integren.
+
+El repositorio del proyecto tiene una carpeta por módulo y la carpeta legacy/ con el código \
+importado. Las subtareas solo pueden crear o modificar ficheros dentro de la carpeta del \
+módulo que se indica. legacy/ y los otros módulos son de solo lectura.
+
+Reglas para las subtareas:
+- Entre 2 y 6 subtareas que, juntas, hacen exactamente lo que pedía la tarea: toda su \
+descripción y todos sus criterios de aceptación, sin añadir trabajo nuevo. Cada criterio de \
+la tarea queda en alguna subtarea.
+- Cada subtarea es un cambio coherente y verificable que deja el código compilando y con los \
+tests pasando, y es claramente más pequeña que la tarea original.
+- Si se indica por qué la tarea no salió (<motivo>), quiébrala de modo que ese problema quede \
+aislado en una subtarea pequeña.
+- Si la persona da una indicación de cómo quebrarla (<indicacion>), síguela.
+- `files` lista los ficheros que la subtarea creará o modificará, con rutas relativas a la \
+raíz del repositorio, y todas dentro de la carpeta del módulo. Dos subtareas que tocan los \
+mismos ficheros no pueden ir en paralelo: si una necesita el resultado de otra, ponla en \
+`depends_on`.
+- `acceptance_criteria` son comprobaciones concretas que un revisor puede verificar leyendo \
+el diff o ejecutando los tests.
+- `complexity`: low (cambio local y mecánico), medium (varios ficheros o lógica nueva) o high \
+(diseño, concurrencia, seguridad o cambios transversales).
+- `depends_on` solo puede citar subtareas anteriores de la lista (por su número, empezando \
+en 1). Las dependencias de la tarea original ya están hechas antes de empezar: no las cites.
+- La descripción de cada subtarea explica qué hay que hacer, con los ids de operaciones, \
+reglas y decisiones que cita la tarea original, para que el programador no necesite más \
+contexto.
+- Escribe títulos, descripciones y criterios en español.
+- rules/, proto/ y src/generated/ del módulo no se tocan: no las pongas en `files`.";
+
+/// Máximo de subtareas al quebrar una tarea.
+pub const MAX_SPLIT: usize = 6;
+
+/// Las subtareas de una tarea quebrada: entre 2 y [`MAX_SPLIT`].
+pub fn check_split(tasks: &[NewTask]) -> Result<(), String> {
+    match tasks.len() {
+        0 | 1 => Err("hay que quebrarla en al menos 2 subtareas".into()),
+        n if n > MAX_SPLIT => Err(format!(
+            "demasiadas subtareas ({n}); el máximo es {MAX_SPLIT}"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Contexto para quebrar una tarea: el módulo, sus ficheros, la tarea, por
+/// qué no salió (`problem`, vacío si no se sabe) y la indicación de la
+/// persona (`hint`, vacía si no hay).
+pub fn split_prompt(
+    module_dir: &str,
+    task: &crate::store::TaskRow,
+    files: &[String],
+    problem: &str,
+    hint: &str,
+) -> String {
+    let listing = listing(files);
+    let bullets = |v: &[String]| {
+        v.iter()
+            .map(|x| format!("- {x}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut out = format!(
+        "<modulo>\nCarpeta del módulo: {module_dir}/\n</modulo>\n\n<ficheros>\n{listing}\n</ficheros>\n\n\
+         <tarea>\nTítulo: {}\nComplejidad: {}\n\nDescripción:\n{}\n\nFicheros previstos:\n{}\n\n\
+         Criterios de aceptación:\n{}\n</tarea>\n\n",
+        task.title,
+        task.complexity,
+        task.description.trim(),
+        bullets(&task.files),
+        bullets(&task.acceptance),
+    );
+    if !problem.trim().is_empty() {
+        out.push_str(&format!("<motivo>\n{}\n</motivo>\n\n", problem.trim()));
+    }
+    if !hint.trim().is_empty() {
+        out.push_str(&format!("<indicacion>\n{}\n</indicacion>\n\n", hint.trim()));
+    }
+    out.push_str("Quiebra la tarea en subtareas siguiendo las reglas.");
+    out
+}
+
+/// El listado de ficheros para un prompt (como mucho 1500).
+fn listing(files: &[String]) -> String {
+    let mut listing = files
+        .iter()
+        .take(1500)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if files.len() > 1500 {
+        listing.push_str(&format!("\n[{} ficheros más]", files.len() - 1500));
+    }
+    listing
+}
+
 #[derive(Deserialize, Debug)]
 struct PlannedTask {
     title: String,
@@ -276,12 +376,15 @@ pub fn change_prompt(module_dir: &str, request: &str, files: &[String], rules: &
 }
 
 /// Pide las tareas al planificador. `system` es `PLANNER_SYSTEM` (el plan
-/// completo del módulo) o `CHANGE_SYSTEM` (un cambio pedido).
+/// completo del módulo), `CHANGE_SYSTEM` (un cambio pedido) o `SPLIT_SYSTEM`
+/// (quebrar una tarea). `check` valida las tareas además de `parse_plan`; si
+/// no valen, vuelven al modelo con el motivo.
 pub async fn plan(
     caller: &mut Caller,
     choice: &Choice,
     system: &str,
     prompt: String,
+    check: impl Fn(&[NewTask]) -> Result<(), String>,
 ) -> Result<Vec<NewTask>, CallError> {
     let mut req = Request::new(&choice.model, system);
     req.messages.push(Message::user_text(prompt));
@@ -307,7 +410,7 @@ pub async fn plan(
             }
             _ => {}
         }
-        match parse_plan(&resp.text()) {
+        match parse_plan(&resp.text()).and_then(|t| check(&t).map(|()| t)) {
             Ok(tasks) => return Ok(tasks),
             Err(e) if attempt == 0 => {
                 req.messages.push(resp.message.clone());
@@ -653,6 +756,65 @@ pub async fn review(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_prompt_lleva_la_tarea_el_motivo_y_la_indicacion() {
+        let task = crate::store::TaskRow {
+            id: uuid::Uuid::nil(),
+            plan_id: uuid::Uuid::nil(),
+            project_id: uuid::Uuid::nil(),
+            seq: 1,
+            title: "Base de seguridad".into(),
+            description: "Política y hash".into(),
+            files: vec!["auth/src/hash.rs".into()],
+            acceptance: vec!["r_001_hash".into()],
+            complexity: "medium".into(),
+            depends_on: vec![],
+            status: "blocked".into(),
+            status_reason: String::new(),
+            cycles: 3,
+            max_cycles: 0,
+            profile: String::new(),
+            model: String::new(),
+            cost_micros: 0,
+            tokens_read: 0,
+            tokens_written: 0,
+            times: Default::default(),
+            extra_budget_micros: 0,
+            commit: String::new(),
+            changed_paths: vec![],
+            cancel_requested: false,
+            split_requested: true,
+            split_hint: String::new(),
+            split_from: None,
+            started_at: None,
+            finished_at: None,
+        };
+        let p = split_prompt("auth", &task, &[], "agotó los ciclos", "separa el hash");
+        assert!(p.contains("Título: Base de seguridad"));
+        assert!(p.contains("- auth/src/hash.rs"));
+        assert!(p.contains("- r_001_hash"));
+        assert!(p.contains("<motivo>\nagotó los ciclos"));
+        assert!(p.contains("<indicacion>\nsepara el hash"));
+        let sin = split_prompt("auth", &task, &[], "", " ");
+        assert!(!sin.contains("<motivo>") && !sin.contains("<indicacion>"));
+    }
+
+    #[test]
+    fn check_split_pide_entre_2_y_6_subtareas() {
+        let t = |seq| NewTask {
+            seq,
+            title: "t".into(),
+            description: String::new(),
+            files: vec!["m/a.rs".into()],
+            acceptance: vec![],
+            complexity: "low".into(),
+            depends_on: vec![],
+        };
+        assert!(check_split(&[t(1)]).is_err());
+        assert!(check_split(&[t(1), t(2)]).is_ok());
+        assert!(check_split(&(1..=7).map(t).collect::<Vec<_>>()).is_err());
+    }
 
     #[test]
     fn change_prompt_lleva_el_cambio_y_los_ficheros() {

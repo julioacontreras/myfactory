@@ -22,7 +22,7 @@ export type Flow = {
 };
 
 const STARTED = (t: { started_at?: string | null }) => !!t.started_at;
-const OUT = new Set(["proposed", "skipped", "cancelled"]);
+const OUT = new Set(["proposed", "skipped", "cancelled", "split"]);
 
 /** El plan es posterior a la última aprobación de las reglas. */
 export function planMatchesRules(plan: CodePlan | null, rules: ModuleRules | null): boolean {
