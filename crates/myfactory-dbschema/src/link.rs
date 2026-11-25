@@ -260,11 +260,7 @@ pub fn seed(schema: &Schema, owner: impl Fn(&str) -> Option<String>, targets: &[
 /// Tablas en las que puede ayudar la IA: sin término pero con un módulo con
 /// vocabulario, o con término y atributos y columnas sin enlazar.
 pub fn needs_ai(schema: &Schema, link: &Link, targets: &[Target]) -> Vec<String> {
-    let has_vocabulary = |m: &str| {
-        targets
-            .iter()
-            .any(|t| t.module == m && !t.terms.is_empty())
-    };
+    let has_vocabulary = |m: &str| targets.iter().any(|t| t.module == m && !t.terms.is_empty());
     let mut out = Vec::new();
     for u in &link.unlinked {
         if u.module.as_deref().is_some_and(has_vocabulary) {
@@ -381,7 +377,10 @@ fn check_with<'a>(
                 ));
             }
             if !cols.insert(&c.legacy_column) {
-                out.push(format!("{id}: la columna {} está dos veces", c.legacy_column));
+                out.push(format!(
+                    "{id}: la columna {} está dos veces",
+                    c.legacy_column
+                ));
             }
             if !attrs.insert(&c.attribute) {
                 out.push(format!(
@@ -401,7 +400,10 @@ fn check_with<'a>(
     }
     for u in &link.unlinked {
         if !seen.insert((u.legacy_db.clone(), u.legacy_table.clone())) {
-            out.push(format!("{}: repetida", label(&u.legacy_db, &u.legacy_table)));
+            out.push(format!(
+                "{}: repetida",
+                label(&u.legacy_db, &u.legacy_table)
+            ));
         }
     }
     out
@@ -444,10 +446,7 @@ mod tests {
                         id: "order".into(),
                         name: "Pedido".into(),
                         table: None,
-                        attributes: vec![
-                            attr("user", "ref"),
-                            attr("amount", "decimal"),
-                        ],
+                        attributes: vec![attr("user", "ref"), attr("amount", "decimal")],
                     },
                     TargetTerm {
                         id: "customer".into(),
@@ -482,7 +481,10 @@ mod tests {
         let schema = crate::parse(DDL).schema;
         let link = seed(&schema, owner, &targets());
         let users = link.table("public.users").unwrap();
-        assert_eq!((users.module.as_str(), users.term.as_str()), ("auth", "user"));
+        assert_eq!(
+            (users.module.as_str(), users.term.as_str()),
+            ("auth", "user")
+        );
         let cols: Vec<(&str, &str)> = users
             .columns
             .iter()
@@ -501,7 +503,11 @@ mod tests {
         assert_eq!(clientes.reason, "lo dice el vocabulario");
         assert_eq!(clientes.columns[0].legacy_column, "nombre");
 
-        let audit = link.unlinked.iter().find(|u| u.legacy_table == "public.audit").unwrap();
+        let audit = link
+            .unlinked
+            .iter()
+            .find(|u| u.legacy_table == "public.audit")
+            .unwrap();
         assert!(audit.reason.contains("extrae primero"), "{}", audit.reason);
         assert!(check(&link, &schema, &targets()).is_empty());
     }
@@ -549,9 +555,18 @@ mod tests {
         });
         let problems = check(&link, &schema, &targets()).join("\n");
         assert!(problems.contains("la columna nope no existe"), "{problems}");
-        assert!(problems.contains("user.email sale de dos columnas"), "{problems}");
-        assert!(problems.contains("shop.order: sale de varias tablas"), "{problems}");
-        assert!(problems.contains("public.ghost: no está en el schema"), "{problems}");
+        assert!(
+            problems.contains("user.email sale de dos columnas"),
+            "{problems}"
+        );
+        assert!(
+            problems.contains("shop.order: sale de varias tablas"),
+            "{problems}"
+        );
+        assert!(
+            problems.contains("public.ghost: no está en el schema"),
+            "{problems}"
+        );
         assert!(problems.contains("el término nope no está"), "{problems}");
         // audit estaba en unlinked y ahora también enlazada.
         assert!(problems.contains("public.audit: repetida"), "{problems}");
@@ -581,16 +596,26 @@ mod tests {
             }],
         };
         let mut link = Link::empty();
-        link.tables.push(row("legacy", "public.users", "user", "email"));
-        link.tables.push(row("legacy2", "public.clients", "order", "mail"));
+        link.tables
+            .push(row("legacy", "public.users", "user", "email"));
+        link.tables
+            .push(row("legacy2", "public.clients", "order", "mail"));
         assert!(check_multi(&link, &schemas, &targets()).is_empty());
 
         // La misma tabla en otra BD no es repetida; una columna de otra BD no vale.
-        link.tables.push(row("legacy2", "public.users", "customer", "email"));
-        link.tables.push(row("nope", "public.users", "customer", "email"));
+        link.tables
+            .push(row("legacy2", "public.users", "customer", "email"));
+        link.tables
+            .push(row("nope", "public.users", "customer", "email"));
         let problems = check_multi(&link, &schemas, &targets()).join("\n");
-        assert!(problems.contains("legacy2.public.users: no está en el schema"), "{problems}");
-        assert!(problems.contains("la base de datos nope no existe"), "{problems}");
+        assert!(
+            problems.contains("legacy2.public.users: no está en el schema"),
+            "{problems}"
+        );
+        assert!(
+            problems.contains("la base de datos nope no existe"),
+            "{problems}"
+        );
         assert!(!problems.contains("repetida"), "{problems}");
     }
 }

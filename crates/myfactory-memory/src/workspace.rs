@@ -827,7 +827,13 @@ pub async fn sync_graph(ctx: &Ctx, project: &ProjectRow, from: &str, to: &str, c
         };
         if let Err(e) = ctx
             .graph
-            .sync(&project.graph_database, &project.repo(), to, changed, &links)
+            .sync(
+                &project.graph_database,
+                &project.repo(),
+                to,
+                changed,
+                &links,
+            )
             .await
         {
             tracing::warn!(error = format!("{e:#}"), project = %project.id, "no se pudo actualizar el grafo");

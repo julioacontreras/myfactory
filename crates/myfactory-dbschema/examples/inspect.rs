@@ -14,10 +14,21 @@ fn main() {
         s.enums.len(),
         s.views.len()
     );
-    let no_pk: Vec<String> = s.tables.iter().filter(|t| t.primary_key.is_empty()).map(|t| t.id()).collect();
+    let no_pk: Vec<String> = s
+        .tables
+        .iter()
+        .filter(|t| t.primary_key.is_empty())
+        .map(|t| t.id())
+        .collect();
     println!("sin PK: {no_pk:?}");
     for i in &p.ignored {
-        println!("ignorado: {} × {}{} · {}", i.kind, i.count, if i.unparsed { " (no se entendió)" } else { "" }, i.sample);
+        println!(
+            "ignorado: {} × {}{} · {}",
+            i.kind,
+            i.count,
+            if i.unparsed { " (no se entendió)" } else { "" },
+            i.sample
+        );
     }
     for w in &p.warnings {
         println!("aviso: {w}");

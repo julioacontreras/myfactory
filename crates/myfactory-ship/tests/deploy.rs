@@ -442,11 +442,7 @@ async fn deploys_over_ssh() {
     // Los logs del proyecto van antes del módulo.
     assert!(scripts[2].contains("echo sin-logs"), "{}", scripts[2]);
     let up = scripts[3];
-    assert!(
-        up.contains("docker network create 'tienda-net'"),
-        "{}",
-        up
-    );
+    assert!(up.contains("docker network create 'tienda-net'"), "{}", up);
     assert!(up.contains(&format!(
         "cd 'myfactory/tienda/web/releases/{}/web'",
         d.release
