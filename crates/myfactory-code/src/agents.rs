@@ -113,11 +113,15 @@ importado. Las subtareas solo pueden crear o modificar ficheros dentro de la car
 módulo que se indica. legacy/ y los otros módulos son de solo lectura.
 
 Reglas para las subtareas:
-- Entre 2 y 6 subtareas que, juntas, hacen exactamente lo que pedía la tarea: toda su \
-descripción y todos sus criterios de aceptación, sin añadir trabajo nuevo. Cada criterio de \
-la tarea queda en alguna subtarea.
+- Entre 2 y 6 subtareas que, juntas, hacen exactamente lo que falta de la tarea: toda su \
+descripción y todos sus criterios de aceptación que aún no se cumplen, sin añadir trabajo \
+nuevo. Cada uno de esos criterios queda en alguna subtarea.
 - Cada subtarea es un cambio coherente y verificable que deja el código compilando y con los \
 tests pasando, y es claramente más pequeña que la tarea original.
+- <contenido_actual> trae los ficheros de la tarea tal como están ahora. Parte de lo que \
+pedía puede estar ya hecho: no hagas subtareas para eso, y redacta cada subtarea desde lo que \
+hay (\"añade X a mod.rs\", no \"crea mod.rs\" si ya existe). Un criterio que ya se cumple no \
+hace falta repartirlo.
 - Si se indica por qué la tarea no salió (<motivo>), quiébrala de modo que ese problema quede \
 aislado en una subtarea pequeña.
 - Si la persona da una indicación de cómo quebrarla (<indicacion>), síguela.
@@ -158,6 +162,7 @@ pub fn split_prompt(
     module_dir: &str,
     task: &crate::store::TaskRow,
     files: &[String],
+    current: &[(String, String)],
     problem: &str,
     hint: &str,
 ) -> String {
@@ -178,6 +183,13 @@ pub fn split_prompt(
         bullets(&task.files),
         bullets(&task.acceptance),
     );
+    if !current.is_empty() {
+        out.push_str("<contenido_actual>\n");
+        for (path, body) in current {
+            out.push_str(&format!("<fichero ruta=\"{path}\">\n{body}\n</fichero>\n"));
+        }
+        out.push_str("</contenido_actual>\n\n");
+    }
     if !problem.trim().is_empty() {
         out.push_str(&format!("<motivo>\n{}\n</motivo>\n\n", problem.trim()));
     }
@@ -1019,14 +1031,23 @@ mod tests {
             started_at: None,
             finished_at: None,
         };
-        let p = split_prompt("auth", &task, &[], "agotó los ciclos", "separa el hash");
+        let p = split_prompt(
+            "auth",
+            &task,
+            &[],
+            &[("auth/src/hash.rs".into(), "pub fn hash() {}".into())],
+            "agotó los ciclos",
+            "separa el hash",
+        );
         assert!(p.contains("Título: Base de seguridad"));
         assert!(p.contains("- auth/src/hash.rs"));
         assert!(p.contains("- r_001_hash"));
         assert!(p.contains("<motivo>\nagotó los ciclos"));
         assert!(p.contains("<indicacion>\nsepara el hash"));
-        let sin = split_prompt("auth", &task, &[], "", " ");
+        assert!(p.contains("<fichero ruta=\"auth/src/hash.rs\">\npub fn hash() {}"));
+        let sin = split_prompt("auth", &task, &[], &[], "", " ");
         assert!(!sin.contains("<motivo>") && !sin.contains("<indicacion>"));
+        assert!(!sin.contains("<contenido_actual>"));
     }
 
     #[test]
