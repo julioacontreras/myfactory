@@ -202,6 +202,7 @@ export function ServiceMigration({
     },
     link: {
       tables: mig?.link.tables.length ?? 0,
+      unready: sources.filter((n) => !mig?.databases.find((d) => d.name === n)?.approved || !info(n)?.dump_bytes),
       dirty: !!dirty,
       problems: mig?.problems.length ?? 0,
       notGenerated: sources.filter((n) => !generatedFor(info(n), module)),
