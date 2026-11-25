@@ -1,9 +1,10 @@
-// Flujo de un módulo: Rules → Plan → Code, cada paso con su estado y, bajo el
-// paso en curso, su acción. Pulsar un paso elige sus detalles, que la página
-// muestra debajo.
+// Flujo en pasos (Rules → Plan → Code de un módulo, Configurar → Linkar →
+// Migrar de una migración), cada paso con su estado y, bajo el paso en curso,
+// su acción. Pulsar un paso elige sus detalles, que la página muestra debajo;
+// uno que aún no toca (pending) no se puede elegir si `lockPending`.
 import { Fragment } from "react";
 
-import type { Flow, Stage, StageId, StageState } from "../lib/moduleFlow";
+import type { Stage, StageState } from "../lib/moduleFlow";
 import { Button, Card } from "./ui";
 
 export type FlowAction = {
@@ -63,14 +64,16 @@ function Arrow({ active }: { active: boolean }) {
   );
 }
 
-function StageColumn({
+function StageColumn<Id extends string>({
   stage,
   selected,
+  locked,
   onSelect,
   action,
 }: {
-  stage: Stage;
+  stage: Stage<Id>;
   selected: boolean;
+  locked: boolean;
   onSelect: () => void;
   action: FlowAction | null;
 }) {
@@ -79,9 +82,14 @@ function StageColumn({
       <button
         type="button"
         onClick={onSelect}
+        disabled={locked}
         aria-pressed={selected}
-        title={`${STATE_HELP[stage.state]}. Ver los detalles de ${stage.label}`}
-        className={`flex flex-col items-center gap-2 rounded-xl px-4 py-2 transition-colors hover:bg-elevated ${selected ? "bg-elevated" : ""}`}
+        title={
+          locked
+            ? `${STATE_HELP[stage.state]}: ${stage.detail}`
+            : `${STATE_HELP[stage.state]}. Ver los detalles de ${stage.label}`
+        }
+        className={`flex flex-col items-center gap-2 rounded-xl px-4 py-2 transition-colors enabled:hover:bg-elevated disabled:cursor-not-allowed ${selected ? "bg-elevated" : ""}`}
       >
         <span className={`text-lg ${stage.state === "pending" ? "text-muted" : "font-medium"}`}>{stage.label}</span>
         <Node state={stage.state} />
@@ -107,24 +115,29 @@ function StageColumn({
   );
 }
 
-export function ModuleFlow({
+export function ModuleFlow<Id extends string>({
   flow,
   selected,
   onSelect,
   action,
+  label = "Flujo de generación del módulo",
+  lockPending = false,
 }: {
-  flow: Flow;
-  selected: StageId;
-  onSelect: (id: StageId) => void;
+  flow: { stages: Stage<Id>[]; current: Id };
+  selected: Id;
+  onSelect: (id: Id) => void;
   /** Acción del paso en curso (`flow.current`), o null si no hay ninguna. */
   action: FlowAction | null;
+  label?: string;
+  /** Los pasos que aún no tocan no se pueden elegir. */
+  lockPending?: boolean;
 }) {
   return (
     <Card>
       <div
         className="overflow-x-auto rounded-lg bg-[radial-gradient(var(--color-line)_1px,transparent_1px)] [background-size:24px_24px] px-2 py-6"
         role="group"
-        aria-label="Flujo de generación del módulo"
+        aria-label={label}
       >
         <div className="mx-auto flex max-w-4xl items-start">
           {flow.stages.map((stage, i) => (
@@ -133,6 +146,7 @@ export function ModuleFlow({
               <StageColumn
                 stage={stage}
                 selected={selected === stage.id}
+                locked={lockPending && stage.state === "pending"}
                 onSelect={() => onSelect(stage.id)}
                 action={stage.id === flow.current ? action : null}
               />

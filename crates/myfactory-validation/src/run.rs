@@ -677,13 +677,15 @@ impl Runner {
         running: &mut Running,
     ) -> Result<(), String> {
         let data = ctx.scratch.join(format!(".validation/{phase}"));
-        let _ = std::fs::remove_dir_all(&data);
         std::fs::create_dir_all(&data).map_err(|e| format!("{}: {e}", data.display()))?;
         // 1. Bases de datos y demás servicios de apoyo.
         let mut addrs = Vec::new();
         for s in st.by_role(stack::Role::Backing) {
             let mut extra = BTreeMap::new();
             if s.image.starts_with("postgres") {
+                // De cero, pero solo las que arranca: las de los módulos que
+                // no se validan ahora siguen para Data y Migrar en develop.
+                let _ = std::fs::remove_dir_all(data.join(&s.name));
                 extra.insert(
                     "PGDATA",
                     format!("{WORKDIR}/.validation/{phase}/{}", s.name),

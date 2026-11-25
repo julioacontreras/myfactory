@@ -29,10 +29,52 @@ fn db(e: sqlx::Error) -> Status {
     Status::internal("error de base de datos")
 }
 
-fn data_status(e: devdata::DataError) -> Status {
-    match e {
-        devdata::DataError::NotFound(m) => Status::not_found(m),
-        devdata::DataError::Failed(m) => Status::failed_precondition(m),
+/// Por qué `module` no tiene base de datos, según la última validación en
+/// la que entró: no compiló, se canceló o falló antes de la fase stack.
+pub(crate) fn no_database_reason(module: &str, last: Option<&store::ValidationRow>) -> String {
+    let hint = "valida el proyecto con su fase stack";
+    let Some(row) = last else {
+        return format!("{module} no tiene base de datos: no se ha validado todavía; {hint}");
+    };
+    let when = row.created_at.format("%Y-%m-%d %H:%M UTC");
+    let mo = row
+        .result
+        .as_ref()
+        .and_then(|r| r.modules.iter().find(|m| m.module == module));
+    let why = match (row.status.as_str(), mo) {
+        (_, Some(m)) if !m.built && !m.build_output.is_empty() => {
+            format!("{module} no compiló")
+        }
+        ("cancelled", _) => "se canceló".to_owned(),
+        ("error", _) if !row.error.is_empty() => format!("falló: {}", row.error),
+        _ => "no llegó a la fase stack".to_owned(),
+    };
+    format!(
+        "{module} no tiene base de datos: en la última validación ({when}) {why}, así que no se creó; arréglalo y {hint}"
+    )
+}
+
+impl Validator {
+    async fn data_status(&self, project_id: &str, e: devdata::DataError) -> Status {
+        match e {
+            devdata::DataError::NotFound(m) => Status::not_found(m),
+            devdata::DataError::Failed(m) => Status::failed_precondition(m),
+            devdata::DataError::NoDatabase(module) => {
+                let rows = match uuid(project_id, "project_id") {
+                    Ok(id) => store::list(&self.ctx.pool, id, None, 50)
+                        .await
+                        .unwrap_or_default(),
+                    Err(_) => Vec::new(),
+                };
+                // La última en la que entró el módulo.
+                let last = rows.iter().find(|r| {
+                    r.result
+                        .as_ref()
+                        .is_some_and(|o| o.modules.iter().any(|m| m.module == module))
+                });
+                Status::not_found(no_database_reason(&module, last))
+            }
+        }
     }
 }
 
@@ -190,8 +232,11 @@ impl ValidationService for Validator {
             .ctx
             .devdata
             .tables(&self.ctx.runner, &req.project_id, &module)
-            .await
-            .map_err(data_status)?;
+            .await;
+        let body = match body {
+            Ok(b) => b,
+            Err(e) => return Err(self.data_status(&req.project_id, e).await),
+        };
         Ok(Response::new(ServiceData {
             module,
             data_json: body.to_string(),
@@ -216,8 +261,11 @@ impl ValidationService for Validator {
                 req.limit,
                 req.offset,
             )
-            .await
-            .map_err(data_status)?;
+            .await;
+        let body = match body {
+            Ok(b) => b,
+            Err(e) => return Err(self.data_status(&req.project_id, e).await),
+        };
         Ok(Response::new(ServiceRows {
             rows_json: body.to_string(),
         }))
@@ -244,11 +292,59 @@ impl ValidationService for Validator {
                 &module,
                 sources,
             )
-            .await
-            .map_err(data_status)?;
+            .await;
+        let body = match body {
+            Ok(b) => b,
+            Err(e) => return Err(self.data_status(&req.project_id, e).await),
+        };
         Ok(Response::new(MigrateServiceResponse {
             module,
             report_json: body.to_string(),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(status: &str, module: Option<(&str, bool, &str)>) -> store::ValidationRow {
+        store::ValidationRow {
+            id: Uuid::nil(),
+            project_id: Uuid::nil(),
+            module_ids: Vec::new(),
+            status: status.into(),
+            requested_by: String::new(),
+            commit: String::new(),
+            error: String::new(),
+            stage: String::new(),
+            result: module.map(|(m, built, out)| store::Outcome {
+                modules: vec![store::ModuleOut {
+                    module: m.into(),
+                    built,
+                    build_output: out.into(),
+                    ..Default::default()
+                }],
+                cases: Vec::new(),
+            }),
+            passed: 0,
+            failed: 0,
+            skipped: 0,
+            cancel_requested: false,
+            created_at: chrono::DateTime::from_timestamp(0, 0).unwrap(),
+            started_at: None,
+            finished_at: None,
+        }
+    }
+
+    #[test]
+    fn sin_base_de_datos_dice_por_que() {
+        assert!(no_database_reason("auth", None).contains("no se ha validado todavía"));
+        let r = row("failed", Some(("auth", false, "error[E0609]")));
+        assert!(no_database_reason("auth", Some(&r)).contains("auth no compiló"));
+        let r = row("cancelled", Some(("auth", true, "")));
+        assert!(no_database_reason("auth", Some(&r)).contains("se canceló"));
+        let r = row("failed", Some(("auth", true, "")));
+        assert!(no_database_reason("auth", Some(&r)).contains("no llegó a la fase stack"));
     }
 }
