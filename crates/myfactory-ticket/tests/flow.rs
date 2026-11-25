@@ -151,6 +151,12 @@ impl CodeService for FakeCode {
         let r = r.into_inner();
         self.record("cancel", &r.task_id, &r.requested_by)
     }
+    async fn split_task(
+        &self,
+        _: Request<myfactory_proto::code::v1::SplitTaskRequest>,
+    ) -> Result<Response<Task>, Status> {
+        Err(Status::unimplemented("split_task"))
+    }
     async fn start_task(
         &self,
         _: Request<myfactory_proto::code::v1::StartTaskRequest>,

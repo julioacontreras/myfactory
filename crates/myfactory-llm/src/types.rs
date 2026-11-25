@@ -163,6 +163,22 @@ pub struct Response {
     pub content: Vec<Block>,
     /// Mensaje del asistente tal como hay que devolverlo en el historial.
     pub message: Message,
+    /// Lo que el proveedor cuenta de la llamada, si lo cuenta.
+    pub stats: CallStats,
+}
+
+/// Datos de una llamada que da el proveedor (para ver dónde se va el
+/// tiempo). `None` si no los da.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CallStats {
+    /// Tokens de razonamiento (incluidos en `usage.output_tokens`).
+    pub thinking_tokens: Option<u64>,
+    /// Tiempo dentro de la API (sin el arranque del cliente).
+    pub api_ms: Option<u64>,
+    /// Hasta el primer token.
+    pub ttft_ms: Option<u64>,
+    /// Vueltas internas del cliente (Claude Code da una más para la salida estructurada).
+    pub internal_turns: Option<u64>,
 }
 
 impl Response {

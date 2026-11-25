@@ -310,6 +310,7 @@ pub fn parse_response(
             role: Role::Assistant,
             content: history_blocks(content_json),
         },
+        stats: Default::default(),
     })
 }
 
