@@ -137,6 +137,85 @@ pub fn no_dump(db: &str) -> String {
     )
 }
 
+/// Los avisos de `pg_restore`, resumidos: las extensiones que no tiene la
+/// base de datos del servicio (y lo que falla por ellas) en una línea, y
+/// cuántos errores más hubo con el primero de ellos.
+pub fn restore_warnings(stderr: &str) -> String {
+    use std::collections::BTreeSet;
+    static EXT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"extension "([^"]+)" (is not available|does not exist)"#)
+            .expect("regex válida")
+    });
+    let mut extensions = BTreeSet::new();
+    let mut others = Vec::new();
+    let mut by_extension = 0;
+    // Cada error de pg_restore empieza por "pg_restore: error:"; sus líneas
+    // siguientes (DETAIL, HINT, Command was) van con él.
+    for block in stderr.split("pg_restore: ").filter(|b| !b.trim().is_empty()) {
+        let block = block.trim();
+        if !block.starts_with("error:") && !block.starts_with("warning:") {
+            continue;
+        }
+        let names: Vec<String> = EXT
+            .captures_iter(block)
+            .map(|c| c[1].to_owned())
+            .collect();
+        if !names.is_empty() {
+            extensions.extend(names);
+            by_extension += 1;
+        } else if !extensions.is_empty() && block.contains("does not exist") {
+            // Un tipo de la extensión que falta, o lo que cuelga de una tabla
+            // que no se creó por ella (índices, claves, filas).
+            by_extension += 1;
+        } else if !block.starts_with("warning: errors ignored on restore") {
+            others.push(block.lines().next().unwrap_or_default().to_owned());
+        }
+    }
+    let mut out = Vec::new();
+    if !extensions.is_empty() {
+        let list: Vec<&str> = extensions.iter().map(String::as_str).collect();
+        out.push(format!(
+            "la base de datos del servicio no tiene la extensión {} ({by_extension} errores): \
+             no se cargan las tablas ni columnas que la usan",
+            list.join(", ")
+        ));
+    }
+    match others.as_slice() {
+        [] => {}
+        [one] => out.push(short(one, 300)),
+        [first, rest @ ..] => out.push(format!(
+            "{} errores más; el primero: {}",
+            rest.len() + 1,
+            short(first, 300)
+        )),
+    }
+    out.join(". ")
+}
+
+/// Un error del script, con lo que hay que hacer si es que falta una tabla:
+/// en el servicio (su código es anterior a sus reglas) o en la copia legacy.
+pub fn script_error(message: &str) -> String {
+    static MISSING: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"relation "([^"]+)" does not exist"#).expect("regex válida")
+    });
+    let Some(c) = MISSING.captures(message) else {
+        return message.to_owned();
+    };
+    let table = &c[1];
+    let hint = if table.starts_with("legacy") {
+        format!(
+            "la copia legacy no tiene la tabla {table}: vuelve a guardar la copia con datos o \
+             revisa el enlace"
+        )
+    } else {
+        format!(
+            "el servicio no tiene la tabla {table}: su código es anterior a sus reglas. \
+             Regenera su código (Code) y valida el proyecto antes de migrar"
+        )
+    };
+    format!("{hint} ({message})")
+}
+
 /// Recorta un texto largo (la salida de pg_restore, un error de SQL).
 pub fn short(s: &str, max: usize) -> String {
     let s = s.trim();
@@ -272,7 +351,10 @@ mod run {
         let warnings = if output.status.success() {
             String::new()
         } else {
-            short(&scrub(&String::from_utf8_lossy(&output.stderr), url), 600)
+            short(
+                &restore_warnings(&scrub(&String::from_utf8_lossy(&output.stderr), url)),
+                600,
+            )
         };
         let after = schemas(&mut conn).await?;
         for stmt in renames(db, &before, &after) {
@@ -298,7 +380,7 @@ mod run {
         sqlx::raw_sql(sqlx::AssertSqlSafe(source.sql.clone()))
             .execute(&mut conn)
             .await
-            .map_err(|e| short(&scrub(&e.to_string(), url), 1000))?;
+            .map_err(|e| script_error(&short(&scrub(&e.to_string(), url), 1000)))?;
         let mut out = Vec::new();
         for c in &source.checks {
             let mut r = CheckResult {
@@ -423,6 +505,40 @@ mod tests {
                 "ALTER SCHEMA \"billing\" RENAME TO \"legacy__tienda__billing\"",
             ]
         );
+    }
+
+    #[test]
+    fn pg_restore_warnings_in_one_line() {
+        let stderr = "pg_restore: error: could not execute query: ERROR:  extension \"vector\" is not available\n\
+DETAIL:  Could not open extension control file\n\
+Command was: CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;\n\
+pg_restore: error: could not execute query: ERROR:  extension \"vector\" does not exist\n\
+Command was: COMMENT ON EXTENSION vector IS 'x';\n\
+pg_restore: error: could not execute query: ERROR:  type \"public.vector\" does not exist\n\
+Command was: CREATE TABLE public.docs (e public.vector(3));\n\
+pg_restore: error: could not execute query: ERROR:  relation \"public.docs\" does not exist\n\
+Command was: CREATE INDEX docs_e ON public.docs (e);\n\
+pg_restore: warning: errors ignored on restore: 4\n";
+        assert_eq!(
+            restore_warnings(stderr),
+            "la base de datos del servicio no tiene la extensión vector (4 errores): \
+             no se cargan las tablas ni columnas que la usan"
+        );
+        let other = "pg_restore: error: could not execute query: ERROR:  role \"x\" does not exist\n";
+        assert_eq!(
+            restore_warnings(other),
+            "error: could not execute query: ERROR:  role \"x\" does not exist"
+        );
+    }
+
+    #[test]
+    fn missing_table_says_what_to_do() {
+        let e = script_error("relation \"auth.auth_user\" does not exist at line 1428");
+        assert!(e.starts_with("el servicio no tiene la tabla auth.auth_user"), "{e}");
+        assert!(e.contains("Regenera su código"), "{e}");
+        let e = script_error("relation \"legacy__maia.users\" does not exist");
+        assert!(e.starts_with("la copia legacy no tiene"), "{e}");
+        assert_eq!(script_error("syntax error"), "syntax error");
     }
 
     #[test]
