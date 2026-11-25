@@ -10,7 +10,7 @@ export type StageId = "rules" | "plan" | "code";
 /** pending: aún no toca · todo: le toca a la persona · running: trabajando · done · error. */
 export type StageState = "pending" | "todo" | "running" | "done" | "error";
 
-export type Stage = { id: StageId; label: string; state: StageState; detail: string };
+export type Stage<Id extends string = StageId> = { id: Id; label: string; state: StageState; detail: string };
 
 export type Flow = {
   stages: Stage[];

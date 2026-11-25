@@ -1,21 +1,29 @@
-// Migración por servicio: se elige el servicio y se ven sus conectores, las
-// tablas legacy (de una o varias BD) que llenan las suyas y, por tabla, de
-// qué columna sale cada campo. Se guarda en la base de datos de myfactory y
-// se reutiliza cada vez que se vuelve a generar la migración.
-import { useCallback, useEffect, useMemo, useState } from "react";
+// Migración por servicio, en tres etapas que se desbloquean en orden:
+// 1. Configurar: conectores, reparto aprobado de cada BD legacy que da tablas
+//    al servicio y su copia con datos.
+// 2. Linkar: qué tablas legacy llenan las del servicio y de qué columna sale
+//    cada campo (se guarda en myfactory) y la migración generada.
+// 3. Migrar: los datos a la BD del servicio (develop o production).
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { api, type Analysis, type Connector, type Module, type Step } from "../../api/client";
+import { api, type Analysis, type Connector, type Database, type Module, type Step } from "../../api/client";
+import { migrationFlow, type MigrationStageId } from "../../lib/migrationFlow";
 import {
   moduleSuggestions,
   type Link,
   type LinkReport,
   type ModuleMigration,
 } from "../../lib/dbschema";
+import { ModuleFlow, type FlowAction } from "../ModuleFlow";
 import { Button, Card, ErrorText, inputClass } from "../ui";
 import { ConnectorsCard } from "./ConnectorsCard";
 import { FieldsCard } from "./FieldsCard";
 import type { LinkPair } from "./keys";
+import { MigrateCard, type MigrateState } from "./MigrateCard";
 import { TablesCard } from "./TablesCard";
+
+const generatedFor = (d: Database | undefined, module: string) =>
+  !!d?.migration_files.some((f) => f.endsWith(`/migration/${module}.sql`));
 
 const ACTIVE = new Set(["queued", "running"]);
 const LINK_PATH = /^databases\/[^/]+\/link$/;
@@ -25,13 +33,21 @@ export function ServiceMigration({
   modules,
   initialModule,
   steps,
+  databases,
+  reparto,
   onImported,
+  onDatabasesChanged,
 }: {
   projectId: string;
   modules: Module[];
   initialModule: string | null;
   steps: Step[];
+  /** Las BD legacy (reparto aprobado, copia con datos, migración escrita). */
+  databases: Database[];
+  /** El reparto de cada BD legacy (de la página): va en Configurar. */
+  reparto: ReactNode;
   onImported: (name: string, a: Analysis) => void;
+  onDatabasesChanged: () => void;
 }) {
   const [module, setModule] = useState<string>(
     () => (initialModule && modules.some((m) => m.name === initialModule) ? initialModule : modules[0]?.name) ?? "",
@@ -48,6 +64,10 @@ export function ServiceMigration({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [written, setWritten] = useState<string[]>([]);
+  // Enlace guardado después de generar: la migración ya no es la suya.
+  const [stale, setStale] = useState(false);
+  const [picked, setPicked] = useState<MigrationStageId | null>(null);
+  const [migrated, setMigrated] = useState<MigrateState>({ state: "idle" });
 
   const loadConnectors = useCallback(
     () => api.listConnectors(projectId).then((r) => setConnectors(r.connectors)),
@@ -86,8 +106,22 @@ export function ServiceMigration({
     setLink(null);
     setSelected(null);
     setWritten([]);
+    setStale(false);
+    setPicked(null);
+    setMigrated({ state: "idle" });
     loadMig().catch((e: Error) => setError(e.message));
   }, [loadMig]);
+
+  // Un reparto aprobado o una copia guardada (en Configurar) cambian lo que
+  // se puede enlazar: se recarga, sin pisar un enlace a medio editar.
+  const dbSignature = databases.map((d) => `${d.name}:${d.approved_at ?? ""}:${d.dump_bytes}`).join("|");
+  const editing = useRef(false);
+  const seen = useRef(dbSignature);
+  useEffect(() => {
+    if (seen.current === dbSignature) return;
+    seen.current = dbSignature;
+    if (!editing.current) loadMig().catch((e: Error) => setError(e.message));
+  }, [dbSignature, loadMig]);
 
   // Cuando acaba un análisis de enlace (o de una BD), se recarga.
   const finished = useMemo(
@@ -107,6 +141,7 @@ export function ServiceMigration({
     [mig, link, reports],
   );
   const dirty = mig && link && JSON.stringify(link) !== JSON.stringify(mig.link);
+  editing.current = !!dirty;
 
   const run = async (what: string, f: () => Promise<void>) => {
     setBusy(what);
@@ -126,6 +161,7 @@ export function ServiceMigration({
       const m = r.migration as unknown as ModuleMigration;
       setMig(m);
       setLink(m.link);
+      setStale(true);
     });
   const relink = () =>
     run("relink", async () => {
@@ -147,9 +183,62 @@ export function ServiceMigration({
         files.push(...d.migration_files.filter((f) => f.endsWith(`/${module}.sql`) || f.endsWith("README.md")));
       }
       setWritten(files);
+      setStale(false);
+      onDatabasesChanged();
     });
 
   const ownConnector = connectors.find((c) => c.kind === "service" && c.module === module);
+  const moduleId = modules.find((m) => m.name === module)?.id ?? "";
+
+  // Lo que decide cada paso.
+  const relevant = (mig?.databases ?? []).filter((d) => d.owned.length > 0);
+  const info = (name: string) => databases.find((d) => d.name === name);
+  const flow = migrationFlow({
+    loading: !mig,
+    configure: {
+      relevant: relevant.map((d) => d.name),
+      notApproved: relevant.filter((d) => !d.approved).map((d) => d.name),
+      noDump: relevant.filter((d) => !info(d.name)?.dump_bytes).map((d) => d.name),
+    },
+    link: {
+      tables: mig?.link.tables.length ?? 0,
+      dirty: !!dirty,
+      problems: mig?.problems.length ?? 0,
+      notGenerated: sources.filter((n) => !generatedFor(info(n), module)),
+      stale,
+      aiRunning: aiRunning || busy === "relink",
+    },
+    migrate: migrated,
+  });
+  const stageOf = (id: MigrationStageId) => flow.stages.find((s) => s.id === id)!;
+  // Sin elegir (o si lo elegido aún no toca), el paso en curso.
+  const shown: MigrationStageId =
+    picked && stageOf(picked).state !== "pending" ? picked : flow.current;
+
+  // La acción del paso en curso.
+  const action: FlowAction | null = (() => {
+    if (flow.current !== "link" || !mig) return null;
+    if (dirty)
+      return {
+        label: busy === "save" ? "Guardando…" : "Guardar enlace",
+        onClick: () => {
+          setPicked("link");
+          save();
+        },
+        disabled: busy !== null,
+      };
+    if (stageOf("link").state === "todo" && mig.link.tables.length > 0)
+      return {
+        label: busy === "migration" ? "Generando…" : "Generar migración",
+        onClick: () => {
+          setPicked("link");
+          generate();
+        },
+        disabled: busy !== null || unapproved.length > 0,
+        title: unapproved.length ? `Sin reparto aprobado: ${unapproved.join(", ")}` : undefined,
+      };
+    return null;
+  })();
 
   if (modules.length === 0)
     return (
@@ -164,6 +253,7 @@ export function ServiceMigration({
           aria-label="Servicio"
           className={`${inputClass} w-72 font-semibold`}
           value={module}
+          disabled={migrated.state === "running"}
           onChange={(e) => {
             if (dirty && !window.confirm("Hay cambios sin guardar en este servicio. ¿Cambiar de servicio?")) return;
             setModule(e.target.value);
@@ -183,35 +273,64 @@ export function ServiceMigration({
             "sin conector"
           )}
         </span>
-        <div className="ml-auto flex gap-2">
-          <Button variant="secondary" disabled={!dirty || busy !== null} onClick={() => mig && setLink(mig.link)}>
-            Descartar
-          </Button>
-          <Button disabled={!dirty || busy !== null} onClick={save}>
-            {busy === "save" ? "Guardando…" : "Guardar enlace"}
-          </Button>
-        </div>
       </div>
-      <ErrorText error={error} />
-      <ConnectorsCard
-        projectId={projectId}
-        module={module}
-        connectors={connectors}
-        onChanged={() => {
-          loadConnectors().catch((e: Error) => setError(e.message));
-          loadMig().catch((e: Error) => setError(e.message));
+      <ModuleFlow
+        flow={flow}
+        selected={shown}
+        onSelect={(id) => {
+          if (shown === "link" && id !== "link" && dirty && !window.confirm("Hay cambios sin guardar en el enlace. ¿Salir de Linkar?"))
+            return;
+          setPicked(id);
         }}
-        onImported={(name, a) => {
-          onImported(name, a);
-          // Leída: la IA la enlaza enseguida con los servicios.
-          api
-            .linkDatabase(projectId, name)
-            .then((j) => setJobs((cur) => [...cur, j]))
-            .catch((e: Error) => setError(e.message));
-        }}
+        action={action}
+        label={`Migración de ${module}`}
+        lockPending
       />
-      {mig && link && (
+      <ErrorText error={error} />
+      {shown === "configure" && (
         <>
+          <p className="text-sm text-muted">
+            Conecta las bases de datos legacy, guarda su copia con datos y aprueba su reparto (qué servicio es
+            dueño de cada tabla). La BD del servicio solo hace falta para migrar a production si no es la del
+            servidor.
+          </p>
+          <ConnectorsCard
+            projectId={projectId}
+            module={module}
+            connectors={connectors}
+            onChanged={() => {
+              loadConnectors().catch((e: Error) => setError(e.message));
+              loadMig().catch((e: Error) => setError(e.message));
+              onDatabasesChanged();
+            }}
+            onImported={(name, a) => {
+              onImported(name, a);
+              // Leída: la IA la enlaza enseguida con los servicios.
+              api
+                .linkDatabase(projectId, name)
+                .then((j) => setJobs((cur) => [...cur, j]))
+                .catch((e: Error) => setError(e.message));
+            }}
+          />
+          {reparto}
+        </>
+      )}
+      {shown === "link" && mig && link && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-muted">
+              Qué tablas legacy llenan las de {module} y de qué columna sale cada campo. Guárdalo y genera la
+              migración: se puede regenerar las veces que haga falta.
+            </p>
+            <div className="ml-auto flex gap-2">
+              <Button variant="secondary" disabled={!dirty || busy !== null} onClick={() => setLink(mig.link)}>
+                Descartar
+              </Button>
+              <Button disabled={!dirty || busy !== null} onClick={save}>
+                {busy === "save" ? "Guardando…" : "Guardar enlace"}
+              </Button>
+            </div>
+          </div>
           {mig.problems.length > 0 && (
             <ul className="list-disc rounded-lg border border-warn/40 bg-warn/10 py-2 pl-8 pr-3 text-sm text-warn">
               {mig.problems.map((p) => (
@@ -234,7 +353,8 @@ export function ServiceMigration({
             title="Migración de datos"
             actions={
               <Button
-                disabled={!!dirty || busy !== null || sources.length === unapproved.length}
+                disabled={!!dirty || busy !== null || sources.length === 0 || unapproved.length > 0}
+                title={dirty ? "Guarda antes el enlace" : undefined}
                 onClick={generate}
               >
                 {busy === "migration" ? "Generando…" : "Generar migración"}
@@ -244,17 +364,16 @@ export function ServiceMigration({
             <p className="text-sm text-muted">
               Con el enlace guardado, escribe un script por base de datos legacy (
               <span className="font-mono">databases/&lt;bd&gt;/migration/{module}.sql</span>) que lee la BD
-              legacy como el esquema <span className="font-mono">legacy__&lt;bd&gt;</span>. Se puede
-              regenerar las veces que haga falta: el enlace se queda guardado.
+              legacy como el esquema <span className="font-mono">legacy__&lt;bd&gt;</span>.
               {dirty ? " Guarda antes los cambios." : ""}
+              {stale ? " El enlace cambió después de generarla: vuelve a generarla." : ""}
             </p>
             {sources.length === 0 && (
               <p className="mt-2 text-sm text-muted">Aún no hay tablas legacy enlazadas con {module}.</p>
             )}
             {unapproved.length > 0 && (
               <p className="mt-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
-                Sin reparto aprobado: {unapproved.join(", ")}. Apruébalo más abajo (Reparto de cada base de
-                datos) para generar su migración.
+                Sin reparto aprobado: {unapproved.join(", ")}. Apruébalo en Configurar.
               </p>
             )}
             {written.length > 0 && (
@@ -268,6 +387,16 @@ export function ServiceMigration({
             )}
           </Card>
         </>
+      )}
+      {shown === "migrate" && (
+        <MigrateCard
+          key={module}
+          projectId={projectId}
+          module={module}
+          moduleId={moduleId}
+          hasServiceConnector={!!ownConnector}
+          onState={setMigrated}
+        />
       )}
     </>
   );

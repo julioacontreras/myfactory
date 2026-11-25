@@ -25,7 +25,9 @@ use tokio::net::UnixStream;
 pub const OUTPUT_TAIL: usize = 6000;
 /// Fichero con el hash de lo que determina las dependencias instaladas.
 pub const DEPS_MARKER: &str = ".myfactory-deps";
-/// Carpetas que no se copian al sandbox (las crea la instalación o el build).
+/// Carpetas que no se copian al sandbox (las crea la instalación, el build
+/// o la validación: `.validation` guarda la base de datos de la última, que
+/// Data y Migrar en develop usan aunque la siguiente falle antes de crearla).
 const NO_COPY: &[&str] = &[
     ".git",
     "node_modules",
@@ -37,6 +39,7 @@ const NO_COPY: &[&str] = &[
     ".cargo-home",
     "target",
     ".pytest_cache",
+    ".validation",
     DEPS_MARKER,
 ];
 

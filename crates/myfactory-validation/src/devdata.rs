@@ -42,6 +42,9 @@ const PHASES: &[&str] = &["legacy", "stack"];
 pub enum DataError {
     NotFound(String),
     Failed(String),
+    /// El módulo no tiene base de datos de ninguna validación (el servicio
+    /// explica por qué con la última).
+    NoDatabase(String),
 }
 
 impl From<anyhow::Error> for DataError {
@@ -302,6 +305,11 @@ impl DevData {
             )));
         }
         let scratch = runner.sandbox.root.join(project_id).join("validation");
+        // Sin base de datos donde escribir, ni se bajan las copias.
+        let (db_service, _) = database_of(&scratch, module)?;
+        if locate(&scratch, &db_service).is_none() {
+            return Err(DataError::NoDatabase(module.to_owned()));
+        }
         let mut dumps = Vec::new();
         for s in &sources {
             let rel = format!("{}/{}.dump", crate::legacy::DUMPS_DIR, s.database);
@@ -341,11 +349,8 @@ impl DevData {
         // Una lectura a la vez por servicio: es el sandbox de pruebas.
         let mut map = self.sessions.lock().await;
         let (db_service, url) = database_of(&scratch, module)?;
-        let found = locate(&scratch, &db_service).ok_or_else(|| {
-            DataError::NotFound(format!(
-                "{module} no tiene base de datos de la última validación: valida el proyecto (con su fase stack) primero"
-            ))
-        })?;
+        let found = locate(&scratch, &db_service)
+            .ok_or_else(|| DataError::NoDatabase(module.to_owned()))?;
         let reuse = map
             .get(project_id)
             .is_some_and(|s| s.module == module && s.found == found);
