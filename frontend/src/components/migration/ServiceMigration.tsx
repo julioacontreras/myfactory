@@ -20,7 +20,7 @@ import { Button, Card, ErrorText, inputClass } from "../ui";
 import { ConnectorsCard } from "./ConnectorsCard";
 import { FieldsCard } from "./FieldsCard";
 import type { LinkPair } from "./keys";
-import { MigrateCard, type MigrateState } from "./MigrateCard";
+import { MigrateCard, useDevDb, type MigrateState } from "./MigrateCard";
 import { TablesCard } from "./TablesCard";
 
 const generatedFor = (d: Database | undefined, module: string) =>
@@ -69,6 +69,8 @@ export function ServiceMigration({
   const [stale, setStale] = useState(false);
   const [picked, setPicked] = useState<MigrationStageId | null>(null);
   const [migrated, setMigrated] = useState<MigrateState>({ state: "idle" });
+  const moduleId = modules.find((m) => m.name === module)?.id ?? "";
+  const devDb = useDevDb(projectId, module, moduleId);
 
   const loadConnectors = useCallback(
     () => api.listConnectors(projectId).then((r) => setConnectors(r.connectors)),
@@ -196,10 +198,11 @@ export function ServiceMigration({
       setWritten(files);
       setStale(false);
       onDatabasesChanged();
+      // Generada: al paso siguiente (Migrar), que ya se desbloquea.
+      setPicked(null);
     });
 
   const ownConnector = connectors.find((c) => c.kind === "service" && c.module === module);
-  const moduleId = modules.find((m) => m.name === module)?.id ?? "";
 
   // Lo que decide cada paso.
   const relevant = (mig?.databases ?? []).filter((d) => d.owned.length > 0);
@@ -221,6 +224,8 @@ export function ServiceMigration({
       stale,
       aiRunning: aiRunning || busy === "relink",
     },
+    develop:
+      devDb.db.state === "missing" ? { state: "missing", notBuilt: devDb.db.notBuilt } : { state: devDb.db.state },
     migrate: migrated,
   });
   const stageOf = (id: MigrationStageId) => flow.stages.find((s) => s.id === id)!;
@@ -230,6 +235,28 @@ export function ServiceMigration({
 
   // La acción del paso en curso.
   const action: FlowAction | null = (() => {
+    if (flow.current === "migrate" && devDb.db.state === "missing" && migrated.state === "idle")
+      return devDb.db.notBuilt
+        ? {
+            label: "Cómo arreglarlo",
+            variant: "secondary",
+            onClick: () => {
+              setPicked("migrate");
+              // Tras pintar el paso Migrar, a sus pasos para arreglarlo.
+              window.setTimeout(
+                () => document.getElementById("migrate-fix")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                50,
+              );
+            },
+          }
+        : {
+            label: `Validar ${module}`,
+            variant: "secondary",
+            onClick: () => {
+              setPicked("migrate");
+              devDb.validate();
+            },
+          };
     if (flow.current !== "link" || !mig) return null;
     if (issues.length || serverOnly.length)
       return {
@@ -455,6 +482,7 @@ export function ServiceMigration({
           module={module}
           moduleId={moduleId}
           hasServiceConnector={!!ownConnector}
+          devDb={devDb}
           onState={setMigrated}
         />
       )}

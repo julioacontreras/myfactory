@@ -36,6 +36,8 @@ export type MigrationInput = {
     /** La IA está proponiendo el enlace. */
     aiRunning: boolean;
   };
+  /** La BD de develop del servicio (la deja la fase stack de una validación). */
+  develop?: { state: "loading" } | { state: "validating" } | { state: "ready" } | { state: "missing"; notBuilt: boolean };
   migrate:
     | { state: "idle" }
     | { state: "running"; env: string }
@@ -101,8 +103,18 @@ function migrateStage(i: MigrationInput, ready: boolean): Stage<MigrationStageId
       return m.ok
         ? { ...base, state: "done", detail: `Migrado a ${m.env}` }
         : { ...base, state: "error", detail: `Con errores en ${m.env}` };
-    default:
+    default: {
+      const d = i.develop?.state ?? "ready";
+      if (d === "loading") return { ...base, state: "running", detail: "Mirando la BD de develop…" };
+      if (d === "validating") return { ...base, state: "running", detail: "Validando para crear la BD de develop…" };
+      if (i.develop?.state === "missing")
+        return {
+          ...base,
+          state: i.develop.notBuilt ? "error" : "todo",
+          detail: i.develop.notBuilt ? "Sin BD de develop: el servicio no compila" : "Sin BD de develop: valida el servicio",
+        };
       return { ...base, state: "todo", detail: "Listo para migrar" };
+    }
   }
 }
 

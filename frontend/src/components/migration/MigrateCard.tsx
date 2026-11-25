@@ -5,8 +5,10 @@
 // production: la del servidor (o la del conector del servicio). Se puede
 // repetir: lo que ya está no se vuelve a copiar.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 
-import { api, type DataEnv, type Validation } from "../../api/client";
+import { api, type CodePlan, type DataEnv, type ModuleRules, type Validation } from "../../api/client";
+import { moduleFlow } from "../../lib/moduleFlow";
 import { Button, Card, ErrorText, inputClass } from "../ui";
 
 type CheckResult = {
@@ -45,22 +47,24 @@ const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 /** La BD de develop: la deja la fase stack de la última validación en la que
  * el servicio compiló. */
-type DevDb =
+export type DevDb =
   | { state: "loading" }
   | { state: "validating"; v: Validation }
   | { state: "ready" }
-  | { state: "missing"; why: string };
+  | { state: "missing"; why: string; notBuilt: boolean; buildOutput: string };
 
 function devDb(module: string, vs: Validation[]): DevDb {
   const active = vs.find((v) => ACTIVE.has(v.status));
   if (active) return { state: "validating", v: active };
   // La última en la que entró: si compiló, su fase stack dejó la BD.
   const last = vs.find((v) => v.modules.some((m) => m.module === module));
-  if (!last) return { state: "missing", why: `${module} aún no se ha validado` };
+  if (!last) return { state: "missing", why: `${module} aún no se ha validado`, notBuilt: false, buildOutput: "" };
   const m = last.modules.find((x) => x.module === module);
   if (m?.built && last.status !== "cancelled") return { state: "ready" };
   return {
     state: "missing",
+    notBuilt: !!m && !m.built && last.status !== "cancelled",
+    buildOutput: m?.build_output ?? "",
     why:
       last.status === "cancelled"
         ? "la última validación se canceló"
@@ -70,24 +74,10 @@ function devDb(module: string, vs: Validation[]): DevDb {
   };
 }
 
-export function MigrateCard({
-  projectId,
-  module,
-  moduleId,
-  hasServiceConnector,
-  onState,
-}: {
-  projectId: string;
-  module: string;
-  moduleId: string;
-  hasServiceConnector: boolean;
-  onState: (s: MigrateState) => void;
-}) {
-  const [env, setEnv] = useState<DataEnv>("develop");
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+/** La BD de develop de `module` y validarlo (si no la hay). */
+export function useDevDb(projectId: string, module: string, moduleId: string) {
   const [db, setDb] = useState<DevDb>({ state: "loading" });
   const [error, setError] = useState<string | null>(null);
-  const running = outcome?.state === "running";
 
   const loadDb = useCallback(async () => {
     if (!moduleId) return;
@@ -95,6 +85,7 @@ export function MigrateCard({
     setDb(devDb(module, r.validations));
   }, [projectId, moduleId, module]);
   useEffect(() => {
+    setDb({ state: "loading" });
     loadDb().catch((e: Error) => setError(e.message));
   }, [loadDb]);
   // Mientras valida, se mira cada pocos segundos.
@@ -107,7 +98,7 @@ export function MigrateCard({
     };
   }, [db, loadDb]);
 
-  const validate = async () => {
+  const validate = useCallback(async () => {
     setError(null);
     try {
       const v = await api.startValidation(projectId, [moduleId]);
@@ -115,7 +106,28 @@ export function MigrateCard({
     } catch (e) {
       setError((e as Error).message);
     }
-  };
+  }, [projectId, moduleId]);
+  return { db, validate, error };
+}
+
+export function MigrateCard({
+  projectId,
+  module,
+  moduleId,
+  hasServiceConnector,
+  devDb: { db, validate, error: dbError },
+  onState,
+}: {
+  projectId: string;
+  module: string;
+  moduleId: string;
+  hasServiceConnector: boolean;
+  devDb: ReturnType<typeof useDevDb>;
+  onState: (s: MigrateState) => void;
+}) {
+  const [env, setEnv] = useState<DataEnv>("develop");
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const running = outcome?.state === "running";
 
   const blocked: string | null =
     env === "develop"
@@ -185,29 +197,180 @@ export function MigrateCard({
         copia: en el servicio solo quedan sus tablas.
         {env === "production" ? " Escribe en la base de datos de producción." : ""}
       </p>
-      {env === "develop" && db.state === "missing" && (
-        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
-          <span>
-            {module} no tiene base de datos en develop: {db.why}. La crea la fase stack de una validación.
-          </span>
-          <Button variant="secondary" className="ml-auto" onClick={validate} disabled={!moduleId}>
-            Validar {module}
-          </Button>
-        </div>
-      )}
+      {env === "develop" && db.state === "missing" &&
+        (db.notBuilt ? (
+          <CodeFix projectId={projectId} module={module} moduleId={moduleId} db={db} onValidate={validate} />
+        ) : (
+          <div className="mt-3 flex items-center gap-4 rounded-lg border border-warn/40 bg-warn/10 px-4 py-3 text-sm">
+            <p className="min-w-0 flex-1 text-warn">
+              {module} no tiene base de datos en develop: {db.why}. La crea la fase stack de una validación.
+            </p>
+            <Button variant="secondary" className="shrink-0" onClick={validate} disabled={!moduleId}>
+              Validar {module}
+            </Button>
+          </div>
+        ))}
       {env === "develop" && db.state === "validating" && (
         <p className="mt-3 rounded-lg border border-line px-3 py-2 text-sm text-muted">
           Validando {db.v.module_ids.length ? module : "el proyecto"}
           {db.v.stage ? ` · ${db.v.stage}` : ""}… Migrar se habilita cuando acabe.
         </p>
       )}
-      <ErrorText error={error} />
+      <ErrorText error={dbError} />
       {outcome && (
         <div className="mt-4">
           <ServiceOutcome name={module} outcome={outcome} />
         </div>
       )}
     </Card>
+  );
+}
+
+/** Lo que hay que hacer cuando el servicio no compila: llevar su código al
+ * día (Rules → Plan → Code) o, si ya lo está, pedir el arreglo a la IA; y
+ * luego validar de nuevo. */
+function CodeFix({
+  projectId,
+  module,
+  moduleId,
+  db,
+  onValidate,
+}: {
+  projectId: string;
+  module: string;
+  moduleId: string;
+  db: Extract<DevDb, { state: "missing" }>;
+  onValidate: () => void;
+}) {
+  const [rules, setRules] = useState<ModuleRules | null>(null);
+  const [plan, setPlan] = useState<CodePlan | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [asked, setAsked] = useState<CodePlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!moduleId) return;
+    Promise.all([
+      api.getModuleRules(moduleId),
+      api.listCodePlans(moduleId).then(({ plans }) => (plans[0] ? api.getCodePlan(plans[0].id) : null)),
+    ])
+      .then(([r, p]) => {
+        setRules(r);
+        setPlan(p);
+      })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setLoaded(true));
+  }, [moduleId]);
+  const flow = moduleFlow(rules, plan);
+  const upToDate = flow.stages.every((s) => s.state === "done");
+  const todo = flow.stages.find((s) => s.state !== "done");
+  const codeLink = `/p/${projectId}/code/modules/${moduleId}`;
+
+  const askAi = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const errors = db.buildOutput.slice(-4000);
+      setAsked(
+        await api.createCodePlan(
+          moduleId,
+          `${module} no compila en la validación. Corrige el código para que compile con las reglas y el vocabulario actuales, sin cambiar su comportamiento. Errores del build:\n${errors}`,
+        ),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div id="migrate-fix" className="mt-3 scroll-mt-4 rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm">
+      <p className="font-semibold text-danger">
+        {module} no tiene base de datos en develop: {db.why}.
+      </p>
+      <p className="mt-1 text-muted">
+        La base de datos la crea la fase stack de la validación, y para llegar a ella {module} tiene que compilar.
+        {loaded &&
+          (upToDate
+            ? " Sus reglas, su plan y su código están al día, así que el fallo está en el código generado."
+            : " Su código no está al día con sus reglas: por eso no compila.")}
+      </p>
+      {loaded && (
+        <ol className="mt-3 space-y-2">
+          {upToDate ? (
+            <li className="flex items-center gap-3">
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-xs text-white">
+                1
+              </span>
+              <span className="flex-1">
+                {asked ? (
+                  <>
+                    Plan de arreglo pedido.{" "}
+                    <Link to={codeLink} className="text-link hover:underline">
+                      Revísalo y apruébalo en {module}
+                    </Link>{" "}
+                    y deja que genere el código.
+                  </>
+                ) : (
+                  <>Pide a la IA un plan que lo arregle con los errores del build (lo revisas antes de aplicarlo).</>
+                )}
+              </span>
+              {!asked && (
+                <Button className="shrink-0" onClick={askAi} disabled={busy}>
+                  {busy ? "Pidiendo…" : "Pedir el arreglo a la IA"}
+                </Button>
+              )}
+            </li>
+          ) : (
+            flow.stages.map((s, i) => (
+              <li key={s.id} className="flex items-center gap-3">
+                <span
+                  className={`flex size-5 shrink-0 items-center justify-center rounded-full text-xs ${
+                    s.state === "done" ? "bg-ok/20 text-ok" : s === todo ? "bg-primary text-white" : "bg-elevated text-muted"
+                  }`}
+                >
+                  {s.state === "done" ? "✓" : i + 1}
+                </span>
+                <span className={`flex-1 ${s.state === "done" ? "text-muted" : ""}`}>
+                  {s.id === "rules" ? "Aprueba las reglas" : s.id === "plan" ? "Planifica y aprueba el plan" : "Genera el código"}
+                  <span className="text-muted"> · {s.detail}</span>
+                </span>
+                {s === todo && (
+                  <Link
+                    to={codeLink}
+                    className="inline-flex min-h-9 shrink-0 items-center rounded-lg bg-primary px-4 font-semibold text-white hover:bg-primary-hover"
+                  >
+                    Ir a {module} en Code
+                  </Link>
+                )}
+              </li>
+            ))
+          )}
+          <li className="flex items-center gap-3">
+            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-elevated text-xs text-muted">
+              {upToDate ? 2 : 4}
+            </span>
+            <span className="flex-1">
+              Vuelve aquí y valida de nuevo: Migrar se habilita cuando {module} compile.{" "}
+              <Link to={`/p/${projectId}/verifier`} className="text-link hover:underline">
+                Ver los errores
+              </Link>
+            </span>
+            <Button
+              variant="secondary"
+              className="shrink-0"
+              onClick={onValidate}
+              disabled={!upToDate}
+              title={upToDate ? undefined : `Antes, pon al día el código de ${module}: volvería a fallar`}
+            >
+              Validar de nuevo
+            </Button>
+          </li>
+        </ol>
+      )}
+      <ErrorText error={error} />
+    </div>
   );
 }
 

@@ -73,4 +73,12 @@ describe("migrationFlow", () => {
     expect(states(with_({ migrate: { state: "failed", env: "develop" } }))[2]).toBe("error");
     expect(states(with_({ migrate: { state: "done", env: "develop", ok: true } }))).toEqual(["done", "done", "done"]);
   });
+
+  it("sin BD de develop, Migrar no está listo y dice por qué", () => {
+    const f = (develop: MigrationInput["develop"]) => migrationFlow({ ...ready, develop }).stages[2]!;
+    expect(f({ state: "missing", notBuilt: true })).toMatchObject({ state: "error", detail: "Sin BD de develop: el servicio no compila" });
+    expect(f({ state: "missing", notBuilt: false }).state).toBe("todo");
+    expect(f({ state: "validating" }).state).toBe("running");
+    expect(f({ state: "ready" }).detail).toBe("Listo para migrar");
+  });
 });
