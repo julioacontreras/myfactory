@@ -129,6 +129,14 @@ pub struct Report {
     pub databases: Vec<DatabaseReport>,
 }
 
+/// Lo que se dice de una BD legacy sin copia con datos.
+pub fn no_dump(db: &str) -> String {
+    format!(
+        "{db} no tiene copia con datos: guárdala con «Guardar copia con datos» en su conector \
+         legacy o súbela como .dump de pg_dump (-Fc o -Ft) en Import"
+    )
+}
+
 /// Recorta un texto largo (la salida de pg_restore, un error de SQL).
 pub fn short(s: &str, max: usize) -> String {
     let s = s.trim();
@@ -316,7 +324,7 @@ mod run {
 
     /// Migra cada BD legacy de `sources` (con su copia en `dumps`, por el
     /// mismo orden) a la base de datos de `url`, una tras otra. Una que falla
-    /// no para las demás.
+    /// (o que no tiene copia: su fichero no está) no para las demás.
     pub async fn migrate(
         url: &str,
         sources: &[(Source, std::path::PathBuf)],
@@ -335,6 +343,9 @@ mod run {
             let result = async {
                 if source.database.is_empty() {
                     return Err("falta el nombre de la base de datos legacy".to_owned());
+                }
+                if !dump.is_file() {
+                    return Err(no_dump(&source.database));
                 }
                 let (tables, warnings) = restore(url, &source.database, dump, cfg).await?;
                 r.tables = tables;

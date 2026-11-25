@@ -211,7 +211,8 @@ pub async fn rows(
     .await
 }
 
-/// Baja la copia con datos de `database` de memory a `path`.
+/// Baja la copia con datos de `database` de memory a `path`. Sin copia no
+/// crea el fichero (la migración lo dice en esa BD).
 async fn download_dump(
     ctx: &Ctx,
     project_id: &str,
@@ -220,7 +221,7 @@ async fn download_dump(
 ) -> Result<(), DataError> {
     use myfactory_proto::memory::v1::{GetDatabaseDumpRequest, database_dump_chunk::Payload};
     use tokio::io::AsyncWriteExt;
-    let mut stream = ctx
+    let mut stream = match ctx
         .memory
         .databases
         .clone()
@@ -229,13 +230,16 @@ async fn download_dump(
             name: database.to_owned(),
         })
         .await
-        .map_err(|s| match s.code() {
-            tonic::Code::NotFound => DataError::NotFound(format!(
-                "{database} no tiene copia con datos: súbela como .dump de pg_dump (-Fc o -Ft) en Import"
-            )),
-            _ => DataError::Failed(format!("myfactory-memory: {}", s.message())),
-        })?
-        .into_inner();
+    {
+        Ok(r) => r.into_inner(),
+        Err(s) if s.code() == tonic::Code::NotFound => return Ok(()),
+        Err(s) => {
+            return Err(DataError::Failed(format!(
+                "myfactory-memory: {}",
+                s.message()
+            )));
+        }
+    };
     let mut file = tokio::fs::File::create(path)
         .await
         .map_err(|e| DataError::Failed(format!("no se pudo guardar la copia: {e}")))?;

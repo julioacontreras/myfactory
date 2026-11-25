@@ -311,12 +311,7 @@ impl DevData {
             crate::worker::download_dump(memory, project_id, &s.database, &path)
                 .await
                 .map_err(|e| DataError::Failed(format!("{e:#}")))?;
-            if !path.is_file() {
-                return Err(DataError::NotFound(format!(
-                    "{} no tiene copia con datos: súbela como .dump de pg_dump (-Fc o -Ft) en Import",
-                    s.database
-                )));
-            }
+            // Sin copia, el fichero no está y la sonda lo dice en su BD.
             dumps.push(format!("{WORKDIR}/{rel}"));
         }
         self.read(
