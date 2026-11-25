@@ -857,7 +857,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     );
     // Los contratos de los servicios internos, tal como están en main.
     let services = rules::services(ctx, &project, "", &plan.module_name, &plan.module_kind).await;
-    let brief = if services.is_empty() {
+    let mut brief = if services.is_empty() {
         brief
     } else {
         format!("{brief}\n\n{}", services.trim_end())
@@ -879,6 +879,38 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     let mut last_problem = String::new();
 
     let outcome: anyhow::Result<Outcome> = async {
+        // La base, antes de cambiar nada. Si el módulo ya no pasa sus
+        // comprobaciones (p. ej. el código escrito a mano no casa con el
+        // recién regenerado), la tarea empieza sabiéndolo y el revisor acepta
+        // los arreglos; si no, cada ciclo choca con errores que no son suyos.
+        // El build en frío se pagaría igual en la primera comprobación: este
+        // deja la caché del sandbox caliente para las siguientes.
+        let stage = std::time::Instant::now();
+        let base = tools_ctx.baseline(&plan.module_name).await;
+        stage_time(ctx, task.id, store::Stage::Checks, stage).await;
+        if base.infra_error {
+            return block(ctx, &task, &base.note).await;
+        }
+        if !base.passed {
+            record(
+                ctx,
+                &project,
+                &job,
+                "task.base",
+                StepStatus::Progress,
+                format!(
+                    "El módulo ya no pasa sus comprobaciones antes de empezar: {}. La tarea \
+                     empieza por arreglarlo",
+                    base.failures()
+                ),
+                "",
+            )
+            .await;
+            let note = agents::broken_base(&plan.module_name, &base);
+            agents::push_user_text(&mut conversation, note.clone());
+            brief.push_str("\n\n");
+            brief.push_str(&note);
+        }
         for cycle in 1..=max_cycles {
             store::set_task_cycles(&ctx.pool, task.id, cycle as i32).await?;
             store::set_task_status(&ctx.pool, task.id, "running", "").await?;

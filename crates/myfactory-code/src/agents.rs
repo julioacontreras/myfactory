@@ -496,6 +496,28 @@ pub fn task_brief(
     )
 }
 
+/// Lo que se añade a la tarea cuando el módulo ya no pasa sus comprobaciones
+/// antes de empezar. Lo leen el programador y el revisor: sin esto el
+/// programador tarda varios turnos en descubrir que los errores no son suyos
+/// y el revisor rechaza los arreglos por salirse de los ficheros previstos.
+pub fn broken_base(module_dir: &str, base: &CheckReport) -> String {
+    let module = if module_dir.is_empty() {
+        "el proyecto".to_owned()
+    } else {
+        format!("{module_dir}/")
+    };
+    format!(
+        "<base_rota>\nAntes de empezar esta tarea, las comprobaciones de {module} ya fallan: no lo \
+         ha causado la tarea. Suele pasar cuando el código se regenera desde las reglas y el \
+         código escrito a mano se queda con los tipos o nombres antiguos.\n\n\
+         La tarea no puede pasar sin que el módulo vuelva a compilar y a pasar sus tests, así que \
+         arreglar estos errores forma parte de ella, aunque estén en ficheros que no son los \
+         previstos: adapta el código escrito a mano a lo que hay ahora (el código generado, \
+         rules/ y proto/ no se tocan). El revisor acepta esos arreglos.\n\n{}</base_rota>",
+        base.render()
+    )
+}
+
 /// Cómo acabó un intento del programador.
 #[derive(Debug, PartialEq)]
 pub enum Attempt {
@@ -594,6 +616,25 @@ impl ToolCtx {
                 task_id: &self.task_id,
                 worktree: self.workspace.root(),
                 changed: &changed,
+            })
+            .await
+    }
+
+    /// Las comprobaciones del módulo tal como está, antes de cambiar nada.
+    pub async fn baseline(&self, module_dir: &str) -> CheckReport {
+        // Cualquier ruta dentro del módulo lleva a su manifiesto.
+        let probe = if module_dir.is_empty() {
+            "_".to_owned()
+        } else {
+            format!("{module_dir}/_")
+        };
+        self.ctx
+            .sandbox
+            .check(CheckRequest {
+                project_id: &self.project_id,
+                task_id: &self.task_id,
+                worktree: self.workspace.root(),
+                changed: &[probe],
             })
             .await
     }
@@ -850,6 +891,29 @@ mod tests {
         assert!(p.contains("<indicacion>\nsepara el hash"));
         let sin = split_prompt("auth", &task, &[], "", " ");
         assert!(!sin.contains("<motivo>") && !sin.contains("<indicacion>"));
+    }
+
+    #[test]
+    fn la_base_rota_dice_que_arreglarla_es_parte_de_la_tarea() {
+        use crate::sandbox::{Ecosystem, ModuleCheck, StepResult};
+        let base = CheckReport {
+            passed: false,
+            modules: vec![ModuleCheck {
+                dir: "auth".into(),
+                ecosystem: Ecosystem::Rust,
+                steps: vec![StepResult {
+                    name: "build".into(),
+                    ok: false,
+                    output: "error[E0609]: no field `session` on type `&AppState`".into(),
+                }],
+            }],
+            ..Default::default()
+        };
+        let note = broken_base("auth", &base);
+        assert!(note.starts_with("<base_rota>") && note.ends_with("</base_rota>"));
+        assert!(note.contains("auth/"));
+        assert!(note.contains("no field `session`"));
+        assert!(note.contains("El revisor acepta esos arreglos"));
     }
 
     #[test]
