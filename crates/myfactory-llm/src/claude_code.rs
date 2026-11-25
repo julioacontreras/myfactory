@@ -350,6 +350,12 @@ impl crate::LlmProvider for ClaudeCode {
             estimated_api_usd = v["total_cost_usd"].as_f64().unwrap_or(0.0),
             "llamada con la suscripción de Claude Code"
         );
+        let stats = CallStats {
+            thinking_tokens: u["output_tokens_details"]["thinking_tokens"].as_u64(),
+            api_ms: v["duration_api_ms"].as_u64(),
+            ttft_ms: v["ttft_ms"].as_u64(),
+            internal_turns: v["num_turns"].as_u64(),
+        };
         Ok(Response {
             model: request.model.clone(),
             stop_reason: stop,
@@ -359,6 +365,7 @@ impl crate::LlmProvider for ClaudeCode {
                 content: content.clone(),
             },
             content,
+            stats,
         })
     }
 }

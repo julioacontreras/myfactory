@@ -608,6 +608,42 @@ pub fn push_user_text(conversation: &mut Vec<Message>, text: String) {
     }
 }
 
+/// «Herramientas: run_checks 45,2 s, read_file ×2 0,0 s (1 con error)».
+fn tools_message(timed: &[Value]) -> String {
+    let mut parts: Vec<(String, usize, u64)> = Vec::new();
+    for t in timed {
+        let name = t["name"].as_str().unwrap_or_default().to_owned();
+        let ms = t["ms"].as_u64().unwrap_or(0);
+        match parts.iter_mut().find(|(n, _, _)| *n == name) {
+            Some((_, c, total)) => {
+                *c += 1;
+                *total += ms;
+            }
+            None => parts.push((name, 1, ms)),
+        }
+    }
+    let errors = timed.iter().filter(|t| t["error"] == true).count();
+    let mut s = format!(
+        "Herramientas: {}",
+        parts
+            .iter()
+            .map(|(n, c, ms)| {
+                let secs = format!("{:.1} s", *ms as f64 / 1000.0).replace('.', ",");
+                if *c > 1 {
+                    format!("{n} ×{c} {secs}")
+                } else {
+                    format!("{n} {secs}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    if errors > 0 {
+        s.push_str(&format!(" ({errors} con error)"));
+    }
+    s
+}
+
 /// Un intento del programador: el bucle de herramientas hasta que termina o
 /// agota sus turnos. La conversación sigue entre intentos (el historial solo
 /// crece).
@@ -674,8 +710,17 @@ pub async fn program(
             StopReason::ToolUse => {
                 conversation.push(resp.message.clone());
                 let mut results = Vec::new();
+                // Cuánto tarda cada herramienta (se anota para medir).
+                let mut timed = Vec::new();
                 for (id, name, input) in resp.tool_uses() {
+                    let began = std::time::Instant::now();
                     let (content, is_error) = tools_ctx.run(name, input).await;
+                    timed.push(json!({
+                        "name": name,
+                        "ms": began.elapsed().as_millis() as u64,
+                        "result_chars": content.chars().count(),
+                        "error": is_error,
+                    }));
                     results.push(Block::ToolResult {
                         tool_use_id: id.to_owned(),
                         content,
@@ -683,6 +728,13 @@ pub async fn program(
                     });
                 }
                 conversation.push(Message::tool_results(results));
+                caller
+                    .note(
+                        "task.tools",
+                        tools_message(&timed),
+                        json!({ "tools": timed }),
+                    )
+                    .await;
                 turns += 1;
                 if turns >= max_turns {
                     return Ok(Attempt::Blocked(format!(
@@ -798,6 +850,19 @@ mod tests {
         assert!(p.contains("<indicacion>\nsepara el hash"));
         let sin = split_prompt("auth", &task, &[], "", " ");
         assert!(!sin.contains("<motivo>") && !sin.contains("<indicacion>"));
+    }
+
+    #[test]
+    fn tools_message_agrupa_y_suma_tiempos() {
+        let timed = [
+            json!({"name": "read_file", "ms": 10, "error": false}),
+            json!({"name": "run_checks", "ms": 45_200, "error": true}),
+            json!({"name": "read_file", "ms": 30, "error": false}),
+        ];
+        assert_eq!(
+            tools_message(&timed),
+            "Herramientas: read_file ×2 0,0 s, run_checks 45,2 s (1 con error)"
+        );
     }
 
     #[test]

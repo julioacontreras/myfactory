@@ -77,6 +77,7 @@ pub fn response(model: &str, stop: StopReason, content: Vec<Block>, cost_micros:
             role: Role::Assistant,
             content: content.clone(),
         },
+        stats: Default::default(),
         content,
     }
 }
