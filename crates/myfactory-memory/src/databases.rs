@@ -701,17 +701,25 @@ impl Databases {
 
     pub async fn list(&self, req: ListDatabasesRequest) -> Result<ListDatabasesResponse> {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
-        load(&self.ctx.pool, project_id).await?;
+        let project = load(&self.ctx.pool, project_id).await?;
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM databases WHERE project_id = $1 ORDER BY name"
         )))
         .bind(project_id)
         .fetch_all(&self.ctx.pool)
         .await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await.ok();
         let mut out = Vec::with_capacity(rows.len());
         for r in &rows {
-            // En el listado, sin el contenido del reparto.
-            out.push(Row_::from_row(r)?.to_proto(String::new(), Vec::new()));
+            // En el listado, sin el contenido del reparto; con la migración
+            // escrita (Migrate la mira para saber si está generada).
+            let row = Row_::from_row(r)?;
+            let mut db = row.to_proto(String::new(), Vec::new());
+            if let Some(main) = &main {
+                db.migration_files = files_in(&repo, main, &row.name, "migration").await;
+            }
+            out.push(db);
         }
         Ok(ListDatabasesResponse { databases: out })
     }
