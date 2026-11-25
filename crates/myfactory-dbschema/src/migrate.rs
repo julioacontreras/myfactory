@@ -90,6 +90,66 @@ pub struct Source {
     pub sql: String,
     #[serde(default)]
     pub checks: Vec<Check>,
+    /// Términos que no se migran (se pidió ignorarlos): sus `INSERT` y sus
+    /// recuentos ya no están en `sql` ni en `checks`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
+}
+
+impl Source {
+    /// Quita del script los `INSERT` de los términos de `terms` (cada uno va
+    /// en su bloque `-- <término> ← <tabla>`) y sus recuentos. Apunta en
+    /// `skipped` los que estaban.
+    pub fn without(mut self, terms: &[String]) -> Self {
+        if terms.is_empty() {
+            return self;
+        }
+        let mut sql = String::with_capacity(self.sql.len());
+        let mut skipping = false;
+        for line in self.sql.split_inclusive('\n') {
+            if !skipping
+                && let Some(term) = block_term(line)
+                && terms.iter().any(|t| t == term)
+            {
+                if !self.skipped.iter().any(|s| s == term) {
+                    self.skipped.push(term.to_owned());
+                }
+                skipping = true;
+            }
+            if skipping {
+                if line.trim_end().ends_with(';') {
+                    skipping = false;
+                }
+                continue;
+            }
+            sql.push_str(line);
+        }
+        self.sql = sql;
+        self.checks.retain(|c| !terms.contains(&c.term));
+        self
+    }
+
+    /// Los términos que copia el script, por orden.
+    pub fn terms(&self) -> Vec<&str> {
+        self.sql.lines().filter_map(block_term).collect()
+    }
+}
+
+/// `-- <término> ← <tabla>`: el comentario con el que empieza el `INSERT`
+/// de un término.
+fn block_term(line: &str) -> Option<&str> {
+    let (term, _) = line.trim().strip_prefix("-- ")?.split_once(" ← ")?;
+    (!term.is_empty() && !term.contains(' ')).then_some(term)
+}
+
+/// La tabla del servicio (el término) en la que falló el script, si el
+/// error la dice: una FK, un NOT NULL, un CHECK...
+pub fn failed_table(message: &str) -> Option<String> {
+    static TABLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?:on table|of relation|for relation) "([^"]+)""#)
+            .expect("regex válida")
+    });
+    TABLE.captures(message).map(|c| c[1].to_owned())
 }
 
 /// Un recuento después de migrar.
@@ -118,6 +178,13 @@ pub struct DatabaseReport {
     pub warnings: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// El término en el que falló el script, si se sabe: se puede ignorar y
+    /// volver a migrar sin él.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_term: Option<String>,
+    /// Términos que no se migraron porque se pidió ignorarlos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
     pub checks: Vec<CheckResult>,
     pub ms: i64,
 }
@@ -420,6 +487,7 @@ mod run {
             let start = Instant::now();
             let mut r = DatabaseReport {
                 database: source.database.clone(),
+                skipped: source.skipped.clone(),
                 ..Default::default()
             };
             let result = async {
@@ -443,7 +511,11 @@ mod run {
                     r.ok = checks.iter().all(|c| c.ok);
                     r.checks = checks;
                 }
-                Err(e) => r.error = Some(e),
+                Err(e) => {
+                    r.failed_term =
+                        failed_table(&e).filter(|t| source.terms().contains(&t.as_str()));
+                    r.error = Some(e);
+                }
             }
             // En el servicio solo quedan sus tablas.
             if let Ok(mut conn) = connect(url).await
@@ -539,6 +611,50 @@ pg_restore: warning: errors ignored on restore: 4\n";
         let e = script_error("relation \"legacy__maia.users\" does not exist");
         assert!(e.starts_with("la copia legacy no tiene"), "{e}");
         assert_eq!(script_error("syntax error"), "syntax error");
+    }
+
+    #[test]
+    fn without_drops_the_term_block_and_its_check() {
+        let sql = "-- Generado por myfactory.\nBEGIN;\n\n\
+-- user ← public.users\nINSERT INTO \"auth\".\"user\" (\"_key\")\nSELECT l.\"id\"::text\nFROM \"legacy__maia\".\"users\" AS l\nON CONFLICT (\"_key\") DO NOTHING;\n\n\
+-- personal_info ← public.personal_info\nINSERT INTO \"auth\".\"personal_info\" (\"_key\")\nSELECT l.\"id\"::text\nFROM \"legacy__maia\".\"personal_info\" AS l\nON CONFLICT (\"_key\") DO NOTHING;\n\nCOMMIT;\n";
+        let check = |t: &str| Check {
+            term: t.into(),
+            legacy_table: format!("public.{t}"),
+            query: "SELECT 1, 1".into(),
+        };
+        let s = Source {
+            database: "maia".into(),
+            sql: sql.into(),
+            checks: vec![check("user"), check("personal_info")],
+            skipped: vec![],
+        };
+        assert_eq!(s.terms(), vec!["user", "personal_info"]);
+        let s = s.without(&["personal_info".into(), "nada".into()]);
+        assert_eq!(s.terms(), vec!["user"]);
+        assert!(!s.sql.contains("personal_info"), "{}", s.sql);
+        assert!(s.sql.contains("INSERT INTO \"auth\".\"user\""));
+        assert!(s.sql.trim_end().ends_with("COMMIT;"));
+        assert_eq!(s.skipped, vec!["personal_info"]);
+        assert_eq!(s.checks.len(), 1);
+    }
+
+    #[test]
+    fn failed_table_from_the_error() {
+        assert_eq!(
+            failed_table(
+                "error returned from database: insert or update on table \"personal_info\" \
+                 violates foreign key constraint \"personal_info_auth_user_key_fkey\""
+            )
+            .as_deref(),
+            Some("personal_info")
+        );
+        assert_eq!(
+            failed_table("null value in column \"x\" of relation \"user\" violates not-null")
+                .as_deref(),
+            Some("user")
+        );
+        assert_eq!(failed_table("syntax error"), None);
     }
 
     #[test]

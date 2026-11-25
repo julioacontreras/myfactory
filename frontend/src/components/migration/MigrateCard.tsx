@@ -25,6 +25,10 @@ type DatabaseReport = {
   tables: number;
   warnings?: string;
   error?: string;
+  /** El término en el que falló el script: se puede ignorar y seguir. */
+  failed_term?: string;
+  /** Términos que no se migraron porque se ignoraron. */
+  skipped?: string[];
   checks: CheckResult[];
   ms: number;
 };
@@ -127,6 +131,9 @@ export function MigrateCard({
 }) {
   const [env, setEnv] = useState<DataEnv>("develop");
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  // Tablas (términos) que no se migran: se ignoran con «Ignorar y continuar».
+  const [skip, setSkip] = useState<string[]>([]);
+  useEffect(() => setSkip([]), [module]);
   const running = outcome?.state === "running";
 
   const blocked: string | null =
@@ -140,21 +147,23 @@ export function MigrateCard({
             : null
       : null;
 
-  const migrate = async () => {
+  const migrate = async (skipped: string[] = skip, ask = true) => {
     const where =
       env === "production"
         ? `en PRODUCCIÓN (${hasServiceConnector ? "la base de datos de su conector" : "la base de datos del servidor"})`
         : "en develop (la base de datos de la última validación, en el sandbox)";
+    const without = skipped.length ? ` Sin migrar: ${skipped.join(", ")}.` : "";
     if (
+      (ask || env === "production") &&
       !window.confirm(
-        `Se van a copiar los datos legacy a ${module} ${where}. Lo que ya está no se vuelve a copiar. ¿Migrar?`,
+        `Se van a copiar los datos legacy a ${module} ${where}.${without} Lo que ya está no se vuelve a copiar. ¿Migrar?`,
       )
     )
       return;
     setOutcome({ state: "running" });
     onState({ state: "running", env });
     try {
-      const r = await api.migrateService(projectId, module, env);
+      const r = await api.migrateService(projectId, module, env, skipped);
       const report = r.report as unknown as Report;
       setOutcome({ state: "done", report });
       onState({ state: "done", env, ok: report.ok });
@@ -184,7 +193,7 @@ export function MigrateCard({
             variant={env === "production" ? "danger" : "primary"}
             disabled={running || !!blocked}
             title={blocked ?? undefined}
-            onClick={migrate}
+            onClick={() => migrate()}
           >
             {running ? "Migrando…" : "Migrar"}
           </Button>
@@ -217,9 +226,38 @@ export function MigrateCard({
         </p>
       )}
       <ErrorText error={dbError} />
+      {skip.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted">Sin migrar:</span>
+          {skip.map((t) => (
+            <span key={t} className="inline-flex items-center gap-1 rounded bg-elevated px-2 py-0.5 font-mono text-xs">
+              {t}
+              <button
+                type="button"
+                className="text-muted hover:text-danger"
+                title={`Volver a migrar ${t}`}
+                aria-label={`Volver a migrar ${t}`}
+                disabled={running}
+                onClick={() => setSkip(skip.filter((x) => x !== t))}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       {outcome && (
         <div className="mt-4">
-          <ServiceOutcome name={module} outcome={outcome} />
+          <ServiceOutcome
+            name={module}
+            outcome={outcome}
+            busy={running}
+            onIgnore={(term) => {
+              const next = [...new Set([...skip, term])];
+              setSkip(next);
+              void migrate(next, false);
+            }}
+          />
         </div>
       )}
     </Card>
@@ -374,7 +412,17 @@ function CodeFix({
   );
 }
 
-function ServiceOutcome({ name, outcome }: { name: string; outcome: Outcome }) {
+function ServiceOutcome({
+  name,
+  outcome,
+  busy,
+  onIgnore,
+}: {
+  name: string;
+  outcome: Outcome;
+  busy: boolean;
+  onIgnore: (term: string) => void;
+}) {
   const badge =
     outcome.state === "waiting"
       ? ["en cola", "bg-elevated text-muted"]
@@ -401,6 +449,22 @@ function ServiceOutcome({ name, outcome }: { name: string; outcome: Outcome }) {
               </span>
             </p>
             {d.error && <p className="text-danger">{d.error}</p>}
+            {d.failed_term && (
+              <div className="mt-2 flex items-center gap-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2">
+                <p className="min-w-0 flex-1">
+                  Falló al copiar <span className="font-mono">{d.failed_term}</span> y no se migró nada (el script es
+                  una transacción). Puedes dejar esa tabla sin migrar y copiar el resto.
+                </p>
+                <Button variant="secondary" className="shrink-0" disabled={busy} onClick={() => onIgnore(d.failed_term!)}>
+                  Ignorar y continuar
+                </Button>
+              </div>
+            )}
+            {d.skipped && d.skipped.length > 0 && (
+              <p className="text-muted">
+                Sin migrar (ignoradas): <span className="font-mono">{d.skipped.join(", ")}</span>
+              </p>
+            )}
             {d.warnings && <p className="text-warn">Avisos de pg_restore: {d.warnings}</p>}
             {d.checks.length > 0 && (
               <table className="mt-1 w-full text-left text-xs">

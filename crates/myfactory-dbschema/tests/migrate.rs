@@ -97,6 +97,7 @@ async fn copies_the_legacy_rows_and_leaves_only_the_service_tables() {
                     .into(),
             },
         ],
+        skipped: Vec::new(),
     };
     let sources = vec![(source, dump.clone())];
 
@@ -140,6 +141,7 @@ async fn copies_the_legacy_rows_and_leaves_only_the_service_tables() {
         database: "otra".into(),
         sql: "SELECT 1".into(),
         checks: Vec::new(),
+        skipped: Vec::new(),
     };
     let mixed = vec![(missing, dir.path().join("otra.dump")), sources[0].clone()];
     let r = migrate::migrate(&service, &mixed, &Restore::default()).await;

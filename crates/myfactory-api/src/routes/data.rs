@@ -59,6 +59,17 @@ pub struct EnvQuery {
 }
 
 #[derive(Deserialize, IntoParams)]
+pub struct MigrateQuery {
+    /// `develop` (por defecto) o `production`.
+    #[serde(default)]
+    #[param(value_type = Option<String>)]
+    env: Env,
+    /// Términos que no se migran, separados por comas (se ignoran).
+    #[serde(default)]
+    skip: String,
+}
+
+#[derive(Deserialize, IntoParams)]
 pub struct RowsQuery {
     /// `develop` (por defecto) o `production`.
     #[serde(default)]
@@ -311,6 +322,7 @@ async fn sources(
             database: db,
             sql: String::from_utf8_lossy(&sql.content).into_owned(),
             checks,
+            skipped: Vec::new(),
         });
     }
     Ok(out)
@@ -322,17 +334,28 @@ async fn sources(
 /// (o la de su conector de servicio). Se puede repetir: lo que ya está no se
 /// vuelve a copiar. Las copias se borran de la base de datos al acabar.
 #[utoipa::path(post, path = "/api/projects/{project_id}/migration/{module}/migrate", tag = TAG,
-    params(EnvQuery),
+    params(MigrateQuery),
     responses((status = 200, body = MigrationRun), (status = 404, body = ErrorBody),
               (status = 409, body = ErrorBody)))]
 pub async fn migrate_service(
     State(s): State<AppState>,
     Path((project_id, module)): Path<(String, String)>,
-    Query(q): Query<EnvQuery>,
+    Query(q): Query<MigrateQuery>,
 ) -> ApiResult<Json<MigrationRun>> {
     let module = module.trim().to_owned();
-    let sources_json = serde_json::to_string(&sources(&s, &project_id, &module).await?)
-        .map_err(anyhow::Error::from)?;
+    let skip: Vec<String> = q
+        .skip
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let sources: Vec<_> = sources(&s, &project_id, &module)
+        .await?
+        .into_iter()
+        .map(|src| src.without(&skip))
+        .collect();
+    let sources_json = serde_json::to_string(&sources).map_err(anyhow::Error::from)?;
     let report_json = if q.env == Env::Develop {
         s.validation
             .clone()
