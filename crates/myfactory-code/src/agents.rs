@@ -944,6 +944,44 @@ pub async fn review(
         .map_err(|e| CallError::Other(anyhow::anyhow!("revisión no válida: {e}")))
 }
 
+pub const UNCHANGED_SYSTEM: &str = "Eres el revisor de código de una fábrica de software. \
+El programador no ha cambiado ningún fichero y dice por qué. Recibes la tarea, sus criterios de \
+aceptación, el resultado de las comprobaciones automáticas sobre el código actual y los ficheros \
+de la tarea tal como están. Apruebas solo si esos ficheros ya cumplen todos los criterios, es \
+decir, si la tarea ya estaba hecha y no falta nada por escribir. Un criterio que pide no tocar \
+algo se cumple si no hay cambios. Si no puedes comprobar un criterio con lo que recibes, o un \
+fichero es un stub o está sin terminar y la tarea pedía implementarlo, rechaza y di en cada \
+problema qué falta y dónde.";
+
+/// Sin diff: ¿la tarea ya estaba hecha en el código tal como está?
+pub async fn review_unchanged(
+    caller: &mut Caller,
+    choice: &Choice,
+    brief: &str,
+    checks: &CheckReport,
+    summary: &str,
+    files: &str,
+) -> Result<Review, CallError> {
+    let mut req = Request::new(&choice.model, UNCHANGED_SYSTEM);
+    req.messages.push(Message::user_text(format!(
+        "{brief}\n\n<comprobaciones>\n{}</comprobaciones>\n\n<programador>\n{summary}\n\
+         </programador>\n\n<ficheros>\n{files}</ficheros>",
+        checks.render()
+    )));
+    req.max_tokens = 16_000;
+    req.effort = Some(Effort::Medium);
+    req.json_schema = Some(review_schema());
+    let resp = caller.call(choice, req).await?;
+    if let StopReason::Refusal { category } = resp.stop_reason {
+        return Err(CallError::Limit(format!(
+            "el modelo rechazó revisar ({})",
+            category.unwrap_or_else(|| "sin categoría".into())
+        )));
+    }
+    serde_json::from_str(&resp.text())
+        .map_err(|e| CallError::Other(anyhow::anyhow!("revisión no válida: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

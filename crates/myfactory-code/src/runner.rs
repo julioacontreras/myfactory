@@ -1061,10 +1061,88 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             // Verificación: comprobaciones fijas y revisión del diff.
             let changed = tools_ctx.workspace.changed();
             let feedback = if changed.is_empty() {
-                format!(
-                    "No has cambiado ningún fichero. Si la tarea ya está hecha o es imposible, \
-                     explica por qué; si no, haz los cambios. Tu resumen fue:\n{summary}"
-                )
+                // Sin cambios el árbol es el de la base, y sus comprobaciones
+                // ya se pasaron. Si además el revisor ve cumplidos los
+                // criterios en los ficheros tal como están, la tarea ya
+                // estaba hecha: se cierra sin commit en vez de gastar ciclos
+                // pidiendo un cambio que no hace falta.
+                let untested =
+                    rules::missing(tools_ctx.workspace.root(), &plan.module_name, &rule_ids);
+                let verdict = if base.passed && untested.is_empty() {
+                    record(
+                        ctx,
+                        &project,
+                        &job,
+                        "task.reviewing",
+                        StepStatus::Progress,
+                        format!(
+                            "El ciclo {cycle} no cambia nada: {} comprueba si la tarea ya \
+                             estaba hecha",
+                            review_choice.model
+                        ),
+                        "",
+                    )
+                    .await;
+                    let current = current_files(&tools_ctx.workspace, &task.files);
+                    let stage = std::time::Instant::now();
+                    let reviewed = agents::review_unchanged(
+                        &mut caller,
+                        &review_choice,
+                        &brief,
+                        &base,
+                        &summary,
+                        &current,
+                    )
+                    .await;
+                    stage_time(ctx, task.id, store::Stage::Review, stage).await;
+                    match reviewed {
+                        Ok(r) => Some(r),
+                        Err(CallError::Limit(reason)) => {
+                            return block(ctx, &task, &reason).await;
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                } else {
+                    None
+                };
+                match verdict {
+                    Some(r) if r.approved => {
+                        return already_done(ctx, &task, &r.summary).await;
+                    }
+                    Some(r) => {
+                        last_problem = format!(
+                            "no cambió ningún fichero y la tarea no está hecha: {}",
+                            r.summary
+                        );
+                        record(
+                            ctx,
+                            &project,
+                            &job,
+                            "task.review",
+                            StepStatus::Progress,
+                            format!("Sin cambios y la tarea no está hecha: {}", r.summary),
+                            "",
+                        )
+                        .await;
+                        format!(
+                            "No has cambiado ningún fichero y el revisor no da la tarea por \
+                             hecha: {}\n\nFalta:\n{}",
+                            r.summary,
+                            r.issues
+                                .iter()
+                                .map(|i| format!("- {i}"))
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        )
+                    }
+                    None => {
+                        last_problem = "no cambió ningún fichero".to_owned();
+                        format!(
+                            "No has cambiado ningún fichero. Si la tarea es imposible, explica \
+                             por qué; si no, haz los cambios. Tu resumen fue:\n{summary}"
+                        )
+                    }
+                }
             } else {
                 store::set_task_status(&ctx.pool, task.id, "verifying", "").await?;
                 record(
@@ -1287,6 +1365,40 @@ async fn block(ctx: &Arc<Ctx>, task: &TaskRow, reason: &str) -> anyhow::Result<O
     )
     .await;
     Ok(Outcome::Stopped)
+}
+
+/// La tarea ya estaba hecha en el código: se cierra sin commit.
+async fn already_done(ctx: &Arc<Ctx>, task: &TaskRow, why: &str) -> anyhow::Result<Outcome> {
+    let mut reason = format!("Ya estaba hecha, sin cambios: {}", why.trim());
+    crate::tools::truncate_bytes(&mut reason, 600);
+    store::already_done(&ctx.pool, task.id, &reason).await?;
+    record(
+        ctx,
+        &task.project_id.to_string(),
+        &task.id.to_string(),
+        "task.integrated",
+        StepStatus::Succeeded,
+        format!(
+            "Tarea {} ya estaba hecha: no hizo falta cambiar nada",
+            task.seq
+        ),
+        "",
+    )
+    .await;
+    Ok(Outcome::Stopped)
+}
+
+/// Los ficheros de la tarea tal como están, para el revisor cuando no hay diff.
+fn current_files(workspace: &crate::tools::Workspace, files: &[String]) -> String {
+    let mut out = String::new();
+    for path in files {
+        let mut body = workspace
+            .read(path, 0, 0)
+            .unwrap_or_else(|e| format!("({e})\n"));
+        crate::tools::truncate_bytes(&mut body, MAX_DIFF / files.len().max(1));
+        out.push_str(&format!("<fichero ruta=\"{path}\">\n{body}</fichero>\n"));
+    }
+    out
 }
 
 /// Suma a la tarea lo que tardó una etapa (si no se puede, solo se avisa).
