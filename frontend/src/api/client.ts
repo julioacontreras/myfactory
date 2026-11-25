@@ -32,6 +32,7 @@ export type ShipRun = S["ShipRun"];
 export type ModuleShip = S["ModuleShip"];
 export type Preview = S["Preview"];
 export type ModuleIr = S["ModuleIr"];
+export type MigrationRun = S["MigrationRun"];
 export type ShipModule = S["ShipModule"];
 export type Deploy = S["Deploy"];
 export type Ticket = S["Ticket"];
@@ -252,6 +253,11 @@ export const api = {
   /** Sustituye las tablas legacy enlazadas con el servicio (de cualquier BD). */
   saveModuleLinks: (id: string, module: string, link: unknown) =>
     request<ModuleMigrationOut>("PUT", `${p(id)}/migration/${enc(module)}/links`, { link }),
+
+  /** Migrar: los datos legacy a la BD del servicio, con su migración de main
+   *  y la copia con datos de cada BD legacy (develop o production). */
+  migrateService: (id: string, module: string, env: DataEnv) =>
+    request<MigrationRun>("POST", `${p(id)}/migration/${enc(module)}/migrate${qs({ env })}`),
 
   /** Las tablas de la BD de un servicio, en vivo y en solo lectura:
    *  develop = la de la última validación; production = la del servidor

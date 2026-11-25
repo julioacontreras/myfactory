@@ -22,13 +22,14 @@ use anyhow::Context;
 use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
     ApproveDatabaseSplitRequest, CompareDatabasesRequest, CompareDatabasesResponse,
-    ConnectDatabaseRequest, Connector, ConnectorRequest, Database, DeleteConnectorResponse,
-    GetModuleMigrationRequest, ListConnectorsRequest, ListConnectorsResponse, ModuleMigration,
-    GetServiceDataRequest, GetServiceRowsRequest, SaveConnectorRequest, SaveModuleLinksRequest,
-    ServiceData, ServiceRows, DatabaseDumpChunk, DetectLegacyDatabasesRequest,
-    DetectLegacyDatabasesResponse, GetDatabaseDumpRequest, GetDatabaseRequest,
-    ImportDatabaseSchemaRequest, ImportLegacyDatabaseRequest, LegacyDatabase, ListDatabasesRequest,
-    ListDatabasesResponse, SaveDatabaseLinkRequest, SaveDatabaseSplitRequest, VerifyDatabaseSplitRequest,
+    ConnectDatabaseRequest, Connector, ConnectorRequest, Database, DatabaseDumpChunk,
+    DeleteConnectorResponse, DetectLegacyDatabasesRequest, DetectLegacyDatabasesResponse,
+    GetDatabaseDumpRequest, GetDatabaseRequest, GetModuleMigrationRequest, GetServiceDataRequest,
+    GetServiceRowsRequest, ImportDatabaseSchemaRequest, ImportLegacyDatabaseRequest,
+    LegacyDatabase, ListConnectorsRequest, ListConnectorsResponse, ListDatabasesRequest,
+    ListDatabasesResponse, MigrateServiceRequest, MigrateServiceResponse, ModuleMigration,
+    SaveConnectorRequest, SaveDatabaseLinkRequest, SaveDatabaseSplitRequest,
+    SaveModuleLinksRequest, ServiceData, ServiceRows, VerifyDatabaseSplitRequest,
     VerifyDatabaseSplitResponse, WriteDatabaseMigrationRequest,
     database_service_server::DatabaseService,
 };
@@ -934,7 +935,10 @@ impl Databases {
 
     /// Lo que hace falta para enlazar el módulo: sus términos, las BD legacy
     /// con sus tablas y conector, y lo que ya está enlazado.
-    pub async fn module_migration(&self, req: GetModuleMigrationRequest) -> Result<ModuleMigration> {
+    pub async fn module_migration(
+        &self,
+        req: GetModuleMigrationRequest,
+    ) -> Result<ModuleMigration> {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let module = req.module.trim().to_owned();
         self.module_exists(project_id, &module).await?;
@@ -1737,6 +1741,13 @@ impl DatabaseService for Databases {
         Ok(Response::new(self.service_rows(r.into_inner()).await?))
     }
 
+    async fn migrate_service(
+        &self,
+        r: Request<MigrateServiceRequest>,
+    ) -> std::result::Result<Response<MigrateServiceResponse>, Status> {
+        Ok(Response::new(self.migrate_service(r.into_inner()).await?))
+    }
+
     async fn connect_database(
         &self,
         r: Request<ConnectDatabaseRequest>,
@@ -1809,7 +1820,11 @@ mod tests {
         let after = myfactory_codegen_rust::migration::migration_sql(&ir, &vocab, &legacy, "");
         assert_eq!(after.mapped.len(), 1, "{after:?}");
         assert!(after.sql.contains("l.\"importe\""), "{}", after.sql);
-        assert!(after.sql.contains("FROM \"legacy\".\"tbl_ped\""), "{}", after.sql);
+        assert!(
+            after.sql.contains("FROM \"legacy\".\"tbl_ped\""),
+            "{}",
+            after.sql
+        );
     }
 
     #[test]

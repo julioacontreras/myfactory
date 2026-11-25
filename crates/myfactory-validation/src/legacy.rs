@@ -8,7 +8,7 @@
 //! 1. `legacy-restore` (la sonda, en la red interna): restaura la copia en
 //!    la base de datos del módulo y renombra sus esquemas a como los lee la
 //!    migración (`public` → `legacy__<bd>`, `<x>` → `legacy__<bd>__<x>`, ver
-//!    `myfactory_codegen_rust::migration::legacy_schema`). Va antes de
+//!    `myfactory_dbschema::migrate::legacy_schema`). Va antes de
 //!    arrancar el módulo, que crea sus tablas en su propio esquema.
 //! 2. `legacy-migrate`, con el módulo ya en marcha: la migración y los
 //!    recuentos de `migration/<módulo>.checks.json` (legacy contra servicio).
@@ -230,59 +230,13 @@ pub fn migration_case(item: &Item) -> CaseOut {
     )
 }
 
-/// Los esquemas que crea la copia de la BD legacy `db`, a como los lee la
-/// migración. `before`: los que ya había. `public` siempre (la copia deja
-/// ahí sus tablas).
-pub fn renames(db: &str, before: &[String], after: &[String]) -> Vec<String> {
-    use myfactory_codegen_rust::migration::legacy_schema;
-    let mut sql = vec![
-        format!(
-            "ALTER SCHEMA public RENAME TO {}",
-            quote(&legacy_schema(db, "public"))
-        ),
-        "CREATE SCHEMA public".to_owned(),
-    ];
-    for s in after {
-        if !before.contains(s) && s != "public" {
-            sql.push(format!(
-                "ALTER SCHEMA {} RENAME TO {}",
-                quote(s),
-                quote(&legacy_schema(db, s))
-            ));
-        }
-    }
-    sql
-}
-
-fn quote(s: &str) -> String {
-    format!("\"{}\"", s.replace('"', "\"\""))
-}
-
-/// Recorta un texto largo (la salida de pg_restore, un error de SQL).
-fn short(s: &str, max: usize) -> String {
-    let s = s.trim();
-    if s.chars().count() <= max {
-        s.to_owned()
-    } else {
-        let mut out: String = s.chars().take(max).collect();
-        out.push('…');
-        out
-    }
-}
+pub use myfactory_dbschema::migrate::{renames, short};
 
 // ---------------------------------------------------------------------------
 // La sonda (corre dentro de la red interna de la validación)
 // ---------------------------------------------------------------------------
 
-async fn schemas(conn: &mut sqlx::PgConnection) -> Result<Vec<String>, String> {
-    sqlx::query_scalar(
-        "SELECT nspname::text FROM pg_namespace \
-         WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' ORDER BY 1",
-    )
-    .fetch_all(conn)
-    .await
-    .map_err(|e| e.to_string())
-}
+use myfactory_dbschema::migrate::schemas;
 
 async fn connect(url: &str) -> Result<sqlx::PgConnection, String> {
     use sqlx::Connection;

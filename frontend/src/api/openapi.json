@@ -3652,6 +3652,74 @@
         }
       }
     },
+    "/api/projects/{project_id}/migration/{module}/migrate": {
+      "post": {
+        "tags": [
+          "data"
+        ],
+        "summary": "Migrar: pasa los datos de la copia de cada BD legacy a la base de datos\ndel servicio con su script de main. En `develop`, la de la última\nvalidación en el sandbox; en `production`, la del servidor del proyecto\n(o la de su conector de servicio). Se puede repetir: lo que ya está no se\nvuelve a copiar. Las copias se borran de la base de datos al acabar.",
+        "operationId": "migrate_service",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "query",
+            "description": "`develop` (por defecto) o `production`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationRun"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/modules": {
       "get": {
         "tags": [
@@ -6174,6 +6242,28 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "MigrationRun": {
+        "type": "object",
+        "description": "Lo que pasó al migrar un servicio.",
+        "required": [
+          "module",
+          "env",
+          "report"
+        ],
+        "properties": {
+          "env": {
+            "type": "string",
+            "description": "`develop` o `production`."
+          },
+          "module": {
+            "type": "string"
+          },
+          "report": {
+            "type": "object",
+            "description": "`{ok, databases: [{database, ok, tables, warnings, error, checks:\n[{term, legacy_table, legacy, service, ok, error}], ms}]}`."
           }
         }
       },

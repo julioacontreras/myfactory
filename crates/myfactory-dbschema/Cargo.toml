@@ -18,7 +18,8 @@ schemars = "1"
 sqlparser = "0.59"
 regex.workspace = true
 sqlx = { workspace = true, optional = true, features = ["tls-rustls-ring-webpki"] }
-tokio = { workspace = true, optional = true, features = ["time"] }
+tokio = { workspace = true, optional = true, features = ["time", "process"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tempfile.workspace = true

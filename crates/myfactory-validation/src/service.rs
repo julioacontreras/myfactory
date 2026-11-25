@@ -6,9 +6,9 @@ use myfactory_proto::memory::v1::GetProjectRequest;
 use myfactory_proto::tracking::v1::StepStatus;
 use myfactory_proto::validation::v1::{
     CancelValidationRequest, GetPreviewRequest, GetServiceDataRequest, GetServiceRowsRequest,
-    GetValidationRequest, ListValidationsRequest, ListValidationsResponse, Preview, ServiceData,
-    ServiceRows, StartPreviewRequest, StartValidationRequest, Validation,
-    validation_service_server::ValidationService,
+    GetValidationRequest, ListValidationsRequest, ListValidationsResponse, MigrateServiceRequest,
+    MigrateServiceResponse, Preview, ServiceData, ServiceRows, StartPreviewRequest,
+    StartValidationRequest, Validation, validation_service_server::ValidationService,
 };
 use tonic::{Code, Request, Response, Status};
 use uuid::Uuid;
@@ -220,6 +220,35 @@ impl ValidationService for Validator {
             .map_err(data_status)?;
         Ok(Response::new(ServiceRows {
             rows_json: body.to_string(),
+        }))
+    }
+
+    async fn migrate_service(
+        &self,
+        request: Request<MigrateServiceRequest>,
+    ) -> Result<Response<MigrateServiceResponse>, Status> {
+        let req = request.into_inner();
+        let module = req.module.trim().to_owned();
+        self.data_check(&req.project_id, &module).await?;
+        let sources: Vec<myfactory_dbschema::migrate::Source> =
+            serde_json::from_str(&req.sources_json).map_err(|e| {
+                Status::invalid_argument(format!("sources_json no se entiende: {e}"))
+            })?;
+        let body = self
+            .ctx
+            .devdata
+            .migrate(
+                &self.ctx.runner,
+                &self.ctx.memory,
+                &req.project_id,
+                &module,
+                sources,
+            )
+            .await
+            .map_err(data_status)?;
+        Ok(Response::new(MigrateServiceResponse {
+            module,
+            report_json: body.to_string(),
         }))
     }
 }

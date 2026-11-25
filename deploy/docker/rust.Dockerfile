@@ -130,7 +130,9 @@ ENTRYPOINT ["/usr/local/bin/app"]
 
 # myfactory-ship: escribe los ficheros de despliegue en su worktree y
 # despliega por SSH (cliente de OpenSSH). No ejecuta nada del proyecto aquí.
-FROM runtime AS myfactory-ship
+# Con pg_restore: Migrar carga la copia legacy en la BD del servidor por un
+# túnel SSH.
+FROM runtime-pg AS myfactory-ship
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client \
  && rm -rf /var/lib/apt/lists/*

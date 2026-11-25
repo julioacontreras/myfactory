@@ -318,7 +318,7 @@ async fn schema_phase(
 
 /// Baja la copia con datos de `database` a `path`. Sin copia (NOT_FOUND), no
 /// escribe nada.
-async fn download_dump(
+pub(crate) async fn download_dump(
     memory: &crate::Memory,
     project_id: &str,
     database: &str,

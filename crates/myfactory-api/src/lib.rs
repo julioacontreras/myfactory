@@ -23,8 +23,7 @@ pub use state::AppState;
 
 use routes::{
     analysis, code, data, databases, ir, logs, migration, modules, projects, ship, tickets,
-    tracking, validation,
-    values, workspace,
+    tracking, validation, values, workspace,
 };
 
 #[derive(OpenApi)]
@@ -100,7 +99,10 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(databases::compare_databases))
         .routes(routes!(databases::verify_database_split))
         .routes(routes!(databases::save_database_split))
-        .routes(routes!(databases::link_database, databases::save_database_link))
+        .routes(routes!(
+            databases::link_database,
+            databases::save_database_link
+        ))
         .routes(routes!(databases::approve_database_split))
         .routes(routes!(databases::write_database_migration))
         .routes(routes!(databases::connect_database))
@@ -118,6 +120,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(migration::save_module_links))
         .routes(routes!(data::get_service_data))
         .routes(routes!(data::get_service_rows))
+        .routes(routes!(data::migrate_service))
         .routes(routes!(
             databases::detect_legacy_databases,
             databases::import_legacy_database

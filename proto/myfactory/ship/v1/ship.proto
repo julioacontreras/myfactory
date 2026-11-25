@@ -43,6 +43,9 @@ service ShipService {
   // base de datos no salen de myfactory-ship.
   rpc GetServiceData(GetServiceDataRequest) returns (ServiceData);
   rpc GetServiceRows(GetServiceRowsRequest) returns (ServiceRows);
+  // Migrar a la base de datos del módulo desplegado (por SSH): la copia con
+  // datos de cada BD legacy (de memory), su script y los recuentos.
+  rpc MigrateService(MigrateServiceRequest) returns (MigrateServiceResponse);
 }
 
 message GetServiceDataRequest {
@@ -68,6 +71,22 @@ message GetServiceRowsRequest {
 message ServiceRows {
   // {table, structure, rows, total, limit, offset}, en JSON.
   string rows_json = 1;
+}
+
+message MigrateServiceRequest {
+  string project_id = 1;
+  string module = 2;
+  // [{database, sql, checks: [{term, legacy_table, query}]}] en JSON
+  // (dbschema::migrate::Source): el script de cada BD legacy, de main. La
+  // copia con datos de cada una la pone memory.
+  string sources_json = 3;
+}
+
+message MigrateServiceResponse {
+  string module = 1;
+  // {ok, databases: [{database, ok, tables, warnings, error, checks, ms}]}
+  // en JSON (dbschema::migrate::Report): recuentos y errores, nunca filas.
+  string report_json = 2;
 }
 
 message FetchLogsRequest {

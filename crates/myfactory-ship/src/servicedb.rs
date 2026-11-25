@@ -7,6 +7,10 @@
 //! `POSTGRES_PASSWORD` del módulo (la que se le pone al desplegar) o la de
 //! por defecto. Ni la clave SSH ni la de la base de datos salen de aquí: los
 //! errores van sin la URL.
+//!
+//! Migrar escribe en ella: la copia con datos de cada BD legacy (que se baja
+//! de memory a una carpeta temporal), su script y los recuentos
+//! (`dbschema::migrate`).
 
 use std::time::Duration;
 
@@ -74,7 +78,7 @@ pub fn db_password(env: &std::collections::BTreeMap<String, String>) -> String {
         .unwrap_or_else(|| POSTGRES_DEFAULT_PASSWORD.to_owned())
 }
 
-/// Abre el túnel y llama a `read` con la URL de la base de datos del módulo
+/// Abre el túnel y llama a `read` (o a lo que escribe) con la URL de la base de datos del módulo
 /// y la descripción del conector (`{name, url_hint}`).
 async fn with_db<T, F, Fut>(
     ctx: &Ctx,
@@ -205,6 +209,81 @@ pub async fn rows(
             })
     })
     .await
+}
+
+/// Baja la copia con datos de `database` de memory a `path`.
+async fn download_dump(
+    ctx: &Ctx,
+    project_id: &str,
+    database: &str,
+    path: &std::path::Path,
+) -> Result<(), DataError> {
+    use myfactory_proto::memory::v1::{GetDatabaseDumpRequest, database_dump_chunk::Payload};
+    use tokio::io::AsyncWriteExt;
+    let mut stream = ctx
+        .memory
+        .databases
+        .clone()
+        .get_database_dump(GetDatabaseDumpRequest {
+            project_id: project_id.to_owned(),
+            name: database.to_owned(),
+        })
+        .await
+        .map_err(|s| match s.code() {
+            tonic::Code::NotFound => DataError::NotFound(format!(
+                "{database} no tiene copia con datos: súbela como .dump de pg_dump (-Fc o -Ft) en Import"
+            )),
+            _ => DataError::Failed(format!("myfactory-memory: {}", s.message())),
+        })?
+        .into_inner();
+    let mut file = tokio::fs::File::create(path)
+        .await
+        .map_err(|e| DataError::Failed(format!("no se pudo guardar la copia: {e}")))?;
+    while let Some(chunk) = stream
+        .message()
+        .await
+        .map_err(|s| DataError::Failed(format!("myfactory-memory: {}", s.message())))?
+    {
+        if let Some(Payload::Data(d)) = chunk.payload {
+            file.write_all(&d)
+                .await
+                .map_err(|e| DataError::Failed(format!("no se pudo guardar la copia: {e}")))?;
+        }
+    }
+    file.flush()
+        .await
+        .map_err(|e| DataError::Failed(format!("no se pudo guardar la copia: {e}")))?;
+    Ok(())
+}
+
+/// Migra a la base de datos del módulo desplegado: `{ok, databases}`.
+pub async fn migrate(
+    ctx: &Ctx,
+    project_id: &str,
+    module: &str,
+    sources: Vec<myfactory_dbschema::migrate::Source>,
+) -> Result<String, DataError> {
+    use myfactory_dbschema::migrate;
+    if sources.is_empty() {
+        return Err(DataError::NotFound(format!(
+            "{module} no tiene migración generada"
+        )));
+    }
+    // Las copias, antes de abrir el túnel; la carpeta se borra al acabar.
+    let dir = tempfile::tempdir()
+        .map_err(|e| DataError::Failed(format!("no se pudo crear la carpeta temporal: {e}")))?;
+    let mut with_dumps = Vec::new();
+    for s in sources {
+        let path = dir.path().join(format!("{}.dump", s.database));
+        download_dump(ctx, project_id, &s.database, &path).await?;
+        with_dumps.push((s, path));
+    }
+    let report = with_db(ctx, project_id, module, |url, _| async move {
+        Ok(migrate::migrate(&url, &with_dumps, &migrate::Restore::default()).await)
+    })
+    .await?;
+    drop(dir);
+    Ok(serde_json::to_string(&report).expect("JSON válido"))
 }
 
 #[cfg(test)]
