@@ -10,6 +10,7 @@ import {
   setModuleColumn,
   setModuleTable,
   type Link,
+  type LinkIssue,
   type ModuleMigration,
 } from "../../lib/dbschema";
 import { Card, inputClass } from "../ui";
@@ -20,12 +21,15 @@ export function FieldsCard({
   setLink,
   selected,
   onSelect,
+  issues = [],
 }: {
   mig: ModuleMigration;
   link: Link;
   setLink: (l: Link) => void;
   selected: LinkPair | null;
   onSelect: (p: LinkPair) => void;
+  /** Problemas del enlace: los de la tabla elegida se marcan en rojo. */
+  issues?: LinkIssue[];
 }) {
   const [column, setColumn] = useState<string | null>(null);
   const pair =
@@ -50,6 +54,12 @@ export function FieldsCard({
     setColumn(null);
   };
   const item = "flex w-full items-center justify-between rounded px-2 py-1 text-left font-mono text-sm";
+  const here = issues.filter((i) => i.db === db && i.table === pair.legacy_table);
+  const badColumn = new Set(here.flatMap((i) => (i.column ? [i.column] : [])));
+  const pairIssues = (c: { legacy_column: string; attribute: string }) =>
+    here.filter((i) => i.column === c.legacy_column || (!i.column && i.attribute === c.attribute));
+  const tableIssues = here.filter((i) => !i.column && !i.attribute);
+  const hasIssue = (d: string, t: string) => issues.some((i) => i.db === d && i.table === t);
   return (
     <Card title="Campos">
       <div className="grid gap-3 sm:grid-cols-[1fr_3rem_1fr]">
@@ -65,6 +75,7 @@ export function FieldsCard({
         >
           {link.tables.map((t) => (
             <option key={legacyKey(t.legacy_db ?? "", t.legacy_table)} value={legacyKey(t.legacy_db ?? "", t.legacy_table)}>
+              {hasIssue(t.legacy_db ?? "", t.legacy_table) ? "⚠ " : ""}
               {t.legacy_db}.{t.legacy_table}
             </option>
           ))}
@@ -92,7 +103,13 @@ export function FieldsCard({
                 <button
                   type="button"
                   className={`${item} ${
-                    column === c.name ? "bg-primary/20" : linked ? "text-fg" : "text-muted hover:bg-elevated"
+                    column === c.name
+                      ? "bg-primary/20"
+                      : badColumn.has(c.name)
+                        ? "bg-danger/10 text-danger"
+                        : linked
+                          ? "text-fg"
+                          : "text-muted hover:bg-elevated"
                   }`}
                   onClick={() => setColumn(column === c.name ? null : c.name)}
                   title={c.data_type}
@@ -124,6 +141,11 @@ export function FieldsCard({
           })}
         </ul>
       </div>
+      {tableIssues.map((i) => (
+        <p key={i.message} className="mt-2 text-sm text-danger">
+          {i.message}. {i.fix}
+        </p>
+      ))}
       <p className="mt-2 text-xs text-muted">
         {column
           ? `Elige el campo de ${mig.module}.${pair.term} que sale de ${column}.`
@@ -134,11 +156,22 @@ export function FieldsCard({
           <tbody>
             {columns.map((c) => {
               const by = linkByLabel(c.by);
+              const bad = pairIssues(c);
               return (
-                <tr key={c.legacy_column} className="border-t border-line/60">
-                  <td className="py-1 font-mono">{c.legacy_column}</td>
+                <tr
+                  key={c.legacy_column}
+                  className={`border-t border-line/60 ${bad.length ? "bg-danger/10 text-danger" : ""}`}
+                  title={bad.map((i) => `${i.message}. ${i.fix}`).join("\n") || undefined}
+                >
+                  <td className="py-1 pl-1 font-mono">
+                    {bad.length > 0 && <span className="mr-1 font-bold">!</span>}
+                    {c.legacy_column}
+                  </td>
                   <td className="w-12 text-center text-lg">↔</td>
-                  <td className="font-mono">{c.attribute}</td>
+                  <td className="font-mono">
+                    {c.attribute}
+                    {bad.length > 0 && <span className="ml-2 font-sans text-xs">{bad[0]!.message}</span>}
+                  </td>
                   <td>
                     <span className={`rounded px-1.5 py-0.5 text-xs ${by.style}`} title={c.reason || undefined}>
                       {by.label}
@@ -147,7 +180,7 @@ export function FieldsCard({
                   <td className="text-right">
                     <button
                       type="button"
-                      className="text-muted hover:text-danger"
+                      className={bad.length ? "font-bold text-danger" : "text-muted hover:text-danger"}
                       aria-label={`Soltar ${c.legacy_column}`}
                       onClick={() => setLink(setModuleColumn(link, db, pair.legacy_table, c.legacy_column, null))}
                     >

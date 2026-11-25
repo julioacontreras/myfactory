@@ -26,7 +26,9 @@ export type MigrationInput = {
     /** BD que usa el enlace sin reparto aprobado o sin copia con datos. */
     unready: string[];
     dirty: boolean;
+    /** Problemas del enlace (el que se edita) y la tabla del primero. */
     problems: number;
+    problemAt?: string;
     /** BD del enlace sin `migration/<servicio>.sql`. */
     notGenerated: string[];
     /** Enlace guardado después de generar la migración. */
@@ -66,12 +68,17 @@ function linkStage(i: MigrationInput, ready: boolean): Stage<MigrationStageId> {
   const l = i.link;
   if (!ready) return { ...base, state: "pending", detail: "Tras configurar" };
   if (l.aiRunning) return { ...base, state: "running", detail: "La IA está enlazando…" };
+  // Antes que guardar: con problemas no se puede.
+  if (l.problems > 0)
+    return {
+      ...base,
+      state: "error",
+      detail: `${l.problems} ${l.problems === 1 ? "problema" : "problemas"}${l.problemAt ? ` en ${l.problemAt}` : " en el enlace"}`,
+    };
   if (l.dirty) return { ...base, state: "todo", detail: "Cambios sin guardar" };
   if (l.tables === 0) return { ...base, state: "todo", detail: "Sin tablas enlazadas" };
   if (l.unready.length)
     return { ...base, state: "todo", detail: `El enlace usa ${list(l.unready)}, sin configurar` };
-  if (l.problems > 0)
-    return { ...base, state: "error", detail: `${l.problems} ${l.problems === 1 ? "problema" : "problemas"} en el enlace` };
   if (l.stale) return { ...base, state: "todo", detail: "El enlace cambió: regenera la migración" };
   if (l.notGenerated.length) return { ...base, state: "todo", detail: "Falta generar la migración" };
   return {

@@ -681,3 +681,99 @@ export function moduleSuggestions(
   }
   return out;
 }
+
+/**
+ * Un problema del enlace de un servicio, con dónde está para poder llevar a
+ * arreglarlo: la tabla legacy y, si es de un campo, su columna o atributo.
+ */
+export type LinkIssue = {
+  db: string;
+  table: string;
+  column?: string;
+  attribute?: string;
+  /** Qué pasa, sin la tabla (la dice `db`/`table`). */
+  message: string;
+  /** Cómo se arregla. */
+  fix: string;
+};
+
+/**
+ * Los problemas del enlace (como `check_multi` en Rust, que los da en texto
+ * sobre el enlace guardado), sobre el enlace que se está editando.
+ */
+export function linkIssues(mig: ModuleMigration, link: Link): LinkIssue[] {
+  const out: LinkIssue[] = [];
+  const seen = new Set<string>();
+  const byTerm = new Map<string, TableLink[]>();
+  for (const l of link.tables) {
+    const db = l.legacy_db ?? "";
+    const at = { db, table: l.legacy_table };
+    const key = `${db}|${l.legacy_table}`;
+    if (seen.has(key)) out.push({ ...at, message: "está enlazada dos veces", fix: "Quita una de las dos en Tablas." });
+    seen.add(key);
+    const database = mig.databases.find((d) => d.name === db);
+    const table = database?.tables.find((t) => t.id === l.legacy_table);
+    if (!database)
+      out.push({ ...at, message: `la base de datos ${db} ya no está`, fix: "Quita la tabla del enlace en Tablas." });
+    else if (!table)
+      out.push({ ...at, message: `ya no está en el schema de ${db}`, fix: "Quita la tabla del enlace en Tablas." });
+    const term = mig.target.terms.find((t) => t.id === l.term);
+    if (!term) {
+      out.push({
+        ...at,
+        message: `su tabla del servicio (${l.term}) ya no existe en ${mig.module}`,
+        fix: "Elige otra tabla del servicio en Campos.",
+      });
+      continue;
+    }
+    byTerm.set(l.term, [...(byTerm.get(l.term) ?? []), l]);
+    const cols = new Set<string>();
+    const attrs = new Set<string>();
+    for (const c of l.columns ?? []) {
+      if (table && !table.columns.some((x) => x.name === c.legacy_column))
+        out.push({
+          ...at,
+          column: c.legacy_column,
+          attribute: c.attribute,
+          message: `la columna ${c.legacy_column} ya no existe`,
+          fix: "Suelta el par (✕) en Campos.",
+        });
+      if (!term.attributes.some((a) => a.id === c.attribute))
+        out.push({
+          ...at,
+          column: c.legacy_column,
+          attribute: c.attribute,
+          message: `${c.legacy_column} va a ${c.attribute}, que no es un campo de ${mig.module}.${l.term}`,
+          fix: `Suelta el par (✕) y empareja ${c.legacy_column} con un campo de ${l.term}.`,
+        });
+      if (cols.has(c.legacy_column))
+        out.push({
+          ...at,
+          column: c.legacy_column,
+          message: `la columna ${c.legacy_column} está dos veces`,
+          fix: "Suelta uno de los pares (✕) en Campos.",
+        });
+      if (attrs.has(c.attribute))
+        out.push({
+          ...at,
+          attribute: c.attribute,
+          message: `el campo ${l.term}.${c.attribute} sale de dos columnas`,
+          fix: "Suelta uno de los pares (✕) en Campos.",
+        });
+      cols.add(c.legacy_column);
+      attrs.add(c.attribute);
+    }
+  }
+  for (const [term, tables] of byTerm) {
+    if (tables.length < 2) continue;
+    const names = tables.map((t) => `${t.legacy_db ?? ""}.${t.legacy_table}`).join(", ");
+    for (const t of tables)
+      out.push({
+        db: t.legacy_db ?? "",
+        table: t.legacy_table,
+        message: `${mig.module}.${term} sale de varias tablas (${names}); solo puede salir de una`,
+        fix: "Deja solo una de ellas enlazada con esa tabla del servicio en Tablas.",
+      });
+  }
+  return out;
+}

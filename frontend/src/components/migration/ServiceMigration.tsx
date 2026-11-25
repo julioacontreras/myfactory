@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { api, type Analysis, type Connector, type Database, type Module, type Step } from "../../api/client";
 import { migrationFlow, type MigrationStageId } from "../../lib/migrationFlow";
 import {
+  linkIssues,
   moduleSuggestions,
   type Link,
   type LinkReport,
@@ -142,6 +143,16 @@ export function ServiceMigration({
   );
   const dirty = mig && link && JSON.stringify(link) !== JSON.stringify(mig.link);
   editing.current = !!dirty;
+  // Los problemas del enlace que se edita (se ven al arreglarlos); los del
+  // servidor (del guardado) que no se reconocen aquí van en texto.
+  const issues = useMemo(() => (mig && link ? linkIssues(mig, link) : []), [mig, link]);
+  const serverOnly = !dirty && issues.length === 0 ? (mig?.problems ?? []) : [];
+  const problemsRef = useRef<HTMLDivElement>(null);
+  const fieldsRef = useRef<HTMLDivElement>(null);
+  const fix = (db: string, table: string) => {
+    setSelected({ db, table });
+    fieldsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const run = async (what: string, f: () => Promise<void>) => {
     setBusy(what);
@@ -204,7 +215,8 @@ export function ServiceMigration({
       tables: mig?.link.tables.length ?? 0,
       unready: sources.filter((n) => !mig?.databases.find((d) => d.name === n)?.approved || !info(n)?.dump_bytes),
       dirty: !!dirty,
-      problems: mig?.problems.length ?? 0,
+      problems: issues.length || serverOnly.length,
+      problemAt: issues[0]?.table.replace(/^public\./, ""),
       notGenerated: sources.filter((n) => !generatedFor(info(n), module)),
       stale,
       aiRunning: aiRunning || busy === "relink",
@@ -219,6 +231,16 @@ export function ServiceMigration({
   // La acción del paso en curso.
   const action: FlowAction | null = (() => {
     if (flow.current !== "link" || !mig) return null;
+    if (issues.length || serverOnly.length)
+      return {
+        label: issues.length ? "Arreglar" : "Ver el problema",
+        variant: "secondary",
+        onClick: () => {
+          setPicked("link");
+          if (issues[0]) fix(issues[0].db, issues[0].table);
+          else problemsRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        },
+      };
     if (dirty)
       return {
         label: busy === "save" ? "Guardando…" : "Guardar enlace",
@@ -327,17 +349,45 @@ export function ServiceMigration({
               <Button variant="secondary" disabled={!dirty || busy !== null} onClick={() => setLink(mig.link)}>
                 Descartar
               </Button>
-              <Button disabled={!dirty || busy !== null} onClick={save}>
+              <Button
+                disabled={!dirty || busy !== null || issues.length > 0}
+                title={issues.length ? "Arregla antes los problemas del enlace" : undefined}
+                onClick={save}
+              >
                 {busy === "save" ? "Guardando…" : "Guardar enlace"}
               </Button>
             </div>
           </div>
-          {mig.problems.length > 0 && (
-            <ul className="list-disc rounded-lg border border-warn/40 bg-warn/10 py-2 pl-8 pr-3 text-sm text-warn">
-              {mig.problems.map((p) => (
-                <li key={p}>{p}</li>
-              ))}
-            </ul>
+          {(issues.length > 0 || serverOnly.length > 0) && (
+            <div ref={problemsRef} className="rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm">
+              <p className="font-semibold text-danger">
+                {issues.length + serverOnly.length === 1
+                  ? "Hay un problema en el enlace"
+                  : `Hay ${issues.length + serverOnly.length} problemas en el enlace`}
+                : arréglalo{issues.length + serverOnly.length === 1 ? "" : "s"} y guarda para seguir.
+              </p>
+              <ul className="mt-2 space-y-2">
+                {issues.map((i) => (
+                  <li key={`${i.db}|${i.table}|${i.column ?? ""}|${i.attribute ?? ""}|${i.message}`} className="flex gap-3">
+                    <div className="min-w-0 flex-1">
+                      <span className="font-mono">
+                        {i.db}.{i.table}
+                      </span>
+                      <span className="text-danger">: {i.message}.</span>
+                      <span className="block text-muted">{i.fix}</span>
+                    </div>
+                    <Button variant="secondary" className="shrink-0" onClick={() => fix(i.db, i.table)}>
+                      Arreglar
+                    </Button>
+                  </li>
+                ))}
+                {serverOnly.map((p) => (
+                  <li key={p} className="text-danger">
+                    {p}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           <TablesCard
             mig={mig}
@@ -349,7 +399,16 @@ export function ServiceMigration({
             aiRunning={aiRunning || busy === "relink"}
             onRelink={relink}
           />
-          <FieldsCard mig={mig} link={link} setLink={setLink} selected={selected} onSelect={setSelected} />
+          <div ref={fieldsRef} className="scroll-mt-4">
+            <FieldsCard
+              mig={mig}
+              link={link}
+              setLink={setLink}
+              selected={selected}
+              onSelect={setSelected}
+              issues={issues}
+            />
+          </div>
           <Card
             title="Migración de datos"
             actions={

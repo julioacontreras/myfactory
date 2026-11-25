@@ -54,8 +54,11 @@ describe("migrationFlow", () => {
     expect(states(with_({ link: { stale: true } }))).toEqual(["done", "todo", "pending"]);
   });
 
-  it("problemas en el enlace son un error", () => {
+  it("problemas en el enlace son un error, aunque haya cambios sin guardar, y dicen dónde", () => {
     expect(states(with_({ link: { problems: 2 } }))).toEqual(["done", "error", "pending"]);
+    const f = migrationFlow(with_({ link: { problems: 1, problemAt: "auth_user_audit_events", dirty: true } }));
+    expect(f.stages[1]!.state).toBe("error");
+    expect(f.stages[1]!.detail).toBe("1 problema en auth_user_audit_events");
   });
 
   it("todo listo: toca migrar", () => {
