@@ -1458,7 +1458,7 @@ export interface paths {
         put?: never;
         /**
          * Vuelve a encolar una tarea bloqueada, fallida o cancelada, con otro
-         *     presupuesto de tarea.
+         *     presupuesto de tarea y, si se piden, otros ciclos.
          */
         post: operations["retry_task"];
         delete?: never;
@@ -2329,6 +2329,13 @@ export interface components {
             updated_at?: string | null;
             /** @description Solo para valores que no son secretos. */
             value?: string | null;
+        };
+        RetryIn: {
+            /**
+             * Format: int32
+             * @description Ciclos del reintento (de 1 a 20). Sin él, los que ya tenía.
+             */
+            max_cycles?: number | null;
         };
         Rollback: {
             head_commit: string;
@@ -5844,7 +5851,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RetryIn"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -5852,6 +5863,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodeTask"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             409: {

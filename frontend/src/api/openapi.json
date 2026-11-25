@@ -4705,7 +4705,7 @@
         "tags": [
           "code"
         ],
-        "summary": "Vuelve a encolar una tarea bloqueada, fallida o cancelada, con otro\npresupuesto de tarea.",
+        "summary": "Vuelve a encolar una tarea bloqueada, fallida o cancelada, con otro\npresupuesto de tarea y, si se piden, otros ciclos.",
         "operationId": "retry_task",
         "parameters": [
           {
@@ -4717,12 +4717,37 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RetryIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CodeTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -7113,6 +7138,19 @@
               "null"
             ],
             "description": "Solo para valores que no son secretos."
+          }
+        }
+      },
+      "RetryIn": {
+        "type": "object",
+        "properties": {
+          "max_cycles": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Ciclos del reintento (de 1 a 20). Sin él, los que ya tenía."
           }
         }
       },

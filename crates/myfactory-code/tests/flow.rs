@@ -590,12 +590,26 @@ async fn plan_approve_program_verify_integrate() {
     llm.push(scripted::tool_calls(SONNET, &[("t9", "write_file", json!({"path": "tienda/src/resta.ts", "content": "export const resta = (a: number, b: number) => a - b;\n"}))], 1_000));
     llm.push(scripted::text(SONNET, "Ahora es una función.", 1_000));
     llm.push(review(true, &[]));
-    code.retry_task(RetryTaskRequest {
-        task_id: t2.id.clone(),
-        requested_by: "test".into(),
-    })
-    .await
-    .unwrap();
+    // Fuera de rango, no; con 2 ciclos, la tarea los guarda.
+    let e = code
+        .retry_task(RetryTaskRequest {
+            task_id: t2.id.clone(),
+            requested_by: "test".into(),
+            max_cycles: 21,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), tonic::Code::InvalidArgument);
+    let retried = code
+        .retry_task(RetryTaskRequest {
+            task_id: t2.id.clone(),
+            requested_by: "test".into(),
+            max_cycles: 2,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(retried.max_cycles, 2, "el reintento elige sus ciclos");
     let plan = wait(&mut code, &plan.id, |pl| {
         pl.status() == PlanStatus::Done && pl.tasks[1].status() == TaskStatus::Integrated
     })

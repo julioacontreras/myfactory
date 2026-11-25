@@ -177,6 +177,7 @@ async fn apply(
             .retry_task(RetryTaskRequest {
                 task_id: task_id.clone(),
                 requested_by: by,
+                max_cycles: 0,
             })
             .await
             .map(|_| ()),

@@ -63,6 +63,40 @@ function TicketLink({ ticket }: { ticket?: Ticket }) {
   );
 }
 
+/** Ciclos programador → verificador de una tarea (al aprobar o al reintentar). */
+function CyclesSelect({
+  value,
+  defaultCycles,
+  onChange,
+  label,
+}: {
+  value: number;
+  defaultCycles: number;
+  onChange: (n: number) => void;
+  label: string;
+}) {
+  // Hasta 10 en la lista; si ya tenía más (el servicio admite 20), también.
+  const max = Math.max(10, value);
+  return (
+    <label className="flex items-center gap-1.5 text-xs text-muted" title="Ciclos programador → verificador que puede gastar antes de bloquearse">
+      Ciclos
+      <select
+        className="rounded border border-line bg-surface px-1.5 py-1 text-sm text-fg"
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        aria-label={label}
+      >
+        {Array.from({ length: max }, (_, i) => i + 1).map((n) => (
+          <option key={n} value={n}>
+            {n}
+            {n === defaultCycles ? " (proyecto)" : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function TaskRow({
   task,
   tasks,
@@ -99,6 +133,8 @@ function TaskRow({
   // Formulario de quebrar: abierto y la indicación opcional.
   const [splitting, setSplitting] = useState(false);
   const [hint, setHint] = useState("");
+  // Ciclos del reintento: por defecto, los que ya tenía.
+  const [retryCycles, setRetryCycles] = useState(task.max_cycles || defaultCycles);
   const inProgress = task.status === "running" || task.status === "verifying";
   const waiting = waitingOn(task, tasks);
   const stage = taskStage(task, steps);
@@ -246,22 +282,12 @@ function TaskRow({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {selectable && onCycles && (
-            <label className="flex items-center gap-1.5 text-xs text-muted" title="Ciclos programador → verificador que puede gastar antes de bloquearse">
-              Ciclos
-              <select
-                className="rounded border border-line bg-surface px-1.5 py-1 text-sm text-fg"
-                value={cycles ?? defaultCycles}
-                onChange={(e) => onCycles(Number(e.target.value))}
-                aria-label={`Ciclos de la tarea ${task.seq}`}
-              >
-                {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                    {n === defaultCycles ? " (proyecto)" : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <CyclesSelect
+              value={cycles ?? defaultCycles}
+              defaultCycles={defaultCycles}
+              onChange={onCycles}
+              label={`Ciclos de la tarea ${task.seq}`}
+            />
           )}
           {canStart(task) && !task.split_requested && (
             <Button
@@ -277,9 +303,17 @@ function TaskRow({
             </Button>
           )}
           {canRetry(task) && !task.split_requested && (
-            <Button variant="secondary" onClick={() => act(() => api.retryTask(task.id))}>
-              Reintentar
-            </Button>
+            <>
+              <CyclesSelect
+                value={retryCycles}
+                defaultCycles={defaultCycles}
+                onChange={setRetryCycles}
+                label={`Ciclos del reintento de la tarea ${task.seq}`}
+              />
+              <Button variant="secondary" onClick={() => act(() => api.retryTask(task.id, retryCycles))}>
+                Reintentar
+              </Button>
+            </>
           )}
           {canSplit(task) && !splitting && (
             <Button
