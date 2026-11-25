@@ -88,14 +88,9 @@ impl Databases {
         let (name, _, url) = self.service_url(project_id, &module).await?;
         let mut with_dumps = Vec::new();
         for s in sources {
+            // Sin copia, la migración lo dice en esa BD y sigue con las demás.
             let dump =
                 crate::databases::dump_path(&self.ctx.config.data_dir, project_id, &s.database);
-            if !dump.is_file() {
-                return Err(Error::FailedPrecondition(format!(
-                    "{} no tiene copia con datos: súbela como .dump de pg_dump (-Fc o -Ft) en Import",
-                    s.database
-                )));
-            }
             with_dumps.push((s, dump));
         }
         let cfg = migrate::Restore {

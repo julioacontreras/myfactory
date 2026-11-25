@@ -113,7 +113,11 @@ async fn copies_the_legacy_rows_and_leaves_only_the_service_tables() {
     );
     let schemas =
         "SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'legacy%' OR nspname = 'billing'";
-    assert_eq!(scalar(&service, schemas).await, 0, "no quedan esquemas legacy");
+    assert_eq!(
+        scalar(&service, schemas).await,
+        0,
+        "no quedan esquemas legacy"
+    );
     assert_eq!(
         scalar(
             &service,
@@ -131,6 +135,25 @@ async fn copies_the_legacy_rows_and_leaves_only_the_service_tables() {
         3
     );
 
+    // Una BD sin copia no para las demás.
+    let missing = Source {
+        database: "otra".into(),
+        sql: "SELECT 1".into(),
+        checks: Vec::new(),
+    };
+    let mixed = vec![(missing, dir.path().join("otra.dump")), sources[0].clone()];
+    let r = migrate::migrate(&service, &mixed, &Restore::default()).await;
+    assert!(!r.ok);
+    assert!(
+        r.databases[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("no tiene copia"),
+        "{r:?}"
+    );
+    assert!(r.databases[1].ok, "{r:?}");
+
     // Con algo en public no se mezcla: no se migra y no se toca.
     exec(&service, "CREATE TABLE public.other (x int)").await;
     let blocked = migrate::migrate(&service, &sources, &Restore::default()).await;
@@ -144,6 +167,14 @@ async fn copies_the_legacy_rows_and_leaves_only_the_service_tables() {
     );
 
     drop(dir);
-    exec(&admin, &format!("DROP DATABASE mf_mig_legacy_{id} WITH (FORCE)")).await;
-    exec(&admin, &format!("DROP DATABASE mf_mig_service_{id} WITH (FORCE)")).await;
+    exec(
+        &admin,
+        &format!("DROP DATABASE mf_mig_legacy_{id} WITH (FORCE)"),
+    )
+    .await;
+    exec(
+        &admin,
+        &format!("DROP DATABASE mf_mig_service_{id} WITH (FORCE)"),
+    )
+    .await;
 }
