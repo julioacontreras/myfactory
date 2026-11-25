@@ -5,7 +5,7 @@ import { migrationFlow, type MigrationInput } from "./migrationFlow";
 const ready: MigrationInput = {
   loading: false,
   configure: { relevant: ["maia"], notApproved: [], noDump: [] },
-  link: { tables: 4, dirty: false, problems: 0, notGenerated: [], stale: false, aiRunning: false },
+  link: { tables: 4, unready: [], dirty: false, problems: 0, notGenerated: [], stale: false, aiRunning: false },
   migrate: { state: "idle" },
 };
 const with_ = (o: {
@@ -28,11 +28,19 @@ describe("migrationFlow", () => {
     expect(migrationFlow(i).current).toBe("configure");
   });
 
-  it("sin reparto aprobado o sin copia con datos no se puede linkar", () => {
+  it("sin ninguna BD con reparto aprobado y copia con datos no se puede linkar", () => {
     expect(states(with_({ configure: { notApproved: ["maia"] } }))).toEqual(["todo", "pending", "pending"]);
     const f = migrationFlow(with_({ configure: { noDump: ["maia"] } }));
     expect(f.stages[0]!.detail).toContain("copia con datos de maia");
     expect(f.stages[1]!.state).toBe("pending");
+  });
+
+  it("otra BD sin copia que el enlace no usa no bloquea; si el enlace la usa, sí", () => {
+    const configure = { relevant: ["maia", "maia-dev-schema"], noDump: ["maia-dev-schema"] };
+    expect(states(with_({ configure }))).toEqual(["done", "done", "todo"]);
+    const f = migrationFlow(with_({ configure, link: { unready: ["maia-dev-schema"] } }));
+    expect(f.stages.map((s) => s.state)).toEqual(["done", "todo", "pending"]);
+    expect(f.stages[1]!.detail).toContain("maia-dev-schema");
   });
 
   it("configurado: toca linkar hasta generar la migración", () => {

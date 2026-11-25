@@ -2,7 +2,10 @@
 // dan tablas, con su reparto aprobado y su copia con datos), Linkar (enlace
 // guardado y migración generada con él) y Migrar (los datos a su BD). Aquí se
 // decide en qué punto está cada paso; ModuleFlow lo dibuja. Un paso no toca
-// (pending) hasta que el anterior está hecho.
+// (pending) hasta que el anterior está hecho. Configurar pide al menos una BD
+// legacy lista (reparto aprobado y copia con datos); Linkar, que lo estén las
+// que usa el enlace: otra BD con tablas del servicio que el enlace no usa
+// (p. ej. una subida antigua solo con la estructura) no bloquea.
 import type { Stage } from "./moduleFlow";
 
 export type MigrationStageId = "configure" | "link" | "migrate";
@@ -20,6 +23,8 @@ export type MigrationInput = {
   link: {
     /** Tablas legacy enlazadas (guardadas). */
     tables: number;
+    /** BD que usa el enlace sin reparto aprobado o sin copia con datos. */
+    unready: string[];
     dirty: boolean;
     problems: number;
     /** BD del enlace sin `migration/<servicio>.sql`. */
@@ -49,9 +54,11 @@ function configureStage(i: MigrationInput): Stage<MigrationStageId> {
   const c = i.configure;
   if (i.loading) return { ...base, state: "running", detail: "Cargando…" };
   if (c.relevant.length === 0) return { ...base, state: "todo", detail: "Sin BD legacy con tablas suyas" };
+  const usable = c.relevant.filter((d) => !c.notApproved.includes(d) && !c.noDump.includes(d));
+  if (usable.length > 0)
+    return { ...base, state: "done", detail: `${list(usable)} · lista${usable.length > 1 ? "s" : ""}` };
   if (c.notApproved.length) return { ...base, state: "todo", detail: `Aprueba el reparto de ${list(c.notApproved)}` };
-  if (c.noDump.length) return { ...base, state: "todo", detail: `Falta la copia con datos de ${list(c.noDump)}` };
-  return { ...base, state: "done", detail: `${list(c.relevant)} · lista${c.relevant.length > 1 ? "s" : ""}` };
+  return { ...base, state: "todo", detail: `Falta la copia con datos de ${list(c.noDump)}` };
 }
 
 function linkStage(i: MigrationInput, ready: boolean): Stage<MigrationStageId> {
@@ -61,6 +68,8 @@ function linkStage(i: MigrationInput, ready: boolean): Stage<MigrationStageId> {
   if (l.aiRunning) return { ...base, state: "running", detail: "La IA está enlazando…" };
   if (l.dirty) return { ...base, state: "todo", detail: "Cambios sin guardar" };
   if (l.tables === 0) return { ...base, state: "todo", detail: "Sin tablas enlazadas" };
+  if (l.unready.length)
+    return { ...base, state: "todo", detail: `El enlace usa ${list(l.unready)}, sin configurar` };
   if (l.problems > 0)
     return { ...base, state: "error", detail: `${l.problems} ${l.problems === 1 ? "problema" : "problemas"} en el enlace` };
   if (l.stale) return { ...base, state: "todo", detail: "El enlace cambió: regenera la migración" };
