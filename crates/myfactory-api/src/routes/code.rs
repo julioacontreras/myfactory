@@ -7,7 +7,7 @@ use myfactory_proto::code::v1 as code;
 use myfactory_proto::memory::v1 as mem;
 
 use crate::error::{ApiResult, ErrorBody};
-use crate::models::{ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn, SplitIn};
+use crate::models::{ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn, RetryIn, SplitIn};
 use crate::state::AppState;
 
 const TAG: &str = "code";
@@ -184,19 +184,23 @@ pub async fn start_task(
 }
 
 /// Vuelve a encolar una tarea bloqueada, fallida o cancelada, con otro
-/// presupuesto de tarea.
+/// presupuesto de tarea y, si se piden, otros ciclos.
 #[utoipa::path(post, path = "/api/tasks/{task_id}/retry", tag = TAG,
-    responses((status = 200, body = CodeTask), (status = 409, body = ErrorBody)))]
+    request_body(content = Option<RetryIn>),
+    responses((status = 200, body = CodeTask), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)))]
 pub async fn retry_task(
     State(s): State<AppState>,
     Path(task_id): Path<String>,
+    body: Option<Json<RetryIn>>,
 ) -> ApiResult<Json<CodeTask>> {
+    let body = body.map(|b| b.0).unwrap_or_default();
     let t = s
         .code
         .clone()
         .retry_task(code::RetryTaskRequest {
             task_id,
             requested_by: USER.into(),
+            max_cycles: body.max_cycles.unwrap_or(0),
         })
         .await?
         .into_inner();

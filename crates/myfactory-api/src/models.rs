@@ -932,6 +932,13 @@ pub struct ApproveIn {
 }
 
 #[derive(Deserialize, ToSchema, Default)]
+pub struct RetryIn {
+    /// Ciclos del reintento (de 1 a 20). Sin él, los que ya tenía.
+    #[serde(default)]
+    pub max_cycles: Option<i32>,
+}
+
+#[derive(Deserialize, ToSchema, Default)]
 pub struct SplitIn {
     /// Cómo quebrarla (opcional); vacío = decide la IA.
     #[serde(default)]

@@ -770,6 +770,16 @@ pub async fn requeue(
     Ok(())
 }
 
+/// Ciclos que puede gastar una tarea (al reintentarla).
+pub async fn set_max_cycles(pool: &PgPool, id: Uuid, cycles: i32) -> sqlx::Result<()> {
+    sqlx::query("UPDATE tasks SET max_cycles = $2 WHERE id = $1")
+        .bind(id)
+        .bind(cycles)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Pide cancelar: si estaba pendiente o en cola, queda cancelada ya; si
 /// está en marcha, el trabajador la para en el siguiente turno.
 pub async fn request_cancel(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {

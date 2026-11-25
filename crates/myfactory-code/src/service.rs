@@ -494,6 +494,11 @@ impl CodeService for Coder {
         if task.split_requested {
             return Err(Status::failed_precondition("la tarea se está quebrando"));
         }
+        if req.max_cycles != 0 && !(1..=20).contains(&req.max_cycles) {
+            return Err(Status::invalid_argument(
+                "los ciclos de un reintento van de 1 a 20",
+            ));
+        }
         let plan = store::get_plan(&self.ctx.pool, task.plan_id)
             .await
             .map_err(db)?
@@ -502,6 +507,11 @@ impl CodeService for Coder {
         let extra = myfactory_llm::settings::LlmSettings::from_json(&plan.llm_settings)
             .map(|s| (s.limits.task_cost_usd * 1e6) as i64)
             .unwrap_or(0);
+        if req.max_cycles > 0 {
+            store::set_max_cycles(&self.ctx.pool, id, req.max_cycles)
+                .await
+                .map_err(db)?;
+        }
         store::requeue(&self.ctx.pool, id, "", extra)
             .await
             .map_err(db)?;
@@ -513,11 +523,20 @@ impl CodeService for Coder {
             &task.id.to_string(),
             "task.retry",
             StepStatus::Progress,
-            format!(
-                "Tarea {} reintentada por {}",
-                task.seq,
-                who(&req.requested_by)
-            ),
+            if req.max_cycles > 0 {
+                format!(
+                    "Tarea {} reintentada por {} con {} ciclos",
+                    task.seq,
+                    who(&req.requested_by),
+                    req.max_cycles
+                )
+            } else {
+                format!(
+                    "Tarea {} reintentada por {}",
+                    task.seq,
+                    who(&req.requested_by)
+                )
+            },
         )
         .await;
         self.ctx.wake.notify_waiters();
