@@ -320,6 +320,8 @@ async fn service_module_is_written_from_its_rules_in_rust() {
         .unwrap();
 
     // --- Guion ---------------------------------------------------------------
+    // La 2 depende de la 1: sin dependencias correrían a la vez y se
+    // repartirían este único guion en un orden que no se puede prever.
     llm.push(scripted::text(
         OPUS,
         &json!({"tasks": [
@@ -332,7 +334,7 @@ async fn service_module_is_written_from_its_rules_in_rust() {
              "description": "Implementa GetOrder.",
              "files": ["pedidos/src/ops/get_order.rs"],
              "acceptance_criteria": ["cargo test pasa"],
-             "complexity": "low", "depends_on": []}
+             "complexity": "low", "depends_on": [1]}
         ]})
         .to_string(),
         50_000,
