@@ -69,10 +69,13 @@ fn zip(entries: &[(&str, &str)]) -> Vec<u8> {
     buf.into_inner()
 }
 
-/// Sandbox con resultados guionizados (por defecto, todo pasa).
+/// Sandbox con resultados guionizados (por defecto, todo pasa). La
+/// comprobación de la base al empezar cada tarea (una ruta `<módulo>/_`) va
+/// por su propio guion.
 #[derive(Default)]
 struct FakeSandbox {
     results: Mutex<Vec<bool>>,
+    base_results: Mutex<Vec<bool>>,
     calls: Mutex<Vec<Vec<String>>>,
 }
 
@@ -80,8 +83,13 @@ struct FakeSandbox {
 impl Sandbox for FakeSandbox {
     async fn check(&self, req: CheckRequest<'_>) -> CheckReport {
         self.calls.lock().unwrap().push(req.changed.to_vec());
+        let base = req.changed.iter().any(|c| c == "_" || c.ends_with("/_"));
         let passed = {
-            let mut r = self.results.lock().unwrap();
+            let mut r = if base {
+                self.base_results.lock().unwrap()
+            } else {
+                self.results.lock().unwrap()
+            };
             if r.is_empty() { true } else { r.remove(0) }
         };
         CheckReport {
@@ -355,6 +363,8 @@ async fn plan_approve_program_verify_integrate() {
     llm.push(scripted::text(SONNET, "Creo que está bien.", 1_000));
     llm.push(review(false, &["sigue sin ser una función"]));
     sandbox.results.lock().unwrap().extend([false, true]);
+    // La 1 parte de una base sana; la 2, de una que ya no pasa los tests.
+    sandbox.base_results.lock().unwrap().extend([true, false]);
 
     // --- Flujo ---------------------------------------------------------------
     // Un cambio pedido necesita código: el módulo aún no tiene ningún plan terminado.
@@ -501,6 +511,18 @@ async fn plan_approve_program_verify_integrate() {
             .iter()
             .any(|r| has_text(r, "resta no es una función"))
     );
+    // La base rota de la tarea 2: la ven el programador desde el primer
+    // turno y el revisor, que acepta los arreglos fuera de lo previsto.
+    let broken: Vec<_> = requests
+        .iter()
+        .filter(|r| has_text(r, "<base_rota>"))
+        .collect();
+    assert!(broken.iter().any(|r| !r.tools.is_empty()), "el programador");
+    assert!(broken.iter().any(|r| r.json_schema.is_some()), "el revisor");
+    assert!(
+        !has_text(&requests[1], "<base_rota>"),
+        "la tarea 1 partió de una base sana"
+    );
     assert_eq!(
         requests[0].model, OPUS,
         "el planificador usa el perfil deep"
@@ -517,6 +539,11 @@ async fn plan_approve_program_verify_integrate() {
     assert_eq!(llm_steps.len(), 11);
     assert!(llm_steps.iter().all(|s| s.llm_usage.is_some()));
     assert!(steps.iter().any(|s| s.action == "task.blocked"));
+    assert_eq!(
+        steps.iter().filter(|s| s.action == "task.base").count(),
+        1,
+        "solo la base de la tarea 2 estaba rota"
+    );
     assert!(
         steps
             .iter()
