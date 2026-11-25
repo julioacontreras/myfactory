@@ -518,6 +518,104 @@ pub fn broken_base(module_dir: &str, base: &CheckReport) -> String {
     )
 }
 
+/// Lo que ve el planificador cuando el módulo ya no compila al planificar:
+/// la fábrica pone por delante una tarea que lo arregla, así que el plan no
+/// debe incluir ese arreglo ni dividir tareas por culpa de él.
+pub fn broken_base_for_planner(base: &CheckReport) -> String {
+    format!(
+        "<base_rota>\nEl módulo, tal como está, ya no pasa sus comprobaciones (abajo, qué falla). \
+         La fábrica añade por delante una tarea que lo arregla y de la que dependen todas las \
+         demás: no la incluyas en el plan, no repartas el arreglo entre tus tareas y planifícalas \
+         suponiendo que el módulo compila y pasa sus tests.\n\nFallos: {}\n</base_rota>\n\n",
+        base.failures()
+    )
+}
+
+/// La tarea que devuelve el módulo a verde cuando la base está rota: el
+/// código escrito a mano se adapta al generado (que no se toca).
+pub fn base_repair_task(module_dir: &str, base: &CheckReport) -> NewTask {
+    let module = if module_dir.is_empty() {
+        "el proyecto".to_owned()
+    } else {
+        format!("{module_dir}/")
+    };
+    let mut files = files_in_errors(module_dir, base);
+    if files.is_empty() && !module_dir.is_empty() {
+        files.push(format!("{module_dir}/src"));
+    }
+    NewTask {
+        seq: 1,
+        title: "Arreglar la base: que el módulo vuelva a compilar y a pasar sus tests".into(),
+        description: format!(
+            "Antes de este plan, las comprobaciones de {module} ya fallan. Suele pasar cuando el \
+             código se regenera desde las reglas y el código escrito a mano se queda con los \
+             tipos o nombres antiguos (campos renombrados, tipos o variantes que ya no existen).\n\n\
+             Adapta el código escrito a mano a lo que hay ahora, sin añadir funcionalidad nueva. \
+             El código generado, rules/ y proto/ no se tocan. Si algo escrito a mano ya no tiene \
+             sentido con las reglas actuales, déjalo con el comportamiento más cercano y anótalo \
+             en INCIDENCIAS.md.\n\nFallos: {}",
+            base.failures()
+        ),
+        files,
+        acceptance: vec![
+            "`build` y `test` del módulo pasan".into(),
+            "No cambia el código generado, rules/ ni proto/".into(),
+            "No borra ni debilita tests existentes para que pasen".into(),
+        ],
+        complexity: "high".into(),
+        depends_on: Vec::new(),
+    }
+}
+
+/// Pone `repair` como tarea 1: las del planificador corren un número y todas
+/// dependen, directa o indirectamente, de ella.
+pub fn with_repair_first(repair: NewTask, tasks: Vec<NewTask>) -> Vec<NewTask> {
+    let mut out = vec![NewTask {
+        seq: 1,
+        depends_on: Vec::new(),
+        ..repair
+    }];
+    for mut t in tasks {
+        t.seq += 1;
+        for d in &mut t.depends_on {
+            *d += 1;
+        }
+        if t.depends_on.is_empty() {
+            t.depends_on.push(1);
+        }
+        out.push(t);
+    }
+    out
+}
+
+/// Ficheros del módulo que salen en los errores (` --> auth/src/x.rs:3:5`
+/// o ` --> src/x.rs:3:5`), sin repetir y en orden de aparición.
+fn files_in_errors(module_dir: &str, base: &CheckReport) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in &base.modules {
+        for st in m.steps.iter().filter(|s| !s.ok) {
+            for line in st.output.lines() {
+                let Some(rest) = line.trim_start().strip_prefix("--> ") else {
+                    continue;
+                };
+                let path = rest.split(':').next().unwrap_or("").trim();
+                if path.is_empty() || path.starts_with('/') || path.contains("generated/") {
+                    continue;
+                }
+                let full = if module_dir.is_empty() || path.starts_with(&format!("{module_dir}/")) {
+                    path.to_owned()
+                } else {
+                    format!("{module_dir}/{path}")
+                };
+                if !out.contains(&full) {
+                    out.push(full);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Cómo acabó un intento del programador.
 #[derive(Debug, PartialEq)]
 pub enum Attempt {
@@ -914,6 +1012,59 @@ mod tests {
         assert!(note.contains("auth/"));
         assert!(note.contains("no field `session`"));
         assert!(note.contains("El revisor acepta esos arreglos"));
+    }
+
+    #[test]
+    fn con_la_base_rota_el_plan_empieza_por_arreglarla() {
+        use crate::sandbox::{Ecosystem, ModuleCheck, StepResult};
+        let base = CheckReport {
+            passed: false,
+            modules: vec![ModuleCheck {
+                dir: "auth".into(),
+                ecosystem: Ecosystem::Rust,
+                steps: vec![StepResult {
+                    name: "build".into(),
+                    ok: false,
+                    output: "error[E0609]: no field `session` on type `&AppState`\n  \
+                             --> src/security/authz.rs:82:30\n\
+                             error[E0609]: no field `user`\n  --> src/ops/delete_user.rs:51:30\n\
+                             error[E0609]: otra\n  --> src/security/authz.rs:96:30\n\
+                             error: en lo generado\n  --> src/generated/flows.rs:1:1\n\
+                             error: de una dependencia\n  --> /usr/local/cargo/registry/x.rs:1:1"
+                        .into(),
+                }],
+            }],
+            ..Default::default()
+        };
+        let repair = base_repair_task("auth", &base);
+        assert_eq!(
+            repair.files,
+            ["auth/src/security/authz.rs", "auth/src/ops/delete_user.rs"],
+            "lo escrito a mano, sin repetir; ni lo generado ni las dependencias"
+        );
+        assert!(repair.description.contains("no field `session`"));
+        assert!(broken_base_for_planner(&base).contains("no la incluyas en el plan"));
+
+        let t = |seq: i32, deps: &[i32]| NewTask {
+            seq,
+            title: format!("t{seq}"),
+            description: String::new(),
+            files: Vec::new(),
+            acceptance: Vec::new(),
+            complexity: "low".into(),
+            depends_on: deps.to_vec(),
+        };
+        let tasks = with_repair_first(repair, vec![t(1, &[]), t(2, &[1]), t(3, &[])]);
+        let shape: Vec<(i32, &str, Vec<i32>)> = tasks
+            .iter()
+            .map(|t| (t.seq, t.title.as_str(), t.depends_on.clone()))
+            .collect();
+        assert_eq!(shape[0].0, 1);
+        assert!(shape[0].2.is_empty());
+        assert_eq!(
+            &shape[1..],
+            [(2, "t1", vec![1]), (3, "t2", vec![2]), (4, "t3", vec![1])]
+        );
     }
 
     #[test]

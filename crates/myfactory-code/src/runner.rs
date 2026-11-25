@@ -377,6 +377,13 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                 nothing_left = p.nothing;
             }
         }
+        // La base tal como quedará para las tareas (ya regenerada). Si no
+        // compila o no pasa sus tests, el plan empieza por arreglarla: si no,
+        // cada tarea chocaría con errores que no son suyos.
+        let base = plan_base(ctx, &project, &job, &listing_commit, &plan.module_name).await;
+        if let Some(base) = &base {
+            rules_context.push_str(&agents::broken_base_for_planner(base));
+        }
         // Los servicios internos a los que puede llamar: su contrato gRPC.
         rules_context.push_str(
             &rules::services(
@@ -440,8 +447,11 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                 ),
             )
         };
+        let repair = base
+            .as_ref()
+            .map(|b| agents::base_repair_task(&plan.module_name, b));
         if nothing_left {
-            return Ok::<_, CallError>(Vec::new());
+            return Ok::<_, CallError>(repair.into_iter().collect());
         }
         record(
             ctx,
@@ -461,6 +471,10 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
         let tasks = agents::plan(&mut caller, &choice, system, prompt, |_| Ok(())).await?;
         agents::check_module_files(&tasks, &plan.module_name)
             .map_err(|e| CallError::Other(anyhow::anyhow!(e)))?;
+        let tasks = match repair {
+            Some(r) => agents::with_repair_first(r, tasks),
+            None => tasks,
+        };
         Ok::<_, CallError>(tasks)
     }
     .await;
@@ -504,6 +518,82 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Comprueba el módulo en `commit` antes de planificar. Devuelve el informe
+/// solo si falla por el código; si no se pudo comprobar (sandbox caído, sin
+/// worktree), se planifica igual y la tarea lo volverá a mirar al empezar.
+async fn plan_base(
+    ctx: &Arc<Ctx>,
+    project: &str,
+    job: &str,
+    commit: &str,
+    module_dir: &str,
+) -> Option<sandbox::CheckReport> {
+    let wt = match ctx
+        .memory
+        .workspace
+        .clone()
+        .acquire_worktree(AcquireWorktreeRequest {
+            project_id: project.to_owned(),
+            mode: WorktreeMode::Read as i32,
+            base_commit: commit.to_owned(),
+            holder: tracker::SERVICE.to_owned(),
+            job_id: job.to_owned(),
+            ttl_seconds: 3600,
+        })
+        .await
+    {
+        Ok(r) => r.into_inner(),
+        Err(s) => {
+            tracing::warn!(error = %s.message(), "sin worktree para comprobar la base del plan");
+            return None;
+        }
+    };
+    let probe = if module_dir.is_empty() {
+        "_".to_owned()
+    } else {
+        format!("{module_dir}/_")
+    };
+    let report = ctx
+        .sandbox
+        .check(sandbox::CheckRequest {
+            project_id: project,
+            task_id: job,
+            worktree: std::path::Path::new(&wt.path),
+            changed: &[probe],
+        })
+        .await;
+    let _ = ctx
+        .memory
+        .workspace
+        .clone()
+        .release_worktree(ReleaseWorktreeRequest {
+            worktree_id: wt.id.clone(),
+        })
+        .await;
+    sandbox::cleanup(&ctx.config.sandbox_root, project, job);
+    if report.passed || report.infra_error {
+        if report.infra_error {
+            tracing::warn!(note = %report.note, "no se pudo comprobar la base del plan");
+        }
+        return None;
+    }
+    record(
+        ctx,
+        project,
+        job,
+        "plan.base",
+        StepStatus::Progress,
+        format!(
+            "El módulo ya no pasa sus comprobaciones: {}. El plan empieza por una tarea que lo \
+             arregla",
+            report.failures()
+        ),
+        commit,
+    )
+    .await;
+    Some(report)
 }
 
 /// Escribe el README.md del módulo de un plan terminado (sin LLM, desde el

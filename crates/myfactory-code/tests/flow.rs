@@ -363,8 +363,13 @@ async fn plan_approve_program_verify_integrate() {
     llm.push(scripted::text(SONNET, "Creo que está bien.", 1_000));
     llm.push(review(false, &["sigue sin ser una función"]));
     sandbox.results.lock().unwrap().extend([false, true]);
-    // La 1 parte de una base sana; la 2, de una que ya no pasa los tests.
-    sandbox.base_results.lock().unwrap().extend([true, false]);
+    // El plan parte de una base sana; la tarea 1 también; la 2, de una que ya
+    // no pasa los tests.
+    sandbox
+        .base_results
+        .lock()
+        .unwrap()
+        .extend([true, true, false]);
 
     // --- Flujo ---------------------------------------------------------------
     // Un cambio pedido necesita código: el módulo aún no tiene ningún plan terminado.
@@ -543,6 +548,10 @@ async fn plan_approve_program_verify_integrate() {
         steps.iter().filter(|s| s.action == "task.base").count(),
         1,
         "solo la base de la tarea 2 estaba rota"
+    );
+    assert!(
+        !steps.iter().any(|s| s.action == "plan.base"),
+        "al planificar la base estaba sana: no hay tarea de arreglo"
     );
     assert!(
         steps
