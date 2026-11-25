@@ -117,7 +117,9 @@ pub async fn analyze(
         .to_owned();
     let dir = Path::new(worktree).join(&db_root);
     let sql = std::fs::read_to_string(dir.join("schema.sql")).with_context(|| {
-        format!("{db_root}/schema.sql no está en el workspace: conecta o sube antes la base de datos")
+        format!(
+            "{db_root}/schema.sql no está en el workspace: conecta o sube antes la base de datos"
+        )
     })?;
 
     progress("Leyendo el DDL").await;
@@ -157,11 +159,8 @@ pub async fn analyze(
         .collect();
 
     progress("Enlace sin IA").await;
-    let mut link = myfactory_dbschema::seed(
-        &schema,
-        |t| split.owner_of(t).map(str::to_owned),
-        &targets,
-    );
+    let mut link =
+        myfactory_dbschema::seed(&schema, |t| split.owner_of(t).map(str::to_owned), &targets);
     let seeded = link.tables.len();
     let pending = myfactory_dbschema::needs_ai(&schema, &link, &targets);
     let mut warnings = Vec::new();
@@ -184,7 +183,8 @@ pub async fn analyze(
         }
     }
     link.tables.sort_by(|a, b| {
-        (a.module.as_str(), a.legacy_table.as_str()).cmp(&(b.module.as_str(), b.legacy_table.as_str()))
+        (a.module.as_str(), a.legacy_table.as_str())
+            .cmp(&(b.module.as_str(), b.legacy_table.as_str()))
     });
     let problems = myfactory_dbschema::link::check(&link, &schema, &targets);
     let columns: usize = link.tables.iter().map(|t| t.columns.len()).sum();

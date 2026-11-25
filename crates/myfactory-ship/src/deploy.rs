@@ -285,9 +285,8 @@ pub fn valid_domain(d: &str) -> bool {
     remote::valid_host(d)
         && d.contains('.')
         && d.chars().any(|c| c.is_ascii_alphabetic())
-        && d.split('.').all(|l| {
-            !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-')
-        })
+        && d.split('.')
+            .all(|l| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-'))
         && d.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
 }
@@ -302,9 +301,9 @@ pub fn edge_config(
     let auth = match auth {
         None => None,
         Some(a) => {
-            let (user, password) = a.split_once(':').ok_or(format!(
-                "{BASIC_AUTH} debe ser usuario:contraseña"
-            ))?;
+            let (user, password) = a
+                .split_once(':')
+                .ok_or(format!("{BASIC_AUTH} debe ser usuario:contraseña"))?;
             if user.is_empty()
                 || !user
                     .chars()
@@ -1212,7 +1211,11 @@ async fn execute(
         ),
         edge_bundle,
         // La primera vez descarga la imagen de Caddy.
-        if cfg.edge.is_some() { ctx.config.up_timeout } else { short },
+        if cfg.edge.is_some() {
+            ctx.config.up_timeout
+        } else {
+            short
+        },
     )
     .await?;
     log.add("pasarela", &out.text);
@@ -1570,7 +1573,9 @@ mod tests {
         let gw = script::gateway_up("/srv/t", "/srv/t/api", "r1", "tienda-gateway", false);
         assert!(gw.contains("[ -f '/srv/t/api/releases/r1/deploy/gateway'/compose.yaml ] || { echo sin-pasarela; exit 0; }"), "{gw}");
         assert!(gw.contains("cp '/srv/t/api/releases/r1/deploy/gateway'/compose.yaml '/srv/t/api/releases/r1/deploy/gateway'/nginx.conf '/srv/t/gateway'/"), "{gw}");
-        assert!(gw.contains("docker compose -p 'tienda-gateway' $f exec -T gateway nginx -s reload"));
+        assert!(
+            gw.contains("docker compose -p 'tienda-gateway' $f exec -T gateway nginx -s reload")
+        );
         assert!(script::prune("p").contains("tail -n +6"));
         let lg = script::logs_up("/srv/t", "/srv/t/api", "r1", "tienda-logs");
         assert!(lg.contains("[ -f '/srv/t/api/releases/r1/deploy/logs'/compose.yaml ] || { echo sin-logs; exit 0; }"), "{lg}");
@@ -1722,7 +1727,8 @@ mod tests {
         let (e, notes) = edge_config(Some("Pruebas.Ejemplo.com"), None).unwrap();
         assert_eq!(e.unwrap().domain, "pruebas.ejemplo.com");
         assert!(notes[0].contains(BASIC_AUTH));
-        let (e, notes) = edge_config(Some("pruebas.ejemplo.com"), Some("cliente:p4ss:con:dos")).unwrap();
+        let (e, notes) =
+            edge_config(Some("pruebas.ejemplo.com"), Some("cliente:p4ss:con:dos")).unwrap();
         assert!(notes.is_empty());
         assert_eq!(
             e.unwrap().auth,
@@ -1765,7 +1771,13 @@ mod tests {
         assert!(c.contains("basic_auth {\n        cliente $2b$12$hash\n    }"));
         assert!(c.contains("reverse_proxy gateway:8080"));
         assert!(!c.contains("una-clave-larga"));
-        let open = edge::caddyfile(&Edge { auth: None, ..e.clone() }, None);
+        let open = edge::caddyfile(
+            &Edge {
+                auth: None,
+                ..e.clone()
+            },
+            None,
+        );
         assert!(!open.contains("basic_auth"));
 
         let y: serde_json::Value = serde_yaml_ng::from_str(&edge::compose()).unwrap();

@@ -334,7 +334,11 @@ pub fn delete(c: &mut Client, name: &str) -> anyhow::Result<()> {
 
 /// Rehace lo enlazado de las tablas de la base de datos `name` con `link`
 /// (sus `linked_*` y sus `LINKED_TO`), sin tocar lo demás.
-pub fn set_links(c: &mut Client, name: &str, link: &myfactory_dbschema::Link) -> anyhow::Result<()> {
+pub fn set_links(
+    c: &mut Client,
+    name: &str,
+    link: &myfactory_dbschema::Link,
+) -> anyhow::Result<()> {
     for q in [
         "MATCH (x:Table {db: $db})-[r:LINKED_TO]->() DELETE r",
         "MATCH (x:Table {db: $db}) SET x.linked_module = '', x.linked_term = '', x.linked_by = ''",

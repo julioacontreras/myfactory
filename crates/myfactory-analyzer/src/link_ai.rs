@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use myfactory_dbschema::link::{BY_AI, Link, Target, TableLink, seed_columns};
+use myfactory_dbschema::link::{BY_AI, Link, TableLink, Target, seed_columns};
 use myfactory_dbschema::{ColumnLink, Confidence, Schema};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -368,7 +368,10 @@ mod tests {
         let pending = needs_ai(&schema, &link, &targets);
         assert_eq!(pending, ["public.orders_log", "public.tbl_ped"]);
         let p = prompt(&schema, &link, &targets[0], &pending);
-        assert!(p.contains("- order «Pedido»: customer (ref), amount (decimal)"), "{p}");
+        assert!(
+            p.contains("- order «Pedido»: customer (ref), amount (decimal)"),
+            "{p}"
+        );
         assert!(p.contains("## public.tbl_ped"));
         assert!(p.to_lowercase().contains("importe numeric"), "{p}");
         let s = answer_schema(&targets[0]);
@@ -410,7 +413,11 @@ mod tests {
             .find(|u| u.legacy_table == "public.orders_log")
             .unwrap();
         assert_eq!(log.reason, "IA: es un log");
-        assert!(link.unlinked.iter().all(|u| u.legacy_table != "public.tbl_ped"));
+        assert!(
+            link.unlinked
+                .iter()
+                .all(|u| u.legacy_table != "public.tbl_ped")
+        );
         assert!(myfactory_dbschema::link::check(&link, &schema, &targets).is_empty());
 
         // Un término que ya sale de otra tabla no se repite.

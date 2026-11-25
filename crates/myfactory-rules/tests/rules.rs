@@ -834,14 +834,21 @@ fn opaque_internal_output_is_rejected() {
 
     // Un texto con nombre propio sí vale: dice qué es.
     let r = check_with("operations.json", |v| {
-        v["operations"][1]["output"] = serde_json::json!([{ "id": "access_token", "type": "string" }]);
+        v["operations"][1]["output"] =
+            serde_json::json!([{ "id": "access_token", "type": "string" }]);
     });
-    assert!(!has_error(&r, "operations.json", "operations[1].output", "texto opaco"), "{r}");
+    assert!(
+        !has_error(&r, "operations.json", "operations[1].output", "texto opaco"),
+        "{r}"
+    );
 
     // Una operación pública (la expone el api) no tiene .proto: no aplica.
     let r = check_with("operations.json", |v| {
         v["operations"][1]["exposure"] = "public".into();
         v["operations"][1]["output"] = opaque.clone();
     });
-    assert!(!has_error(&r, "operations.json", "operations[1].output", "texto opaco"), "{r}");
+    assert!(
+        !has_error(&r, "operations.json", "operations[1].output", "texto opaco"),
+        "{r}"
+    );
 }

@@ -325,12 +325,11 @@ pub async fn table_rows(
         sqlx::query("SET statement_timeout = '5s'")
             .execute(&mut conn)
             .await?;
-        let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT count(*) FROM {from}"
-        )))
-        .fetch_one(&mut conn)
-        .await
-        .unwrap_or(-1);
+        let total: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {from}")))
+                .fetch_one(&mut conn)
+                .await
+                .unwrap_or(-1);
         Ok::<_, sqlx::Error>((rows, total))
     }
     .await
@@ -466,7 +465,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(page.total, 5);
-        let ids: Vec<i64> = page.rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
+        let ids: Vec<i64> = page
+            .rows
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect();
         assert_eq!(ids, [3, 4]);
         assert!(page.rows[0]["note"].as_str().unwrap().ends_with('…'));
         assert!(estimates.contains(&("mfdb_rows.Items".to_owned(), 5)));

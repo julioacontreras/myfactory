@@ -102,7 +102,12 @@ impl Graph for NoGraph {
         Ok(())
     }
 
-    async fn set_links(&self, _: &str, _: &str, _: &myfactory_dbschema::Link) -> anyhow::Result<()> {
+    async fn set_links(
+        &self,
+        _: &str,
+        _: &str,
+        _: &myfactory_dbschema::Link,
+    ) -> anyhow::Result<()> {
         Ok(())
     }
 
