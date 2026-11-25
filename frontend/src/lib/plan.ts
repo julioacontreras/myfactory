@@ -11,6 +11,7 @@ export const TASK_STATUS: Record<string, { label: string; style: string }> = {
   failed: { label: "Fallida", style: "bg-danger/15 text-danger" },
   cancelled: { label: "Cancelada", style: "bg-elevated text-muted" },
   skipped: { label: "Omitida", style: "bg-elevated text-muted" },
+  split: { label: "Quebrada", style: "bg-elevated text-muted" },
 };
 
 export const PLAN_STATUS: Record<string, { label: string; style: string }> = {
@@ -25,6 +26,30 @@ export const COMPLEXITY_LABEL: Record<string, string> = { low: "Baja", medium: "
 
 export const canRetry = (t: CodeTask) => ["blocked", "failed", "cancelled"].includes(t.status);
 export const canCancel = (t: CodeTask) => ["queued", "running", "verifying"].includes(t.status);
+
+/** Se puede quebrar en subtareas: no integrada, ni quebrada, ni quebrándose. */
+export const canSplit = (t: CodeTask) => !t.split_requested && !["integrated", "split"].includes(t.status);
+
+/** Estados que no cuentan en el total del plan (las quebradas las sustituyen sus subtareas). */
+export const NOT_COUNTED = new Set(["skipped", "split"]);
+
+/** Tareas en orden de lista: cada subtarea justo después de la tarea de la que sale. */
+export function orderTasks(tasks: CodeTask[]): CodeTask[] {
+  const seqs = new Set(tasks.map((t) => t.seq));
+  const children = new Map<number, CodeTask[]>();
+  for (const t of tasks) {
+    if (t.split_from != null && seqs.has(t.split_from)) {
+      children.set(t.split_from, [...(children.get(t.split_from) ?? []), t]);
+    }
+  }
+  const out: CodeTask[] = [];
+  const visit = (t: CodeTask) => {
+    out.push(t);
+    for (const c of children.get(t.seq) ?? []) visit(c);
+  };
+  for (const t of tasks) if (t.split_from == null || !seqs.has(t.split_from)) visit(t);
+  return out;
+}
 
 /** Se puede empezar suelta: no se aprobó (omitida) en un plan ya aprobado. */
 export const canStart = (t: CodeTask) => t.status === "skipped";

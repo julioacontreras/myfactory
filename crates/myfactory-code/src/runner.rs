@@ -102,6 +102,164 @@ pub async fn planner_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<
     }
 }
 
+// --- Quebrar tareas ---------------------------------------------------------------
+
+/// Quiebra las tareas pedidas en cuanto están paradas (las que estaban en
+/// marcha, cuando el runner las suelta).
+pub async fn splitter_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<bool>) {
+    let mut failed: Vec<Uuid> = Vec::new();
+    loop {
+        match store::next_split(&ctx.pool, &failed).await {
+            Ok(Some(task)) => {
+                let id = task.id;
+                if let Err(e) = split_task(&ctx, task).await {
+                    // No debería pasar (split_task guarda sus errores); se evita repetirlo.
+                    tracing::error!(error = format!("{e:#}"), "fallo al quebrar una tarea");
+                    failed.push(id);
+                }
+                continue;
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "no se pudo leer las tareas por quebrar"),
+        }
+        tokio::select! {
+            _ = ctx.wake.notified() => {}
+            _ = tokio::time::sleep(ctx.config.poll_interval) => {}
+            _ = stop.changed() => return,
+        }
+    }
+}
+
+async fn split_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
+    let (project, job) = (task.project_id.to_string(), task.id.to_string());
+    if task.status == "integrated" {
+        // La revisión la aprobó antes de que llegara a pararse.
+        store::clear_split(&ctx.pool, task.id, "").await?;
+        record(
+            ctx,
+            &project,
+            &job,
+            "task.split.failed",
+            StepStatus::Progress,
+            format!(
+                "La tarea {} se integró antes de pararse: no se quiebra",
+                task.seq
+            ),
+            "",
+        )
+        .await;
+        return Ok(());
+    }
+    record(
+        ctx,
+        &project,
+        &job,
+        "task.split.start",
+        StepStatus::Progress,
+        format!("Quebrando la tarea {} en subtareas", task.seq),
+        "",
+    )
+    .await;
+    // Por qué no salió (solo si se sabe: una bloqueada o fallida lo dice).
+    let problem = if ["blocked", "failed"].contains(&task.status.as_str()) {
+        task.status_reason.clone()
+    } else {
+        String::new()
+    };
+    let result = async {
+        let mut plan = store::get_plan(&ctx.pool, task.plan_id)
+            .await
+            .map_err(|e| CallError::Other(e.into()))?
+            .ok_or_else(|| CallError::Other(anyhow::anyhow!("el plan de la tarea no existe")))?;
+        module_dir(ctx, &mut plan).await.map_err(CallError::Other)?;
+        let settings = LlmSettings::from_json(&plan.llm_settings)
+            .map_err(|e| CallError::Other(anyhow::anyhow!("ajustes de IA no válidos: {e}")))?;
+        // Los ficheros del módulo tal como están ahora en main.
+        let files = ctx
+            .memory
+            .workspace
+            .clone()
+            .list_files(ListFilesRequest {
+                project_id: project.clone(),
+                commit: String::new(),
+                prefix: plan.module_name.clone(),
+                recursive: true,
+            })
+            .await
+            .map(|r| {
+                r.into_inner()
+                    .entries
+                    .into_iter()
+                    .filter(|e| !e.is_dir)
+                    .map(|e| e.path)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let choice = settings.choose("plan")?;
+        // Lo que cuesta quebrarla se carga a la tarea original.
+        let mut caller = Caller {
+            ctx: ctx.clone(),
+            project_id: task.project_id,
+            job: Job::Task(task.id),
+            job_budget_micros: (settings.limits.task_cost_usd * 1e6) as i64,
+            spent_micros: 0,
+            settings,
+        };
+        let prompt =
+            agents::split_prompt(&plan.module_name, &task, &files, &problem, &task.split_hint);
+        let module = plan.module_name.clone();
+        agents::plan(&mut caller, &choice, agents::SPLIT_SYSTEM, prompt, |t| {
+            agents::check_split(t)?;
+            agents::check_module_files(t, &module)
+        })
+        .await
+    }
+    .await;
+    match result {
+        Ok(subs) => match store::split(&ctx.pool, &task, &subs).await? {
+            Some(seqs) => {
+                record(
+                    ctx,
+                    &project,
+                    &job,
+                    "task.split.done",
+                    StepStatus::Succeeded,
+                    format!(
+                        "Tarea {} quebrada en las tareas {}",
+                        task.seq,
+                        seqs.iter()
+                            .map(|s| s.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    "",
+                )
+                .await;
+                ctx.wake.notify_waiters();
+            }
+            None => {
+                store::clear_split(&ctx.pool, task.id, &task.status_reason).await?;
+            }
+        },
+        Err(e) => {
+            let msg = format!("No se pudo quebrar: {e}");
+            store::clear_split(&ctx.pool, task.id, &msg).await?;
+            record(
+                ctx,
+                &project,
+                &job,
+                "task.split.failed",
+                StepStatus::Failed,
+                format!("Tarea {}: {msg}", task.seq),
+                "",
+            )
+            .await;
+            ctx.wake.notify_waiters();
+        }
+    }
+    Ok(())
+}
+
 /// Endpoints de una api que este plan implementa: los elegidos en
 /// `rules/endpoints.json` (se guardan en el plan). Devuelve los nuevos, los
 /// que no estaban en un plan anterior en marcha o terminado; vacío si no hay
@@ -300,7 +458,7 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             "",
         )
         .await;
-        let tasks = agents::plan(&mut caller, &choice, system, prompt).await?;
+        let tasks = agents::plan(&mut caller, &choice, system, prompt, |_| Ok(())).await?;
         agents::check_module_files(&tasks, &plan.module_name)
             .map_err(|e| CallError::Other(anyhow::anyhow!(e)))?;
         Ok::<_, CallError>(tasks)

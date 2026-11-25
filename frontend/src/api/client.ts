@@ -326,6 +326,9 @@ export const api = {
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/retry`),
   cancelTask: (taskId: string) =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cancel`),
+  /** Quiebra una tarea en subtareas; `hint` dice cómo (opcional). */
+  splitTask: (taskId: string, hint = "") =>
+    request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/split`, { hint }),
 
   startShip: (id: string) => request<ShipRun>("POST", `${p(id)}/ship`),
   /** Genera el Docker de un módulo (y pone al día los ficheros del proyecto). */

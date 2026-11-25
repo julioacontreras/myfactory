@@ -43,7 +43,7 @@ export function extractionProgress(step: Step | null | undefined, startedAt: str
 
 /** Estados en los que una tarea ya no avanza más. */
 const DONE = new Set(["integrated", "failed"]);
-const OUT = new Set(["skipped", "cancelled"]);
+const OUT = new Set(["skipped", "cancelled", "split"]);
 
 /**
  * Progreso de la generación del código: tareas terminadas de las del plan.

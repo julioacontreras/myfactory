@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use myfactory_proto::code::v1::{
     ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetPlanRequest, ListPlansRequest,
-    ListPlansResponse, Plan, RetryTaskRequest, StartTaskRequest, StopPlanRequest, Task,
-    code_service_server::CodeService,
+    ListPlansResponse, Plan, RetryTaskRequest, SplitTaskRequest, StartTaskRequest, StopPlanRequest,
+    Task, code_service_server::CodeService,
 };
 use myfactory_proto::memory::v1::{
     GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest, ListFilesRequest, ModuleKind,
@@ -439,6 +439,9 @@ impl CodeService for Coder {
                 "solo se empiezan tareas que no se aprobaron",
             ));
         }
+        if task.split_requested {
+            return Err(Status::failed_precondition("la tarea se está quebrando"));
+        }
         // Sus dependencias tienen que estar hechas o en camino.
         let tasks = store::tasks_of(&self.ctx.pool, task.plan_id)
             .await
@@ -487,6 +490,9 @@ impl CodeService for Coder {
             return Err(Status::failed_precondition(
                 "solo se reintentan tareas bloqueadas, fallidas o canceladas",
             ));
+        }
+        if task.split_requested {
+            return Err(Status::failed_precondition("la tarea se está quebrando"));
         }
         let plan = store::get_plan(&self.ctx.pool, task.plan_id)
             .await
@@ -537,6 +543,48 @@ impl CodeService for Coder {
                 "Cancelación de la tarea {} pedida por {}",
                 task.seq,
                 who(&req.requested_by)
+            ),
+        )
+        .await;
+        self.ctx.wake.notify_waiters();
+        Ok(Response::new(self.task(id).await?.to_proto()))
+    }
+
+    async fn split_task(
+        &self,
+        request: Request<SplitTaskRequest>,
+    ) -> Result<Response<Task>, Status> {
+        let req = request.into_inner();
+        let id = uuid(&req.task_id, "task_id")?;
+        let task = self.task(id).await?;
+        if task.split_requested {
+            return Err(Status::failed_precondition("la tarea ya se está quebrando"));
+        }
+        if !store::SPLITTABLE.contains(&task.status.as_str()) {
+            return Err(Status::failed_precondition(
+                "no se puede quebrar una tarea integrada o ya quebrada",
+            ));
+        }
+        let hint: String = req.hint.trim().chars().take(2000).collect();
+        if !store::request_split(&self.ctx.pool, id, &hint)
+            .await
+            .map_err(db)?
+        {
+            return Err(Status::failed_precondition(
+                "la tarea cambió de estado: vuelve a intentarlo",
+            ));
+        }
+        let running = ["running", "verifying"].contains(&task.status.as_str());
+        self.step(
+            &task.project_id.to_string(),
+            &task.id.to_string(),
+            "task.split",
+            StepStatus::Progress,
+            format!(
+                "{} pidió quebrar la tarea {}{}",
+                who(&req.requested_by),
+                task.seq,
+                if running { ": se para primero" } else { "" }
             ),
         )
         .await;

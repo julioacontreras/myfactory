@@ -7,7 +7,7 @@ use myfactory_proto::code::v1 as code;
 use myfactory_proto::memory::v1 as mem;
 
 use crate::error::{ApiResult, ErrorBody};
-use crate::models::{ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn};
+use crate::models::{ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn, SplitIn};
 use crate::state::AppState;
 
 const TAG: &str = "code";
@@ -216,6 +216,31 @@ pub async fn cancel_task(
         .cancel_task(code::CancelTaskRequest {
             task_id,
             requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(t.into()))
+}
+
+/// Quiebra una tarea demasiado grande: la IA la divide en subtareas que la
+/// sustituyen en el plan (si está en marcha, primero se para). `hint` dice,
+/// si se quiere, cómo quebrarla.
+#[utoipa::path(post, path = "/api/tasks/{task_id}/split", tag = TAG,
+    request_body(content = Option<SplitIn>),
+    responses((status = 200, body = CodeTask), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn split_task(
+    State(s): State<AppState>,
+    Path(task_id): Path<String>,
+    body: Option<Json<SplitIn>>,
+) -> ApiResult<Json<CodeTask>> {
+    let body = body.map(|b| b.0).unwrap_or_default();
+    let t = s
+        .code
+        .clone()
+        .split_task(code::SplitTaskRequest {
+            task_id,
+            requested_by: USER.into(),
+            hint: body.hint,
         })
         .await?
         .into_inner();

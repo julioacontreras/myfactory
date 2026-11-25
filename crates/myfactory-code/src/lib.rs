@@ -105,6 +105,7 @@ pub async fn serve(
     }
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let planner = tokio::spawn(runner::planner_loop(ctx.clone(), stop_rx.clone()));
+    let splitter = tokio::spawn(runner::splitter_loop(ctx.clone(), stop_rx.clone()));
     let dispatcher = tokio::spawn(runner::dispatch_loop(ctx.clone(), stop_rx));
 
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
@@ -120,6 +121,7 @@ pub async fn serve(
         .await?;
     let _ = stop_tx.send(true);
     planner.abort();
+    splitter.abort();
     dispatcher.abort();
     let _ = std::fs::remove_file(socket);
     tracing::info!("myfactory-code parado");
