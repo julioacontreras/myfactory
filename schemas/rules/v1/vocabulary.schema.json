@@ -44,6 +44,10 @@
           "default": false,
           "type": "boolean"
         },
+        "secret": {
+          "description": "Secreto (un hash de contraseña, una sal, una semilla de doble\nfactor): se guarda y lo usa el servicio, pero no sale en el contrato\n(`.proto`) ni lo ve quien lo llama. Solo en el vocabulario.",
+          "type": "boolean"
+        },
         "type": {
           "$ref": "#/$defs/ValueType"
         },

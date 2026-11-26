@@ -72,6 +72,8 @@ const layoutKey = (project: string, t: EditorTarget) =>
 /** Tipos de columna que caben en un atributo (y sus listas). */
 const SERVICE_TYPES = ["text", "bigint", "numeric", "boolean", "date", "timestamptz"].flatMap((t) => [t, `${t}[]`]);
 const SERVICE_KEY: Column = { name: "_key", type: "text", nullable: false };
+/** El `id` de cada término: toda tabla nueva lo lleva. */
+const SERVICE_ID: Column = { name: "id", type: "text", nullable: false };
 
 /** El esquema de Postgres de un servicio (`order-service` → `order_service`). */
 export const serviceSchema = (module: string) => module.replaceAll("-", "_");
@@ -282,7 +284,7 @@ function Editor({ projectId, target }: Props) {
     const name = newTable.name.trim();
     const err = run(
       service
-        ? { kind: "addTable", schema: service, name, columns: [SERVICE_KEY], primary_key: [SERVICE_KEY.name] }
+        ? { kind: "addTable", schema: service, name, columns: [SERVICE_KEY, SERVICE_ID], primary_key: [SERVICE_KEY.name] }
         : { kind: "addTable", name },
     );
     if (err) return setError(err);

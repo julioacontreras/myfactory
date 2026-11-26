@@ -583,3 +583,52 @@ fn compiles_and_tests_pass() {
         cargo_test(&module, &gen_from(&module, Path::new(&dir)), None);
     }
 }
+
+/// Un `state.rs` editado a mano sigue al vocabulario: se van los
+/// repositorios de los términos quitados y entran los nuevos; lo demás queda.
+#[test]
+fn hand_edited_state_keeps_its_stores_in_sync() {
+    let files = gen_from("order-service", &shop_dir());
+    let state = files
+        .iter()
+        .find(|f| f.path.ends_with("src/state.rs"))
+        .unwrap();
+    assert_eq!(state.overwrite, Overwrite::Stores);
+    let stores: Vec<&str> = state
+        .content
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("pub "))
+        .filter(|l| l.contains(": Store<"))
+        .collect();
+    assert!(stores.len() >= 2, "{stores:?}");
+    let (first, _) = stores[0].split_once(':').unwrap();
+    // A mano: sin marca, con un campo propio, sin el primer repositorio y
+    // con uno de un término que ya no existe.
+    let edited = state
+        .content
+        .lines()
+        .skip(1)
+        .filter(|l| !l.contains(&format!("{first}:")))
+        .map(|l| {
+            if l.trim() == "pub struct AppState {" {
+                format!("{l}\n    pub config: Arc<Config>,\n    pub viejo: Store<Viejo>,")
+            } else if l.trim() == "Ok(Self {" {
+                format!("{l}\n            config: Arc::default(),\n            viejo: Store::postgres(db.clone()),")
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    assert!(!is_generated(&edited));
+    let out = state.output(Some(&edited)).expect("hay que ponerlo al día");
+    assert!(!out.contains("viejo"), "{out}");
+    assert!(out.contains("pub config: Arc<Config>,"), "{out}");
+    assert!(out.contains("config: Arc::default(),"), "{out}");
+    assert!(out.contains(&format!("pub {first}: Store<")), "{out}");
+    assert!(out.contains(&format!("{first}: Store::postgres(db.clone()),")), "{out}");
+    assert!(!out.contains("match self.viejo"), "{out}");
+    // Ya al día: no se vuelve a escribir.
+    assert_eq!(state.output(Some(&out)), None);
+}

@@ -111,6 +111,8 @@ pub struct FieldDef {
     /// Puede faltar (`Option`). Los `ref` siempre pueden faltar.
     pub optional: bool,
     pub doc: String,
+    /// Secreto: no sale en el `.proto` (al leer uno, queda por defecto).
+    pub secret: bool,
 }
 
 /// Enum de un atributo (`OrderStatus`).

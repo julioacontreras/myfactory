@@ -438,6 +438,32 @@ fn proto_has_service_messages_and_errors() {
 }
 
 #[test]
+fn a_secret_attribute_stays_out_of_the_proto() {
+    let (mut set, _) = RuleSet::load_dir(&fixture_dir()).unwrap();
+    let voc = set.vocabulary.as_mut().unwrap();
+    let customer = voc.terms.iter_mut().find(|t| t.id == "customer").unwrap();
+    let mut secret = customer.attributes[0].clone();
+    secret.id = "password_hash".into();
+    secret.value_type = myfactory_rules::ValueType::String;
+    secret.secret = true;
+    customer.attributes.insert(1, secret);
+    let p = proto::generate("order-service", &set).unwrap();
+    let customer = p.split("message Customer {").nth(1).unwrap();
+    let customer = customer.split("\n}\n").next().unwrap();
+    assert!(!customer.contains("password_hash"), "{customer}");
+    // Los campos (no los valores del enum) conservan su número: el secreto
+    // deja el hueco del 2.
+    let numbers: Vec<&str> = customer
+        .lines()
+        .filter(|l| l.starts_with("  ") && !l.starts_with("   ") && l.ends_with(';'))
+        .filter_map(|l| l.rsplit(" = ").next())
+        .collect();
+    assert!(numbers.contains(&"1;"), "{customer}");
+    assert!(numbers.contains(&"3;"), "{customer}");
+    assert!(!numbers.contains(&"2;"), "{customer}");
+}
+
+#[test]
 fn proto_is_deterministic() {
     assert_eq!(shop_proto(), shop_proto());
 }

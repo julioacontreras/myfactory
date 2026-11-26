@@ -66,7 +66,10 @@ pub fn files(ir: &Ir, proto: &str) -> Vec<File> {
             "src/generated/tracking.rs",
             include_str!("../runtime/tracking.rs").to_owned(),
         ),
-        s("src/state.rs", state_rs(ir)),
+        File {
+            overwrite: Overwrite::Stores,
+            ..s("src/state.rs", state_rs(ir))
+        },
         s("src/ops/mod.rs", ops_mod(ir)),
     ];
     if api {
@@ -723,7 +726,12 @@ fn proto_terms(ir: &Ir) -> Vec<&TypeDef> {
             continue;
         }
         if let Some(td) = ir.type_def(&t) {
-            queue.extend(td.fields.iter().filter_map(|f| ref_of(&f.ty)));
+            queue.extend(
+                td.fields
+                    .iter()
+                    .filter(|f| !f.secret)
+                    .filter_map(|f| ref_of(&f.ty)),
+            );
             out.push(td);
         }
     }
@@ -759,7 +767,7 @@ fn proto_conv(ir: &Ir) -> String {
     let extra = flow_types(ir);
     for t in proto_terms(ir).into_iter().chain(extra.iter()) {
         // Enums de los atributos: de un lado a otro.
-        for f in &t.fields {
+        for f in t.fields.iter().filter(|f| !f.secret) {
             let IrType::Enum(name) = scalar_of(&f.ty) else {
                 continue;
             };
@@ -796,7 +804,8 @@ fn proto_conv(ir: &Ir) -> String {
             "\nimpl From<&{n}> for pb::{n} {{\n    fn from(v: &{n}) -> Self {{\n        Self {{\n",
             n = t.name
         );
-        for f in &t.fields {
+        // Los secretos no están en el mensaje.
+        for f in t.fields.iter().filter(|f| !f.secret) {
             let _ = writeln!(s, "            {}: {},", ident(&f.name), to_pb(t, f));
         }
         s.push_str("        }\n    }\n}\n");
@@ -807,7 +816,12 @@ fn proto_conv(ir: &Ir) -> String {
             n = t.name
         );
         for f in &t.fields {
-            let _ = writeln!(s, "            {}: {},", ident(&f.name), from_pb(t, f));
+            let value = if f.secret {
+                "Default::default()".to_owned()
+            } else {
+                from_pb(t, f)
+            };
+            let _ = writeln!(s, "            {}: {value},", ident(&f.name));
         }
         if ir.type_def(&t.term).is_some() {
             s.push_str("            stored_key: None,\n");
@@ -1199,6 +1213,98 @@ fn state_rs(ir: &Ir) -> String {
     }
     s.push_str("    }\n}\n");
     s
+}
+
+/// Pone al día los repositorios de un `state.rs` editado a mano con los de
+/// `generated` (el que saldría de las reglas): quita los de términos que ya
+/// no están, añade los nuevos tras el último que hay y corrige su tipo. El
+/// resto del fichero no se toca.
+pub(crate) fn sync_stores(current: &str, generated: &str) -> String {
+    let wanted: Vec<(&str, &str)> = generated
+        .lines()
+        .filter_map(|l| store_decl(l.trim()))
+        .collect();
+    let has = |n: &str| wanted.iter().any(|(w, _)| *w == n);
+    let (mut decls, mut inits) = (BTreeSet::new(), BTreeSet::new());
+    let mut out: Vec<String> = Vec::new();
+    let (mut last_decl, mut last_init) = (None, None);
+    for line in current.lines() {
+        let t = line.trim();
+        let indent = &line[..line.len() - line.trim_start().len()];
+        if let Some((name, _)) = store_decl(t) {
+            if let Some((_, ty)) = wanted.iter().find(|(w, _)| *w == name) {
+                decls.insert(name.to_owned());
+                out.push(format!("{indent}pub {name}: Store<{ty}>,"));
+                last_decl = Some((out.len(), indent.to_owned()));
+            }
+            continue;
+        }
+        if let Some(name) = store_init(t) {
+            if has(name) {
+                inits.insert(name.to_owned());
+                out.push(line.to_owned());
+                last_init = Some((out.len(), indent.to_owned()));
+            }
+            continue;
+        }
+        // `match self.<repositorio> {` en `store_name`.
+        if let Some(name) = t
+            .strip_prefix("match self.")
+            .and_then(|r| r.strip_suffix(" {"))
+            .filter(|n| is_ident(n) && !has(n))
+            && let Some((first, _)) = wanted.first()
+        {
+            out.push(line.replacen(name, first, 1));
+            continue;
+        }
+        out.push(line.to_owned());
+    }
+    // Lo nuevo, tras el último de su clase (de abajo arriba, para que los
+    // índices sigan valiendo).
+    let mut inserts = Vec::new();
+    if let Some((at, indent)) = last_decl {
+        let lines: Vec<String> = wanted
+            .iter()
+            .filter(|(n, _)| !decls.contains(*n))
+            .map(|(n, ty)| format!("{indent}pub {n}: Store<{ty}>,"))
+            .collect();
+        inserts.push((at, lines));
+    }
+    if let Some((at, indent)) = last_init {
+        let lines: Vec<String> = wanted
+            .iter()
+            .filter(|(n, _)| !inits.contains(*n))
+            .map(|(n, _)| format!("{indent}{n}: Store::postgres(db.clone()),"))
+            .collect();
+        inserts.push((at, lines));
+    }
+    inserts.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    for (at, lines) in inserts {
+        out.splice(at..at, lines);
+    }
+    let mut s = out.join("\n");
+    if current.ends_with('\n') {
+        s.push('\n');
+    }
+    s
+}
+
+/// `pub nombre: Store<Tipo>,` → (nombre, Tipo).
+fn store_decl(t: &str) -> Option<(&str, &str)> {
+    let (name, ty) = t.strip_prefix("pub ")?.split_once(": Store<")?;
+    let ty = ty.strip_suffix(">,")?;
+    (is_ident(name) && is_ident(ty)).then_some((name, ty))
+}
+
+/// `nombre: Store::...,` → nombre.
+fn store_init(t: &str) -> Option<&str> {
+    let (name, _) = t.split_once(": Store::")?;
+    (is_ident(name) && t.ends_with(',')).then_some(name)
+}
+
+fn is_ident(s: &str) -> bool {
+    let s = s.strip_prefix("r#").unwrap_or(s);
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 fn server_rs(ir: &Ir) -> String {

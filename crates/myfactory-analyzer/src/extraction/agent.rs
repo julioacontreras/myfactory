@@ -313,6 +313,42 @@ pub fn tables_text(tables: &[myfactory_dbschema::Table]) -> String {
         .join("\n")
 }
 
+/// Pone el atributo `id` (string, obligatorio) el primero en los términos
+/// que no lo tienen. Si el término sale de una tabla con clave primaria de
+/// una columna, el `id` sale de esa columna; con una compuesta, la
+/// migración lo rellena con la clave unida (como `_key`).
+pub fn add_ids(terms: &mut [Value], tables: &[myfactory_dbschema::Table]) {
+    for term in terms.iter_mut() {
+        let Some(obj) = term.as_object_mut() else {
+            continue;
+        };
+        let column = obj
+            .get("table")
+            .and_then(Value::as_str)
+            .and_then(|id| tables.iter().find(|t| t.id() == id))
+            .and_then(|t| match t.primary_key.as_slice() {
+                [one] => Some(one.clone()),
+                _ => None,
+            });
+        let attrs = obj
+            .entry("attributes")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        let Some(attrs) = attrs.as_array_mut() else {
+            continue;
+        };
+        let id = myfactory_rules::ID_ATTRIBUTE;
+        if attrs
+            .iter()
+            .any(|a| a.get("id").and_then(Value::as_str) == Some(id))
+        {
+            continue;
+        }
+        let attr = serde_json::to_value(myfactory_rules::Attribute::id(column))
+            .expect("un atributo es JSON");
+        attrs.insert(0, attr);
+    }
+}
+
 /// Quita lo que el modelo puso y no está en las tablas del módulo (una tabla
 /// de otro, una columna que no existe) y dice qué tablas quedaron sin
 /// término: `{"total", "with_term", "missing", "dropped"}`.
@@ -1992,7 +2028,7 @@ pub async fn extract(
         String::new()
     } else {
         format!(
-            "\nTablas de la base de datos legacy que son de este módulo (reparto aprobado). Cada tabla de negocio es un término: pon en \"table\" su nombre tal cual (esquema.tabla) y, en cada atributo que sale de una columna, \"column\" con el nombre de la columna. Las FK a otra de estas tablas son atributos ref a su término; a una tabla de otro módulo, un atributo con su id. Deja fuera lo técnico (columnas de auditoría o de control) si el negocio no lo usa. No pongas \"table\" ni \"column\" que no estén aquí.\n{}\n",
+            "\nTablas de la base de datos legacy que son de este módulo (reparto aprobado). Cada tabla de negocio es un término: pon en \"table\" su nombre tal cual (esquema.tabla) y, en cada atributo que sale de una columna, \"column\" con el nombre de la columna. Las FK a otra de estas tablas son atributos ref a su término; a una tabla de otro módulo, un atributo con su id. La clave primaria no es técnica: es el atributo \"id\" (string) del término, con su \"column\". Deja fuera lo técnico (columnas de auditoría o de control) si el negocio no lo usa. No pongas \"table\" ni \"column\" que no estén aquí.\n{}\n",
             tables_text(input.tables)
         )
     };
@@ -2017,6 +2053,8 @@ pub async fn extract(
             terms = merge_terms(&parts);
         }
     }
+    // Cada término lleva su `id`, lo diga o no el modelo.
+    add_ids(&mut terms, input.tables);
     if terms.is_empty() {
         return Err(CallError::Other(anyhow::anyhow!(
             "no se encontró ningún término del dominio en los hechos de {}/ ({} hechos útiles)",
@@ -2910,11 +2948,15 @@ mod tests {
         let voc = out.set.vocabulary.as_ref().unwrap();
         let order = voc.terms.iter().find(|t| t.id == "order").unwrap();
         assert_eq!(order.table.as_deref(), Some("public.orders"));
-        assert_eq!(order.attributes[0].column.as_deref(), Some("total"));
-        assert_eq!(order.attributes[1].column, None);
+        // El `id` lo pone add_ids, de la clave primaria de su tabla.
+        assert_eq!(order.attributes[0].id, "id");
+        assert_eq!(order.attributes[0].column.as_deref(), Some("id"));
+        assert_eq!(order.attributes[1].column.as_deref(), Some("total"));
+        assert_eq!(order.attributes[2].column, None);
         let settings = voc.terms.iter().find(|t| t.id == "settings").unwrap();
         assert_eq!(settings.table, None);
-        assert_eq!(settings.attributes[0].column, None);
+        assert_eq!(settings.attributes[0].id, "id");
+        assert_eq!(settings.attributes[1].column, None);
         assert_eq!(check["total"], 2);
         assert_eq!(check["with_term"], 1);
         assert_eq!(check["missing"], json!(["public.audit"]));

@@ -99,6 +99,7 @@ mod tests {
             ty,
             optional,
             doc: String::new(),
+            secret: false,
         };
         assert_eq!(
             field_type(&f(IrType::Ref("order_line".into()), true)),

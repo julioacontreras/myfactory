@@ -90,6 +90,11 @@ pub struct Attribute {
     /// de su término). Solo en el vocabulario.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<String>,
+    /// Secreto (un hash de contraseña, una sal, una semilla de doble
+    /// factor): se guarda y lo usa el servicio, pero no sale en el contrato
+    /// (`.proto`) ni lo ve quien lo llama. Solo en el vocabulario.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
 }
 
 /// Término del dominio (SBVR): una entidad con sus atributos. Las relaciones
@@ -121,6 +126,46 @@ pub struct Term {
 pub struct Vocabulary {
     pub version: String,
     pub terms: Vec<Term>,
+}
+
+/// El atributo que identifica a un término: el generador lo rellena al
+/// crear (`create`), es la clave por defecto de `save` y `delete`, y la
+/// migración lo copia de la clave primaria legacy.
+pub const ID_ATTRIBUTE: &str = "id";
+
+impl Attribute {
+    /// El atributo `id` (texto, obligatorio), con la columna legacy de la
+    /// que sale (su clave primaria), si la hay.
+    pub fn id(column: Option<String>) -> Self {
+        Self {
+            id: ID_ATTRIBUTE.to_owned(),
+            name: Some("Identificador".to_owned()),
+            value_type: ValueType::String,
+            required: true,
+            many: false,
+            values: Vec::new(),
+            reference: None,
+            description: None,
+            column,
+            secret: false,
+        }
+    }
+}
+
+impl Term {
+    pub fn has_id(&self) -> bool {
+        self.attributes.iter().any(|a| a.id == ID_ATTRIBUTE)
+    }
+
+    /// Pone el atributo `id` el primero si el término no lo tiene. Dice si
+    /// lo ha puesto.
+    pub fn ensure_id(&mut self, column: Option<String>) -> bool {
+        if self.has_id() {
+            return false;
+        }
+        self.attributes.insert(0, Attribute::id(column));
+        true
+    }
 }
 
 /// Tipo de regla, según SBVR.

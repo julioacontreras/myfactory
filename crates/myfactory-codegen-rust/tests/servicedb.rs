@@ -172,9 +172,13 @@ fn columns_and_tables_become_attributes_and_terms() {
     let invoice = &voc.terms[3];
     assert_eq!(invoice.status, Status::Edited);
     assert_eq!(invoice.description.as_deref(), Some("Factura"));
-    assert_eq!(invoice.attributes[0].id, "customer");
-    assert_eq!(invoice.attributes[0].value_type, ValueType::Ref);
-    assert_eq!(invoice.attributes[0].reference.as_deref(), Some("customer"));
+    // Una tabla nueva sin columna id lleva su `id` igualmente.
+    assert_eq!(invoice.attributes[0].id, "id");
+    assert_eq!(invoice.attributes[0].value_type, ValueType::String);
+    assert!(invoice.attributes[0].required);
+    assert_eq!(invoice.attributes[1].id, "customer");
+    assert_eq!(invoice.attributes[1].value_type, ValueType::Ref);
+    assert_eq!(invoice.attributes[1].reference.as_deref(), Some("customer"));
     // `line` no cambia: sigue como estaba.
     assert_eq!(voc.terms[2], v.terms[2]);
 }

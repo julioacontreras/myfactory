@@ -36,6 +36,10 @@ pub enum Overwrite {
     IfGenerated,
     /// Solo si no existe (lo escribe el programador).
     IfMissing,
+    /// `src/state.rs`: como `IfGenerated`, y si se editó a mano, se ponen al
+    /// día solo sus repositorios (uno por término del vocabulario): se
+    /// quitan los de términos que ya no están y se añaden los nuevos.
+    Stores,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,11 +53,22 @@ pub struct File {
 impl File {
     /// Si hay que escribirlo, dado lo que hay ahora (`None` si no existe).
     pub fn should_write(&self, current: Option<&str>) -> bool {
+        self.output(current).is_some()
+    }
+
+    /// Lo que hay que escribir, dado lo que hay ahora (`None` si no existe);
+    /// `None` si se deja como está.
+    pub fn output(&self, current: Option<&str>) -> Option<String> {
         match (self.overwrite, current) {
-            (_, None) => true,
-            (Overwrite::Always, Some(_)) => true,
-            (Overwrite::IfGenerated, Some(c)) => is_generated(c),
-            (Overwrite::IfMissing, Some(_)) => false,
+            (_, None) | (Overwrite::Always, Some(_)) => Some(self.content.clone()),
+            (Overwrite::IfGenerated | Overwrite::Stores, Some(c)) if is_generated(c) => {
+                Some(self.content.clone())
+            }
+            (Overwrite::Stores, Some(c)) => {
+                let synced = emit::sync_stores(c, &self.content);
+                (synced != c).then_some(synced)
+            }
+            (Overwrite::IfGenerated | Overwrite::IfMissing, Some(_)) => None,
         }
     }
 }
