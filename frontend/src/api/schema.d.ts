@@ -859,9 +859,9 @@ export interface paths {
         get: operations["get_database_schema"];
         /**
          * Guarda el schema editado en un commit: `schema.sql` (regenerado) y
-         *     `changes/<fecha>.sql` (la migración). 409 si el schema cambió desde
-         *     `base_commit`; 400 si tiene errores o no cambia nada. Quita la aprobación
-         *     del reparto.
+         *     `changes/<fecha>.sql` (la migración), y encola su análisis (como al
+         *     importar). 409 si el schema cambió desde `base_commit`; 400 si tiene
+         *     errores o no cambia nada. Quita la aprobación del reparto.
          */
         put: operations["save_database_schema"];
         post?: never;
@@ -4822,7 +4822,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Database"];
+                    "application/json": components["schemas"]["DatabaseImported"];
                 };
             };
             400: {

@@ -479,23 +479,23 @@ pub async fn plan_database_schema(
 }
 
 /// Guarda el schema editado en un commit: `schema.sql` (regenerado) y
-/// `changes/<fecha>.sql` (la migración). 409 si el schema cambió desde
-/// `base_commit`; 400 si tiene errores o no cambia nada. Quita la aprobación
-/// del reparto.
+/// `changes/<fecha>.sql` (la migración), y encola su análisis (como al
+/// importar). 409 si el schema cambió desde `base_commit`; 400 si tiene
+/// errores o no cambia nada. Quita la aprobación del reparto.
 #[utoipa::path(put, path = "/api/projects/{project_id}/databases/{name}/schema", tag = TAG,
     request_body = SchemaSaveIn,
-    responses((status = 200, body = Database), (status = 400, body = ErrorBody),
+    responses((status = 200, body = DatabaseImported), (status = 400, body = ErrorBody),
               (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
 pub async fn save_database_schema(
     State(s): State<AppState>,
     Path((project_id, name)): Path<(String, String)>,
     Json(body): Json<SchemaSaveIn>,
-) -> ApiResult<Json<Database>> {
+) -> ApiResult<Json<DatabaseImported>> {
     let d = s
         .databases
         .clone()
         .save_database_schema(mem::SaveDatabaseSchemaRequest {
-            project_id,
+            project_id: project_id.clone(),
             name,
             base_commit: body.base_commit,
             schema_json: body.schema.to_string(),
@@ -505,7 +505,20 @@ pub async fn save_database_schema(
         })
         .await?
         .into_inner();
-    Ok(Json(d.into()))
+    let analysis = s
+        .analyzer
+        .clone()
+        .start_analysis(an::StartAnalysisRequest {
+            project_id,
+            requested_by: USER.into(),
+            path: d.path.clone(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(DatabaseImported {
+        database: d.into(),
+        analysis: analysis.into(),
+    }))
 }
 
 #[derive(Deserialize, ToSchema, Default)]

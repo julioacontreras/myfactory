@@ -2885,7 +2885,7 @@
         "tags": [
           "databases"
         ],
-        "summary": "Guarda el schema editado en un commit: `schema.sql` (regenerado) y\n`changes/<fecha>.sql` (la migración). 409 si el schema cambió desde\n`base_commit`; 400 si tiene errores o no cambia nada. Quita la aprobación\ndel reparto.",
+        "summary": "Guarda el schema editado en un commit: `schema.sql` (regenerado) y\n`changes/<fecha>.sql` (la migración), y encola su análisis (como al\nimportar). 409 si el schema cambió desde `base_commit`; 400 si tiene\nerrores o no cambia nada. Quita la aprobación del reparto.",
         "operationId": "save_database_schema",
         "parameters": [
           {
@@ -2920,7 +2920,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Database"
+                  "$ref": "#/components/schemas/DatabaseImported"
                 }
               }
             }
