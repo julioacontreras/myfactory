@@ -848,6 +848,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/databases/{name}/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** El schema guardado (`schema.sql` de main) para editarlo, y su commit. */
+        get: operations["get_database_schema"];
+        /**
+         * Guarda el schema editado en un commit: `schema.sql` (regenerado) y
+         *     `changes/<fecha>.sql` (la migración). 409 si el schema cambió desde
+         *     `base_commit`; 400 si tiene errores o no cambia nada. Quita la aprobación
+         *     del reparto.
+         */
+        put: operations["save_database_schema"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/databases/{name}/schema/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compara el schema guardado con uno editado: el diff, el SQL de la
+         *     migración y lo que está mal. No escribe nada.
+         */
+        post: operations["plan_database_schema"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/databases/{name}/split": {
         parameters: {
             query?: never;
@@ -1815,7 +1858,7 @@ export interface components {
              */
             rules_requeued: string[];
             schema_commit: string;
-            /** @description upload, legacy o connection. */
+            /** @description upload, legacy, connection o editor. */
             source: string;
             /** @description `split.json` (dbschema/v1); nulo si aún no se ha guardado. */
             split?: unknown;
@@ -1848,6 +1891,29 @@ export interface components {
         };
         DatabaseList: {
             databases: components["schemas"]["Database"][];
+        };
+        /** @description El schema guardado de una base de datos, para el editor (pestaña Edit). */
+        DatabaseSchema: {
+            /** @description Commit que guardó `schema.sql`: se manda de vuelta al guardar. */
+            commit: string;
+            /** @description `Schema` (dbschema/v1): tablas, columnas, claves, índices, enums... */
+            schema: unknown;
+        };
+        /** @description Qué cambia del schema guardado al editado. */
+        DatabaseSchemaPlan: {
+            /** @description Si quita tablas, columnas, enums o valores, o cambia tipos. */
+            destructive: boolean;
+            /** @description `SchemaDiff` (myfactory-dbschema). */
+            diff: unknown;
+            /** @description Si no cambia nada. */
+            empty: boolean;
+            /** @description `{level: error|warning, at, message}`. Con errores no se guarda. */
+            issues: unknown;
+            /**
+             * @description SQL de PostgreSQL: renombres, cambios y comentarios. Lo que borra
+             *     datos va comentado. No se aplica en ningún sitio.
+             */
+            migration_sql: string;
         };
         Deploy: {
             /** @description Commit desplegado. */
@@ -2419,12 +2485,31 @@ export interface components {
             /** @description No se ejecutó: falló un paso anterior. */
             skipped: boolean;
         };
+        /** @description Un schema editado y sus renombres. */
+        SchemaEditIn: {
+            /**
+             * @description `Renames` (`{tables, columns, enums}`): lo que cambió de nombre, para
+             *     que la migración lo renombre en vez de borrarlo y crearlo.
+             */
+            renames?: unknown;
+            /** @description `Schema` (dbschema/v1) editado. */
+            schema: unknown;
+        };
         /**
          * @description Formulario de subida (multipart/form-data): el DDL en `file` (SQL o una
          *     copia `.dump` de `pg_dump -Fc`/`-Ft`).
          */
         SchemaForm: {
             file: number[];
+        };
+        /** @description Un schema editado para guardar. */
+        SchemaSaveIn: {
+            /** @description El `commit` que dio `GET .../schema` al abrir el editor. */
+            base_commit: string;
+            /** @description Mensaje del commit (opcional). */
+            message?: string;
+            renames?: unknown;
+            schema: unknown;
         };
         /**
          * @description Las tablas del servicio: `connector` ({name, url_hint}), `tables`
@@ -4678,6 +4763,136 @@ export interface operations {
             };
         };
     };
+    get_database_schema: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseSchema"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    save_database_schema: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchemaSaveIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Database"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    plan_database_schema: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchemaEditIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseSchemaPlan"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     save_database_split: {
         parameters: {
             query?: never;
@@ -5228,6 +5443,8 @@ export interface operations {
             query?: {
                 /** @description `develop` (por defecto) o `production`. */
                 env?: string | null;
+                /** @description Términos que no se migran, separados por comas (se ignoran). */
+                skip?: string;
             };
             header?: never;
             path: {

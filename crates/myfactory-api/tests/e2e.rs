@@ -1788,3 +1788,94 @@ async fn database_dump_has_its_own_size_limit() {
     assert_eq!(r.status(), 400);
     assert!(r.text().await.unwrap().contains("DATABASE_DUMP_MAX_BYTES"));
 }
+
+/// Editor del schema: leerlo, planificar un cambio, guardarlo y el conflicto
+/// al guardar sobre un commit viejo.
+#[tokio::test]
+async fn edit_database_schema() {
+    let Some(env) = start().await else { return };
+    let p = env.new_project().await;
+    let pid = p["id"].as_str().unwrap();
+    let form = reqwest::multipart::Form::new().part(
+        "file",
+        reqwest::multipart::Part::bytes(
+            b"CREATE TABLE public.customers (id bigint PRIMARY KEY, email text NOT NULL);".to_vec(),
+        )
+        .file_name("schema.sql"),
+    );
+    let r = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/databases?name=tienda")))
+        .multipart(form)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+
+    let base = format!("/api/projects/{pid}/databases/tienda/schema");
+    let r = env.http.get(env.url(&base)).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    let got: Value = r.json().await.unwrap();
+    let commit = got["commit"].as_str().unwrap().to_owned();
+    let mut schema = got["schema"].clone();
+    assert_eq!(schema["tables"][0]["name"], "customers");
+
+    schema["tables"][0]["columns"][1]["name"] = "correo".into();
+    let renames = serde_json::json!({
+        "columns": [{"table": "public.customers", "from": "email", "to": "correo"}]
+    });
+    let r = env
+        .http
+        .post(env.url(&format!("{base}/plan")))
+        .json(&serde_json::json!({"schema": schema, "renames": renames}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let plan: Value = r.json().await.unwrap();
+    assert_eq!(plan["destructive"], false);
+    assert_eq!(plan["empty"], false);
+    assert!(
+        plan["migration_sql"]
+            .as_str()
+            .unwrap()
+            .contains("RENAME COLUMN email TO correo"),
+        "{plan}"
+    );
+
+    let save = serde_json::json!({
+        "base_commit": commit, "schema": schema, "renames": renames, "message": "correo"
+    });
+    let r = env
+        .http
+        .put(env.url(&base))
+        .json(&save)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+    let db: Value = r.json().await.unwrap();
+    assert_eq!(db["source"], "editor");
+    assert_ne!(db["schema_commit"], commit.as_str());
+
+    // Otra vez sobre el commit de antes: 409.
+    let r = env
+        .http
+        .put(env.url(&base))
+        .json(&save)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409);
+
+    let spec: Value = env
+        .http
+        .get(env.url("/api/openapi.json"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(spec["paths"]["/api/projects/{project_id}/databases/{name}/schema"]["put"].is_object());
+}

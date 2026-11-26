@@ -27,7 +27,7 @@ pub struct Database {
     pub name: String,
     /// `databases/<nombre>`: la carpeta que se analiza.
     pub path: String,
-    /// upload, legacy o connection.
+    /// upload, legacy, connection o editor.
     pub source: String,
     pub tables: i32,
     pub schema_commit: String,
@@ -357,6 +357,155 @@ pub async fn compare_databases(
         diff,
         migration_sql: r.migration_sql,
     }))
+}
+
+/// El schema guardado de una base de datos, para el editor (pestaña Edit).
+#[derive(Serialize, ToSchema)]
+pub struct DatabaseSchema {
+    /// Commit que guardó `schema.sql`: se manda de vuelta al guardar.
+    pub commit: String,
+    /// `Schema` (dbschema/v1): tablas, columnas, claves, índices, enums...
+    pub schema: Value,
+}
+
+/// Un schema editado y sus renombres.
+#[derive(Deserialize, ToSchema)]
+pub struct SchemaEditIn {
+    /// `Schema` (dbschema/v1) editado.
+    pub schema: Value,
+    /// `Renames` (`{tables, columns, enums}`): lo que cambió de nombre, para
+    /// que la migración lo renombre en vez de borrarlo y crearlo.
+    #[serde(default)]
+    pub renames: Option<Value>,
+}
+
+/// Un schema editado para guardar.
+#[derive(Deserialize, ToSchema)]
+pub struct SchemaSaveIn {
+    /// El `commit` que dio `GET .../schema` al abrir el editor.
+    pub base_commit: String,
+    pub schema: Value,
+    #[serde(default)]
+    pub renames: Option<Value>,
+    /// Mensaje del commit (opcional).
+    #[serde(default)]
+    pub message: String,
+}
+
+/// Qué cambia del schema guardado al editado.
+#[derive(Serialize, ToSchema)]
+pub struct DatabaseSchemaPlan {
+    /// `SchemaDiff` (myfactory-dbschema).
+    pub diff: Value,
+    /// SQL de PostgreSQL: renombres, cambios y comentarios. Lo que borra
+    /// datos va comentado. No se aplica en ningún sitio.
+    pub migration_sql: String,
+    /// `{level: error|warning, at, message}`. Con errores no se guarda.
+    pub issues: Value,
+    /// Si quita tablas, columnas, enums o valores, o cambia tipos.
+    pub destructive: bool,
+    /// Si no cambia nada.
+    pub empty: bool,
+}
+
+fn renames_json(r: Option<Value>) -> String {
+    r.filter(|v| !v.is_null())
+        .map(|v| v.to_string())
+        .unwrap_or_default()
+}
+
+fn bad_json(what: &str, e: serde_json::Error) -> ApiError {
+    tracing::error!(error = %e, "{what} de myfactory-memory no válido");
+    ApiError::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        format!("{what} no válido"),
+    )
+}
+
+/// El schema guardado (`schema.sql` de main) para editarlo, y su commit.
+#[utoipa::path(get, path = "/api/projects/{project_id}/databases/{name}/schema", tag = TAG,
+    responses((status = 200, body = DatabaseSchema), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn get_database_schema(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+) -> ApiResult<Json<DatabaseSchema>> {
+    let r = s
+        .databases
+        .clone()
+        .get_database_schema(mem::GetDatabaseRequest {
+            project_id,
+            name,
+            ..Default::default()
+        })
+        .await?
+        .into_inner();
+    Ok(Json(DatabaseSchema {
+        commit: r.commit,
+        schema: serde_json::from_str(&r.schema_json).map_err(|e| bad_json("schema", e))?,
+    }))
+}
+
+/// Compara el schema guardado con uno editado: el diff, el SQL de la
+/// migración y lo que está mal. No escribe nada.
+#[utoipa::path(post, path = "/api/projects/{project_id}/databases/{name}/schema/plan", tag = TAG,
+    request_body = SchemaEditIn,
+    responses((status = 200, body = DatabaseSchemaPlan), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody)))]
+pub async fn plan_database_schema(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+    Json(body): Json<SchemaEditIn>,
+) -> ApiResult<Json<DatabaseSchemaPlan>> {
+    let r = s
+        .databases
+        .clone()
+        .plan_database_schema(mem::PlanDatabaseSchemaRequest {
+            project_id,
+            name,
+            schema_json: body.schema.to_string(),
+            renames_json: renames_json(body.renames),
+        })
+        .await?
+        .into_inner();
+    let mut v: Value = serde_json::from_str(&r.plan_json).map_err(|e| bad_json("plan", e))?;
+    Ok(Json(DatabaseSchemaPlan {
+        diff: v["diff"].take(),
+        migration_sql: v["migration_sql"].as_str().unwrap_or_default().to_owned(),
+        issues: v["issues"].take(),
+        destructive: v["destructive"].as_bool().unwrap_or(false),
+        empty: v["empty"].as_bool().unwrap_or(false),
+    }))
+}
+
+/// Guarda el schema editado en un commit: `schema.sql` (regenerado) y
+/// `changes/<fecha>.sql` (la migración). 409 si el schema cambió desde
+/// `base_commit`; 400 si tiene errores o no cambia nada. Quita la aprobación
+/// del reparto.
+#[utoipa::path(put, path = "/api/projects/{project_id}/databases/{name}/schema", tag = TAG,
+    request_body = SchemaSaveIn,
+    responses((status = 200, body = Database), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn save_database_schema(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+    Json(body): Json<SchemaSaveIn>,
+) -> ApiResult<Json<Database>> {
+    let d = s
+        .databases
+        .clone()
+        .save_database_schema(mem::SaveDatabaseSchemaRequest {
+            project_id,
+            name,
+            base_commit: body.base_commit,
+            schema_json: body.schema.to_string(),
+            renames_json: renames_json(body.renames),
+            message: body.message,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(d.into()))
 }
 
 #[derive(Deserialize, ToSchema, Default)]
