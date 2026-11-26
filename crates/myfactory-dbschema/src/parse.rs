@@ -310,7 +310,13 @@ fn index_columns(v: &[sqlparser::ast::IndexColumn]) -> Vec<String> {
     v.iter()
         .map(|c| {
             let e = c.column.expr.to_string();
-            e.trim_matches('"').to_owned()
+            let e = e.trim_matches('"').to_owned();
+            // El orden descendente se guarda en la columna (`starts_at DESC`).
+            if c.column.options.asc == Some(false) {
+                format!("{e} DESC")
+            } else {
+                e
+            }
         })
         .collect()
 }
@@ -372,14 +378,23 @@ fn add_column(t: &mut Table, c: &sqlparser::ast::ColumnDef) {
             }),
             ColumnOption::Check(e) => t.checks.push(e.to_string()),
             ColumnOption::Comment(s) => col.comment = Some(s.clone()),
-            // `GENERATED ... AS IDENTITY`: no admite nulos.
-            // `GENERATED ... AS IDENTITY` no admite nulos; una columna
-            // calculada (`GENERATED ALWAYS AS (...) STORED`), sí.
+            // `GENERATED ... AS IDENTITY` no admite nulos y se guarda como
+            // default (igual que con `ALTER TABLE ... ADD GENERATED`); una
+            // columna calculada (`GENERATED ALWAYS AS (...) STORED`), sí
+            // admite nulos.
             ColumnOption::Generated {
                 generation_expr: None,
+                generated_as,
                 ..
+            } => {
+                col.nullable = false;
+                let how = match generated_as {
+                    sqlparser::ast::GeneratedAs::ByDefault => "BY DEFAULT",
+                    _ => "ALWAYS",
+                };
+                col.default = Some(format!("GENERATED {how} AS IDENTITY"));
             }
-            | ColumnOption::Identity(_) => col.nullable = false,
+            ColumnOption::Identity(_) => col.nullable = false,
             _ => {}
         }
     }
@@ -699,7 +714,11 @@ fn apply(out: &mut Parsed, s: Statement, ignore: &mut impl FnMut(String, &str, b
             if let Some(t) = out.schema.table_mut(&schema, &tname) {
                 let cols = index_columns(&columns);
                 if unique {
-                    t.uniques.push(cols.clone());
+                    t.uniques.push(
+                        cols.iter()
+                            .map(|c| c.strip_suffix(" DESC").unwrap_or(c).to_owned())
+                            .collect(),
+                    );
                 }
                 t.indexes.push(Index {
                     name: name.map(|n| split_name(&n).1),
