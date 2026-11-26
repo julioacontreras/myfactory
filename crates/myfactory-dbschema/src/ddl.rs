@@ -30,27 +30,110 @@ pub(crate) fn ident(s: &str) -> String {
     }
 }
 
+/// Palabras reservadas de PostgreSQL (y las que no pueden ser nombre de
+/// columna): van siempre entre comillas.
 const RESERVED: &[&str] = &[
-    "user",
-    "order",
-    "group",
-    "table",
-    "select",
-    "from",
-    "where",
-    "limit",
-    "offset",
-    "default",
+    "all",
+    "analyse",
+    "analyze",
+    "and",
+    "any",
+    "array",
+    "as",
+    "asc",
+    "asymmetric",
+    "authorization",
+    "binary",
+    "both",
+    "case",
+    "cast",
     "check",
+    "collate",
+    "collation",
+    "column",
+    "concurrently",
+    "constraint",
+    "create",
+    "cross",
+    "current_catalog",
+    "current_date",
+    "current_role",
+    "current_schema",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "default",
+    "deferrable",
+    "desc",
+    "distinct",
+    "do",
+    "else",
+    "end",
+    "except",
+    "false",
+    "fetch",
+    "for",
+    "foreign",
+    "freeze",
+    "from",
+    "full",
+    "grant",
+    "group",
+    "having",
+    "ilike",
+    "in",
+    "initially",
+    "inner",
+    "intersect",
+    "into",
+    "is",
+    "isnull",
+    "join",
+    "lateral",
+    "leading",
+    "left",
+    "like",
+    "limit",
+    "localtime",
+    "localtimestamp",
+    "natural",
+    "not",
+    "notnull",
+    "null",
+    "offset",
+    "on",
+    "only",
+    "or",
+    "order",
+    "outer",
+    "overlaps",
+    "placing",
     "primary",
     "references",
-    "column",
-    "end",
-    "desc",
-    "asc",
-    "all",
-    "and",
-    "or",
+    "returning",
+    "right",
+    "select",
+    "session_user",
+    "similar",
+    "some",
+    "symmetric",
+    "system_user",
+    "table",
+    "tablesample",
+    "then",
+    "to",
+    "trailing",
+    "true",
+    "union",
+    "unique",
+    "user",
+    "using",
+    "variadic",
+    "verbose",
+    "when",
+    "where",
+    "window",
+    "with",
 ];
 
 pub(crate) fn qual(schema: &str, name: &str) -> String {
@@ -282,4 +365,18 @@ pub fn schema_ddl(schema: &Schema, origin: &str) -> String {
     out.push_str(body.trim_start());
     out.push('\n');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ident;
+
+    #[test]
+    fn reserved_words_are_quoted() {
+        assert_eq!(ident("to"), "\"to\"");
+        assert_eq!(ident("user"), "\"user\"");
+        assert_eq!(ident("createdAt"), "\"createdAt\"");
+        assert_eq!(ident("total"), "total");
+        assert_eq!(ident("type"), "type");
+    }
 }
