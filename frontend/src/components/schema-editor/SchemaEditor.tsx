@@ -4,6 +4,10 @@
 // guardar, el servidor compara con el schema guardado, enseña la migración y
 // escribe schema.sql y changes/<fecha>.sql en un commit. No toca ninguna base
 // de datos viva.
+//
+// También edita las tablas de un servicio interno: salen de su vocabulario
+// (cada tabla es un término, cada columna un atributo) y al guardar se
+// escribe su vocabulary.json, que pierde la aprobación de las reglas.
 import "@xyflow/react/dist/style.css";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -21,8 +25,15 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 
-import { api, type Database, type DatabaseImported, type DatabaseSchemaPlan } from "../../api/client";
-import type { Schema } from "../../lib/dbschema";
+import {
+  api,
+  type Database,
+  type DatabaseImported,
+  type DatabaseSchema,
+  type DatabaseSchemaPlan,
+  type ModuleRulesSaved,
+} from "../../api/client";
+import type { Column, Schema } from "../../lib/dbschema";
 import {
   apply,
   type EditorState,
@@ -44,15 +55,46 @@ import { PlanDialog } from "./PlanDialog";
 import type { Selection } from "./selection";
 import { EditorContext, type TableFlowNode, TableNode } from "./TableNode";
 
+/** Lo que se edita: una base de datos del proyecto o un servicio interno. */
+export type EditorTarget =
+  | { kind: "database"; name: string; db: Database | null; onSaved: (r: DatabaseImported) => void }
+  | { kind: "service"; moduleId: string; module: string; onSaved: (r: ModuleRulesSaved) => void };
+
 type Props = {
   projectId: string;
-  database: string;
-  db: Database | null;
-  onSaved: (r: DatabaseImported) => void;
+  target: EditorTarget;
 };
 
 const nodeTypes: NodeTypes = { table: TableNode };
-const layoutKey = (project: string, db: string) => `schema-layout:${project}:${db}`;
+const layoutKey = (project: string, t: EditorTarget) =>
+  t.kind === "database" ? `schema-layout:${project}:${t.name}` : `schema-layout:${project}:service:${t.module}`;
+
+/** Tipos de columna que caben en un atributo (y sus listas). */
+const SERVICE_TYPES = ["text", "bigint", "numeric", "boolean", "date", "timestamptz"].flatMap((t) => [t, `${t}[]`]);
+const SERVICE_KEY: Column = { name: "_key", type: "text", nullable: false };
+
+/** El esquema de Postgres de un servicio (`order-service` → `order_service`). */
+export const serviceSchema = (module: string) => module.replaceAll("-", "_");
+
+type Backend = {
+  get: () => Promise<DatabaseSchema>;
+  plan: (schema: Schema, renames: unknown) => Promise<DatabaseSchemaPlan>;
+  save: (body: { base_commit: string; schema: Schema; renames: unknown; message: string }) => Promise<void>;
+};
+
+function backend(projectId: string, t: EditorTarget): Backend {
+  if (t.kind === "database")
+    return {
+      get: () => api.getDatabaseSchema(projectId, t.name),
+      plan: (schema, renames) => api.planDatabaseSchema(projectId, t.name, schema, renames),
+      save: async (body) => t.onSaved(await api.saveDatabaseSchema(projectId, t.name, body)),
+    };
+  return {
+    get: () => api.getModuleSchema(t.moduleId),
+    plan: (schema, renames) => api.planModuleSchema(t.moduleId, schema, renames),
+    save: async (body) => t.onSaved(await api.saveModuleSchema(t.moduleId, body)),
+  };
+}
 
 function loadPositions(key: string): Positions {
   try {
@@ -70,9 +112,12 @@ export function SchemaEditor(props: Props) {
   );
 }
 
-function Editor({ projectId, database, db, onSaved }: Props) {
+function Editor({ projectId, target }: Props) {
   const flow = useReactFlow();
-  const key = layoutKey(projectId, database);
+  const key = layoutKey(projectId, target);
+  // El padre cambia `key` al cambiar de destino: basta con leerlo al montar.
+  const [io] = useState(() => backend(projectId, target));
+  const service = target.kind === "service" ? serviceSchema(target.module) : null;
   const [st, setSt] = useState<EditorState | null>(null);
   const [commit, setCommit] = useState("");
   const [positions, setPositions] = useState<Positions>({});
@@ -98,7 +143,7 @@ function Editor({ projectId, database, db, onSaved }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const r = await api.getDatabaseSchema(projectId, database);
+      const r = await io.get();
       const schema = r.schema as Schema;
       const editor = initEditor(schema);
       let pos = loadPositions(key);
@@ -116,7 +161,7 @@ function Editor({ projectId, database, db, onSaved }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [projectId, database, key, savePositions, flow]);
+  }, [io, key, savePositions, flow]);
 
   useEffect(() => {
     load();
@@ -235,9 +280,13 @@ function Editor({ projectId, database, db, onSaved }: Props) {
   const addTable = () => {
     if (!newTable || !st) return;
     const name = newTable.name.trim();
-    const err = run({ kind: "addTable", name });
+    const err = run(
+      service
+        ? { kind: "addTable", schema: service, name, columns: [SERVICE_KEY], primary_key: [SERVICE_KEY.name] }
+        : { kind: "addTable", name },
+    );
     if (err) return setError(err);
-    const id = `public.${name}`;
+    const id = `${service ?? "public"}.${name}`;
     const center = flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
     savePositions({ ...positions, [id]: newTable.at ?? center });
     setSelection({ kind: "table", table: id });
@@ -258,7 +307,7 @@ function Editor({ projectId, database, db, onSaved }: Props) {
     setPlanning(true);
     setSaveError(null);
     try {
-      setPlan(await api.planDatabaseSchema(projectId, database, st.schema, st.renames));
+      setPlan(await io.plan(st.schema, st.renames));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -271,14 +320,8 @@ function Editor({ projectId, database, db, onSaved }: Props) {
     setSaving(true);
     setSaveError(null);
     try {
-      const r = await api.saveDatabaseSchema(projectId, database, {
-        base_commit: commit,
-        schema: st.schema,
-        renames: st.renames,
-        message,
-      });
+      await io.save({ base_commit: commit, schema: st.schema, renames: st.renames, message });
       setPlan(null);
-      onSaved(r);
       await load();
     } catch (e) {
       setSaveError((e as Error).message);
@@ -364,6 +407,15 @@ function Editor({ projectId, database, db, onSaved }: Props) {
           </Button>
         </div>
       </div>
+      {service && (
+        <p className="text-xs text-muted">
+          Las tablas salen del vocabulario de <span className="font-mono">{target.kind === "service" && target.module}</span>:
+          cada tabla es un término (con su clave <span className="font-mono">_key</span>), cada columna un atributo, una FK
+          desde <span className="font-mono">&lt;atributo&gt;_key</span> es un ref, y una tabla{" "}
+          <span className="font-mono">&lt;término&gt;__&lt;atributo&gt;</span> una lista de refs. Índices, UNIQUE y CHECK
+          no caben en el vocabulario. Al guardar se escribe <span className="font-mono">rules/vocabulary.json</span>.
+        </p>
+      )}
       <ErrorText error={error} />
 
       <EditorContext.Provider value={ctx}>
@@ -420,14 +472,20 @@ function Editor({ projectId, database, db, onSaved }: Props) {
             </ReactFlow>
             <Legend />
           </div>
-          <Inspector schema={st.schema} selection={selection} select={setSelection} run={run} />
+          <Inspector
+            schema={st.schema}
+            selection={selection}
+            select={setSelection}
+            run={run}
+            types={service ? SERVICE_TYPES : undefined}
+          />
         </div>
       </EditorContext.Provider>
 
       {plan && (
         <PlanDialog
           plan={plan}
-          db={db}
+          target={target}
           saving={saving}
           error={saveError}
           onSave={save}

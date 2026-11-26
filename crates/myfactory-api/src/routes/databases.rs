@@ -408,13 +408,13 @@ pub struct DatabaseSchemaPlan {
     pub empty: bool,
 }
 
-fn renames_json(r: Option<Value>) -> String {
+pub(crate) fn renames_json(r: Option<Value>) -> String {
     r.filter(|v| !v.is_null())
         .map(|v| v.to_string())
         .unwrap_or_default()
 }
 
-fn bad_json(what: &str, e: serde_json::Error) -> ApiError {
+pub(crate) fn bad_json(what: &str, e: serde_json::Error) -> ApiError {
     tracing::error!(error = %e, "{what} de myfactory-memory no válido");
     ApiError::new(
         StatusCode::INTERNAL_SERVER_ERROR,

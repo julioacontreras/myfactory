@@ -17,6 +17,9 @@ use crate::models::{
     ModuleList, ModulePatch, ModuleRename, ModuleRules, ModuleRulesIn, ModuleRulesSaved, ModulesIn,
     RulesExtraction, kind_to_proto,
 };
+use crate::routes::databases::{
+    DatabaseSchema, DatabaseSchemaPlan, SchemaEditIn, SchemaSaveIn, bad_json, renames_json,
+};
 use crate::state::AppState;
 
 const TAG: &str = "modules";
@@ -582,6 +585,97 @@ pub async fn save_module_rules(
         .save_rules(mem::SaveRulesRequest {
             module_id,
             files,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    let module = r
+        .module
+        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory no devolvió el módulo")))?;
+    Ok(Json(ModuleRulesSaved {
+        module: module.into(),
+        commit: r.commit,
+        warnings: r.warnings,
+    }))
+}
+
+/// Las tablas del servicio (las que salen de su vocabulario, como en
+/// `src/generated/schema.sql`) para el editor del schema, y el commit de main.
+#[utoipa::path(get, path = "/api/modules/{module_id}/schema", tag = TAG,
+    responses((status = 200, body = DatabaseSchema), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn get_module_schema(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+) -> ApiResult<Json<DatabaseSchema>> {
+    let r = s
+        .modules
+        .clone()
+        .get_service_schema(mem::GetServiceSchemaRequest { module_id })
+        .await?
+        .into_inner();
+    Ok(Json(DatabaseSchema {
+        commit: r.commit,
+        schema: serde_json::from_str(&r.schema_json).map_err(|e| bad_json("schema", e))?,
+    }))
+}
+
+/// Compara las tablas del servicio con un schema editado: el diff, el SQL
+/// (orientativo) y lo que está mal, también lo que no cabe en el vocabulario
+/// o no pasa el validador de las reglas. No escribe nada.
+#[utoipa::path(post, path = "/api/modules/{module_id}/schema/plan", tag = TAG,
+    request_body = SchemaEditIn,
+    responses((status = 200, body = DatabaseSchemaPlan), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody)))]
+pub async fn plan_module_schema(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+    Json(body): Json<SchemaEditIn>,
+) -> ApiResult<Json<DatabaseSchemaPlan>> {
+    let r = s
+        .modules
+        .clone()
+        .plan_service_schema(mem::PlanServiceSchemaRequest {
+            module_id,
+            schema_json: body.schema.to_string(),
+            renames_json: renames_json(body.renames),
+        })
+        .await?
+        .into_inner();
+    let mut v: serde_json::Value =
+        serde_json::from_str(&r.plan_json).map_err(|e| bad_json("plan", e))?;
+    Ok(Json(DatabaseSchemaPlan {
+        diff: v["diff"].take(),
+        migration_sql: v["migration_sql"].as_str().unwrap_or_default().to_owned(),
+        issues: v["issues"].take(),
+        destructive: v["destructive"].as_bool().unwrap_or(false),
+        empty: v["empty"].as_bool().unwrap_or(false),
+    }))
+}
+
+/// Guarda el schema editado del servicio como su `vocabulary.json`, en un
+/// commit, igual que `PUT .../rules`: se valida con el resto de las reglas y
+/// quita su aprobación. 409 si el vocabulario cambió desde `base_commit`; 400
+/// si tiene errores o no cambia nada.
+#[utoipa::path(put, path = "/api/modules/{module_id}/schema", tag = TAG,
+    request_body = SchemaSaveIn,
+    responses((status = 200, body = ModuleRulesSaved), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn save_module_schema(
+    State(s): State<AppState>,
+    Path(module_id): Path<String>,
+    Json(body): Json<SchemaSaveIn>,
+) -> ApiResult<Json<ModuleRulesSaved>> {
+    ensure_idle(&s, &module_id, "editar el schema de").await?;
+    let r = s
+        .modules
+        .clone()
+        .save_service_schema(mem::SaveServiceSchemaRequest {
+            module_id,
+            base_commit: body.base_commit,
+            schema_json: body.schema.to_string(),
+            renames_json: renames_json(body.renames),
+            message: body.message,
             requested_by: USER.into(),
         })
         .await?
