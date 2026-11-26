@@ -2826,6 +2826,201 @@
         }
       }
     },
+    "/api/projects/{project_id}/databases/{name}/schema": {
+      "get": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "El schema guardado (`schema.sql` de main) para editarlo, y su commit.",
+        "operationId": "get_database_schema",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseSchema"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Guarda el schema editado en un commit: `schema.sql` (regenerado) y\n`changes/<fecha>.sql` (la migración). 409 si el schema cambió desde\n`base_commit`; 400 si tiene errores o no cambia nada. Quita la aprobación\ndel reparto.",
+        "operationId": "save_database_schema",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchemaSaveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Database"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/databases/{name}/schema/plan": {
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Compara el schema guardado con uno editado: el diff, el SQL de la\nmigración y lo que está mal. No escribe nada.",
+        "operationId": "plan_database_schema",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchemaEditIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseSchemaPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/databases/{name}/split": {
       "put": {
         "tags": [
@@ -3735,6 +3930,15 @@
                 "string",
                 "null"
               ]
+            }
+          },
+          {
+            "name": "skip",
+            "in": "query",
+            "description": "Términos que no se migran, separados por comas (se ignoran).",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -5635,7 +5839,7 @@
           },
           "source": {
             "type": "string",
-            "description": "upload, legacy o connection."
+            "description": "upload, legacy, connection o editor."
           },
           "split": {
             "description": "`split.json` (dbschema/v1); nulo si aún no se ha guardado."
@@ -5709,6 +5913,54 @@
             "items": {
               "$ref": "#/components/schemas/Database"
             }
+          }
+        }
+      },
+      "DatabaseSchema": {
+        "type": "object",
+        "description": "El schema guardado de una base de datos, para el editor (pestaña Edit).",
+        "required": [
+          "commit",
+          "schema"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "Commit que guardó `schema.sql`: se manda de vuelta al guardar."
+          },
+          "schema": {
+            "description": "`Schema` (dbschema/v1): tablas, columnas, claves, índices, enums..."
+          }
+        }
+      },
+      "DatabaseSchemaPlan": {
+        "type": "object",
+        "description": "Qué cambia del schema guardado al editado.",
+        "required": [
+          "diff",
+          "migration_sql",
+          "issues",
+          "destructive",
+          "empty"
+        ],
+        "properties": {
+          "destructive": {
+            "type": "boolean",
+            "description": "Si quita tablas, columnas, enums o valores, o cambia tipos."
+          },
+          "diff": {
+            "description": "`SchemaDiff` (myfactory-dbschema)."
+          },
+          "empty": {
+            "type": "boolean",
+            "description": "Si no cambia nada."
+          },
+          "issues": {
+            "description": "`{level: error|warning, at, message}`. Con errores no se guarda."
+          },
+          "migration_sql": {
+            "type": "string",
+            "description": "SQL de PostgreSQL: renombres, cambios y comentarios. Lo que borra\ndatos va comentado. No se aplica en ningún sitio."
           }
         }
       },
@@ -7379,6 +7631,21 @@
           }
         }
       },
+      "SchemaEditIn": {
+        "type": "object",
+        "description": "Un schema editado y sus renombres.",
+        "required": [
+          "schema"
+        ],
+        "properties": {
+          "renames": {
+            "description": "`Renames` (`{tables, columns, enums}`): lo que cambió de nombre, para\nque la migración lo renombre en vez de borrarlo y crearlo."
+          },
+          "schema": {
+            "description": "`Schema` (dbschema/v1) editado."
+          }
+        }
+      },
       "SchemaForm": {
         "type": "object",
         "description": "Formulario de subida (multipart/form-data): el DDL en `file` (SQL o una\ncopia `.dump` de `pg_dump -Fc`/`-Ft`).",
@@ -7395,6 +7662,26 @@
             },
             "contentMediaType": "application/sql"
           }
+        }
+      },
+      "SchemaSaveIn": {
+        "type": "object",
+        "description": "Un schema editado para guardar.",
+        "required": [
+          "base_commit",
+          "schema"
+        ],
+        "properties": {
+          "base_commit": {
+            "type": "string",
+            "description": "El `commit` que dio `GET .../schema` al abrir el editor."
+          },
+          "message": {
+            "type": "string",
+            "description": "Mensaje del commit (opcional)."
+          },
+          "renames": {},
+          "schema": {}
         }
       },
       "ServiceData": {
