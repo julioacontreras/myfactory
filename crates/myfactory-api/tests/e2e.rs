@@ -1854,9 +1854,10 @@ async fn edit_database_schema() {
         .await
         .unwrap();
     assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
-    let db: Value = r.json().await.unwrap();
-    assert_eq!(db["source"], "editor");
-    assert_ne!(db["schema_commit"], commit.as_str());
+    let saved: Value = r.json().await.unwrap();
+    assert_eq!(saved["database"]["source"], "editor");
+    assert_ne!(saved["database"]["schema_commit"], commit.as_str());
+    assert_eq!(saved["analysis"]["path"], "databases/tienda");
 
     // Otra vez sobre el commit de antes: 409.
     let r = env

@@ -53,6 +53,8 @@ export type Database = S["Database"];
 export type DatabaseImported = S["DatabaseImported"];
 export type LegacyDatabase = S["LegacyDatabase"];
 export type DatabaseComparison = S["DatabaseComparison"];
+export type DatabaseSchema = S["DatabaseSchema"];
+export type DatabaseSchemaPlan = S["DatabaseSchemaPlan"];
 export type SplitVerification = S["SplitVerification"];
 export type Connector = S["Connector"];
 export type ConnectorIn = S["ConnectorIn"];
@@ -211,6 +213,18 @@ export const api = {
   /** Compara el schema de `name` con el de `to` y el SQL de una a otra. No escribe nada. */
   compareDatabases: (id: string, name: string, to: string) =>
     request<DatabaseComparison>("GET", `${p(id)}/databases/${enc(name)}/compare${qs({ to })}`),
+  /** Editor del schema: el schema.sql de main como Schema, y su commit. */
+  getDatabaseSchema: (id: string, name: string) =>
+    request<DatabaseSchema>("GET", `${p(id)}/databases/${enc(name)}/schema`),
+  /** Compara el schema guardado con el editado: diff, SQL y problemas. No escribe nada. */
+  planDatabaseSchema: (id: string, name: string, schema: unknown, renames: unknown) =>
+    request<DatabaseSchemaPlan>("POST", `${p(id)}/databases/${enc(name)}/schema/plan`, { schema, renames }),
+  /** Guarda el schema editado: schema.sql y changes/<fecha>.sql en un commit. 409 si cambió. */
+  saveDatabaseSchema: (
+    id: string,
+    name: string,
+    body: { base_commit: string; schema: unknown; renames: unknown; message: string },
+  ) => request<DatabaseImported>("PUT", `${p(id)}/databases/${enc(name)}/schema`, body),
   /** Verifica un reparto (aunque no esté guardado) con la IR de cada servicio. */
   verifyDatabaseSplit: (id: string, name: string, split?: unknown) =>
     request<SplitVerification>("POST", `${p(id)}/databases/${enc(name)}/verify`, { split }),

@@ -17,6 +17,7 @@ import {
 import type { ProjectContext } from "../components/Layout";
 import { ServiceData } from "../components/data/ServiceData";
 import { ServiceMigration } from "../components/migration/ServiceMigration";
+import { SchemaEditor } from "../components/schema-editor/SchemaEditor";
 import {
   Button,
   Card,
@@ -50,9 +51,10 @@ import { ANALYSIS_STATUS } from "../lib/report";
 
 const ACTIVE = new Set(["queued", "running"]);
 
-type Tab = "import" | "migrate" | "data";
+type Tab = "import" | "edit" | "migrate" | "data";
 const TABS: { id: Tab; label: string }[] = [
   { id: "import", label: "Import" },
+  { id: "edit", label: "Edit" },
   { id: "migrate", label: "Migrate" },
   { id: "data", label: "Data" },
 ];
@@ -1327,7 +1329,7 @@ export function Databases() {
     <>
       <PageHeader
         title="Database"
-        description="Import: trae el schema de una base de datos del legacy y revísalo. Migrate: por servicio, sus conectores, qué tablas legacy (de una o varias bases de datos) llenan las suyas y de qué columna sale cada campo; queda guardado para generar la migración cuantas veces haga falta. Data: las tablas de la base de datos de cada servicio, en vivo y en solo lectura: develop, la de la última validación en el sandbox; production, la del servidor del proyecto (o la de su conector de servicio)."
+        description="Import: trae el schema de una base de datos del legacy y revísalo. Edit: cambia su schema en un diagrama (tablas, columnas, claves, FKs, índices, enums); al guardar se escribe schema.sql y la migración SQL en databases/<nombre>/changes/, sin tocar ninguna base de datos. Migrate: por servicio, sus conectores, qué tablas legacy (de una o varias bases de datos) llenan las suyas y de qué columna sale cada campo; queda guardado para generar la migración cuantas veces haga falta. Data: las tablas de la base de datos de cada servicio, en vivo y en solo lectura: develop, la de la última validación en el sandbox; production, la del servidor del proyecto (o la de su conector de servicio)."
       />
       <nav className="mb-6 flex gap-1 border-b border-line/60" role="tablist">
         {TABS.map((t) => (
@@ -1368,6 +1370,43 @@ export function Databases() {
             )}
           </>
         )}
+        {tab === "edit" &&
+          (dbs.length === 0 ? (
+            <p className="text-sm text-muted">
+              Aún no hay ninguna base de datos: tráela primero en Import.
+            </p>
+          ) : (
+            <>
+              <div className="flex items-center gap-3 text-sm">
+                <select
+                  aria-label="Base de datos"
+                  className={`${inputClass} w-56`}
+                  value={selected}
+                  onChange={(e) => setSelected(e.target.value)}
+                >
+                  {dbs.map((d) => (
+                    <option key={d.name} value={d.name}>
+                      {d.name} ({d.tables} tablas)
+                    </option>
+                  ))}
+                </select>
+                {db && (
+                  <span className="text-muted">
+                    <span className="font-mono">{db.path}/schema.sql</span> · {db.source}
+                  </span>
+                )}
+              </div>
+              {selected && (
+                <SchemaEditor
+                  key={selected}
+                  projectId={project.id}
+                  database={selected}
+                  db={db?.name === selected ? db : null}
+                  onSaved={(r) => imported(r.database.name, r.analysis)}
+                />
+              )}
+            </>
+          ))}
         {tab === "data" && (
           <ServiceData
             projectId={project.id}
