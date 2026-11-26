@@ -6,6 +6,8 @@
 //!   propone myfactory-analyzer y revisa una persona.
 //! - `split/<módulo>.sql`: el DDL de cada servicio, escrito al aprobar el
 //!   reparto (en el mismo commit que la aprobación).
+//! - `changes/<fecha>.sql`: la migración de cada cambio hecho en el editor
+//!   del schema, que además regenera `schema.sql` (source = editor).
 //!
 //! En la tabla `databases` solo va lo que no es contenido: de dónde salió el
 //! DDL, cuántas tablas tiene y la aprobación del reparto. El enlace de sus
@@ -23,14 +25,15 @@ use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
     ApproveDatabaseSplitRequest, CompareDatabasesRequest, CompareDatabasesResponse,
     ConnectDatabaseRequest, Connector, ConnectorRequest, Database, DatabaseDumpChunk,
-    DeleteConnectorResponse, DetectLegacyDatabasesRequest, DetectLegacyDatabasesResponse,
-    GetDatabaseDumpRequest, GetDatabaseRequest, GetModuleMigrationRequest, GetServiceDataRequest,
-    GetServiceRowsRequest, ImportDatabaseSchemaRequest, ImportLegacyDatabaseRequest,
-    LegacyDatabase, ListConnectorsRequest, ListConnectorsResponse, ListDatabasesRequest,
-    ListDatabasesResponse, MigrateServiceRequest, MigrateServiceResponse, ModuleMigration,
-    SaveConnectorRequest, SaveDatabaseLinkRequest, SaveDatabaseSplitRequest,
-    SaveModuleLinksRequest, ServiceData, ServiceRows, VerifyDatabaseSplitRequest,
-    VerifyDatabaseSplitResponse, WriteDatabaseMigrationRequest,
+    DatabaseSchema, DatabaseSchemaPlan, DeleteConnectorResponse, DetectLegacyDatabasesRequest,
+    DetectLegacyDatabasesResponse, GetDatabaseDumpRequest, GetDatabaseRequest,
+    GetModuleMigrationRequest, GetServiceDataRequest, GetServiceRowsRequest,
+    ImportDatabaseSchemaRequest, ImportLegacyDatabaseRequest, LegacyDatabase,
+    ListConnectorsRequest, ListConnectorsResponse, ListDatabasesRequest, ListDatabasesResponse,
+    MigrateServiceRequest, MigrateServiceResponse, ModuleMigration, PlanDatabaseSchemaRequest,
+    SaveConnectorRequest, SaveDatabaseLinkRequest, SaveDatabaseSchemaRequest,
+    SaveDatabaseSplitRequest, SaveModuleLinksRequest, ServiceData, ServiceRows,
+    VerifyDatabaseSplitRequest, VerifyDatabaseSplitResponse, WriteDatabaseMigrationRequest,
     database_service_server::DatabaseService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
@@ -48,6 +51,8 @@ use crate::{Ctx, git, lock, modules, tracker};
 pub const DATABASES_DIR: &str = "databases";
 pub const SCHEMA_FILE: &str = "schema.sql";
 pub const SPLIT_FILE: &str = "split.json";
+/// Las migraciones del editor del schema (`changes/<fecha>.sql`).
+pub const CHANGES_DIR: &str = "changes";
 /// Donde estaba el enlace antes de pasar a Postgres.
 pub const LINK_FILE: &str = "link.json";
 /// Tamaño máximo del DDL.
@@ -448,6 +453,160 @@ impl Databases {
         })
     }
 
+    /// El schema.sql de main y el commit que lo guardó.
+    async fn saved_schema(&self, project_id: Uuid, name: &str) -> Result<(Row_, String)> {
+        let row = load_db(&self.ctx.pool, project_id, name).await?;
+        let project = load(&self.ctx.pool, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let sql = read(&repo, &main, &format!("{}/{SCHEMA_FILE}", dir(&row.name)))
+            .await?
+            .ok_or_else(|| {
+                Error::FailedPrecondition(format!("{}/{SCHEMA_FILE} no está en main", dir(name)))
+            })?;
+        Ok((row, sql))
+    }
+
+    /// Editor del schema: el schema guardado, como `Schema`.
+    pub async fn get_schema(&self, req: GetDatabaseRequest) -> Result<DatabaseSchema> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let (row, sql) = self.saved_schema(project_id, req.name.trim()).await?;
+        let schema = tokio::task::spawn_blocking(move || myfactory_dbschema::parse(&sql).schema)
+            .await
+            .map_err(|e| Error::Internal(e.into()))?;
+        Ok(DatabaseSchema {
+            commit: row.schema_commit,
+            schema_json: serde_json::to_string(&schema).map_err(|e| Error::Internal(e.into()))?,
+        })
+    }
+
+    /// El schema y los renombres que manda el editor.
+    fn edited(
+        schema_json: &str,
+        renames_json: &str,
+    ) -> Result<(myfactory_dbschema::Schema, myfactory_dbschema::Renames)> {
+        if schema_json.len() > MAX_SCHEMA_BYTES {
+            return Err(invalid(format!(
+                "el schema supera {} MiB",
+                MAX_SCHEMA_BYTES / 1024 / 1024
+            )));
+        }
+        let mut schema: myfactory_dbschema::Schema = serde_json::from_str(schema_json)
+            .map_err(|e| invalid(format!("el schema no es válido: {e}")))?;
+        schema.version = myfactory_dbschema::VERSION.into();
+        schema.tables.sort_by_key(myfactory_dbschema::Table::id);
+        let renames = if renames_json.trim().is_empty() {
+            Default::default()
+        } else {
+            serde_json::from_str(renames_json)
+                .map_err(|e| invalid(format!("los renombres no son válidos: {e}")))?
+        };
+        Ok((schema, renames))
+    }
+
+    /// Editor del schema: qué cambia del guardado al editado. No escribe nada.
+    pub async fn plan_schema(&self, req: PlanDatabaseSchemaRequest) -> Result<DatabaseSchemaPlan> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let name = validate_name(&req.name)?;
+        let (to, renames) = Self::edited(&req.schema_json, &req.renames_json)?;
+        let (_, sql) = self.saved_schema(project_id, &name).await?;
+        let plan = tokio::task::spawn_blocking(move || {
+            let from = myfactory_dbschema::parse(&sql).schema;
+            myfactory_dbschema::plan(&name, &from, &to, &renames)
+        })
+        .await
+        .map_err(|e| Error::Internal(e.into()))?;
+        Ok(DatabaseSchemaPlan {
+            plan_json: serde_json::to_string(&plan).map_err(|e| Error::Internal(e.into()))?,
+        })
+    }
+
+    /// Editor del schema: guarda el editado (schema.sql y la migración en
+    /// `changes/`) en un commit.
+    pub async fn save_schema(&self, req: SaveDatabaseSchemaRequest) -> Result<Database> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let name = validate_name(&req.name)?;
+        if req.base_commit.trim().is_empty() {
+            return Err(invalid(
+                "falta base_commit: el commit del schema que se editó",
+            ));
+        }
+        let (to, renames) = Self::edited(&req.schema_json, &req.renames_json)?;
+        let (row, previous) = self.saved_schema(project_id, &name).await?;
+        if row.schema_commit != req.base_commit.trim() {
+            return Err(Error::FailedPrecondition(format!(
+                "el schema de {name} ha cambiado desde que lo abriste (ahora {}): recarga y vuelve a hacer los cambios",
+                short_commit(&row.schema_commit)
+            )));
+        }
+        let plan_name = name.clone();
+        let (plan, ddl, tables) = tokio::task::spawn_blocking(move || {
+            let from = myfactory_dbschema::parse(&previous).schema;
+            let plan = myfactory_dbschema::plan(&plan_name, &from, &to, &renames);
+            let ddl = myfactory_dbschema::editor_ddl(&to, &previous);
+            (plan, ddl, to.tables.len() as i32)
+        })
+        .await
+        .map_err(|e| Error::Internal(e.into()))?;
+        if myfactory_dbschema::has_errors(&plan.issues) {
+            let errors: Vec<String> = plan
+                .issues
+                .iter()
+                .filter(|i| i.level == myfactory_dbschema::Level::Error)
+                .map(|i| format!("{}: {}", i.at, i.message))
+                .collect();
+            return Err(invalid(format!(
+                "el schema tiene errores: {}",
+                errors.join("; ")
+            )));
+        }
+        if plan.empty {
+            return Err(invalid("no hay cambios que guardar"));
+        }
+        if tables == 0 {
+            return Err(invalid("el schema debe tener al menos una tabla"));
+        }
+        let who = who(&req.requested_by);
+        let stamp = Utc::now().format("%Y%m%d%H%M%S");
+        let schema_path = format!("{}/{SCHEMA_FILE}", dir(&name));
+        let change_path = format!("{}/{CHANGES_DIR}/{stamp}.sql", dir(&name));
+        let note = req.message.trim().chars().take(200).collect::<String>();
+        let message = if note.is_empty() {
+            format!("databases: {name} editado ({tables} tablas) por {who}")
+        } else {
+            format!("databases: {name}: {note} (por {who})")
+        };
+        let row = self
+            .commit_schema(SchemaCommit {
+                project_id,
+                name: &name,
+                source: "editor",
+                tables,
+                base_commit: Some(req.base_commit.trim()),
+                ops: vec![
+                    git::TreeOp::WriteFile {
+                        path: schema_path.clone(),
+                        content: ddl.into_bytes(),
+                    },
+                    git::TreeOp::WriteFile {
+                        path: change_path.clone(),
+                        content: plan.migration_sql.into_bytes(),
+                    },
+                ],
+                paths: vec![schema_path, change_path],
+                message,
+                action: "database.schema_edited",
+                summary: format!(
+                    "Schema de la base de datos {name} editado: {tables} tablas, por {who}"
+                ),
+            })
+            .await?;
+        // La copia con datos era del schema de antes.
+        let _ =
+            tokio::fs::remove_file(dump_path(&self.ctx.config.data_dir, project_id, &name)).await;
+        self.proto(&row).await
+    }
+
     pub async fn import(&self, req: ImportDatabaseSchemaRequest) -> Result<Database> {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let name = validate_name(&req.name)?;
@@ -488,70 +647,32 @@ impl Databases {
         }
         let tables = parsed.schema.tables.len() as i32;
         let who = who(&req.requested_by);
-
-        let mut tx = lock::project(&self.ctx.pool, project_id).await?;
-        let project = load(&mut *tx, project_id).await?;
-        let repo = project.repo();
-        let main = git::head(&repo).await?;
-        let ops = vec![git::TreeOp::WriteFile {
-            path: format!("{}/{SCHEMA_FILE}", dir(&name)),
-            content: sql.into_bytes(),
-        }];
-        let commit = self
-            .modules()
-            .commit_ops(
-                &repo,
-                &main,
-                &ops,
-                &format!("databases: schema de {name} ({tables} tablas, {source}) por {who}"),
-            )
+        let path = format!("{}/{SCHEMA_FILE}", dir(&name));
+        let row = self
+            .commit_schema(SchemaCommit {
+                project_id,
+                name: &name,
+                source,
+                tables,
+                base_commit: None,
+                ops: vec![git::TreeOp::WriteFile {
+                    path: path.clone(),
+                    content: sql.into_bytes(),
+                }],
+                paths: vec![path],
+                message: format!(
+                    "databases: schema de {name} ({tables} tablas, {source}) por {who}"
+                ),
+                action: "database.schema_imported",
+                summary: format!(
+                    "Schema de la base de datos {name}: {tables} tablas ({source}), por {who}"
+                ),
+            })
             .await?;
-        let changed = commit != main;
-        // Si el schema cambia, el reparto aprobado ya no vale.
-        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO databases (project_id, name, source, tables, schema_commit) \
-             VALUES ($1, $2, $3, $4, $5) \
-             ON CONFLICT (project_id, name) DO UPDATE SET source = EXCLUDED.source, \
-               tables = EXCLUDED.tables, schema_commit = EXCLUDED.schema_commit, \
-               split_commit = CASE WHEN $6 THEN '' ELSE databases.split_commit END, \
-               approved_by = CASE WHEN $6 THEN '' ELSE databases.approved_by END, \
-               approved_at = CASE WHEN $6 THEN NULL ELSE databases.approved_at END, \
-               dump_bytes = 0, updated_at = now() \
-             RETURNING {COLUMNS}"
-        )))
-        .bind(project_id)
-        .bind(&name)
-        .bind(source)
-        .bind(tables)
-        .bind(&commit)
-        .bind(changed)
-        .fetch_one(&mut *tx)
-        .await?;
-        let row = Row_::from_row(&row)?;
-        tx.commit().await?;
         // Una copia con datos de antes ya no corresponde a este schema
         // (import_dump guarda la nueva después).
         let _ =
             tokio::fs::remove_file(dump_path(&self.ctx.config.data_dir, project_id, &name)).await;
-
-        let mut step = tracker::step(
-            &project_id.to_string(),
-            "database.schema_imported",
-            StepStatus::Succeeded,
-            format!("Schema de la base de datos {name}: {tables} tablas ({source}), por {who}"),
-        );
-        step.commit = commit.clone();
-        tracker::record_best_effort(&self.ctx.tracker, step).await;
-        if changed {
-            sync_graph(
-                &self.ctx,
-                &project,
-                &main,
-                &commit,
-                &[format!("{}/{SCHEMA_FILE}", dir(&name))],
-            )
-            .await;
-        }
         self.proto(&row).await
     }
 
@@ -1592,6 +1713,88 @@ impl Databases {
     }
 }
 
+/// Un commit que cambia el schema de una base de datos (ver
+/// [`Databases::commit_schema`]).
+struct SchemaCommit<'a> {
+    project_id: Uuid,
+    name: &'a str,
+    source: &'a str,
+    tables: i32,
+    /// Si se da, el `schema_commit` que debe tener aún la base de datos.
+    base_commit: Option<&'a str>,
+    ops: Vec<git::TreeOp>,
+    /// Los ficheros que cambian (para el grafo).
+    paths: Vec<String>,
+    message: String,
+    /// Acción y resumen del paso en tracking.
+    action: &'static str,
+    summary: String,
+}
+
+impl Databases {
+    /// Escribe `ops` en un commit sobre main y actualiza la fila de la base de
+    /// datos. Si el schema cambia, el reparto aprobado deja de valer.
+    async fn commit_schema(&self, c: SchemaCommit<'_>) -> Result<Row_> {
+        let mut tx = lock::project(&self.ctx.pool, c.project_id).await?;
+        if let Some(base) = c.base_commit {
+            let current = load_db(&mut *tx, c.project_id, c.name).await?;
+            if current.schema_commit != base {
+                return Err(Error::FailedPrecondition(format!(
+                    "el schema de {} ha cambiado desde que lo abriste (ahora {}): recarga y vuelve a hacer los cambios",
+                    c.name,
+                    short_commit(&current.schema_commit)
+                )));
+            }
+        }
+        let project = load(&mut *tx, c.project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let commit = self
+            .modules()
+            .commit_ops(&repo, &main, &c.ops, &c.message)
+            .await?;
+        let changed = commit != main;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO databases (project_id, name, source, tables, schema_commit) \
+             VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (project_id, name) DO UPDATE SET source = EXCLUDED.source, \
+               tables = EXCLUDED.tables, schema_commit = EXCLUDED.schema_commit, \
+               split_commit = CASE WHEN $6 THEN '' ELSE databases.split_commit END, \
+               approved_by = CASE WHEN $6 THEN '' ELSE databases.approved_by END, \
+               approved_at = CASE WHEN $6 THEN NULL ELSE databases.approved_at END, \
+               dump_bytes = 0, updated_at = now() \
+             RETURNING {COLUMNS}"
+        )))
+        .bind(c.project_id)
+        .bind(c.name)
+        .bind(c.source)
+        .bind(c.tables)
+        .bind(&commit)
+        .bind(changed)
+        .fetch_one(&mut *tx)
+        .await?;
+        let row = Row_::from_row(&row)?;
+        tx.commit().await?;
+
+        let mut step = tracker::step(
+            &c.project_id.to_string(),
+            c.action,
+            StepStatus::Succeeded,
+            c.summary,
+        );
+        step.commit = commit.clone();
+        tracker::record_best_effort(&self.ctx.tracker, step).await;
+        if changed {
+            sync_graph(&self.ctx, &project, &main, &commit, &c.paths).await;
+        }
+        Ok(row)
+    }
+}
+
+fn short_commit(c: &str) -> &str {
+    c.get(..8).unwrap_or(c)
+}
+
 #[tonic::async_trait]
 impl DatabaseService for Databases {
     async fn import_database_schema(
@@ -1669,6 +1872,27 @@ impl DatabaseService for Databases {
         r: Request<CompareDatabasesRequest>,
     ) -> std::result::Result<Response<CompareDatabasesResponse>, Status> {
         Ok(Response::new(self.compare(r.into_inner()).await?))
+    }
+
+    async fn get_database_schema(
+        &self,
+        r: Request<GetDatabaseRequest>,
+    ) -> std::result::Result<Response<DatabaseSchema>, Status> {
+        Ok(Response::new(self.get_schema(r.into_inner()).await?))
+    }
+
+    async fn plan_database_schema(
+        &self,
+        r: Request<PlanDatabaseSchemaRequest>,
+    ) -> std::result::Result<Response<DatabaseSchemaPlan>, Status> {
+        Ok(Response::new(self.plan_schema(r.into_inner()).await?))
+    }
+
+    async fn save_database_schema(
+        &self,
+        r: Request<SaveDatabaseSchemaRequest>,
+    ) -> std::result::Result<Response<Database>, Status> {
+        Ok(Response::new(self.save_schema(r.into_inner()).await?))
     }
 
     async fn detect_legacy_databases(

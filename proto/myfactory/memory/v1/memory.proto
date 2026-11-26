@@ -632,6 +632,17 @@ service DatabaseService {
   // Compara el schema.sql de dos bases de datos del proyecto (en main) y
   // genera el SQL para pasar de `from` a `to`. No escribe nada.
   rpc CompareDatabases(CompareDatabasesRequest) returns (CompareDatabasesResponse);
+  // Editor del schema (pestaña Edit): el schema.sql de main como Schema
+  // (dbschema/v1, en JSON) y el commit que lo guardó.
+  rpc GetDatabaseSchema(GetDatabaseRequest) returns (DatabaseSchema);
+  // Compara el schema guardado con uno editado (con sus renombres): el
+  // diff, la migración y lo que está mal. No escribe nada.
+  rpc PlanDatabaseSchema(PlanDatabaseSchemaRequest) returns (DatabaseSchemaPlan);
+  // Guarda el schema editado en un commit: schema.sql (regenerado) y
+  // changes/<fecha>.sql (la migración). FAILED_PRECONDITION si el schema
+  // cambió desde base_commit; INVALID_ARGUMENT si tiene errores o no cambia
+  // nada. Si cambia, el reparto pierde la aprobación (como al importar).
+  rpc SaveDatabaseSchema(SaveDatabaseSchemaRequest) returns (Database);
   // Verifica un reparto con la IR de cada módulo (qué tablas lee y escribe
   // cada servicio, sus columnas y tipos). No escribe nada.
   rpc VerifyDatabaseSplit(VerifyDatabaseSplitRequest) returns (VerifyDatabaseSplitResponse);
@@ -783,7 +794,7 @@ message Database {
   string project_id = 1;
   string name = 2;
   string path = 3;                        // databases/<nombre>
-  // De dónde salió el DDL: upload, legacy o connection.
+  // De dónde salió el DDL: upload, legacy, connection o editor.
   string source = 4;
   int32 tables = 5;
   string schema_commit = 6;               // commit que guardó schema.sql
@@ -920,6 +931,38 @@ message CompareDatabasesResponse {
   string diff_json = 1;
   // SQL de PostgreSQL de `from` a `to`; lo destructivo va comentado.
   string migration_sql = 2;
+}
+
+message DatabaseSchema {
+  // Commit que guardó schema.sql (base_commit al guardar).
+  string commit = 1;
+  // Schema de myfactory-dbschema, en JSON.
+  string schema_json = 2;
+}
+
+message PlanDatabaseSchemaRequest {
+  string project_id = 1;
+  string name = 2;
+  // El Schema editado y sus Renames (myfactory-dbschema), en JSON.
+  string schema_json = 3;
+  string renames_json = 4;
+}
+
+message DatabaseSchemaPlan {
+  // Plan de myfactory-dbschema (diff, migration_sql, issues, destructive,
+  // empty), en JSON.
+  string plan_json = 1;
+}
+
+message SaveDatabaseSchemaRequest {
+  string project_id = 1;
+  string name = 2;
+  string base_commit = 3;
+  string schema_json = 4;
+  string renames_json = 5;
+  // Mensaje del commit (opcional).
+  string message = 6;
+  string requested_by = 7;
 }
 
 message WriteDatabaseMigrationRequest {

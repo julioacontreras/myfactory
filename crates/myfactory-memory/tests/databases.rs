@@ -6,8 +6,9 @@ mod common;
 use myfactory_proto::memory::v1::{
     ApproveDatabaseSplitRequest, CompareDatabasesRequest, CreateModulesRequest,
     CreateProjectRequest, GetDatabaseRequest, ImportDatabaseSchemaRequest, ListDatabasesRequest,
-    ListFilesRequest, ModuleKind, NewModule, ReadFilesRequest, SaveDatabaseSplitRequest,
-    SaveRulesRequest, VerifyDatabaseSplitRequest, WriteDatabaseMigrationRequest,
+    ListFilesRequest, ModuleKind, NewModule, PlanDatabaseSchemaRequest, ReadFilesRequest,
+    SaveDatabaseSchemaRequest, SaveDatabaseSplitRequest, SaveRulesRequest,
+    VerifyDatabaseSplitRequest, WriteDatabaseMigrationRequest,
     database_service_client::DatabaseServiceClient, module_service_client::ModuleServiceClient,
     project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
@@ -961,4 +962,214 @@ async fn dump_with_data_is_kept_out_of_git() {
         "{}",
         err.message()
     );
+}
+
+/// Editor del schema: leerlo como Schema, planificar un cambio y guardarlo
+/// (schema.sql regenerado y la migración en changes/).
+#[tokio::test]
+async fn edit_schema() {
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Tienda".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut dbs = DatabaseServiceClient::new(h.channel.clone());
+    let db = dbs
+        .import_database_schema(ImportDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            sql: DDL.as_bytes().to_vec(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let got = dbs
+        .get_database_schema(GetDatabaseRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(got.commit, db.schema_commit);
+    let from: myfactory_dbschema::Schema = serde_json::from_str(&got.schema_json).unwrap();
+    assert_eq!(from.tables.len(), 3);
+
+    // Un reparto aprobado de antes: se pierde al cambiar el schema.
+    sqlx::query(
+        "UPDATE databases SET split_commit = 'abc', approved_by = 'ana' WHERE name = 'tienda'",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+
+    // email → correo (renombre) y una tabla nueva.
+    let mut to = from.clone();
+    let customers = to
+        .tables
+        .iter_mut()
+        .find(|t| t.name == "customers")
+        .unwrap();
+    customers
+        .columns
+        .iter_mut()
+        .find(|c| c.name == "email")
+        .unwrap()
+        .name = "correo".into();
+    customers.comment = Some("Clientes".into());
+    to.tables.push(myfactory_dbschema::Table {
+        schema: "public".into(),
+        name: "payments".into(),
+        columns: vec![myfactory_dbschema::Column {
+            name: "id".into(),
+            data_type: "uuid".into(),
+            nullable: false,
+            ..Default::default()
+        }],
+        primary_key: vec!["id".into()],
+        ..Default::default()
+    });
+    let renames = serde_json::json!({
+        "columns": [{"table": "public.customers", "from": "email", "to": "correo"}]
+    })
+    .to_string();
+    let schema_json = serde_json::to_string(&to).unwrap();
+
+    let plan = dbs
+        .plan_database_schema(PlanDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            schema_json: schema_json.clone(),
+            renames_json: renames.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let plan: myfactory_dbschema::Plan = serde_json::from_str(&plan.plan_json).unwrap();
+    assert!(!plan.destructive);
+    assert!(plan.issues.is_empty(), "{:?}", plan.issues);
+    assert!(
+        plan.migration_sql
+            .contains("ALTER TABLE public.customers RENAME COLUMN email TO correo;"),
+        "{}",
+        plan.migration_sql
+    );
+
+    // Con errores, no se guarda.
+    let mut bad = to.clone();
+    bad.tables[0].primary_key = vec!["nope".into()];
+    let err = dbs
+        .save_database_schema(SaveDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            base_commit: got.commit.clone(),
+            schema_json: serde_json::to_string(&bad).unwrap(),
+            renames_json: renames.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    assert!(err.message().contains("nope"), "{}", err.message());
+
+    // Sin cambios, tampoco.
+    let err = dbs
+        .save_database_schema(SaveDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            base_commit: got.commit.clone(),
+            schema_json: got.schema_json.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+
+    let saved = dbs
+        .save_database_schema(SaveDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            base_commit: got.commit.clone(),
+            schema_json: schema_json.clone(),
+            renames_json: renames.clone(),
+            message: "pagos".into(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(saved.source, "editor");
+    assert_eq!(saved.tables, 4);
+    assert_ne!(saved.schema_commit, got.commit);
+    assert!(saved.split_commit.is_empty());
+    assert!(saved.approved_by.is_empty());
+    assert!(h.actions().contains(&"database.schema_edited".to_owned()));
+
+    // schema.sql vuelve a dar lo editado; la función de antes sigue ahí.
+    let again = dbs
+        .get_database_schema(GetDatabaseRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(again.commit, saved.schema_commit);
+    let back: myfactory_dbschema::Schema = serde_json::from_str(&again.schema_json).unwrap();
+    assert!(myfactory_dbschema::diff(&back, &to).is_empty());
+    let mut ws = WorkspaceServiceClient::new(h.channel.clone());
+    let all = ws
+        .list_files(ListFilesRequest {
+            project_id: p.id.clone(),
+            prefix: "databases/tienda/changes".into(),
+            recursive: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(all.entries.len(), 1, "{:?}", all.entries);
+    let files = ws
+        .read_files(ReadFilesRequest {
+            project_id: p.id.clone(),
+            paths: vec![
+                all.entries[0].path.clone(),
+                "databases/tienda/schema.sql".into(),
+            ],
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let text = |path: &str| {
+        let f = files.files.iter().find(|f| f.path == path).unwrap();
+        String::from_utf8_lossy(&f.content).into_owned()
+    };
+    let change = text(&all.entries[0].path);
+    assert!(change.contains("RENAME COLUMN email TO correo"), "{change}");
+    let schema_sql = text("databases/tienda/schema.sql");
+    assert!(schema_sql.contains("CREATE FUNCTION f()"), "{schema_sql}");
+    assert!(schema_sql.contains("COMMENT ON TABLE public.customers IS 'Clientes';"));
+
+    // Guardar otra vez sobre el commit viejo: conflicto.
+    let err = dbs
+        .save_database_schema(SaveDatabaseSchemaRequest {
+            project_id: p.id.clone(),
+            name: "tienda".into(),
+            base_commit: got.commit.clone(),
+            schema_json,
+            renames_json: renames,
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::FailedPrecondition);
 }
