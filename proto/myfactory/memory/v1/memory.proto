@@ -108,6 +108,41 @@ service ModuleService {
   // lo que no cambia); si no pasa, no guarda nada (InvalidArgument con los
   // problemas). Como cambian las reglas, quita su aprobación.
   rpc SaveRules(SaveRulesRequest) returns (SaveRulesResponse);
+  // Editor del schema de un servicio (pestaña Edit de Database): las tablas
+  // que salen de su vocabulario (las de src/generated/schema.sql), como
+  // Schema (dbschema/v1, en JSON), y el commit de main.
+  rpc GetServiceSchema(GetServiceSchemaRequest) returns (DatabaseSchema);
+  // Compara esas tablas con un schema editado: el diff, el SQL (orientativo)
+  // y lo que está mal, también lo que no cabe en el vocabulario o lo que no
+  // pasa el validador de las reglas. No escribe nada.
+  rpc PlanServiceSchema(PlanServiceSchemaRequest) returns (DatabaseSchemaPlan);
+  // Guarda el schema editado como vocabulary.json, igual que SaveRules (lo
+  // valida entero y quita la aprobación). FAILED_PRECONDITION si el
+  // vocabulario cambió desde base_commit; INVALID_ARGUMENT si tiene errores
+  // o no cambia nada.
+  rpc SaveServiceSchema(SaveServiceSchemaRequest) returns (SaveRulesResponse);
+}
+
+message GetServiceSchemaRequest {
+  string module_id = 1;
+}
+
+message PlanServiceSchemaRequest {
+  string module_id = 1;
+  // El Schema editado y sus Renames (myfactory-dbschema), en JSON.
+  string schema_json = 2;
+  string renames_json = 3;
+}
+
+message SaveServiceSchemaRequest {
+  string module_id = 1;
+  // El `commit` que dio GetServiceSchema al abrir el editor.
+  string base_commit = 2;
+  string schema_json = 3;
+  string renames_json = 4;
+  // Mensaje del commit (opcional).
+  string message = 5;
+  string requested_by = 6;
 }
 
 enum ModuleKind {

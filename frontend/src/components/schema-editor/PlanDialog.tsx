@@ -2,14 +2,15 @@
 // borra datos va comentado), los problemas y qué se pierde al guardar.
 import { useState } from "react";
 
-import type { Database, DatabaseSchemaPlan } from "../../api/client";
+import type { DatabaseSchemaPlan } from "../../api/client";
 import { formatBytes } from "../../lib/format";
 import type { Issue } from "../../lib/schemaEdit";
 import { Button, inputClass } from "../ui";
+import type { EditorTarget } from "./SchemaEditor";
 
 type Props = {
   plan: DatabaseSchemaPlan;
-  db: Database | null;
+  target: EditorTarget;
   saving: boolean;
   error: string | null;
   onSave: (message: string) => void;
@@ -33,11 +34,13 @@ function SqlView({ sql }: { sql: string }) {
   );
 }
 
-export function PlanDialog({ plan, db, saving, error, onSave, onClose }: Props) {
+export function PlanDialog({ plan, target, saving, error, onSave, onClose }: Props) {
+  const db = target.kind === "database" ? target.db : null;
   const [message, setMessage] = useState("");
   const issues = (plan.issues as Issue[] | null) ?? [];
   const errors = issues.filter((i) => i.level === "error");
   const warnings = issues.filter((i) => i.level === "warning");
+  const touchesOperations = warnings.some((i) => i.at.startsWith("operations.json "));
   const approved = !!db?.split_commit;
   const dump = db?.dump_bytes ?? 0;
 
@@ -91,10 +94,31 @@ export function PlanDialog({ plan, db, saving, error, onSave, onClose }: Props) 
             )}
             <SqlView sql={plan.migration_sql} />
             <ul className="list-disc space-y-1 pl-5 text-xs text-muted">
-              <li>
-                Al guardar se escribe en un commit el nuevo <code>schema.sql</code> y esta migración en{" "}
-                <code>{db?.path ?? "databases/<nombre>"}/changes/</code>. No se aplica a ninguna base de datos.
-              </li>
+              {target.kind === "service" ? (
+                <>
+                  <li>
+                    Al guardar se escribe en un commit <code>{target.module}/rules/vocabulary.json</code>: cada tabla
+                    es un término y cada columna un atributo. El SQL es solo para ver el cambio: el servicio crea sus
+                    tablas con <code>src/generated/schema.sql</code>, que sale del vocabulario.
+                  </li>
+                  {touchesOperations && (
+                    <li>
+                      En el mismo commit se cambia <code>{target.module}/rules/operations.json</code>: las operaciones
+                      dejan de usar las tablas que se borran y usan el nombre nuevo de las que se renombran (los
+                      avisos de <code>operations.json</code> dicen qué se quita).
+                    </li>
+                  )}
+                  <li className="text-warn">
+                    Las reglas de {target.module} pierden la aprobación: hay que volver a aprobarlas para regenerar el
+                    servicio.
+                  </li>
+                </>
+              ) : (
+                <li>
+                  Al guardar se escribe en un commit el nuevo <code>schema.sql</code> y esta migración en{" "}
+                  <code>{db?.path ?? "databases/<nombre>"}/changes/</code>. No se aplica a ninguna base de datos.
+                </li>
+              )}
               {approved && <li className="text-warn">El reparto aprobado de esta base de datos pierde la aprobación.</li>}
               {dump > 0 && (
                 <li className="text-warn">

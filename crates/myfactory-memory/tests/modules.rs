@@ -6,9 +6,10 @@ use std::io::Write;
 
 use myfactory_proto::memory::v1::{
     AcquireWorktreeRequest, ApproveRulesRequest, CreateModulesRequest, CreateProjectRequest,
-    DeleteModuleRequest, GetModuleRequest, GetProjectRequest, ImportZipChunk, ImportZipMetadata,
-    IntegrateRequest, ListFilesRequest, ListModulesRequest, ModuleKind, NewModule,
-    ReadFilesRequest, RenameModuleRequest, SaveRulesRequest, UpdateModuleRequest, WorktreeMode,
+    DeleteModuleRequest, GetModuleRequest, GetProjectRequest, GetServiceSchemaRequest,
+    ImportZipChunk, ImportZipMetadata, IntegrateRequest, ListFilesRequest, ListModulesRequest,
+    ModuleKind, NewModule, PlanServiceSchemaRequest, ReadFilesRequest, RenameModuleRequest,
+    SaveRulesRequest, SaveServiceSchemaRequest, UpdateModuleRequest, WorktreeMode,
     import_zip_chunk::Payload, module_service_client::ModuleServiceClient,
     project_service_client::ProjectServiceClient, workspace_service_client::WorkspaceServiceClient,
 };
@@ -882,5 +883,150 @@ async fn module_folder_is_exported_as_a_zip() {
     let err = export("").await.unwrap_err();
     assert_eq!(err.code(), Code::InvalidArgument);
     let err = export("../x").await.unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+}
+
+#[tokio::test]
+async fn the_service_schema_is_edited_as_its_vocabulary() {
+    let Some(h) = common::start().await else {
+        return;
+    };
+    let p = ProjectServiceClient::new(h.channel.clone())
+        .create_project(CreateProjectRequest {
+            name: "Schema de servicio".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut ws = WorkspaceServiceClient::new(h.channel.clone());
+    let mut modules = ModuleServiceClient::new(h.channel.clone());
+    let m = modules
+        .create_modules(CreateModulesRequest {
+            project_id: p.id.clone(),
+            modules: vec![new("pedidos", ModuleKind::Service, "")],
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .modules
+        .remove(0);
+    let files: Vec<(String, String)> = shop_rules()
+        .into_iter()
+        .map(|(n, c)| (format!("pedidos/rules/{n}"), c))
+        .collect();
+    let refs: Vec<(&str, String)> = files.iter().map(|(p, c)| (p.as_str(), c.clone())).collect();
+    write_files(&mut ws, &p.id, &refs).await;
+    modules
+        .approve_rules(ApproveRulesRequest {
+            module_id: m.id.clone(),
+            requested_by: "Ana".into(),
+        })
+        .await
+        .unwrap();
+
+    // Las tablas salen del vocabulario.
+    let got = modules
+        .get_service_schema(GetServiceSchemaRequest {
+            module_id: m.id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut schema: serde_json::Value = serde_json::from_str(&got.schema_json).unwrap();
+    let names: Vec<&str> = schema["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "customer",
+            "order",
+            "order__lines",
+            "order_line",
+            "settings"
+        ]
+    );
+    let plan = |schema: &serde_json::Value| {
+        let mut modules = modules.clone();
+        let req = PlanServiceSchemaRequest {
+            module_id: m.id.clone(),
+            schema_json: schema.to_string(),
+            renames_json: String::new(),
+        };
+        async move {
+            let r = modules.plan_service_schema(req).await.unwrap().into_inner();
+            serde_json::from_str::<serde_json::Value>(&r.plan_json).unwrap()
+        }
+    };
+    // Sin cambios, el plan está vacío.
+    assert_eq!(plan(&schema).await["empty"], true);
+
+    // Una columna nueva es un atributo nuevo.
+    schema["tables"][0]["columns"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "vip", "type": "boolean", "nullable": true}));
+    let pl = plan(&schema).await;
+    assert_eq!(pl["empty"], false);
+    let errors: Vec<&serde_json::Value> = pl["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["level"] == "error")
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let save = |schema: &serde_json::Value, base: &str| {
+        let mut modules = modules.clone();
+        let req = SaveServiceSchemaRequest {
+            module_id: m.id.clone(),
+            base_commit: base.into(),
+            schema_json: schema.to_string(),
+            renames_json: String::new(),
+            message: "cliente vip".into(),
+            requested_by: "Ana".into(),
+        };
+        async move { modules.save_service_schema(req).await }
+    };
+    let saved = save(&schema, &got.commit).await.unwrap().into_inner();
+    // Cambian las reglas: pierden la aprobación.
+    assert_eq!(saved.module.unwrap().rules_commit, "");
+    let content = ws
+        .read_files(ReadFilesRequest {
+            project_id: p.id.clone(),
+            commit: saved.commit.clone(),
+            paths: vec!["pedidos/rules/vocabulary.json".into()],
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let voc: serde_json::Value = serde_json::from_slice(&content.files[0].content).unwrap();
+    let customer = &voc["terms"][0];
+    assert_eq!(customer["status"], "edited");
+    assert!(
+        customer["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == "vip" && a["type"] == "boolean")
+    );
+
+    // Con el commit de antes el vocabulario ya cambió: no se guarda.
+    schema["tables"][0]["columns"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "notes", "type": "text", "nullable": true}));
+    let err = save(&schema, &got.commit).await.unwrap_err();
+    assert_eq!(err.code(), Code::FailedPrecondition, "{}", err.message());
+    // Lo que no cabe en el vocabulario no se guarda.
+    schema["tables"][0]["uniques"] = json!([["email"]]);
+    let err = save(&schema, &saved.commit).await.unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    assert!(err.message().contains("UNIQUE"), "{}", err.message());
+    // Un commit que no es un commit no llega a git.
+    let err = save(&schema, "--help").await.unwrap_err();
     assert_eq!(err.code(), Code::InvalidArgument);
 }

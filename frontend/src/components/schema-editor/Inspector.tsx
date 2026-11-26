@@ -22,6 +22,8 @@ type Props = {
   select: (s: Selection) => void;
   /** Aplica una operación; devuelve el error o null. */
   run: (op: Op) => string | null;
+  /** Tipos que se proponen para las columnas (los de un servicio son menos, y con listas). */
+  types?: readonly string[];
 };
 
 /** Un campo de texto que se aplica al salir o con Enter (Escape lo deshace). */
@@ -168,7 +170,7 @@ function ColumnPicker({
   );
 }
 
-export function Inspector({ schema, selection, select, run }: Props) {
+export function Inspector({ schema, selection, select, run, types = COMMON_TYPES }: Props) {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => setError(null), [selection]);
   const exec = (op: Op) => {
@@ -177,9 +179,12 @@ export function Inspector({ schema, selection, select, run }: Props) {
     return e === null;
   };
   const enums = schema.enums ?? [];
+  // En un servicio un enum también puede ser una lista de valores.
+  const lists = types !== COMMON_TYPES;
+  const enumTypes = enums.flatMap((e) => (lists ? [enumId(e), `${enumId(e)}[]`] : [enumId(e)]));
   const typeList = (
     <datalist id="schema-editor-types">
-      {[...COMMON_TYPES, ...enums.map(enumId)].map((t) => (
+      {[...types, ...enumTypes].map((t) => (
         <option key={t} value={t} />
       ))}
     </datalist>

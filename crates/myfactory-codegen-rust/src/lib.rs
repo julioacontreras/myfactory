@@ -20,6 +20,7 @@ mod http;
 pub mod migration;
 pub mod names;
 mod pg;
+pub mod servicedb;
 
 use myfactory_rules::{Issue, RuleSet};
 

@@ -21,10 +21,12 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
-    ApproveRulesRequest, CreateModulesRequest, CreateModulesResponse, DeleteModuleRequest,
-    DeleteModuleResponse, GetModuleRequest, ListModulesRequest, ListModulesResponse, Module,
-    ModuleKind, NewModule, RenameModuleRequest, RenameModuleResponse, SaveRulesRequest,
-    SaveRulesResponse, UpdateModuleRequest, module_service_server::ModuleService,
+    ApproveRulesRequest, CreateModulesRequest, CreateModulesResponse, DatabaseSchema,
+    DatabaseSchemaPlan, DeleteModuleRequest, DeleteModuleResponse, GetModuleRequest,
+    GetServiceSchemaRequest, ListModulesRequest, ListModulesResponse, Module, ModuleKind,
+    NewModule, PlanServiceSchemaRequest, RenameModuleRequest, RenameModuleResponse,
+    SaveRulesRequest, SaveRulesResponse, SaveServiceSchemaRequest, UpdateModuleRequest,
+    module_service_server::ModuleService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use myfactory_rpc::json::{json_to_struct, struct_to_json};
@@ -186,7 +188,7 @@ fn validate_source(source: &str) -> Result<String> {
     Ok(source)
 }
 
-async fn load_module<'e, E>(executor: E, id: Uuid) -> Result<ModuleRow>
+pub(crate) async fn load_module<'e, E>(executor: E, id: Uuid) -> Result<ModuleRow>
 where
     E: sqlx::PgExecutor<'e>,
 {
@@ -796,6 +798,21 @@ impl Modules {
                 return Err(invalid(format!("{name} supera 8 MiB")));
             }
         }
+        let files: BTreeMap<String, String> = req.files.into_iter().collect();
+        self.write_rules(id, files, &req.requested_by, WriteRules::default())
+            .await
+    }
+
+    /// Valida y guarda ficheros de reglas en un commit (ver
+    /// [`Modules::save_rules`]). `opts` dice si hay que comprobar que no
+    /// cambiaron desde otro commit y el mensaje del commit.
+    pub(crate) async fn write_rules(
+        &self,
+        id: Uuid,
+        files: BTreeMap<String, String>,
+        requested_by: &str,
+        opts: WriteRules,
+    ) -> Result<SaveRulesResponse> {
         let module = load_module(&self.ctx.pool, id).await?;
         let mut tx = lock::project(&self.ctx.pool, module.project_id).await?;
         let project = load(&mut *tx, module.project_id).await?;
@@ -803,9 +820,25 @@ impl Modules {
         let repo = project.repo();
         let main = git::head(&repo).await?;
 
+        let current = Self::read_rules(&repo, &main, &module.name).await?;
+        if let Some(base) = opts.base_commit.as_deref() {
+            let before = Self::read_rules(&repo, base, &module.name).await?;
+            let changed: Vec<&str> = files
+                .keys()
+                .filter(|n| before.get(*n) != current.get(*n))
+                .map(String::as_str)
+                .collect();
+            if !changed.is_empty() {
+                return Err(Error::FailedPrecondition(format!(
+                    "{} de {} ha cambiado desde que lo abriste: recarga y vuelve a hacer los cambios",
+                    changed.join(", "),
+                    module.name
+                )));
+            }
+        }
         // Se valida lo que quedará: lo que hay más lo que llega.
-        let mut all = Self::read_rules(&repo, &main, &module.name).await?;
-        for (name, content) in &req.files {
+        let mut all = current;
+        for (name, content) in &files {
             all.insert(name.clone(), content.clone());
         }
         let (set, mut issues) = myfactory_rules::RuleSet::parse(&all);
@@ -830,8 +863,7 @@ impl Modules {
         // Se guardan con el formato de siempre (dos espacios): así los diffs
         // entre versiones se leen bien.
         let formatted = set.to_files();
-        let ops: Vec<git::TreeOp> = req
-            .files
+        let ops: Vec<git::TreeOp> = files
             .keys()
             .map(|name| git::TreeOp::WriteFile {
                 path: format!("{}/rules/{name}", module.name),
@@ -842,24 +874,25 @@ impl Modules {
                     .into_bytes(),
             })
             .collect();
-        let who: String = if req.requested_by.trim().is_empty() {
+        let who: String = if requested_by.trim().is_empty() {
             "usuario".to_owned()
         } else {
-            req.requested_by.trim().chars().take(100).collect()
+            requested_by.trim().chars().take(100).collect()
         };
-        let names: Vec<&str> = req.files.keys().map(String::as_str).collect();
-        let commit = self
-            .commit_ops(
-                &repo,
-                &main,
-                &ops,
-                &format!(
-                    "rules: {} editadas por {who} ({})",
-                    module.name,
-                    names.join(", ")
-                ),
-            )
-            .await?;
+        let names: Vec<&str> = files.keys().map(String::as_str).collect();
+        let message = match opts.message.as_deref().map(str::trim) {
+            Some(m) if !m.is_empty() => format!(
+                "rules: {}: {} (por {who})",
+                module.name,
+                m.chars().take(200).collect::<String>()
+            ),
+            _ => format!(
+                "rules: {} editadas por {who} ({})",
+                module.name,
+                names.join(", ")
+            ),
+        };
+        let commit = self.commit_ops(&repo, &main, &ops, &message).await?;
         let changed = git::changed_paths(&repo, &main, &commit).await?;
         invalidate_rules(&mut *tx, module.project_id, &changed).await?;
         let row = load_module(&mut *tx, id).await?;
@@ -898,6 +931,16 @@ impl Modules {
                 .collect(),
         })
     }
+}
+
+/// Opciones de [`Modules::write_rules`].
+#[derive(Default)]
+pub(crate) struct WriteRules {
+    /// Rechaza el cambio si los ficheros que se escriben no están en main
+    /// como estaban en este commit.
+    pub base_commit: Option<String>,
+    /// Mensaje del commit, en vez del de siempre.
+    pub message: Option<String>,
 }
 
 /// Módulos cuyo `rules/` aparece en `changed` (rutas del repositorio).
@@ -1008,6 +1051,33 @@ impl ModuleService for Modules {
         r: Request<SaveRulesRequest>,
     ) -> std::result::Result<Response<SaveRulesResponse>, Status> {
         Ok(Response::new(self.save_rules(r.into_inner()).await?))
+    }
+
+    async fn get_service_schema(
+        &self,
+        r: Request<GetServiceSchemaRequest>,
+    ) -> std::result::Result<Response<DatabaseSchema>, Status> {
+        Ok(Response::new(
+            self.get_service_schema(r.into_inner()).await?,
+        ))
+    }
+
+    async fn plan_service_schema(
+        &self,
+        r: Request<PlanServiceSchemaRequest>,
+    ) -> std::result::Result<Response<DatabaseSchemaPlan>, Status> {
+        Ok(Response::new(
+            self.plan_service_schema(r.into_inner()).await?,
+        ))
+    }
+
+    async fn save_service_schema(
+        &self,
+        r: Request<SaveServiceSchemaRequest>,
+    ) -> std::result::Result<Response<SaveRulesResponse>, Status> {
+        Ok(Response::new(
+            self.save_service_schema(r.into_inner()).await?,
+        ))
     }
 }
 

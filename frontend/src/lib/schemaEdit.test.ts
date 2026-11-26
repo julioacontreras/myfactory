@@ -153,6 +153,21 @@ describe("schemaEdit", () => {
     );
   });
 
+  it("una tabla nueva puede llevar su esquema y su clave (la de un servicio)", () => {
+    const st = run([
+      {
+        kind: "addTable",
+        schema: "order_service",
+        name: "invoice",
+        columns: [{ name: "_key", type: "text", nullable: false }],
+        primary_key: ["_key"],
+      },
+    ]);
+    const t = table(st, "order_service.invoice");
+    expect(t.columns).toEqual([{ name: "_key", type: "text", nullable: false }]);
+    expect(t.primary_key).toEqual(["_key"]);
+  });
+
   it("la clave primaria pone NOT NULL", () => {
     const st = run([{ kind: "setPrimaryKey", table: "public.orders", columns: ["id", "starts_at"] }]);
     expect(table(st, "public.orders").columns.find((c) => c.name === "starts_at")!.nullable).toBe(false);

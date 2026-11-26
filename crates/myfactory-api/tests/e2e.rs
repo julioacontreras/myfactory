@@ -276,7 +276,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 77);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 83);
     assert!(
         spec["paths"]["/api/projects/{project_id}/migration/{module}/migrate"]["post"].is_object()
     );
@@ -1139,6 +1139,49 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
     assert_eq!(r.status(), 200);
     let saved: Value = r.json().await.unwrap();
     assert!(saved["module"]["rules_commit"].is_null());
+    // El schema del servicio sale de su vocabulario y se edita como tal.
+    let got: Value = env
+        .http
+        .get(env.url(&format!("/api/modules/{pedidos_id}/schema")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(got["schema"]["tables"][0]["name"], "customer", "{got}");
+    let mut schema = got["schema"].clone();
+    schema["tables"][0]["columns"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "vip", "type": "boolean", "nullable": true}));
+    let plan: Value = env
+        .http
+        .post(env.url(&format!("/api/modules/{pedidos_id}/schema/plan")))
+        .json(&json!({ "schema": schema }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(plan["empty"], false, "{plan}");
+    let r = env
+        .http
+        .put(env.url(&format!("/api/modules/{pedidos_id}/schema")))
+        .json(&json!({ "base_commit": got["commit"], "schema": schema }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let r = env
+        .http
+        .put(env.url(&format!("/api/modules/{pedidos_id}/schema")))
+        .json(&json!({ "base_commit": got["commit"], "schema": got["schema"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409);
     let rules: Value = env
         .http
         .get(env.url(&format!("/api/modules/{pedidos_id}/rules")))

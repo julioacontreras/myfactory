@@ -1123,10 +1123,21 @@ function CompareCard({
 }
 
 export function Databases() {
-  const { project, modules: allModules, module } = useOutletContext<ProjectContext>();
+  const {
+    project,
+    modules: allModules,
+    module,
+    reloadModules,
+  } = useOutletContext<ProjectContext>();
   // Los módulos frontend no tienen base de datos: ni Data ni Migrate.
   const modules = useMemo(() => allModules.filter((m) => m.kind !== "frontend"), [allModules]);
   const [dbs, setDbs] = useState<Database[]>([]);
+  // Servicios internos cuyas tablas salen de sus reglas: se editan en Edit.
+  const services = useMemo(() => modules.filter((m) => !m.imported), [modules]);
+  const [editServiceId, setEditServiceId] = useState<string | null>(null);
+  // Sin bases de datos, el primer servicio.
+  const editService =
+    services.find((m) => m.id === editServiceId) ?? (dbs.length === 0 ? (services[0] ?? null) : null);
   const [selected, setSelected] = useState<string>("");
   const [db, setDb] = useState<Database | null>(null);
   const [latest, setLatest] = useState<Analysis | null>(null);
@@ -1329,7 +1340,7 @@ export function Databases() {
     <>
       <PageHeader
         title="Database"
-        description="Import: trae el schema de una base de datos del legacy y revísalo. Edit: cambia su schema en un diagrama (tablas, columnas, claves, FKs, índices, enums); al guardar se escribe schema.sql y la migración SQL en databases/<nombre>/changes/, sin tocar ninguna base de datos. Migrate: por servicio, sus conectores, qué tablas legacy (de una o varias bases de datos) llenan las suyas y de qué columna sale cada campo; queda guardado para generar la migración cuantas veces haga falta. Data: las tablas de la base de datos de cada servicio, en vivo y en solo lectura: develop, la de la última validación en el sandbox; production, la del servidor del proyecto (o la de su conector de servicio)."
+        description="Import: trae el schema de una base de datos del legacy y revísalo. Edit: cambia su schema en un diagrama (tablas, columnas, claves, FKs, índices, enums); al guardar se escribe schema.sql y la migración SQL en databases/<nombre>/changes/, sin tocar ninguna base de datos. También las tablas de cada servicio interno: salen de su vocabulario y al guardar se escribe <servicio>/rules/vocabulary.json. Migrate: por servicio, sus conectores, qué tablas legacy (de una o varias bases de datos) llenan las suyas y de qué columna sale cada campo; queda guardado para generar la migración cuantas veces haga falta. Data: las tablas de la base de datos de cada servicio, en vivo y en solo lectura: develop, la de la última validación en el sandbox; production, la del servidor del proyecto (o la de su conector de servicio)."
       />
       <nav className="mb-6 flex gap-1 border-b border-line/60" role="tablist">
         {TABS.map((t) => (
@@ -1371,7 +1382,7 @@ export function Databases() {
           </>
         )}
         {tab === "edit" &&
-          (dbs.length === 0 ? (
+          (dbs.length === 0 && services.length === 0 ? (
             <p className="text-sm text-muted">
               Aún no hay ninguna base de datos: tráela primero en Import.
             </p>
@@ -1380,30 +1391,73 @@ export function Databases() {
               <div className="flex items-center gap-3 text-sm">
                 <select
                   aria-label="Base de datos"
-                  className={`${inputClass} w-56`}
-                  value={selected}
-                  onChange={(e) => setSelected(e.target.value)}
+                  className={`${inputClass} w-64`}
+                  value={editService ? `svc:${editService.id}` : selected}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v.startsWith("svc:")) setEditServiceId(v.slice(4));
+                    else {
+                      setEditServiceId(null);
+                      setSelected(v);
+                    }
+                  }}
                 >
-                  {dbs.map((d) => (
-                    <option key={d.name} value={d.name}>
-                      {d.name} ({d.tables} tablas)
-                    </option>
-                  ))}
+                  {dbs.length > 0 && (
+                    <optgroup label="Bases de datos">
+                      {dbs.map((d) => (
+                        <option key={d.name} value={d.name}>
+                          {d.name} ({d.tables} tablas)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {services.length > 0 && (
+                    <optgroup label="Servicios internos">
+                      {services.map((m) => (
+                        <option key={m.id} value={`svc:${m.id}`}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
-                {db && (
+                {editService ? (
                   <span className="text-muted">
-                    <span className="font-mono">{db.path}/schema.sql</span> · {db.source}
+                    <span className="font-mono">{editService.path}/rules/vocabulary.json</span> ·{" "}
+                    {editService.rules_commit ? "reglas aprobadas" : "reglas sin aprobar"}
                   </span>
+                ) : (
+                  db && (
+                    <span className="text-muted">
+                      <span className="font-mono">{db.path}/schema.sql</span> · {db.source}
+                    </span>
+                  )
                 )}
               </div>
-              {selected && (
+              {editService ? (
                 <SchemaEditor
-                  key={selected}
+                  key={`svc:${editService.id}`}
                   projectId={project.id}
-                  database={selected}
-                  db={db?.name === selected ? db : null}
-                  onSaved={(r) => imported(r.database.name, r.analysis)}
+                  target={{
+                    kind: "service",
+                    moduleId: editService.id,
+                    module: editService.name,
+                    onSaved: () => reloadModules().catch((e: Error) => setError(e.message)),
+                  }}
                 />
+              ) : (
+                selected && (
+                  <SchemaEditor
+                    key={selected}
+                    projectId={project.id}
+                    target={{
+                      kind: "database",
+                      name: selected,
+                      db: db?.name === selected ? db : null,
+                      onSaved: (r) => imported(r.database.name, r.analysis),
+                    }}
+                  />
+                )
               )}
             </>
           ))}

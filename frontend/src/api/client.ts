@@ -153,6 +153,16 @@ export const api = {
   /** Guarda reglas editadas (solo los ficheros que cambian); quita la aprobación. */
   saveModuleRules: (moduleId: string, files: Record<string, unknown>) =>
     request<ModuleRulesSaved>("PUT", `${m(moduleId)}/rules`, { files }),
+  /** Editor del schema de un servicio: sus tablas según el vocabulario, y el commit de main. */
+  getModuleSchema: (moduleId: string) => request<DatabaseSchema>("GET", `${m(moduleId)}/schema`),
+  /** Compara las tablas del servicio con las editadas: diff, SQL y problemas. No escribe nada. */
+  planModuleSchema: (moduleId: string, schema: unknown, renames: unknown) =>
+    request<DatabaseSchemaPlan>("POST", `${m(moduleId)}/schema/plan`, { schema, renames }),
+  /** Guarda el schema editado como vocabulary.json; quita la aprobación. 409 si cambió. */
+  saveModuleSchema: (
+    moduleId: string,
+    body: { base_commit: string; schema: unknown; renames: unknown; message: string },
+  ) => request<ModuleRulesSaved>("PUT", `${m(moduleId)}/schema`, body),
   /** Endpoints de una api para el paso Plan: si están elegidos y si ya se implementaron. */
   getModuleEndpoints: (moduleId: string) =>
     request<ModuleEndpoints>("GET", `${m(moduleId)}/endpoints`),
