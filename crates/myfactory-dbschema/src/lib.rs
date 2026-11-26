@@ -10,12 +10,14 @@
 //!   un servicio, con el script de migración.
 //! - [`diff()`] y [`migration_sql`]: qué cambia de un schema a otro y el SQL
 //!   para pasar del primero al segundo.
+//! - [`editor`] y [`validate()`]: lo que usa el editor visual del schema.
 //!
 //! Lo usa myfactory-analyzer (análisis de una base de datos) y memory (para
 //! validar el reparto al guardarlo).
 
 pub mod ddl;
 pub mod diff;
+pub mod editor;
 #[cfg(feature = "connect")]
 pub mod introspect;
 pub mod link;
@@ -27,9 +29,11 @@ pub mod parse;
 pub mod prisma;
 pub mod schema;
 pub mod split;
+pub mod validate;
 
 pub use ddl::{ddl_for, schema_ddl};
 pub use diff::{ColumnChange, EnumDiff, KeyChange, SchemaDiff, TableDiff, diff, migration_sql};
+pub use editor::{ColumnRename, Plan, Rename, Renames, apply_renames, editor_ddl, plan};
 pub use link::{
     ColumnLink, Link, TableLink, Target, TargetAttribute, TargetTerm, Unlinked, check_multi,
     needs_ai, seed, seed_columns,
@@ -41,3 +45,4 @@ pub use split::{
     Access, Confidence, Counts, CrossFk, ModuleUsage, Split, Status, Suggestion, TableSplit, check,
     cross_fks, dependency_order, entity_key, split,
 };
+pub use validate::{Issue, Level, has_errors, validate};

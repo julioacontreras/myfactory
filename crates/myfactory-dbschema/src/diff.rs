@@ -216,7 +216,11 @@ fn added<T: Clone, K: PartialEq>(a: &[T], b: &[T], key: impl Fn(&T) -> K) -> Vec
 fn uniques(t: &Table) -> Vec<Vec<String>> {
     t.uniques
         .iter()
-        .filter(|u| !t.indexes.iter().any(|i| i.unique && i.columns == **u))
+        .filter(|u| {
+            !t.indexes
+                .iter()
+                .any(|i| i.unique && i.plain_columns() == **u)
+        })
         .cloned()
         .collect()
 }
@@ -385,7 +389,12 @@ pub fn migration_sql(from_name: &str, to_name: &str, to: &Schema, d: &SchemaDiff
             lines.push(format!("    PRIMARY KEY ({})", cols(&t.primary_key)));
         }
         for u in &t.uniques {
-            if *u != t.primary_key && !t.indexes.iter().any(|i| i.unique && i.columns == *u) {
+            if *u != t.primary_key
+                && !t
+                    .indexes
+                    .iter()
+                    .any(|i| i.unique && i.plain_columns() == *u)
+            {
                 lines.push(format!("    UNIQUE ({})", cols(u)));
             }
         }

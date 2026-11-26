@@ -112,8 +112,14 @@ pub(crate) fn create_index(t: &Table, i: &Index) -> String {
         .columns
         .iter()
         .map(|c| {
-            // Una expresión (`lower(email)`) va tal cual.
-            if c.contains('(') { c.clone() } else { ident(c) }
+            // Una expresión (`lower(email)`) va tal cual; `a DESC`, con su orden.
+            if c.contains('(') {
+                c.clone()
+            } else if let Some(col) = c.strip_suffix(" DESC") {
+                format!("{} DESC", ident(col))
+            } else {
+                ident(c)
+            }
         })
         .collect();
     format!(
@@ -187,7 +193,12 @@ pub fn ddl_for(schema: &Schema, split: &Split, module: &str) -> String {
             lines.push(format!("    PRIMARY KEY ({})", cols(&t.primary_key)));
         }
         for u in &t.uniques {
-            if *u != t.primary_key && !t.indexes.iter().any(|i| i.unique && i.columns == *u) {
+            if *u != t.primary_key
+                && !t
+                    .indexes
+                    .iter()
+                    .any(|i| i.unique && i.plain_columns() == *u)
+            {
                 lines.push(format!("    UNIQUE ({})", cols(u)));
             }
         }

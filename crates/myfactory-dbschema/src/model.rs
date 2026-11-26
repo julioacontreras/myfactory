@@ -128,3 +128,21 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<String>,
 }
+
+impl View {
+    /// `public.active_orders`.
+    pub fn id(&self) -> String {
+        format!("{}.{}", self.schema, self.name)
+    }
+}
+
+impl Index {
+    /// Las columnas sin el orden (`starts_at DESC` → `starts_at`): las que
+    /// cubre como UNIQUE.
+    pub fn plain_columns(&self) -> Vec<String> {
+        self.columns
+            .iter()
+            .map(|c| c.strip_suffix(" DESC").unwrap_or(c).to_owned())
+            .collect()
+    }
+}
