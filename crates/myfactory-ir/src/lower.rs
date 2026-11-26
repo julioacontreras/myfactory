@@ -111,6 +111,7 @@ fn field_def(term: &str, a: &Attribute) -> FieldDef {
         ty: attr_type(term, a),
         optional: !a.required || a.value_type == ValueType::Ref,
         doc,
+        secret: a.secret,
     }
 }
 
@@ -900,6 +901,7 @@ impl Lower<'_> {
                     },
                     optional: false,
                     doc: o.name.clone().unwrap_or_default(),
+                    secret: false,
                 })
                 .collect();
             let mut rows = Vec::new();

@@ -217,6 +217,12 @@ pub fn migration_sql(
                 continue;
             }
             let Some(column) = column else {
+                // El `id` sin columna es la clave legacy, como `_key`.
+                if f.name == myfactory_rules::ID_ATTRIBUTE && f.ty == IrType::String {
+                    cols.push(q(&f.name));
+                    vals.push(vals[0].clone());
+                    continue;
+                }
                 if !f.optional {
                     m.pending.push(format!(
                         "{}.{}: sin columna legacy; toma el valor por defecto",

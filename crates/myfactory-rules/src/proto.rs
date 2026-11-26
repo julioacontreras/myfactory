@@ -129,6 +129,7 @@ pub fn generate(module: &str, set: &RuleSet) -> Result<String, ProtoError> {
         queue.extend(
             term.attributes
                 .iter()
+                .filter(|a| !a.secret)
                 .filter_map(|a| a.reference.as_deref()),
         );
         terms.push(term);
@@ -152,7 +153,7 @@ pub fn generate(module: &str, set: &RuleSet) -> Result<String, ProtoError> {
         .iter()
         .flat_map(|o| o.input.iter().chain(&o.output))
         .chain(terms.iter().flat_map(|t| &t.attributes))
-        .any(|a| a.value_type == ValueType::Datetime);
+        .any(|a| a.value_type == ValueType::Datetime && !a.secret);
 
     let package = format!("{}.v1", module.replace('-', "_"));
     let service = {
@@ -250,7 +251,11 @@ fn message(out: &mut String, name: &str, doc: Option<&str>, fields: &[Attribute]
     }
     let _ = writeln!(out, "message {name} {{");
     let mut first = true;
-    for a in fields.iter().filter(|a| a.value_type == ValueType::Enum) {
+    // Los secretos no salen en el contrato; los demás conservan su número.
+    for a in fields
+        .iter()
+        .filter(|a| a.value_type == ValueType::Enum && !a.secret)
+    {
         if !first {
             out.push('\n');
         }
@@ -264,7 +269,7 @@ fn message(out: &mut String, name: &str, doc: Option<&str>, fields: &[Attribute]
         }
         out.push_str("  }\n");
     }
-    for (i, a) in fields.iter().enumerate() {
+    for (i, a) in fields.iter().enumerate().filter(|(_, a)| !a.secret) {
         if !first {
             out.push('\n');
         }

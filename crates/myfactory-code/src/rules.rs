@@ -404,11 +404,11 @@ pub fn write_files(root: &Path, files: &[myfactory_codegen_rust::File]) -> anyho
     for f in files {
         let full = root.join(&f.path);
         let current = std::fs::read_to_string(&full).ok();
-        if !f.should_write(current.as_deref()) {
+        let Some(content) = f.output(current.as_deref()) else {
             continue;
-        }
+        };
         std::fs::create_dir_all(full.parent().expect("tiene carpeta"))
-            .and_then(|()| std::fs::write(&full, &f.content))
+            .and_then(|()| std::fs::write(&full, content))
             .map_err(|e| anyhow::anyhow!("no se pudo escribir {}: {e}", f.path))?;
         written += 1;
     }

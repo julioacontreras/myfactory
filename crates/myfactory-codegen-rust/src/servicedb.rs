@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use myfactory_dbschema::{
     Column, EnumType, ForeignKey, Issue, Level, Renames, Schema, Table, VERSION,
 };
-use myfactory_rules::{Attribute, Confidence, Status, Term, ValueType, Vocabulary};
+use myfactory_rules::{Attribute, Confidence, ID_ATTRIBUTE, Status, Term, ValueType, Vocabulary};
 
 use crate::names::crate_name;
 
@@ -498,6 +498,18 @@ pub fn to_vocabulary(
             }
             attributes.push(a);
         }
+        // Una tabla nueva lleva siempre su `id`; quitárselo a una que lo
+        // tenía se avisa.
+        if !attributes.iter().any(|a| a.id == ID_ATTRIBUTE) {
+            match old_term {
+                None => attributes.insert(0, Attribute::id(None)),
+                Some(o) if o.has_id() => issues.push(warning(
+                    &at,
+                    "sin la columna id, guardar y borrar necesitan una clave",
+                )),
+                Some(_) => {}
+            }
+        }
         built.push(Term {
             id: t.name.clone(),
             name: old_term.map_or_else(|| t.name.clone(), |o| o.name.clone()),
@@ -611,5 +623,6 @@ fn old_attr(term: Option<&Term>, id: &str) -> Attribute {
             reference: None,
             description: None,
             column: None,
+            secret: false,
         })
 }

@@ -277,6 +277,7 @@ impl Lower<'_> {
                                 reference: None,
                                 description: None,
                                 column: None,
+                                secret: false,
                             })
                             .collect(),
                     )
@@ -608,6 +609,7 @@ impl Lower<'_> {
                     ty: elem,
                     optional: true,
                     doc: String::new(),
+                    secret: false,
                 };
                 let v = self.field_value(cx, &format!("{at}.value"), &term, &item, value)?;
                 Some(StepIr::Append {

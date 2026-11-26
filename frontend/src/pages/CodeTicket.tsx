@@ -42,13 +42,21 @@ export function CodeTicket() {
   );
 }
 
-const KIND_LABEL: Record<string, string> = { api: "api · Rust", service: "service · Rust", frontend: "frontend" };
+const KIND_LABEL: Record<string, string> = {
+  service: "servicio interno · Rust",
+  api: "api · Rust",
+  frontend: "frontend",
+};
+const KIND_ORDER: Record<string, number> = { service: 0, api: 1, frontend: 2 };
 
-/** Módulos a los que se pueden pedir cambios (reglas aprobadas), primero los de Rust. */
-function changeable(modules: Module[]): Module[] {
-  const rust = (m: Module) => (m.kind === "api" || m.kind === "service" ? 0 : 1);
-  return modules.filter((m) => !!m.rules_commit).sort((a, b) => rust(a) - rust(b) || a.name.localeCompare(b.name));
+/** Todos los módulos, primero los servicios internos, luego las API y los frontends. */
+function sortModules(modules: Module[]): Module[] {
+  const order = (m: Module) => KIND_ORDER[m.kind] ?? 3;
+  return [...modules].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
 }
+
+/** Solo se piden cambios a los módulos con las reglas aprobadas. */
+const changeable = (m: Module) => !!m.rules_commit;
 
 const STATUS_LABEL: Record<string, string> = {
   planning: "planificando",
@@ -61,7 +69,8 @@ const STATUS_LABEL: Record<string, string> = {
 /** Subpestaña Cambios: el prompt y los cambios pedidos del proyecto. */
 export function TicketChanges() {
   const { project, modules } = useOutletContext<ProjectContext>();
-  const candidates = useMemo(() => changeable(modules), [modules]);
+  const all = useMemo(() => sortModules(modules), [modules]);
+  const candidates = useMemo(() => all.filter(changeable), [all]);
   const [moduleId, setModuleId] = useState("");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -123,9 +132,9 @@ export function TicketChanges() {
   return (
     <div className="space-y-6">
       <Card title="Pedir un cambio">
-        {candidates.length === 0 ? (
+        {all.length === 0 ? (
           <p className="text-sm text-muted">
-            Ningún módulo tiene las reglas aprobadas. Genera primero un módulo en{" "}
+            El proyecto no tiene módulos. Genera primero un módulo en{" "}
             <Link to={`/p/${project.id}/code/modules`} className="text-link hover:underline">
               Modules
             </Link>{" "}
@@ -136,12 +145,21 @@ export function TicketChanges() {
             <label className="block text-sm">
               <span className="mb-1 block text-muted">Módulo</span>
               <select className={inputClass} value={moduleId} onChange={(e) => setModuleId(e.target.value)}>
-                {candidates.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({KIND_LABEL[m.kind] ?? m.kind})
+                {all.map((m) => (
+                  <option key={m.id} value={m.id} disabled={!changeable(m)}>
+                    {m.name} ({KIND_LABEL[m.kind] ?? m.kind}){changeable(m) ? "" : " — reglas sin aprobar"}
                   </option>
                 ))}
               </select>
+              {candidates.length < all.length && (
+                <span className="mt-1 block text-xs text-muted">
+                  Los módulos sin las reglas aprobadas no admiten cambios: apruébalas y genéralos en{" "}
+                  <Link to={`/p/${project.id}/code/modules`} className="text-link hover:underline">
+                    Modules
+                  </Link>
+                  .
+                </span>
+              )}
             </label>
             <label className="block text-sm">
               <span className="mb-1 block text-muted">Qué hay que cambiar</span>
@@ -154,7 +172,7 @@ export function TicketChanges() {
               />
             </label>
             <div className="flex items-center gap-3">
-              <Button type="submit" disabled={busy || planning || !prompt.trim()}>
+              <Button type="submit" disabled={busy || planning || !moduleId || !prompt.trim()}>
                 {busy ? "Enviando…" : "Planificar cambio"}
               </Button>
               <span className="text-xs text-muted">
