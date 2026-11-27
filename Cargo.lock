@@ -2012,6 +2012,7 @@ dependencies = [
  "futures-util",
  "myfactory-analyzer",
  "myfactory-code",
+ "myfactory-codegen-rust",
  "myfactory-dbschema",
  "myfactory-ir",
  "myfactory-llm",
@@ -2082,10 +2083,13 @@ dependencies = [
  "myfactory-ir",
  "myfactory-rules",
  "prettyplease 0.2.37",
+ "serde",
  "serde_json",
+ "sqlx",
  "syn 2.0.119",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

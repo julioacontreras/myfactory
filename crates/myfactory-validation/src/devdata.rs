@@ -104,6 +104,10 @@ pub enum Request {
         limit: i64,
         offset: i64,
     },
+    /// El schema de la base de datos (solo lectura).
+    Schema {
+        url: String,
+    },
     /// `dumps`: la copia de cada BD de `sources`, por el mismo orden.
     Migrate {
         url: String,
@@ -155,6 +159,18 @@ pub async fn probe_main(request: &str, out: &str) -> anyhow::Result<()> {
                 body: None,
                 not_found: matches!(e, live::RowsError::NoTable(_)),
                 error: Some(e.to_string()),
+            },
+        },
+        Request::Schema { url } => match live::read_schema(&url).await {
+            Ok(s) => Response {
+                body: Some(serde_json::to_value(&s)?),
+                error: None,
+                not_found: false,
+            },
+            Err(e) => Response {
+                body: None,
+                error: Some(e),
+                not_found: false,
             },
         },
         Request::Migrate {
@@ -287,6 +303,28 @@ impl DevData {
             }
         })
         .await
+    }
+
+    /// El schema de la base de datos de `module` y de cuál es (fase y hora).
+    pub async fn schema(
+        &self,
+        runner: &Runner,
+        project_id: &str,
+        module: &str,
+    ) -> Result<(Value, String), DataError> {
+        let mut source = String::new();
+        let schema = self
+            .read(runner, project_id, module, PROBE_TIMEOUT, |url, found| {
+                source = format!(
+                    "{} de la última validación (fase {}, {})",
+                    found.service,
+                    found.phase,
+                    when_text(found.when)
+                );
+                Request::Schema { url }
+            })
+            .await?;
+        Ok((schema, source))
     }
 
     /// Migra a la base de datos de `module`: baja de memory la copia con

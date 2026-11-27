@@ -4393,6 +4393,62 @@
         }
       }
     },
+    "/api/projects/{project_id}/migration/{module}/check": {
+      "get": {
+        "tags": [
+          "data"
+        ],
+        "summary": "Comprueba la base de datos de develop de un servicio antes de migrar:\nsi tiene las tablas y columnas de su vocabulario y, si no, por qué.",
+        "operationId": "check_migration",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "module",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationCheck"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/migration/{module}/links": {
       "put": {
         "tags": [
@@ -7414,6 +7470,47 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "MigrationCheck": {
+        "type": "object",
+        "description": "Si la base de datos de develop de un servicio está al día con su\nvocabulario, y si no, por qué.",
+        "required": [
+          "module",
+          "module_id",
+          "status",
+          "cause",
+          "message",
+          "drift",
+          "source"
+        ],
+        "properties": {
+          "cause": {
+            "type": "string",
+            "description": "Por qué va por detrás: `rules_unapproved` (hay que aprobar las\nreglas), `code_stale` (el código es anterior a las reglas: hay que\nregenerarlo y validar) o `db_stale` (el código está al día, pero la\nbase de datos es de una validación anterior: hay que validar). Vacío\nsi `ok`."
+          },
+          "drift": {
+            "type": "object",
+            "description": "`{missing_tables, missing_columns: [{table, column, data_type}],\ntype_mismatches: [{table, column, expected, actual}]}`."
+          },
+          "message": {
+            "type": "string",
+            "description": "Lo mismo, en una frase."
+          },
+          "module": {
+            "type": "string"
+          },
+          "module_id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "De qué base de datos es (la de qué validación)."
+          },
+          "status": {
+            "type": "string",
+            "description": "`ok`, `behind` (le faltan tablas o columnas: migrar fallaría) o\n`types` (todo está, pero alguna columna tiene otro tipo)."
           }
         }
       },

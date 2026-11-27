@@ -5,10 +5,11 @@ use std::sync::Arc;
 use myfactory_proto::memory::v1::GetProjectRequest;
 use myfactory_proto::tracking::v1::StepStatus;
 use myfactory_proto::validation::v1::{
-    CancelValidationRequest, GetPreviewRequest, GetServiceDataRequest, GetServiceRowsRequest,
-    GetValidationRequest, ListValidationsRequest, ListValidationsResponse, MigrateServiceRequest,
-    MigrateServiceResponse, Preview, ServiceData, ServiceRows, StartPreviewRequest,
-    StartValidationRequest, Validation, validation_service_server::ValidationService,
+    CancelValidationRequest, DevSchema, GetPreviewRequest, GetServiceDataRequest,
+    GetServiceRowsRequest, GetValidationRequest, ListValidationsRequest, ListValidationsResponse,
+    MigrateServiceRequest, MigrateServiceResponse, Preview, ServiceData, ServiceRows,
+    StartPreviewRequest, StartValidationRequest, Validation,
+    validation_service_server::ValidationService,
 };
 use tonic::{Code, Request, Response, Status};
 use uuid::Uuid;
@@ -300,6 +301,29 @@ impl ValidationService for Validator {
         Ok(Response::new(MigrateServiceResponse {
             module,
             report_json: body.to_string(),
+        }))
+    }
+
+    async fn get_dev_schema(
+        &self,
+        request: Request<GetServiceDataRequest>,
+    ) -> Result<Response<DevSchema>, Status> {
+        let req = request.into_inner();
+        let module = req.module.trim().to_owned();
+        self.data_check(&req.project_id, &module).await?;
+        let body = self
+            .ctx
+            .devdata
+            .schema(&self.ctx.runner, &req.project_id, &module)
+            .await;
+        let (schema, source) = match body {
+            Ok(b) => b,
+            Err(e) => return Err(self.data_status(&req.project_id, e).await),
+        };
+        Ok(Response::new(DevSchema {
+            module,
+            schema_json: schema.to_string(),
+            source,
         }))
     }
 }

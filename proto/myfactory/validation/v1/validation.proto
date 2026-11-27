@@ -37,6 +37,17 @@ service ValidationService {
   rpc GetServiceRows(GetServiceRowsRequest) returns (ServiceRows);
   // Migrar en develop: sobre la base de datos de la última validación.
   rpc MigrateService(MigrateServiceRequest) returns (MigrateServiceResponse);
+  // El schema de esa base de datos (solo lectura), para compararlo con el
+  // vocabulario del servicio antes de migrar.
+  rpc GetDevSchema(GetServiceDataRequest) returns (DevSchema);
+}
+
+message DevSchema {
+  string module = 1;
+  // dbschema::Schema en JSON: lo que hay en la base de datos.
+  string schema_json = 2;
+  // Qué base de datos es: "<módulo>-db de la última validación (fase, hora)".
+  string source = 3;
 }
 
 message GetServiceDataRequest {

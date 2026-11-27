@@ -47,6 +47,7 @@ export type ModuleEndpoint = S["ModuleEndpoint"];
 export type ModuleEndpoints = S["ModuleEndpoints"];
 export type ModuleEndpointsSaved = S["ModuleEndpointsSaved"];
 export type Validation = S["Validation"];
+export type MigrationCheck = S["MigrationCheck"];
 export type ValidationCase = S["ValidationCase"];
 export type ValidationModule = S["ValidationModule"];
 export type LogLine = S["LogLine"];
@@ -306,6 +307,11 @@ export const api = {
   /** Sustituye las tablas legacy enlazadas con el servicio (de cualquier BD). */
   saveModuleLinks: (id: string, module: string, link: unknown) =>
     request<ModuleMigrationOut>("PUT", `${p(id)}/migration/${enc(module)}/links`, { link }),
+
+  /** Si la BD de develop del servicio tiene las tablas y columnas de su
+   *  vocabulario y, si no, por qué (reglas sin aprobar, código o BD viejos). */
+  checkMigration: (id: string, module: string) =>
+    request<MigrationCheck>("GET", `${p(id)}/migration/${enc(module)}/check`),
 
   /** Migrar: los datos legacy a la BD del servicio, con su migración de main
    *  y la copia con datos de cada BD legacy (develop o production). */
