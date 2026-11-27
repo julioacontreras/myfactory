@@ -543,6 +543,12 @@ function VerifyPanel({ check, stale }: { check: SplitCheck; stale: boolean }) {
   );
 }
 
+const ROLE_LABEL: Record<TableLinks["tables"][number]["role"], string> = {
+  own: "escribe",
+  read: "lee",
+  child: "hija",
+};
+
 /** Lo que encontró «Linkar tablas» para un servicio. */
 function LinkSummary({ links }: { links: TableLinks }) {
   const conflicts = links.tables.filter(
@@ -563,6 +569,14 @@ function LinkSummary({ links }: { links: TableLinks }) {
         {mine.length > 0 && `, ${mine.length} ya suyas`}. Revísalas con
         «Aceptar» y guarda.
       </p>
+      {links.tables.length > mine.length && (
+        <p className="text-muted">
+          {links.tables
+            .filter((t) => t.current_owner !== links.module)
+            .map((t) => `${t.table} (${ROLE_LABEL[t.role]})`)
+            .join(", ")}
+        </p>
+      )}
       {!links.has_ir && (
         <p className="text-warn">
           Sus reglas no bajan a IR: no se sabe qué escribe y todo cuenta como
@@ -690,6 +704,9 @@ function SplitCard({
       });
       setLinked(r);
       setSplit(applyLink(split, r));
+      // La verificación anterior era de otro reparto (y quizá de otro
+      // servicio): dejarla junto a la propuesta la confunde con ella.
+      setCheck(null);
       setFilter("todo");
     } catch (e) {
       setError((e as Error).message);
