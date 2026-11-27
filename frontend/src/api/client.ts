@@ -58,6 +58,18 @@ export type DatabaseComparison = S["DatabaseComparison"];
 export type DatabaseSchema = S["DatabaseSchema"];
 export type DatabaseSchemaPlan = S["DatabaseSchemaPlan"];
 export type SplitVerification = S["SplitVerification"];
+/** Una tabla que un módulo necesita, según su IR. */
+export type TableLink = {
+  table: string;
+  role: "own" | "read" | "child";
+  terms: string[];
+  reason: string;
+  current_owner?: string | null;
+};
+export type TableLinks = Omit<S["TableLinks"], "tables" | "cross_reads"> & {
+  tables: TableLink[];
+  cross_reads: { table: string; owner: string; terms: string[] }[];
+};
 export type Connector = S["Connector"];
 export type ConnectorIn = S["ConnectorIn"];
 export type ConnectorSaved = S["ConnectorSaved"];
@@ -249,6 +261,9 @@ export const api = {
   /** Verifica un reparto (aunque no esté guardado) con la IR de cada servicio. */
   verifyDatabaseSplit: (id: string, name: string, split?: unknown) =>
     request<SplitVerification>("POST", `${p(id)}/databases/${enc(name)}/verify`, { split }),
+  /** «Linkar tablas»: las tablas que necesita un módulo según su IR. No guarda nada. */
+  linkModuleTables: (id: string, name: string, module: string, split?: unknown) =>
+    request<TableLinks>("POST", `${p(id)}/databases/${enc(name)}/link-tables`, { module, split }),
   listDatabases: (id: string) => request<{ databases: Database[] }>("GET", `${p(id)}/databases`),
   getDatabase: (id: string, name: string) => request<Database>("GET", `${p(id)}/databases/${enc(name)}`),
   saveDatabaseSplit: (id: string, name: string, split: unknown) =>

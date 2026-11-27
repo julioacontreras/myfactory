@@ -874,6 +874,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/databases/{name}/link-tables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * «Linkar tablas»: las tablas de esta base de datos que necesita un
+         *     módulo según su IR (los términos que lee y escribe), por tabla anotada,
+         *     nombre o columnas, y las tablas hijas por FK. No guarda nada.
+         */
+        post: operations["link_module_tables"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/databases/{name}/migration": {
         parameters: {
             query?: never;
@@ -2238,6 +2259,15 @@ export interface components {
             /** @description El enlace revisado de esta BD (Link de dbschema). */
             link: unknown;
         };
+        LinkTablesIn: {
+            /** @description El módulo para el que se buscan tablas. */
+            module: string;
+            /**
+             * @description El reparto con el que se ve de quién es cada tabla, aunque no esté
+             *     guardado. Sin él, el guardado.
+             */
+            split?: unknown;
+        };
         LlmSettings: {
             effective: {
                 [key: string]: unknown;
@@ -2813,6 +2843,18 @@ export interface components {
             /** Format: int64 */
             next_before_id?: number | null;
             steps: components["schemas"]["Step"][];
+        };
+        /** @description Propuesta de tablas para un módulo. */
+        TableLinks: {
+            /** @description `{table, owner, terms}`: tablas que solo lee y son de otro servicio. */
+            cross_reads: unknown;
+            /** @description `false` si sus reglas no bajan a IR: entonces todo cuenta como leído. */
+            has_ir: boolean;
+            module: string;
+            /** @description `{table, role: own|read|child, terms, reason, current_owner?}`. */
+            tables: unknown;
+            /** @description Términos sin tabla en esta base de datos. */
+            unmatched_terms: string[];
         };
         Ticket: {
             /** @description Último error con Jira. */
@@ -5008,6 +5050,56 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    link_module_tables: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkTablesIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableLinks"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

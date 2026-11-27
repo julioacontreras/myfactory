@@ -118,6 +118,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(databases::plan_database_schema))
         .routes(routes!(databases::verify_database_split))
+        .routes(routes!(databases::link_module_tables))
         .routes(routes!(databases::save_database_split))
         .routes(routes!(
             databases::link_database,

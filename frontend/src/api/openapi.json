@@ -2941,6 +2941,81 @@
         }
       }
     },
+    "/api/projects/{project_id}/databases/{name}/link-tables": {
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "«Linkar tablas»: las tablas de esta base de datos que necesita un\nmódulo según su IR (los términos que lee y escribe), por tabla anotada,\nnombre o columnas, y las tablas hijas por FK. No guarda nada.",
+        "operationId": "link_module_tables",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkTablesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableLinks"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/databases/{name}/migration": {
       "post": {
         "tags": [
@@ -7076,6 +7151,21 @@
           }
         }
       },
+      "LinkTablesIn": {
+        "type": "object",
+        "required": [
+          "module"
+        ],
+        "properties": {
+          "module": {
+            "type": "string",
+            "description": "El módulo para el que se buscan tablas."
+          },
+          "split": {
+            "description": "El reparto con el que se ve de quién es cada tabla, aunque no esté\nguardado. Sin él, el guardado."
+          }
+        }
+      },
       "LlmSettings": {
         "type": "object",
         "required": [
@@ -8668,6 +8758,39 @@
             "items": {
               "$ref": "#/components/schemas/Step"
             }
+          }
+        }
+      },
+      "TableLinks": {
+        "type": "object",
+        "description": "Propuesta de tablas para un módulo.",
+        "required": [
+          "module",
+          "has_ir",
+          "tables",
+          "unmatched_terms",
+          "cross_reads"
+        ],
+        "properties": {
+          "cross_reads": {
+            "description": "`{table, owner, terms}`: tablas que solo lee y son de otro servicio."
+          },
+          "has_ir": {
+            "type": "boolean",
+            "description": "`false` si sus reglas no bajan a IR: entonces todo cuenta como leído."
+          },
+          "module": {
+            "type": "string"
+          },
+          "tables": {
+            "description": "`{table, role: own|read|child, terms, reason, current_owner?}`."
+          },
+          "unmatched_terms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Términos sin tabla en esta base de datos."
           }
         }
       },

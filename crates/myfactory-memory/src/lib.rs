@@ -24,6 +24,7 @@ pub mod rulesgraph;
 pub mod servicedata;
 pub mod serviceschema;
 pub mod splitcheck;
+pub mod splitlink;
 pub mod tracker;
 pub mod values;
 pub mod workspace;

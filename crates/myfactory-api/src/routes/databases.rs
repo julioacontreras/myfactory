@@ -579,6 +579,66 @@ pub async fn verify_database_split(
     }))
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct LinkTablesIn {
+    /// El módulo para el que se buscan tablas.
+    pub module: String,
+    /// El reparto con el que se ve de quién es cada tabla, aunque no esté
+    /// guardado. Sin él, el guardado.
+    #[serde(default)]
+    pub split: Option<Value>,
+}
+
+/// Propuesta de tablas para un módulo.
+#[derive(Serialize, ToSchema)]
+pub struct TableLinks {
+    pub module: String,
+    /// `false` si sus reglas no bajan a IR: entonces todo cuenta como leído.
+    pub has_ir: bool,
+    /// `{table, role: own|read|child, terms, reason, current_owner?}`.
+    pub tables: Value,
+    /// Términos sin tabla en esta base de datos.
+    pub unmatched_terms: Vec<String>,
+    /// `{table, owner, terms}`: tablas que solo lee y son de otro servicio.
+    pub cross_reads: Value,
+}
+
+/// «Linkar tablas»: las tablas de esta base de datos que necesita un
+/// módulo según su IR (los términos que lee y escribe), por tabla anotada,
+/// nombre o columnas, y las tablas hijas por FK. No guarda nada.
+#[utoipa::path(post, path = "/api/projects/{project_id}/databases/{name}/link-tables", tag = TAG,
+    request_body = LinkTablesIn,
+    responses((status = 200, body = TableLinks), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn link_module_tables(
+    State(s): State<AppState>,
+    Path((project_id, name)): Path<(String, String)>,
+    Json(body): Json<LinkTablesIn>,
+) -> ApiResult<Json<TableLinks>> {
+    let r = s
+        .databases
+        .clone()
+        .link_module_tables(mem::LinkModuleTablesRequest {
+            project_id,
+            name,
+            module: body.module,
+            split_json: body.split.map(|v| v.to_string()).unwrap_or_default(),
+        })
+        .await?
+        .into_inner();
+    let mut v: Value = serde_json::from_str(&r.report_json).map_err(|e| {
+        tracing::error!(error = %e, "propuesta de myfactory-memory no válida");
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "propuesta no válida")
+    })?;
+    Ok(Json(TableLinks {
+        module: v["module"].as_str().unwrap_or_default().to_owned(),
+        has_ir: v["has_ir"].as_bool().unwrap_or(false),
+        tables: v["tables"].take(),
+        unmatched_terms: serde_json::from_value(v["unmatched_terms"].take()).unwrap_or_default(),
+        cross_reads: v["cross_reads"].take(),
+    }))
+}
+
 /// Guarda el reparto revisado. Se valida contra el schema y los módulos del
 /// proyecto (400 con los problemas). Quita la aprobación.
 #[utoipa::path(put, path = "/api/projects/{project_id}/databases/{name}/split", tag = TAG,

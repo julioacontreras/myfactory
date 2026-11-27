@@ -148,10 +148,46 @@ export function acceptSuggestion(split: Split, table?: string): Split {
             ...t,
             owner: t.suggestion.owner,
             status: "manual",
-            reason: `propuesta de la IA: ${t.suggestion.reason}`,
+            reason: `propuesta de la ${t.suggestion.by === "ir" ? "IR" : "IA"}: ${t.suggestion.reason}`,
           }
         : t,
     ),
+  };
+}
+
+/** Lo que devuelve «Linkar tablas» para un módulo (la parte que se usa aquí). */
+export type ModuleTableLinks = {
+  module: string;
+  tables: {
+    table: string;
+    role: "own" | "read" | "child";
+    reason: string;
+    current_owner?: string | null;
+  }[];
+};
+
+/**
+ * Pone como propuesta (`by: "ir"`) las tablas que necesita un módulo según
+ * su IR, salvo las que ya son suyas. No cambia ningún dueño: la persona las
+ * acepta como las de la IA.
+ */
+export function applyLink(split: Split, links: ModuleTableLinks): Split {
+  const byTable = new Map(links.tables.map((l) => [l.table, l]));
+  return {
+    ...split,
+    tables: split.tables.map((t) => {
+      const l = byTable.get(t.table);
+      if (!l || t.owner === links.module) return t;
+      const now = t.owner ? ` (hoy es de ${t.owner})` : "";
+      return {
+        ...t,
+        suggestion: {
+          owner: links.module,
+          reason: `${l.reason}${now}`,
+          by: "ir",
+        },
+      };
+    }),
   };
 }
 

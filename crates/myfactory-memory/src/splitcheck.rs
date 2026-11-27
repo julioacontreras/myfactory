@@ -89,7 +89,7 @@ pub(crate) fn table_id(raw: &str) -> String {
 
 /// Términos que la IR lee y escribe: los que declara cada operación
 /// (`reads`, `writes`) y los de los pasos de su flujo.
-fn usage(ir: &Ir) -> (BTreeSet<String>, BTreeSet<String>) {
+pub(crate) fn usage(ir: &Ir) -> (BTreeSet<String>, BTreeSet<String>) {
     let (mut reads, mut writes) = (BTreeSet::new(), BTreeSet::new());
     for op in &ir.operations {
         reads.extend(op.reads.iter().cloned());
