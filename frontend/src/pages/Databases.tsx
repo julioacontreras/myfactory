@@ -549,12 +549,22 @@ const ROLE_LABEL: Record<TableLinks["tables"][number]["role"], string> = {
   child: "hija",
 };
 
+/** El `id` de la fila de una tabla en el reparto, para ir hasta ella. */
+const splitRowId = (table: string) => `split-row-${table}`;
+
+function goToSplitRow(table: string) {
+  document
+    .getElementById(splitRowId(table))
+    ?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
 /** Lo que encontró «Linkar tablas» para un servicio. */
 function LinkSummary({ links }: { links: TableLinks }) {
   const conflicts = links.tables.filter(
     (t) => t.current_owner && t.current_owner !== links.module,
   );
   const mine = links.tables.filter((t) => t.current_owner === links.module);
+  const assigned = links.tables.length - mine.length - conflicts.length;
   return (
     <div className="mb-3 rounded bg-elevated px-3 py-2 text-sm">
       <p>
@@ -566,15 +576,30 @@ function LinkSummary({ links }: { links: TableLinks }) {
           ` (${conflicts.length} hoy de otro servicio: ${conflicts
             .map((t) => `${t.table} de ${t.current_owner}`)
             .join(", ")})`}
-        {mine.length > 0 && `, ${mine.length} ya suyas`}. Revísalas con
-        «Aceptar» y guarda.
+        {mine.length > 0 && `, ${mine.length} ya suyas`}.
+        {assigned > 0 &&
+          ` ${assigned} quedan asignadas a ${links.module} abajo: revísalas y guarda.`}
+        {conflicts.length > 0 &&
+          " Las de otro servicio no cambian hasta que pulses «Aceptar»."}
       </p>
       {links.tables.length > mine.length && (
         <p className="text-muted">
           {links.tables
             .filter((t) => t.current_owner !== links.module)
-            .map((t) => `${t.table} (${ROLE_LABEL[t.role]})`)
-            .join(", ")}
+            .map((t, i) => (
+              <span key={t.table}>
+                {i > 0 && ", "}
+                <button
+                  type="button"
+                  className="hover:text-link hover:underline"
+                  title="Ir a su fila"
+                  onClick={() => goToSplitRow(t.table)}
+                >
+                  {t.table}
+                </button>{" "}
+                ({ROLE_LABEL[t.role]})
+              </span>
+            ))}
         </p>
       )}
       {!links.has_ir && (
@@ -659,13 +684,27 @@ function SplitCard({
     return [...set].sort();
   }, [modules, split.tables]);
   const missing = choices.filter((m) => !modules.includes(m));
+  // Las tablas de la propuesta de «Linkar tablas»: se resaltan y siguen a la
+  // vista en «Por decidir» aunque ya tengan dueño, para poder revisarlas.
+  const linkedTables = useMemo(
+    () => new Set(linked?.tables.map((t) => t.table)),
+    [linked],
+  );
   const rows = split.tables.filter(
     (t) =>
       filter === "all" ||
       !t.owner ||
       t.status === "shared" ||
-      hasPendingSuggestion(t),
+      hasPendingSuggestion(t) ||
+      linkedTables.has(t.table),
   );
+  // Al llegar una propuesta, la vista va hasta su primera fila.
+  useEffect(() => {
+    const first = split.tables.find((t) => linkedTables.has(t.table));
+    if (first) goToSplitRow(first.table);
+    // Solo al cambiar la propuesta, no con cada cambio del reparto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linked]);
 
   const save = async () => {
     setBusy(true);
@@ -884,7 +923,11 @@ function SplitCard({
             const st = STATUS_LABEL[t.status];
             const ti = tableIssues[t.table];
             return (
-              <tr key={t.table} className="align-top">
+              <tr
+                key={t.table}
+                id={splitRowId(t.table)}
+                className={`align-top ${linkedTables.has(t.table) ? "bg-violet/10" : ""}`}
+              >
                 <td className="py-1 pr-2 font-mono">
                   {t.table}
                   {ti && (

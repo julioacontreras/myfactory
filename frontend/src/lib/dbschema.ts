@@ -167,23 +167,34 @@ export type ModuleTableLinks = {
 };
 
 /**
- * Pone como propuesta (`by: "ir"`) las tablas que necesita un módulo según
- * su IR, salvo las que ya son suyas. No cambia ningún dueño: la persona las
- * acepta como las de la IA.
+ * Lleva al reparto las tablas que necesita un módulo según su IR. Las que no
+ * tienen dueño pasan al módulo (sin guardar: la persona revisa y guarda). Las
+ * que hoy son de otro servicio no cambian de dueño: quedan como propuesta
+ * (`by: "ir"`) para aceptarla a mano. Las que ya son suyas no se tocan.
  */
 export function applyLink(split: Split, links: ModuleTableLinks): Split {
   const byTable = new Map(links.tables.map((l) => [l.table, l]));
   return {
     ...split,
-    tables: split.tables.map((t) => {
+    tables: split.tables.map((t): TableSplit => {
       const l = byTable.get(t.table);
       if (!l || t.owner === links.module) return t;
-      const now = t.owner ? ` (hoy es de ${t.owner})` : "";
+      if (!t.owner) {
+        return {
+          ...t,
+          owner: links.module,
+          status: "manual",
+          reason: `propuesta de la IR: ${l.reason}`,
+          // Sustituye a la propuesta de la IA: si siguiera pendiente,
+          // «Aceptar todas» le quitaría la tabla al módulo.
+          suggestion: { owner: links.module, reason: l.reason, by: "ir" },
+        };
+      }
       return {
         ...t,
         suggestion: {
           owner: links.module,
-          reason: `${l.reason}${now}`,
+          reason: `${l.reason} (hoy es de ${t.owner})`,
           by: "ir",
         },
       };

@@ -168,25 +168,40 @@ describe("linkar tablas desde la IR", () => {
     ],
   };
 
-  it("propone el módulo sin cambiar dueños y avisa del dueño actual", () => {
+  it("asigna las tablas sin dueño y solo propone las de otro servicio", () => {
     const s = applyLink(split, links);
-    expect(s.tables.map((t) => t.owner)).toEqual([null, "agenda", "bookings", "auth"]);
-    expect(s.tables[0]?.suggestion).toEqual({
+    expect(s.tables.map((t) => t.owner)).toEqual(["bookings", "agenda", "bookings", "auth"]);
+    expect(s.tables[0]).toMatchObject({ owner: "bookings", status: "manual" });
+    expect(s.tables[0]?.reason).toBe("propuesta de la IR: escribe booking");
+    // La de otro servicio conserva su dueño y queda por aceptar.
+    expect(s.tables[1]?.suggestion).toEqual({
       owner: "bookings",
-      reason: "escribe booking",
+      reason: "escribe slot (hoy es de agenda)",
       by: "ir",
     });
-    expect(s.tables[1]?.suggestion?.reason).toContain("hoy es de agenda");
+    expect(hasPendingSuggestion(s.tables[1]!)).toBe(true);
     // Ya es suya, y la que no necesita no se toca.
     expect(s.tables[2]).toEqual(split.tables[2]);
     expect(s.tables[3]).toEqual(split.tables[3]);
   });
 
-  it("al aceptar todas pasan al módulo", () => {
+  it("la propuesta de la IA no le quita la tabla recién asignada", () => {
+    const withAi: Split = {
+      ...split,
+      tables: split.tables.map((t, i) =>
+        i === 0
+          ? { ...t, suggestion: { owner: "api", reason: "dominio de negocio", by: "ia" } }
+          : t,
+      ),
+    };
+    const s = acceptSuggestion(applyLink(withAi, links));
+    expect(s.tables[0]?.owner).toBe("bookings");
+  });
+
+  it("al aceptar, la de otro servicio pasa al módulo", () => {
     const s = acceptSuggestion(applyLink(split, links));
-    expect(s.tables[0]).toMatchObject({ owner: "bookings", status: "manual" });
-    expect(s.tables[0]?.reason).toContain("propuesta de la IR");
-    expect(s.tables[1]?.owner).toBe("bookings");
+    expect(s.tables[1]).toMatchObject({ owner: "bookings", status: "manual" });
+    expect(s.tables[1]?.reason).toContain("propuesta de la IR");
   });
 });
 
