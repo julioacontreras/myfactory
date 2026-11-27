@@ -380,11 +380,11 @@ async fn check(s: &AppState, project_id: &str, module: &str) -> ApiResult<Migrat
                     .map(|c| format!("{}.{}", c.table, c.column)),
             );
             format!(
-                "a la base de datos de develop de {module} le falta {} ({}): {why}",
+                "a la base de datos de develop de {module} {} ({}): {why}",
                 if missing.len() == 1 {
-                    "1 cosa".to_owned()
+                    "le falta 1 cosa".to_owned()
                 } else {
-                    format!("{} cosas", missing.len())
+                    format!("le faltan {} cosas", missing.len())
                 },
                 missing.join(", ")
             )
