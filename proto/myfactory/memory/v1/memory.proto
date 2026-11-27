@@ -296,7 +296,69 @@ service WorkspaceService {
   // commit, con git archive: lo integrado, sin trabajo a medias. Llega en
   // trozos; el primero lleva el commit exportado.
   rpc ExportZip(ExportZipRequest) returns (stream ExportZipChunk);
+
+  // Repositorios git del proyecto (HTTPS, con un token opcional cifrado que
+  // no sale nunca). Traer uno copia su contenido, sin historial, en
+  // legacy/<nombre>/, igual que un zip.
+  rpc ListGitRepos(ListGitReposRequest) returns (ListGitReposResponse);
+  // Crea o cambia un repositorio. Un token vacío conserva el que tenía;
+  // clear_token lo quita.
+  rpc SaveGitRepo(SaveGitRepoRequest) returns (GitRepo);
+  // Borra el repositorio guardado (no lo que ya se trajo a legacy/).
+  rpc DeleteGitRepo(GitRepoRequest) returns (DeleteGitRepoResponse);
+  // Comprueba que se llega al remoto y a la rama (git ls-remote).
+  rpc TestGitRepo(GitRepoRequest) returns (GitRepo);
+  // Trae el contenido de la rama a legacy/<nombre>/ y hace el commit.
+  rpc SyncGitRepo(GitRepoRequest) returns (ImportZipResponse);
 }
+
+message GitRepo {
+  string project_id = 1;
+  string name = 2;
+  // https://… sin credenciales.
+  string url = 3;
+  // Vacía = la rama por defecto del remoto.
+  string branch = 4;
+  string username = 5;
+  bool has_token = 6;
+  // Principio y final del token (ghp_…a1b2).
+  string token_hint = 7;
+  // Commit del remoto traído la última vez.
+  string last_commit = 8;
+  // Commit del workspace de esa importación.
+  string import_commit = 9;
+  google.protobuf.Timestamp last_ok_at = 10;
+  string last_error = 11;
+  google.protobuf.Timestamp updated_at = 12;
+}
+
+message ListGitReposRequest {
+  string project_id = 1;
+}
+
+message ListGitReposResponse {
+  repeated GitRepo repos = 1;
+}
+
+message SaveGitRepoRequest {
+  string project_id = 1;
+  string name = 2;
+  string url = 3;
+  string branch = 4;
+  string username = 5;
+  // Vacío al cambiar uno que ya existe: se queda el que tenía.
+  string token = 6;
+  bool clear_token = 7;
+  string requested_by = 8;
+}
+
+message GitRepoRequest {
+  string project_id = 1;
+  string name = 2;
+  string requested_by = 3;
+}
+
+message DeleteGitRepoResponse {}
 
 message ImportZipChunk {
   oneof payload {

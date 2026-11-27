@@ -3601,6 +3601,307 @@
         }
       }
     },
+    "/api/projects/{project_id}/git-repos": {
+      "get": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Los repositorios git del proyecto.",
+        "operationId": "list_git_repos",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitRepoList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Guarda un repositorio (no lo trae: eso es `sync`).",
+        "operationId": "create_git_repo",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitRepoIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitRepo"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/git-repos/{name}": {
+      "put": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Cambia un repositorio. Un token vacío conserva el que tenía.",
+        "operationId": "update_git_repo",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitRepoIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitRepo"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Borra el repositorio guardado (lo traído a `legacy/` se queda).",
+        "operationId": "delete_git_repo",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/git-repos/{name}/sync": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Trae la rama del repositorio a `legacy/<nombre>/` (sin historial) y hace\nel commit, como una importación de zip. El análisis se pide aparte.",
+        "operationId": "sync_git_repo",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/git-repos/{name}/test": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Comprueba que se llega al remoto, que las credenciales valen y que la\nrama existe. El resultado queda en `last_ok_at` o `last_error`.",
+        "operationId": "test_git_repo",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitRepo"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/graph": {
       "get": {
         "tags": [
@@ -6416,6 +6717,117 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "GitRepo": {
+        "type": "object",
+        "description": "Un repositorio guardado. El token no sale nunca.",
+        "required": [
+          "name",
+          "url",
+          "branch",
+          "username",
+          "has_token",
+          "token_hint",
+          "last_commit",
+          "import_commit",
+          "last_error"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string",
+            "description": "Vacía = la rama por defecto del remoto."
+          },
+          "has_token": {
+            "type": "boolean"
+          },
+          "import_commit": {
+            "type": "string",
+            "description": "Commit del workspace de esa importación."
+          },
+          "last_commit": {
+            "type": "string",
+            "description": "Commit del remoto traído la última vez."
+          },
+          "last_error": {
+            "type": "string",
+            "description": "El último error al usarlo (vacío si fue bien)."
+          },
+          "last_ok_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string",
+            "description": "También la carpeta: `legacy/<name>/`."
+          },
+          "token_hint": {
+            "type": "string",
+            "description": "Principio y final del token (`ghp_…a1b2`)."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "url": {
+            "type": "string",
+            "description": "`https://…`, sin credenciales."
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "GitRepoIn": {
+        "type": "object",
+        "required": [
+          "name",
+          "url"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "clear_token": {
+            "type": "boolean",
+            "description": "Quita el token guardado (repositorio público)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Minúsculas, números y guiones; empieza por una letra."
+          },
+          "token": {
+            "type": "string",
+            "description": "Token de acceso (PAT). Se guarda cifrado. Vacío al cambiar uno que\nexiste: se queda el que tenía."
+          },
+          "url": {
+            "type": "string",
+            "description": "`https://github.com/org/repo`."
+          },
+          "username": {
+            "type": "string",
+            "description": "Opcional: sin él se usa `x-access-token` (vale para GitHub)."
+          }
+        }
+      },
+      "GitRepoList": {
+        "type": "object",
+        "required": [
+          "repos"
+        ],
+        "properties": {
+          "repos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitRepo"
+            }
           }
         }
       },

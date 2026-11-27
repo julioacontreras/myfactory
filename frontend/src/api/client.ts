@@ -19,6 +19,8 @@ export type FileList = S["FileList"];
 export type FileEntry = S["FileEntry"];
 export type FileContent = S["FileContent"];
 export type Import = S["Import"];
+export type GitRepo = S["GitRepo"];
+export type GitRepoIn = S["GitRepoIn"];
 export type Rollback = S["Rollback"];
 export type Step = S["Step"];
 export type StepPage = S["StepPage"];
@@ -204,6 +206,15 @@ export const api = {
     form.append("file", file);
     return request<Import>("POST", `${p(id)}/import${qs({ name })}`, form);
   },
+  /** Repositorios git del proyecto. El token se guarda cifrado y no vuelve (solo `token_hint`). */
+  listGitRepos: (id: string) => request<{ repos: GitRepo[] }>("GET", `${p(id)}/git-repos`),
+  createGitRepo: (id: string, body: GitRepoIn) => request<GitRepo>("POST", `${p(id)}/git-repos`, body),
+  updateGitRepo: (id: string, name: string, body: GitRepoIn) =>
+    request<GitRepo>("PUT", `${p(id)}/git-repos/${enc(name)}`, body),
+  deleteGitRepo: (id: string, name: string) => request<void>("DELETE", `${p(id)}/git-repos/${enc(name)}`),
+  testGitRepo: (id: string, name: string) => request<GitRepo>("POST", `${p(id)}/git-repos/${enc(name)}/test`),
+  /** Trae la rama del repositorio a legacy/<name>/ (sin historial) y hace el commit. */
+  syncGitRepo: (id: string, name: string) => request<Import>("POST", `${p(id)}/git-repos/${enc(name)}/sync`),
   listFiles: (id: string, prefix = "", commit = "") =>
     request<FileList>("GET", `${p(id)}/files${qs({ prefix, commit })}`),
   readFile: (id: string, path: string, commit = "") =>

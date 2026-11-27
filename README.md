@@ -40,13 +40,13 @@ Instalaciones existentes: ejecuta `scripts/setup.sh` (añade `VALIDATION_DB_PASS
 
 El workspace de un proyecto es un solo repositorio git:
 
-- `legacy/<importación>/`: cada zip importado. Nadie escribe ahí después de importar.
+- `legacy/<importación>/`: cada zip importado o repositorio git traído (Analyze → Source). Un repositorio se guarda con su URL HTTPS, su rama y, si es privado, un token de acceso cifrado con la clave de conectores (no vuelve a salir); traerlo copia su rama sin historial ni `.git`, con los mismos filtros y límites que un zip. Nadie escribe ahí después de importar.
 - `<módulo>/`: una carpeta por módulo. Si el módulo sale de un análisis, se migra o se importa:
   - Migrar: la carpeta empieza vacía; sus reglas se extraen de `legacy/`, se aprueban y el código se genera desde ellas.
   - Importar tal cual: la carpeta empieza con una copia de su código de `legacy/` y se queda con él. No tiene reglas ni se genera; solo se prepara su Docker para desplegarlo con Ship.
 - Un módulo también se importa sin legacy (Code → Modules → «Importar módulo»): el zip es su código y va directo a `<módulo>/`, sin migrar. Se analiza su carpeta (el resumen queda en el módulo) y se prepara su Docker para Ship. No tiene reglas ni se genera.
 
-Un módulo se crea desde Analyze (el análisis lo propone y la persona pone el nombre) o a mano desde la pestaña Modules de Code. Plan, Code y Tracking trabajan sobre el módulo elegido en el selector. Los agentes leen todo el repositorio, pero solo escriben en la carpeta de su módulo.
+Analyze tiene tres pestañas, con su progreso dibujado encima: Source (traer el código), Analyze (el análisis y su informe) y Code (los módulos que propone). Un módulo se crea desde Analyze → Code (el análisis lo propone y la persona pone el nombre) o a mano desde la pestaña Modules de Code. Plan, Code y Tracking trabajan sobre el módulo elegido en el selector. Los agentes leen todo el repositorio, pero solo escriben en la carpeta de su módulo.
 
 | Pieza | Qué hace |
 |---|---|

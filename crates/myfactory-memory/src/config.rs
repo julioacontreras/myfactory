@@ -34,6 +34,11 @@ pub struct Config {
     /// Clave privada age de los conectores (`CONNECTORS_AGE_KEY_FILE`): cifra
     /// y descifra sus URL. Sin ella no se pueden guardar conectores.
     pub connectors_key_file: Option<PathBuf>,
+    /// Admite remotos `file://` en los repositorios git. Solo para tests: en
+    /// producción solo se traen repositorios por HTTPS.
+    pub git_allow_file_urls: bool,
+    /// Tiempo máximo de un `git clone` o `git ls-remote` de un remoto.
+    pub git_remote_timeout: Duration,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -81,6 +86,8 @@ impl Config {
             data_dir: workspaces.join("data"),
             dump_max_bytes: 5 * 1024 * 1024 * 1024,
             connectors_key_file: None,
+            git_allow_file_urls: false,
+            git_remote_timeout: Duration::from_secs(600),
         }
     }
 
@@ -89,7 +96,8 @@ impl Config {
     /// `WORKTREE_MAX_TTL_SECONDS`, `ZIP_MAX_BYTES`, `ZIP_MAX_TOTAL_BYTES`,
     /// `ZIP_MAX_FILE_BYTES`, `ZIP_MAX_FILES`, `READ_MAX_BYTES` y
     /// `LLM_DEFAULTS_FILE` (si no, los incluidos en el binario),
-    /// `PG_RESTORE_BIN`, `PG_RESTORE_TIMEOUT_SECONDS`, `DATABASE_DUMP_MAX_BYTES` y
+    /// `PG_RESTORE_BIN`, `PG_RESTORE_TIMEOUT_SECONDS`, `DATABASE_DUMP_MAX_BYTES`,
+    /// `GIT_REMOTE_TIMEOUT_SECONDS` y
     /// `CONNECTORS_AGE_KEY_FILE`.
     pub fn from_env() -> anyhow::Result<Self> {
         let workspaces =
@@ -124,6 +132,9 @@ impl Config {
         }
         if let Some(v) = env_u64("PG_RESTORE_TIMEOUT_SECONDS")? {
             c.pg_restore.timeout = Duration::from_secs(v);
+        }
+        if let Some(v) = env_u64("GIT_REMOTE_TIMEOUT_SECONDS")? {
+            c.git_remote_timeout = Duration::from_secs(v);
         }
         if let Some(v) = env_u64("DATABASE_DUMP_MAX_BYTES")? {
             c.dump_max_bytes = v;

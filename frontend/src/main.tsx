@@ -8,6 +8,9 @@ import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 import { Layout } from "./components/Layout";
 import { Analyze } from "./pages/Analyze";
+import { AnalysisTab } from "./components/analyze/AnalysisTab";
+import { CodeTab } from "./components/analyze/CodeTab";
+import { SourceTab } from "./components/analyze/SourceTab";
 import { Databases } from "./pages/Databases";
 import { Code, CodeGraphTab, CodeWorkspace } from "./pages/Code";
 import { ModulePage, ModulesRedirect, PlanRedirect } from "./pages/ModulePlan";
@@ -27,7 +30,15 @@ const router = createBrowserRouter([
     element: <Layout />,
     children: [
       { index: true, element: <Navigate to="analyze" replace /> },
-      { path: "analyze", element: <Analyze /> },
+      {
+        path: "analyze",
+        element: <Analyze />,
+        children: [
+          { index: true, element: <SourceTab /> },
+          { path: "analysis", element: <AnalysisTab /> },
+          { path: "code", element: <CodeTab /> },
+        ],
+      },
       { path: "database", element: <Databases /> },
       {
         path: "code",

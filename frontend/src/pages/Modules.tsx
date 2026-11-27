@@ -344,7 +344,7 @@ export function Modules() {
                 to={`/p/${project.id}/analyze`}
                 className="text-link hover:underline"
               >
-                importa un zip en Analyze
+                importa el código (zip o repositorio git) en Analyze
               </Link>
               : el análisis propone uno por cada parte que detecta.
             </p>

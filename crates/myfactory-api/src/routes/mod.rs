@@ -4,6 +4,7 @@ pub mod analysis;
 pub mod code;
 pub mod data;
 pub mod databases;
+pub mod git_repos;
 pub mod ir;
 pub mod logs;
 pub mod migration;

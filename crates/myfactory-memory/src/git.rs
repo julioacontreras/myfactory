@@ -36,7 +36,23 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_raw_env(dir, args, stdin, &[]).await
+}
+
+/// Como [`run_raw`], con variables de entorno extra (por ejemplo, la
+/// configuración de git por `GIT_CONFIG_*`, que no se ve en `ps`).
+pub async fn run_raw_env<I, S>(
+    dir: &Path,
+    args: I,
+    stdin: Option<&[u8]>,
+    env: &[(&str, &str)],
+) -> anyhow::Result<Output>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let mut cmd = Command::new("git");
+    cmd.envs(env.iter().copied());
     cmd.current_dir(dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
