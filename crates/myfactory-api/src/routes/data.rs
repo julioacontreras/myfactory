@@ -67,6 +67,18 @@ pub struct MigrateQuery {
     /// Términos que no se migran, separados por comas (se ignoran).
     #[serde(default)]
     skip: String,
+    /// Referencias (`<término>.<atributo>`, separadas por comas) cuyas filas
+    /// sin ella (apuntan a algo que no está) se quitan del servicio.
+    #[serde(default)]
+    drop: String,
+}
+
+fn csv(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -311,18 +323,17 @@ async fn sources(
             ));
         }
         let checks = match file(&checks_name) {
-            Some(f) if !f.truncated => {
-                serde_json::from_slice::<Checks>(&f.content)
-                    .map_err(|e| anyhow::anyhow!("{checks_name} de {db} no se entiende: {e}"))?
-                    .checks
-            }
-            _ => Vec::new(),
+            Some(f) if !f.truncated => serde_json::from_slice::<Checks>(&f.content)
+                .map_err(|e| anyhow::anyhow!("{checks_name} de {db} no se entiende: {e}"))?,
+            _ => Checks::default(),
         };
         out.push(Source {
             database: db,
             sql: String::from_utf8_lossy(&sql.content).into_owned(),
-            checks,
+            checks: checks.checks,
             skipped: Vec::new(),
+            refs: checks.refs,
+            drop: Vec::new(),
         });
     }
     Ok(out)
@@ -343,17 +354,12 @@ pub async fn migrate_service(
     Query(q): Query<MigrateQuery>,
 ) -> ApiResult<Json<MigrationRun>> {
     let module = module.trim().to_owned();
-    let skip: Vec<String> = q
-        .skip
-        .split(',')
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_owned)
-        .collect();
+    let skip = csv(&q.skip);
+    let drop = csv(&q.drop);
     let sources: Vec<_> = sources(&s, &project_id, &module)
         .await?
         .into_iter()
-        .map(|src| src.without(&skip))
+        .map(|src| src.without(&skip).dropping(&drop))
         .collect();
     let sources_json = serde_json::to_string(&sources).map_err(anyhow::Error::from)?;
     let report_json = if q.env == Env::Develop {

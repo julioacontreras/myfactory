@@ -6037,6 +6037,11 @@ export interface operations {
                 env?: string | null;
                 /** @description Términos que no se migran, separados por comas (se ignoran). */
                 skip?: string;
+                /**
+                 * @description Referencias (`<término>.<atributo>`, separadas por comas) cuyas filas
+                 *     sin ella (apuntan a algo que no está) se quitan del servicio.
+                 */
+                drop?: string;
             };
             header?: never;
             path: {

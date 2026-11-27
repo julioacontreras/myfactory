@@ -11,14 +11,17 @@
 //!    luego se renombra ([`renames`]). Los servicios generados tienen sus
 //!    tablas en su propio esquema, así que `public` no se usa; si tiene algo,
 //!    no se migra, para no mezclarlo con el legacy.
-//! 3. El script (una transacción; lo que ya está no se vuelve a copiar) y
-//!    los recuentos de `checks.json` (legacy contra servicio).
+//! 3. El script (una transacción; lo que ya está no se vuelve a copiar), las
+//!    filas sin referencia que se pidió quitar ([`Source::drop`]), los
+//!    recuentos de `checks.json` (legacy contra servicio) y las referencias
+//!    que no llevan a ninguna fila ([`RefCheck`]).
 //! 4. Se borran otra vez los esquemas `legacy__<bd>*`: en el servicio solo
 //!    quedan sus tablas.
 //!
 //! Lo usan la validación (develop, en el sandbox), memory (con un conector
 //! de servicio) y ship (el servidor del proyecto, por SSH). En el informe
-//! van recuentos y errores, nunca filas; los errores, sin la URL ([`scrub`]).
+//! van recuentos y errores, nunca filas (de las filas sin referencia, solo
+//! sus claves); los errores, sin la URL ([`scrub`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -74,11 +77,43 @@ pub struct Check {
     pub query: String,
 }
 
+/// Claves de ejemplo de las filas sin referencia que van en el informe.
+pub const ORPHAN_SAMPLE: usize = 1000;
+
+/// Una referencia (`ref`) de un término. El script solo la rellena si lleva
+/// a una fila del servicio: si no (la fila a la que apunta no está en el
+/// legacy, o no se migró), la fila se migra sin ella.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RefCheck {
+    pub term: String,
+    pub attribute: String,
+    /// El término al que apunta.
+    pub target: String,
+    pub legacy_table: String,
+    pub legacy_column: String,
+    /// Las filas legacy cuya referencia no lleva a ninguna fila del
+    /// servicio: `orphans` (bigint), y de las primeras [`ORPHAN_SAMPLE`],
+    /// `keys` (su `_key`) y `refs` (el valor legacy de la referencia), los
+    /// dos `text[]`.
+    pub query: String,
+    /// Quita esas filas del servicio (las que siguen sin la referencia).
+    pub delete: String,
+}
+
+impl RefCheck {
+    /// `<término>.<atributo>`.
+    pub fn id(&self) -> String {
+        format!("{}.{}", self.term, self.attribute)
+    }
+}
+
 /// `migration/<módulo>.checks.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Checks {
     #[serde(default)]
     pub checks: Vec<Check>,
+    #[serde(default)]
+    pub refs: Vec<RefCheck>,
 }
 
 /// Lo que se migra de una BD legacy a un servicio.
@@ -94,6 +129,13 @@ pub struct Source {
     /// recuentos ya no están en `sql` ni en `checks`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
+    /// Las referencias de los términos que copia el script.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<RefCheck>,
+    /// Referencias ([`RefCheck::id`]) cuyas filas sin ella se quitan del
+    /// servicio después del script.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drop: Vec<String>,
 }
 
 impl Source {
@@ -126,6 +168,18 @@ impl Source {
         }
         self.sql = sql;
         self.checks.retain(|c| !terms.contains(&c.term));
+        self.refs.retain(|r| !terms.contains(&r.term));
+        self
+    }
+
+    /// Quita del servicio las filas sin referencia de `refs` (ids
+    /// `<término>.<atributo>`; los que no son de este script no cuentan).
+    pub fn dropping(mut self, refs: &[String]) -> Self {
+        for id in refs {
+            if self.refs.iter().any(|r| r.id() == *id) && !self.drop.contains(id) {
+                self.drop.push(id.clone());
+            }
+        }
         self
     }
 
@@ -159,7 +213,39 @@ pub struct CheckResult {
     pub legacy_table: String,
     pub legacy: Option<i64>,
     pub service: Option<i64>,
+    /// Filas que se quitaron del servicio por no tener una referencia: el
+    /// recuento cuadra si `legacy` = `service` + `dropped`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dropped: i64,
     pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
+/// Una referencia con filas que no llevan a ninguna fila del servicio: se
+/// migraron sin ella (o se quitaron, si se pidió).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OrphanResult {
+    pub term: String,
+    pub attribute: String,
+    pub target: String,
+    pub legacy_table: String,
+    pub legacy_column: String,
+    /// Filas legacy con la referencia a algo que no está.
+    pub orphans: i64,
+    /// `_key` de las primeras [`ORPHAN_SAMPLE`].
+    #[serde(default)]
+    pub keys: Vec<String>,
+    /// El valor legacy de su referencia, por el mismo orden.
+    #[serde(default)]
+    pub refs: Vec<String>,
+    /// Filas quitadas del servicio en esta migración (se pidió quitarlas).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -186,6 +272,9 @@ pub struct DatabaseReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
     pub checks: Vec<CheckResult>,
+    /// Referencias con filas que no llevan a nada (no cuentan para `ok`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orphans: Vec<OrphanResult>,
     pub ms: i64,
 }
 
@@ -218,15 +307,15 @@ pub fn restore_warnings(stderr: &str) -> String {
     let mut by_extension = 0;
     // Cada error de pg_restore empieza por "pg_restore: error:"; sus líneas
     // siguientes (DETAIL, HINT, Command was) van con él.
-    for block in stderr.split("pg_restore: ").filter(|b| !b.trim().is_empty()) {
+    for block in stderr
+        .split("pg_restore: ")
+        .filter(|b| !b.trim().is_empty())
+    {
         let block = block.trim();
         if !block.starts_with("error:") && !block.starts_with("warning:") {
             continue;
         }
-        let names: Vec<String> = EXT
-            .captures_iter(block)
-            .map(|c| c[1].to_owned())
-            .collect();
+        let names: Vec<String> = EXT.captures_iter(block).map(|c| c[1].to_owned()).collect();
         if !names.is_empty() {
             extensions.extend(names);
             by_extension += 1;
@@ -441,18 +530,71 @@ mod run {
         Ok((tables, warnings))
     }
 
-    /// El script y, si fue bien, los recuentos.
-    pub async fn apply(url: &str, source: &Source) -> Result<Vec<CheckResult>, String> {
+    /// El script y, si fue bien, las filas sin referencia que se pidió
+    /// quitar, los recuentos y las referencias que no llevan a nada.
+    pub async fn apply(
+        url: &str,
+        source: &Source,
+    ) -> Result<(Vec<CheckResult>, Vec<OrphanResult>), String> {
         let mut conn = connect(url).await?;
         sqlx::raw_sql(sqlx::AssertSqlSafe(source.sql.clone()))
             .execute(&mut conn)
             .await
             .map_err(|e| script_error(&short(&scrub(&e.to_string(), url), 1000)))?;
+
+        let mut orphans = Vec::new();
+        let mut dropped: std::collections::BTreeMap<&str, i64> = Default::default();
+        for rc in &source.refs {
+            let mut r = OrphanResult {
+                term: rc.term.clone(),
+                attribute: rc.attribute.clone(),
+                target: rc.target.clone(),
+                legacy_table: rc.legacy_table.clone(),
+                legacy_column: rc.legacy_column.clone(),
+                ..Default::default()
+            };
+            if source.drop.contains(&rc.id()) {
+                match sqlx::query(sqlx::AssertSqlSafe(rc.delete.clone()))
+                    .execute(&mut conn)
+                    .await
+                {
+                    Ok(done) => {
+                        let n = done.rows_affected() as i64;
+                        *dropped.entry(rc.term.as_str()).or_default() += n;
+                        r.dropped = Some(n);
+                    }
+                    Err(e) => {
+                        r.error = Some(format!(
+                            "no se pudieron quitar: {}",
+                            short(&e.to_string(), 500)
+                        ));
+                    }
+                }
+            }
+            match sqlx::query_as::<_, (i64, Option<Vec<String>>, Option<Vec<String>>)>(
+                sqlx::AssertSqlSafe(rc.query.clone()),
+            )
+            .fetch_one(&mut conn)
+            .await
+            {
+                Ok((n, keys, refs)) => {
+                    r.orphans = n;
+                    r.keys = keys.unwrap_or_default();
+                    r.refs = refs.unwrap_or_default();
+                }
+                Err(e) => r.error = Some(short(&e.to_string(), 500)),
+            }
+            if r.orphans > 0 || r.error.is_some() || r.dropped.is_some_and(|n| n > 0) {
+                orphans.push(r);
+            }
+        }
+
         let mut out = Vec::new();
         for c in &source.checks {
             let mut r = CheckResult {
                 term: c.term.clone(),
                 legacy_table: c.legacy_table.clone(),
+                dropped: dropped.get(c.term.as_str()).copied().unwrap_or_default(),
                 ..Default::default()
             };
             match sqlx::query_as::<_, (i64, i64)>(sqlx::AssertSqlSafe(c.query.clone()))
@@ -460,7 +602,7 @@ mod run {
                 .await
             {
                 Ok((legacy, service)) => {
-                    r.ok = legacy == service;
+                    r.ok = legacy == service + r.dropped;
                     r.legacy = Some(legacy);
                     r.service = Some(service);
                 }
@@ -468,7 +610,7 @@ mod run {
             }
             out.push(r);
         }
-        Ok(out)
+        Ok((out, orphans))
     }
 
     /// Migra cada BD legacy de `sources` (con su copia en `dumps`, por el
@@ -507,9 +649,10 @@ mod run {
             }
             .await;
             match result {
-                Ok(checks) => {
+                Ok((checks, orphans)) => {
                     r.ok = checks.iter().all(|c| c.ok);
                     r.checks = checks;
+                    r.orphans = orphans;
                 }
                 Err(e) => {
                     r.failed_term =
@@ -596,7 +739,8 @@ pg_restore: warning: errors ignored on restore: 4\n";
             "la base de datos del servicio no tiene la extensión vector (4 errores): \
              no se cargan las tablas ni columnas que la usan"
         );
-        let other = "pg_restore: error: could not execute query: ERROR:  role \"x\" does not exist\n";
+        let other =
+            "pg_restore: error: could not execute query: ERROR:  role \"x\" does not exist\n";
         assert_eq!(
             restore_warnings(other),
             "error: could not execute query: ERROR:  role \"x\" does not exist"
@@ -606,7 +750,10 @@ pg_restore: warning: errors ignored on restore: 4\n";
     #[test]
     fn missing_table_says_what_to_do() {
         let e = script_error("relation \"auth.auth_user\" does not exist at line 1428");
-        assert!(e.starts_with("el servicio no tiene la tabla auth.auth_user"), "{e}");
+        assert!(
+            e.starts_with("el servicio no tiene la tabla auth.auth_user"),
+            "{e}"
+        );
         assert!(e.contains("Regenera su código"), "{e}");
         let e = script_error("relation \"legacy__maia.users\" does not exist");
         assert!(e.starts_with("la copia legacy no tiene"), "{e}");
@@ -628,6 +775,8 @@ pg_restore: warning: errors ignored on restore: 4\n";
             sql: sql.into(),
             checks: vec![check("user"), check("personal_info")],
             skipped: vec![],
+            refs: vec![],
+            drop: vec![],
         };
         assert_eq!(s.terms(), vec!["user", "personal_info"]);
         let s = s.without(&["personal_info".into(), "nada".into()]);

@@ -309,9 +309,13 @@ export const api = {
 
   /** Migrar: los datos legacy a la BD del servicio, con su migración de main
    *  y la copia con datos de cada BD legacy (develop o production). */
-  /** `skip`: términos que no se migran (se ignoran). */
-  migrateService: (id: string, module: string, env: DataEnv, skip: string[] = []) =>
-    request<MigrationRun>("POST", `${p(id)}/migration/${enc(module)}/migrate${qs({ env, skip: skip.join(",") })}`),
+  /** `skip`: términos que no se migran (se ignoran). `drop`: referencias
+   * (`<término>.<atributo>`) cuyas filas sin ella se quitan del servicio. */
+  migrateService: (id: string, module: string, env: DataEnv, skip: string[] = [], drop: string[] = []) =>
+    request<MigrationRun>(
+      "POST",
+      `${p(id)}/migration/${enc(module)}/migrate${qs({ env, skip: skip.join(","), drop: drop.join(",") })}`,
+    ),
 
   /** Las tablas de la BD de un servicio, en vivo y en solo lectura:
    *  develop = la de la última validación; production = la del servidor

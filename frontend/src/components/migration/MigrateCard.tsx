@@ -16,7 +16,25 @@ type CheckResult = {
   legacy_table: string;
   legacy: number | null;
   service: number | null;
+  /** Filas quitadas por no tener una referencia. */
+  dropped?: number;
   ok: boolean;
+  error?: string;
+};
+/** Una referencia con filas legacy que apuntan a algo que no está. */
+type OrphanResult = {
+  term: string;
+  attribute: string;
+  target: string;
+  legacy_table: string;
+  legacy_column: string;
+  orphans: number;
+  /** `_key` de las primeras (hasta 1000). */
+  keys: string[];
+  /** Su valor legacy de la referencia, por el mismo orden. */
+  refs: string[];
+  /** Quitadas del servicio en esta migración. */
+  dropped?: number;
   error?: string;
 };
 type DatabaseReport = {
@@ -30,6 +48,7 @@ type DatabaseReport = {
   /** Términos que no se migraron porque se ignoraron. */
   skipped?: string[];
   checks: CheckResult[];
+  orphans?: OrphanResult[];
   ms: number;
 };
 type Report = { ok: boolean; databases: DatabaseReport[] };
@@ -133,7 +152,12 @@ export function MigrateCard({
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   // Tablas (términos) que no se migran: se ignoran con «Ignorar y continuar».
   const [skip, setSkip] = useState<string[]>([]);
-  useEffect(() => setSkip([]), [module]);
+  // Referencias cuyas filas sin ella se quitan: «Quitar esas filas».
+  const [drop, setDrop] = useState<string[]>([]);
+  useEffect(() => {
+    setSkip([]);
+    setDrop([]);
+  }, [module]);
   const running = outcome?.state === "running";
 
   const blocked: string | null =
@@ -147,12 +171,14 @@ export function MigrateCard({
             : null
       : null;
 
-  const migrate = async (skipped: string[] = skip, ask = true) => {
+  const migrate = async (skipped: string[] = skip, ask = true, dropped: string[] = drop) => {
     const where =
       env === "production"
         ? `en PRODUCCIÓN (${hasServiceConnector ? "la base de datos de su conector" : "la base de datos del servidor"})`
         : "en develop (la base de datos de la última validación, en el sandbox)";
-    const without = skipped.length ? ` Sin migrar: ${skipped.join(", ")}.` : "";
+    const without =
+      (skipped.length ? ` Sin migrar: ${skipped.join(", ")}.` : "") +
+      (dropped.length ? ` Se quitan las filas sin referencia de: ${dropped.join(", ")}.` : "");
     if (
       (ask || env === "production") &&
       !window.confirm(
@@ -163,7 +189,7 @@ export function MigrateCard({
     setOutcome({ state: "running" });
     onState({ state: "running", env });
     try {
-      const r = await api.migrateService(projectId, module, env, skipped);
+      const r = await api.migrateService(projectId, module, env, skipped, dropped);
       const report = r.report as unknown as Report;
       setOutcome({ state: "done", report });
       onState({ state: "done", env, ok: report.ok });
@@ -246,6 +272,26 @@ export function MigrateCard({
           ))}
         </div>
       )}
+      {drop.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted">Se quitan las filas sin referencia de:</span>
+          {drop.map((r) => (
+            <span key={r} className="inline-flex items-center gap-1 rounded bg-elevated px-2 py-0.5 font-mono text-xs">
+              {r}
+              <button
+                type="button"
+                className="text-muted hover:text-danger"
+                title={`Dejar de quitarlas (las ya quitadas vuelven al migrar otra vez)`}
+                aria-label={`Dejar de quitar las filas sin ${r}`}
+                disabled={running}
+                onClick={() => setDrop(drop.filter((x) => x !== r))}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       {outcome && (
         <div className="mt-4">
           <ServiceOutcome
@@ -256,6 +302,11 @@ export function MigrateCard({
               const next = [...new Set([...skip, term])];
               setSkip(next);
               void migrate(next, false);
+            }}
+            onDrop={(ref) => {
+              const next = [...new Set([...drop, ref])];
+              setDrop(next);
+              void migrate(skip, true, next);
             }}
           />
         </div>
@@ -417,12 +468,17 @@ function ServiceOutcome({
   outcome,
   busy,
   onIgnore,
+  onDrop,
 }: {
   name: string;
   outcome: Outcome;
   busy: boolean;
   onIgnore: (term: string) => void;
+  onDrop: (ref: string) => void;
 }) {
+  const pendingOrphans =
+    outcome.state === "done" &&
+    outcome.report.databases.some((d) => (d.orphans ?? []).some((o) => o.orphans > 0 && !o.dropped));
   const badge =
     outcome.state === "waiting"
       ? ["en cola", "bg-elevated text-muted"]
@@ -430,7 +486,9 @@ function ServiceOutcome({
         ? ["migrando…", "bg-primary/15 text-link"]
         : outcome.state === "failed" || !outcome.report.ok
           ? ["con errores", "bg-danger/15 text-danger"]
-          : ["migrado", "bg-ok/15 text-ok"];
+          : pendingOrphans
+            ? ["migrado con avisos", "bg-warn/15 text-warn"]
+            : ["migrado", "bg-ok/15 text-ok"];
   return (
     <div className="rounded-lg border border-line px-4 py-3">
       <div className="flex items-center gap-2">
@@ -485,15 +543,111 @@ function ServiceOutcome({
                       <td className="py-1 pr-3 text-right">{c.legacy ?? "—"}</td>
                       <td className="py-1 pr-3 text-right">{c.service ?? "—"}</td>
                       <td className={`py-1 ${c.ok ? "text-ok" : "text-danger"}`}>
-                        {c.error ?? (c.ok ? "iguales" : "distintas")}
+                        {c.error ?? (c.ok ? (c.dropped ? `cuadran · ${c.dropped} quitadas por no tener referencia` : "iguales") : "distintas")}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             )}
+            {(d.orphans ?? []).map((o) => (
+              <Orphans
+                key={`${o.term}.${o.attribute}`}
+                o={o}
+                total={d.checks.find((c) => c.term === o.term)?.legacy ?? null}
+                database={d.database}
+                busy={busy}
+                onDrop={onDrop}
+              />
+            ))}
           </div>
         ))}
+    </div>
+  );
+}
+
+const fmt = (n: number) => n.toLocaleString("es-ES");
+
+/** CSV con las filas sin referencia: su clave y a qué apuntaban. */
+function downloadOrphans(o: OrphanResult, database: string) {
+  const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const lines = [`_key,${cell(o.legacy_column)}`, ...o.keys.map((k, i) => `${cell(k)},${cell(o.refs[i] ?? "")}`)];
+  const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${database}-${o.term}.${o.attribute}-sin-referencia.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/** Una referencia con filas que apuntan a algo que no está: se migraron sin
+ * ella. Se pueden dejar así, quitar del servicio o descargar para revisarlas. */
+function Orphans({
+  o,
+  total,
+  database,
+  busy,
+  onDrop,
+}: {
+  o: OrphanResult;
+  total: number | null;
+  database: string;
+  busy: boolean;
+  onDrop: (ref: string) => void;
+}) {
+  const [kept, setKept] = useState(false);
+  const id = `${o.term}.${o.attribute}`;
+  const rows = `${fmt(o.orphans)}${total != null ? ` de ${fmt(total)}` : ""} filas`;
+  const sample = o.refs.slice(0, 3).join(", ") + (o.orphans > 3 ? ", …" : "");
+  const partial = o.keys.length < o.orphans;
+
+  if (o.error) {
+    return (
+      <p className="mt-2 text-danger">
+        <span className="font-mono">{id}</span>: {o.error}
+      </p>
+    );
+  }
+  if (o.dropped != null) {
+    return (
+      <p className="mt-2 text-muted">
+        <span className="font-mono">{id}</span>: se quitaron {fmt(o.dropped)} filas del servicio porque apuntaban a{" "}
+        <span className="font-mono">{o.target}</span> que no existe en el legacy.
+      </p>
+    );
+  }
+  const download = (
+    <Button variant="secondary" onClick={() => downloadOrphans(o, database)}>
+      Descargar la lista{partial ? ` (primeras ${fmt(o.keys.length)})` : ""}
+    </Button>
+  );
+  if (kept) {
+    return (
+      <div className="mt-2 flex items-center gap-3 text-warn">
+        <p className="min-w-0 flex-1">
+          <span className="font-mono">{id}</span>: {rows} migradas sin {o.target}.
+        </p>
+        {download}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2">
+      <p className="text-warn">
+        <span className="font-mono">{id}</span> — {rows} apuntan a {o.target === o.term ? "otra fila" : `un ${o.target}`}{" "}
+        que no existe en el legacy (<span className="font-mono">{o.legacy_column}</span>: {sample}). Se han migrado sin{" "}
+        {o.target} (<span className="font-mono">{o.attribute}</span> vacío).
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button variant="secondary" disabled={busy} onClick={() => setKept(true)}>
+          Dejarlas así
+        </Button>
+        <Button variant="danger" disabled={busy} onClick={() => onDrop(id)}>
+          Quitar esas {fmt(o.orphans)} filas
+        </Button>
+        {download}
+      </div>
     </div>
   );
 }

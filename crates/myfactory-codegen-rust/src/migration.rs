@@ -13,6 +13,11 @@
 //!   que llega nulo toma el valor por defecto de la columna.
 //! - En orden de dependencias (los `ref` primero) y repetible: lo que ya
 //!   está (`_key`) no se vuelve a copiar.
+//! - Los `ref` no van en el `INSERT`: al final, un `UPDATE` por `ref` los
+//!   rellena solo donde llevan a una fila del servicio y siguen vacíos. Una
+//!   fila legacy que apunta a algo que no está (o a un término que se ignoró)
+//!   se migra sin la referencia en vez de hacer fallar el script; `refs`
+//!   cuenta esas filas y sabe quitarlas, si se pide.
 //!
 //! Lo que no se puede sacar solo (un término sin tabla, un atributo sin
 //! columna, una lista de `ref`, una FK compuesta) va en `pending`.
@@ -39,6 +44,9 @@ pub struct Migration {
     pub pending: Vec<String>,
     /// Recuentos que deben coincidir después de migrar.
     pub checks: Vec<RowCheck>,
+    /// Las referencias que rellena el script, para contar las filas que se
+    /// quedaron sin ella.
+    pub refs: Vec<RefCheck>,
 }
 
 /// Las filas de una tabla legacy y las de su término en el servicio.
@@ -52,7 +60,8 @@ pub struct RowCheck {
 }
 
 impl Migration {
-    /// `migration/<módulo>.checks.json`: `{"checks": [{term, legacy_table, query}]}`.
+    /// `migration/<módulo>.checks.json`: `{"checks": [{term, legacy_table,
+    /// query}], "refs": [RefCheck]}`.
     pub fn checks_json(&self) -> String {
         let checks: Vec<serde_json::Value> = self
             .checks
@@ -65,8 +74,10 @@ impl Migration {
                 })
             })
             .collect();
-        let mut s = serde_json::to_string_pretty(&serde_json::json!({ "checks": checks }))
-            .expect("JSON válido");
+        let mut s = serde_json::to_string_pretty(
+            &serde_json::json!({ "checks": checks, "refs": self.refs }),
+        )
+        .expect("JSON válido");
         s.push('\n');
         s
     }
@@ -75,6 +86,7 @@ impl Migration {
 /// Esquema en el que se lee el esquema `schema` de la BD legacy `db` (está
 /// en dbschema, que también migra).
 pub use myfactory_dbschema::migrate::legacy_schema;
+use myfactory_dbschema::migrate::{ORPHAN_SAMPLE, RefCheck};
 
 fn cast(ty: &IrType) -> String {
     match ty {
@@ -145,6 +157,7 @@ pub fn migration_sql(
     let from = if db.is_empty() { "legacy" } else { db };
     let schema = q(&crate_name(&ir.module));
     let mut m = Migration::default();
+    let mut fixups: Vec<String> = Vec::new();
     let mut with_table: Vec<&TypeDef> = Vec::new();
     for t in &ir.types {
         let Some(term) = vocabulary.terms.iter().find(|x| x.id == t.term) else {
@@ -241,12 +254,26 @@ pub fn migration_sql(
                 continue;
             }
             let src_col = format!("l.{}", q(column));
+            if let IrType::Ref(to) = &f.ty {
+                let (fixup, check) = reference(RefSql {
+                    schema: &schema,
+                    term: &t.term,
+                    attribute: &f.name,
+                    target: to,
+                    src: &src,
+                    key: &vals[0],
+                    legacy_table: lt.id(),
+                    column,
+                });
+                fixups.push(fixup);
+                m.refs.push(check);
+                continue;
+            }
             let (target, value) = match &f.ty {
-                IrType::Ref(_) => (format!("{}_key", f.name), format!("{src_col}::text")),
                 IrType::Enum(_) => (f.name.clone(), format!("lower({src_col}::text)")),
                 ty => (f.name.clone(), format!("{src_col}::{}", cast(ty))),
             };
-            let value = if !f.optional && !matches!(f.ty, IrType::Ref(_) | IrType::List(_)) {
+            let value = if !f.optional && !matches!(f.ty, IrType::List(_)) {
                 format!("COALESCE({value}, {})", sql_default(ir, &f.ty))
             } else {
                 value
@@ -280,8 +307,83 @@ pub fn migration_sql(
             q("_key")
         );
     }
+    if !fixups.is_empty() {
+        m.sql.push_str(
+            "\n-- Referencias: solo las que llevan a una fila del servicio. Las demás se quedan\n\
+             -- vacías; Migrar dice cuántas son y puede quitar esas filas.\n",
+        );
+        for f in &fixups {
+            m.sql.push_str(f);
+        }
+    }
     m.sql.push_str("\nCOMMIT;\n");
     m
+}
+
+/// Lo que hace falta para el SQL de un `ref`.
+struct RefSql<'a> {
+    /// El esquema del servicio, ya entre comillas.
+    schema: &'a str,
+    term: &'a str,
+    attribute: &'a str,
+    target: &'a str,
+    /// La tabla legacy, ya entre comillas (se lee como `l`).
+    src: &'a str,
+    /// El `_key` de la fila, de `l`.
+    key: &'a str,
+    legacy_table: String,
+    column: &'a str,
+}
+
+/// El `UPDATE` que rellena un `ref` y su [`RefCheck`].
+fn reference(r: RefSql<'_>) -> (String, RefCheck) {
+    let RefSql {
+        schema,
+        term,
+        attribute,
+        target,
+        src,
+        key,
+        ..
+    } = r;
+    let col = format!("l.{}", q(r.column));
+    let svc_col = q(&format!("{attribute}_key"));
+    let table = format!("{schema}.{}", q(term));
+    let target_table = format!("{schema}.{}", q(target));
+    let exists = format!(
+        "SELECT 1 FROM {target_table} AS r WHERE r.{} = {col}::text",
+        q("_key")
+    );
+    let fixup = format!(
+        "\n-- {term}.{attribute} → {target}\nUPDATE {table} AS s\nSET {svc_col} = {col}::text\n\
+         FROM {src} AS l\nWHERE s.{k} = {key} AND s.{svc_col} IS NULL AND {col} IS NOT NULL\n  \
+         AND EXISTS ({exists});\n",
+        k = q("_key"),
+    );
+    let query = format!(
+        "SELECT count(*) AS orphans, \
+         (array_agg({key} ORDER BY {key}))[1:{ORPHAN_SAMPLE}] AS keys, \
+         (array_agg({col}::text ORDER BY {key}))[1:{ORPHAN_SAMPLE}] AS refs \
+         FROM {src} AS l WHERE {col} IS NOT NULL AND NOT EXISTS ({exists})"
+    );
+    let delete = format!(
+        "DELETE FROM {table} AS s USING {src} AS l \
+         WHERE s.{k} = {key} AND s.{svc_col} IS NULL AND {col} IS NOT NULL \
+         AND NOT EXISTS ({exists})",
+        k = q("_key"),
+    );
+    (
+        fixup,
+        RefCheck {
+            term: term.to_owned(),
+            attribute: attribute.to_owned(),
+            target: target.to_owned(),
+            legacy_table: r.legacy_table,
+            legacy_column: r.column.to_owned(),
+            query,
+            delete,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -342,9 +444,36 @@ mod tests {
                     .unwrap(),
             "{sql}"
         );
-        assert!(sql.contains("INSERT INTO \"tienda_pedidos\".\"order\" (\"_key\", \"customer_key\", \"total\", \"status\")"), "{sql}");
+        // El ref no va en el INSERT: se rellena al final, si lleva a algo.
+        assert!(
+            sql.contains(
+                "INSERT INTO \"tienda_pedidos\".\"order\" (\"_key\", \"total\", \"status\")"
+            ),
+            "{sql}"
+        );
         assert!(sql.contains("SELECT l.\"id\"::text"), "{sql}");
-        assert!(sql.contains("l.\"customer_id\"::text"), "{sql}");
+        let update = sql
+            .find("UPDATE \"tienda_pedidos\".\"order\" AS s\nSET \"customer_key\" = l.\"customer_id\"::text")
+            .expect(sql);
+        assert!(update > sql.rfind("INSERT INTO").unwrap(), "{sql}");
+        assert!(
+            sql.contains("AND EXISTS (SELECT 1 FROM \"tienda_pedidos\".\"customer\" AS r WHERE r.\"_key\" = l.\"customer_id\"::text)"),
+            "{sql}"
+        );
+        assert_eq!(m.refs.len(), 1, "{:?}", m.refs);
+        let r = &m.refs[0];
+        assert_eq!(r.id(), "order.customer");
+        assert_eq!(
+            (r.target.as_str(), r.legacy_column.as_str()),
+            ("customer", "customer_id")
+        );
+        assert!(r.query.contains("NOT EXISTS"), "{}", r.query);
+        assert!(
+            r.delete
+                .starts_with("DELETE FROM \"tienda_pedidos\".\"order\" AS s"),
+            "{}",
+            r.delete
+        );
         assert!(sql.contains("COALESCE(l.\"total\"::numeric, 0)"), "{sql}");
         assert!(
             sql.contains("COALESCE(lower(l.\"status\"::text), 'draft')"),
@@ -369,6 +498,7 @@ mod tests {
         );
         let json: serde_json::Value = serde_json::from_str(&m.checks_json()).unwrap();
         assert_eq!(json["checks"].as_array().unwrap().len(), 3);
+        assert_eq!(json["refs"][0]["term"], "order");
         assert!(
             m.pending
                 .iter()
