@@ -11,6 +11,9 @@ import { isUntouchedTemplate, planTemplate } from "../lib/planTemplates";
 import { MODULE_KIND_LABEL, moduleNameError, type ProposedModule } from "../lib/report";
 import { Button, Card, ErrorText, inputClass } from "./ui";
 
+/** Tipo con el que empieza cada propuesta, sea cual sea el que detecte el análisis. */
+const DEFAULT_KIND: ModuleKind = "service";
+
 type Draft = { name: string; kind: ModuleKind; skip: boolean; plan: string; imported: boolean };
 
 export function ProposedModules({
@@ -36,7 +39,7 @@ export function ProposedModules({
   const existing = useMemo(() => new Map(modules.map((m) => [m.source_path, m])), [modules]);
   const pending = proposed.filter((p) => !existing.has(p.source_path));
   const draft = (p: ProposedModule): Draft =>
-    drafts[p.source_path] ?? { name: "", kind: p.kind, skip: false, plan: planTemplate(p.kind, ""), imported: false };
+    drafts[p.source_path] ?? { name: "", kind: DEFAULT_KIND, skip: false, plan: planTemplate(DEFAULT_KIND, ""), imported: false };
   const set = (p: ProposedModule, patch: Partial<Draft>) =>
     setDrafts((d) => ({ ...d, [p.source_path]: { ...draft(p), ...patch } }));
   // La plantilla sigue al nombre y al tipo mientras no se haya tocado.
