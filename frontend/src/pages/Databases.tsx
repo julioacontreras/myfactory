@@ -603,15 +603,15 @@ function SplitCard({
   report,
   db,
   modules,
-  services,
+  linkModule,
   onSaved,
 }: {
   projectId: string;
   report: DbReport;
   db: Database;
   modules: string[];
-  /** Módulos para «Linkar tablas»: primero los servicios internos. */
-  services: string[];
+  /** El módulo elegido arriba en Migrate: «Linkar tablas» propone las suyas. */
+  linkModule: string;
   onSaved: (d: Database) => void;
 }) {
   const saved = (db.split as Split | null | undefined) ?? null;
@@ -625,12 +625,8 @@ function SplitCard({
   } | null>(null);
   useEffect(() => setSplit(initialSplit(report, saved)), [report, saved]);
   useEffect(() => setCheck(null), [db.name]);
-  const [linkModule, setLinkModule] = useState(services[0] ?? "");
-  useEffect(() => {
-    if (!services.includes(linkModule)) setLinkModule(services[0] ?? "");
-  }, [services, linkModule]);
   const [linked, setLinked] = useState<TableLinks | null>(null);
-  useEffect(() => setLinked(null), [db.name]);
+  useEffect(() => setLinked(null), [db.name, linkModule]);
 
   const cross = useMemo(
     () => crossFks(report.schema, split),
@@ -807,27 +803,13 @@ function SplitCard({
         </p>
       )}
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-muted">Tablas que necesita</span>
-        <select
-          aria-label="Servicio para linkar tablas"
-          className={`${inputClass} w-56`}
-          value={linkModule}
-          onChange={(e) => setLinkModule(e.target.value)}
-          disabled={busy || services.length === 0}
-        >
-          {services.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
         <Button
           variant="secondary"
           onClick={linkTables}
           disabled={busy || !linkModule}
-          title="Mira qué términos lee y escribe su IR y propone las tablas de esta base de datos de las que salen"
+          title={`Mira qué términos lee y escribe la IR de ${linkModule} y propone las tablas de esta base de datos de las que salen`}
         >
-          Linkar tablas
+          Linkar tablas de {linkModule}
         </Button>
       </div>
       {linked && <LinkSummary links={linked} />}
@@ -1590,7 +1572,7 @@ export function Databases() {
             databases={dbs}
             onImported={imported}
             onDatabasesChanged={() => loadList().catch((e: Error) => setError(e.message))}
-            reparto={
+            reparto={(selectedModule) => (
               <>
                 <h2 className="pt-4 text-lg font-semibold">Reparto de cada base de datos legacy</h2>
                 <p className="-mt-4 text-sm text-muted">
@@ -1605,15 +1587,12 @@ export function Databases() {
                     report={report}
                     db={db}
                     modules={modules.map((m) => m.name)}
-                    services={[
-                      ...modules.filter((m) => m.kind === "service"),
-                      ...modules.filter((m) => m.kind !== "service"),
-                    ].map((m) => m.name)}
+                    linkModule={selectedModule}
                     onSaved={savedDb}
                   />
                 )}
               </>
-            }
+            )}
           />
         )}
       </div>

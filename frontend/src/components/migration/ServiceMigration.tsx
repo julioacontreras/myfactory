@@ -45,8 +45,8 @@ export function ServiceMigration({
   steps: Step[];
   /** Las BD legacy (reparto aprobado, copia con datos, migración escrita). */
   databases: Database[];
-  /** El reparto de cada BD legacy (de la página): va en Configurar. */
-  reparto: ReactNode;
+  /** El reparto de cada BD legacy (de la página), para el módulo elegido arriba: va en Configurar. */
+  reparto: (module: string) => ReactNode;
   onImported: (name: string, a: Analysis) => void;
   onDatabasesChanged: () => void;
 }) {
@@ -362,7 +362,7 @@ export function ServiceMigration({
                 .catch((e: Error) => setError(e.message));
             }}
           />
-          {reparto}
+          {reparto(module)}
         </>
       )}
       {shown === "link" && mig && link && (
