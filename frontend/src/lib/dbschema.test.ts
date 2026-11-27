@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   acceptSuggestion,
+  applyLink,
   byOwner,
   hasPendingSuggestion,
   crossFks,
@@ -145,6 +146,47 @@ describe("propuestas de la IA", () => {
     expect(acceptSuggestion(withAi).tables.slice(1)).toEqual(
       withAi.tables.slice(1),
     );
+  });
+});
+
+describe("linkar tablas desde la IR", () => {
+  const split: Split = {
+    version: "dbschema/v1",
+    tables: [
+      { table: "public.bookings", owner: null, status: "unowned", confidence: "low", reason: "" },
+      { table: "public.slots", owner: "agenda", status: "owned", confidence: "high", reason: "" },
+      { table: "public.rooms", owner: "bookings", status: "manual", confidence: "high", reason: "" },
+      { table: "public.users", owner: "auth", status: "owned", confidence: "high", reason: "" },
+    ],
+  };
+  const links = {
+    module: "bookings",
+    tables: [
+      { table: "public.bookings", role: "own" as const, reason: "escribe booking" },
+      { table: "public.slots", role: "own" as const, reason: "escribe slot", current_owner: "agenda" },
+      { table: "public.rooms", role: "read" as const, reason: "lee room", current_owner: "bookings" },
+    ],
+  };
+
+  it("propone el módulo sin cambiar dueños y avisa del dueño actual", () => {
+    const s = applyLink(split, links);
+    expect(s.tables.map((t) => t.owner)).toEqual([null, "agenda", "bookings", "auth"]);
+    expect(s.tables[0]?.suggestion).toEqual({
+      owner: "bookings",
+      reason: "escribe booking",
+      by: "ir",
+    });
+    expect(s.tables[1]?.suggestion?.reason).toContain("hoy es de agenda");
+    // Ya es suya, y la que no necesita no se toca.
+    expect(s.tables[2]).toEqual(split.tables[2]);
+    expect(s.tables[3]).toEqual(split.tables[3]);
+  });
+
+  it("al aceptar todas pasan al módulo", () => {
+    const s = acceptSuggestion(applyLink(split, links));
+    expect(s.tables[0]).toMatchObject({ owner: "bookings", status: "manual" });
+    expect(s.tables[0]?.reason).toContain("propuesta de la IR");
+    expect(s.tables[1]?.owner).toBe("bookings");
   });
 });
 

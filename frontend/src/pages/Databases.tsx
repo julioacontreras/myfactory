@@ -13,6 +13,7 @@ import {
   type Database,
   type DatabaseComparison,
   type LegacyDatabase,
+  type TableLinks,
 } from "../api/client";
 import type { ProjectContext } from "../components/Layout";
 import { ServiceData } from "../components/data/ServiceData";
@@ -45,6 +46,7 @@ import {
   type SplitCheck,
   type SplitIssue,
   acceptSuggestion,
+  applyLink,
   hasPendingSuggestion,
 } from "../lib/dbschema";
 import { ANALYSIS_STATUS } from "../lib/report";
@@ -541,17 +543,61 @@ function VerifyPanel({ check, stale }: { check: SplitCheck; stale: boolean }) {
   );
 }
 
+/** Lo que encontró «Linkar tablas» para un servicio. */
+function LinkSummary({ links }: { links: TableLinks }) {
+  const conflicts = links.tables.filter(
+    (t) => t.current_owner && t.current_owner !== links.module,
+  );
+  const mine = links.tables.filter((t) => t.current_owner === links.module);
+  return (
+    <div className="mb-3 rounded bg-elevated px-3 py-2 text-sm">
+      <p>
+        <span className="font-medium">{links.module}</span>:{" "}
+        {links.tables.length === 0
+          ? "ninguna tabla de esta base de datos encaja con sus términos."
+          : `${links.tables.length - mine.length} tablas propuestas`}
+        {conflicts.length > 0 &&
+          ` (${conflicts.length} hoy de otro servicio: ${conflicts
+            .map((t) => `${t.table} de ${t.current_owner}`)
+            .join(", ")})`}
+        {mine.length > 0 && `, ${mine.length} ya suyas`}. Revísalas con
+        «Aceptar» y guarda.
+      </p>
+      {!links.has_ir && (
+        <p className="text-warn">
+          Sus reglas no bajan a IR: no se sabe qué escribe y todo cuenta como
+          lectura.
+        </p>
+      )}
+      {links.cross_reads.length > 0 && (
+        <p className="text-muted">
+          Lee de otros servicios (por su contrato):{" "}
+          {links.cross_reads.map((c) => `${c.table} de ${c.owner}`).join(", ")}
+        </p>
+      )}
+      {links.unmatched_terms.length > 0 && (
+        <p className="text-muted">
+          Términos sin tabla aquí: {links.unmatched_terms.join(", ")}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function SplitCard({
   projectId,
   report,
   db,
   modules,
+  services,
   onSaved,
 }: {
   projectId: string;
   report: DbReport;
   db: Database;
   modules: string[];
+  /** Módulos para «Linkar tablas»: primero los servicios internos. */
+  services: string[];
   onSaved: (d: Database) => void;
 }) {
   const saved = (db.split as Split | null | undefined) ?? null;
@@ -565,6 +611,12 @@ function SplitCard({
   } | null>(null);
   useEffect(() => setSplit(initialSplit(report, saved)), [report, saved]);
   useEffect(() => setCheck(null), [db.name]);
+  const [linkModule, setLinkModule] = useState(services[0] ?? "");
+  useEffect(() => {
+    if (!services.includes(linkModule)) setLinkModule(services[0] ?? "");
+  }, [services, linkModule]);
+  const [linked, setLinked] = useState<TableLinks | null>(null);
+  useEffect(() => setLinked(null), [db.name]);
 
   const cross = useMemo(
     () => crossFks(report.schema, split),
@@ -621,6 +673,24 @@ function SplitCard({
         result: r as unknown as SplitCheck,
         tables: JSON.stringify(split.tables),
       });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const linkTables = async () => {
+    if (!linkModule) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.linkModuleTables(projectId, db.name, linkModule, {
+        ...split,
+        cross_fks: cross,
+      });
+      setLinked(r);
+      setSplit(applyLink(split, r));
+      setFilter("todo");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -719,6 +789,31 @@ function SplitCard({
             : "Ningún módulo tenía de dónde volver a extraer sus reglas."}
         </p>
       )}
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted">Tablas que necesita</span>
+        <select
+          aria-label="Servicio para linkar tablas"
+          className={`${inputClass} w-56`}
+          value={linkModule}
+          onChange={(e) => setLinkModule(e.target.value)}
+          disabled={busy || services.length === 0}
+        >
+          {services.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+        <Button
+          variant="secondary"
+          onClick={linkTables}
+          disabled={busy || !linkModule}
+          title="Mira qué términos lee y escribe su IR y propone las tablas de esta base de datos de las que salen"
+        >
+          Linkar tablas
+        </Button>
+      </div>
+      {linked && <LinkSummary links={linked} />}
       {check && (
         <VerifyPanel
           check={check.result}
@@ -760,7 +855,7 @@ function SplitCard({
             className="ml-auto text-link"
             onClick={() => setSplit(acceptSuggestion(split))}
           >
-            Aceptar todas las de la IA ({aiPending})
+            Aceptar todas las propuestas ({aiPending})
           </button>
         )}
       </div>
@@ -809,7 +904,8 @@ function SplitCard({
                   {t.suggestion && hasPendingSuggestion(t) && (
                     <div className="mt-1 flex items-start gap-2">
                       <span className="rounded bg-violet/20 px-1 py-0.5 text-[#c4a1ff]">
-                        IA → {t.suggestion.owner}
+                        {t.suggestion.by === "ir" ? "IR" : "IA"} →{" "}
+                        {t.suggestion.owner}
                       </span>
                       <span className="text-muted">{t.suggestion.reason}</span>
                       <button
@@ -1492,6 +1588,10 @@ export function Databases() {
                     report={report}
                     db={db}
                     modules={modules.map((m) => m.name)}
+                    services={[
+                      ...modules.filter((m) => m.kind === "service"),
+                      ...modules.filter((m) => m.kind !== "service"),
+                    ].map((m) => m.name)}
                     onSaved={savedDb}
                   />
                 )}

@@ -743,6 +743,11 @@ service DatabaseService {
   // Verifica un reparto con la IR de cada módulo (qué tablas lee y escribe
   // cada servicio, sus columnas y tipos). No escribe nada.
   rpc VerifyDatabaseSplit(VerifyDatabaseSplitRequest) returns (VerifyDatabaseSplitResponse);
+  // Propone las tablas de esta BD que necesita un módulo según su IR (los
+  // términos que lee y escribe, por tabla anotada, nombre o columnas). No
+  // escribe nada: la persona acepta la propuesta en el reparto.
+  // FAILED_PRECONDITION si el módulo no tiene vocabulario.
+  rpc LinkModuleTables(LinkModuleTablesRequest) returns (LinkModuleTablesResponse);
   // Guarda el enlace revisado de las tablas y columnas legacy de esta BD con
   // los términos y atributos de cada módulo (en Postgres; sustituye al de la
   // BD). Se valida contra el schema y el vocabulario de los módulos. La
@@ -1014,6 +1019,23 @@ message VerifyDatabaseSplitRequest {
 
 message VerifyDatabaseSplitResponse {
   // Informe de la verificación (módulos e incidencias), en JSON.
+  string report_json = 1;
+}
+
+message LinkModuleTablesRequest {
+  string project_id = 1;
+  // La base de datos.
+  string name = 2;
+  // El módulo para el que se buscan tablas.
+  string module = 3;
+  // El reparto con el que se ve de quién es cada tabla (split.json); vacío:
+  // el guardado, o ninguno.
+  string split_json = 4;
+}
+
+message LinkModuleTablesResponse {
+  // La propuesta (tablas, términos sin tabla, lecturas de otros servicios),
+  // en JSON.
   string report_json = 1;
 }
 

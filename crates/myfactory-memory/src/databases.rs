@@ -29,11 +29,12 @@ use myfactory_proto::memory::v1::{
     DetectLegacyDatabasesResponse, GetDatabaseDumpRequest, GetDatabaseRequest,
     GetModuleMigrationRequest, GetServiceDataRequest, GetServiceRowsRequest,
     ImportDatabaseSchemaRequest, ImportLegacyDatabaseRequest, LegacyDatabase,
-    ListConnectorsRequest, ListConnectorsResponse, ListDatabasesRequest, ListDatabasesResponse,
-    MigrateServiceRequest, MigrateServiceResponse, ModuleMigration, PlanDatabaseSchemaRequest,
-    SaveConnectorRequest, SaveDatabaseLinkRequest, SaveDatabaseSchemaRequest,
-    SaveDatabaseSplitRequest, SaveModuleLinksRequest, ServiceData, ServiceRows,
-    VerifyDatabaseSplitRequest, VerifyDatabaseSplitResponse, WriteDatabaseMigrationRequest,
+    LinkModuleTablesRequest, LinkModuleTablesResponse, ListConnectorsRequest,
+    ListConnectorsResponse, ListDatabasesRequest, ListDatabasesResponse, MigrateServiceRequest,
+    MigrateServiceResponse, ModuleMigration, PlanDatabaseSchemaRequest, SaveConnectorRequest,
+    SaveDatabaseLinkRequest, SaveDatabaseSchemaRequest, SaveDatabaseSplitRequest,
+    SaveModuleLinksRequest, ServiceData, ServiceRows, VerifyDatabaseSplitRequest,
+    VerifyDatabaseSplitResponse, WriteDatabaseMigrationRequest,
     database_service_server::DatabaseService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
@@ -401,21 +402,61 @@ impl Databases {
         }
         let mut inputs = Vec::new();
         for m in names {
-            let files = modules::Modules::read_rules(&repo, &main, &m).await?;
-            let (set, issues) = myfactory_rules::RuleSet::parse(&files);
-            let ir = if issues.is_empty() && set.vocabulary.is_some() {
-                myfactory_ir::lower(&m, &set).ok()
-            } else {
-                None
-            };
-            inputs.push(crate::splitcheck::ModuleInput {
-                module: m,
-                vocabulary: set.vocabulary,
-                ir,
-            });
+            inputs.push(module_input(&repo, &main, m).await?);
         }
         let report = crate::splitcheck::verify(&schema, &split, &inputs);
         Ok(VerifyDatabaseSplitResponse {
+            report_json: serde_json::to_string(&report).map_err(|e| Error::Internal(e.into()))?,
+        })
+    }
+
+    /// Propone las tablas de esta base de datos que necesita un módulo según
+    /// su IR. No escribe nada.
+    pub async fn link_tables(
+        &self,
+        req: LinkModuleTablesRequest,
+    ) -> Result<LinkModuleTablesResponse> {
+        let project_id = parse_uuid(&req.project_id, "project_id")?;
+        let name = validate_name(&req.name)?;
+        if req.split_json.len() as u64 > MAX_SPLIT_BYTES {
+            return Err(invalid("el reparto supera 16 MiB"));
+        }
+        load_db(&self.ctx.pool, project_id, &name).await?;
+        let project = load(&self.ctx.pool, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        let (schema, names) = self
+            .schema_and_modules(&repo, &main, project_id, &name)
+            .await?;
+        let module = req.module.trim().to_owned();
+        if !names.contains(&module) {
+            return Err(Error::NotFound(format!(
+                "el proyecto no tiene el módulo {module}"
+            )));
+        }
+        let text = if req.split_json.trim().is_empty() {
+            read(&repo, &main, &format!("{}/{SPLIT_FILE}", dir(&name))).await?
+        } else {
+            Some(req.split_json)
+        };
+        let split = match text {
+            Some(t) => serde_json::from_str(&t)
+                .map_err(|e| invalid(format!("el reparto no es válido: {e}")))?,
+            None => myfactory_dbschema::Split {
+                version: "dbschema/v1".into(),
+                tables: Vec::new(),
+                cross_fks: Vec::new(),
+                unmatched: Vec::new(),
+            },
+        };
+        let input = module_input(&repo, &main, module.clone()).await?;
+        if input.vocabulary.is_none() {
+            return Err(Error::FailedPrecondition(format!(
+                "{module} aún no tiene vocabulario: extrae o escribe primero sus reglas"
+            )));
+        }
+        let report = crate::splitlink::link(&schema, &split, &input);
+        Ok(LinkModuleTablesResponse {
             report_json: serde_json::to_string(&report).map_err(|e| Error::Internal(e.into()))?,
         })
     }
@@ -1795,6 +1836,26 @@ fn short_commit(c: &str) -> &str {
     c.get(..8).unwrap_or(c)
 }
 
+/// Las reglas de un módulo en `commit` y su IR, si bajan.
+async fn module_input(
+    repo: &std::path::Path,
+    commit: &str,
+    module: String,
+) -> Result<crate::splitcheck::ModuleInput> {
+    let files = modules::Modules::read_rules(repo, commit, &module).await?;
+    let (set, issues) = myfactory_rules::RuleSet::parse(&files);
+    let ir = if issues.is_empty() && set.vocabulary.is_some() {
+        myfactory_ir::lower(&module, &set).ok()
+    } else {
+        None
+    };
+    Ok(crate::splitcheck::ModuleInput {
+        module,
+        vocabulary: set.vocabulary,
+        ir,
+    })
+}
+
 #[tonic::async_trait]
 impl DatabaseService for Databases {
     async fn import_database_schema(
@@ -1865,6 +1926,13 @@ impl DatabaseService for Databases {
         r: Request<VerifyDatabaseSplitRequest>,
     ) -> std::result::Result<Response<VerifyDatabaseSplitResponse>, Status> {
         Ok(Response::new(self.verify_split(r.into_inner()).await?))
+    }
+
+    async fn link_module_tables(
+        &self,
+        r: Request<LinkModuleTablesRequest>,
+    ) -> std::result::Result<Response<LinkModuleTablesResponse>, Status> {
+        Ok(Response::new(self.link_tables(r.into_inner()).await?))
     }
 
     async fn compare_databases(
