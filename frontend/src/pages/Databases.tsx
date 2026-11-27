@@ -4,7 +4,7 @@
 // IA); la persona lo revisa, lo guarda y lo aprueba, y entonces se escribe el
 // DDL de cada servicio (databases/<nombre>/split/<módulo>.sql). También
 // compara dos bases de datos del proyecto y da el SQL de una a otra.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router";
 
 import {
@@ -623,10 +623,22 @@ function SplitCard({
     result: SplitCheck;
     tables: string;
   } | null>(null);
-  useEffect(() => setSplit(initialSplit(report, saved)), [report, saved]);
-  useEffect(() => setCheck(null), [db.name]);
-  const [linked, setLinked] = useState<TableLinks | null>(null);
+  const [linked, setLinkedState] = useState<TableLinks | null>(null);
+  // La propuesta de «Linkar tablas» vigente, también para el efecto de abajo.
+  const linkedRef = useRef<TableLinks | null>(null);
+  const setLinked = (l: TableLinks | null) => {
+    linkedRef.current = l;
+    setLinkedState(l);
+  };
   useEffect(() => setLinked(null), [db.name, linkModule]);
+  // Si el reparto se recarga (acaba un análisis, se guarda) con una propuesta
+  // de «Linkar tablas» a la vista, se vuelve a poner sobre lo recargado: si
+  // no, el resumen diría que hay tablas propuestas y las filas no.
+  useEffect(() => {
+    const base = initialSplit(report, saved);
+    setSplit(linkedRef.current ? applyLink(base, linkedRef.current) : base);
+  }, [report, saved]);
+  useEffect(() => setCheck(null), [db.name]);
 
   const cross = useMemo(
     () => crossFks(report.schema, split),
