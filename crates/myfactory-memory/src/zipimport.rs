@@ -419,6 +419,112 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
     })
 }
 
+/// Mueve a `dest` (que debe existir y estar vacía) los ficheros de la
+/// carpeta `src` (por ejemplo, un clon de git) que son código del proyecto,
+/// con las mismas reglas y límites que un zip. Los enlaces simbólicos no se
+/// siguen ni se copian. `src` y `dest` deben estar en el mismo volumen.
+pub fn collect_dir(src: &Path, dest: &Path, limits: ZipLimits) -> Result<Extracted> {
+    // 1. Todos los ficheros, con su tamaño real.
+    let mut found: Vec<(PathBuf, u64)> = Vec::new();
+    let mut pending = vec![PathBuf::new()];
+    let mut skipped_files = 0usize;
+    let mut skipped_dirs: BTreeSet<PathBuf> = BTreeSet::new();
+    while let Some(rel) = pending.pop() {
+        let entries = std::fs::read_dir(src.join(&rel)).map_err(|e| Error::Internal(e.into()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| Error::Internal(e.into()))?;
+            let meta = entry.file_type().map_err(|e| Error::Internal(e.into()))?;
+            let path = rel.join(entry.file_name());
+            if meta.is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                // Las carpetas que se descartan siempre no se recorren.
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if junk::ALWAYS_DIRS.contains(&name.as_ref())
+                    || junk::ALWAYS_DIR_SUFFIXES.iter().any(|s| name.ends_with(s))
+                {
+                    skipped_files += 1;
+                    if name != ".git" {
+                        skipped_dirs.insert(path);
+                    }
+                    continue;
+                }
+                pending.push(path);
+            } else if meta.is_file() {
+                if always_junk(&path).is_some() {
+                    skipped_files += 1;
+                    continue;
+                }
+                let size = entry
+                    .metadata()
+                    .map_err(|e| Error::Internal(e.into()))?
+                    .len();
+                found.push((path, size));
+            }
+        }
+    }
+    found.sort();
+    let paths: Vec<PathBuf> = found.iter().map(|f| f.0.clone()).collect();
+    let by_language = language_junk(&paths);
+
+    // 2. Límites, sobre lo que se queda.
+    let mut keep = Vec::new();
+    let mut total: u64 = 0;
+    for (path, size) in found {
+        if let Some(d) = by_language.iter().find(|d| path.starts_with(d)) {
+            skipped_files += 1;
+            skipped_dirs.insert(d.clone());
+            continue;
+        }
+        if size > limits.max_file_bytes {
+            return Err(invalid(format!(
+                "{} supera el tamaño máximo por fichero ({} bytes)",
+                path.display(),
+                limits.max_file_bytes
+            )));
+        }
+        total = total.saturating_add(size);
+        if total > limits.max_total_bytes {
+            return Err(invalid(format!(
+                "el contenido del repositorio supera {} bytes",
+                limits.max_total_bytes
+            )));
+        }
+        keep.push(path);
+        if keep.len() > limits.max_files {
+            return Err(invalid(format!(
+                "el repositorio tiene más de {} ficheros",
+                limits.max_files
+            )));
+        }
+    }
+    if keep.is_empty() {
+        return Err(invalid("el repositorio no tiene ficheros"));
+    }
+
+    // 3. Se mueven (mismo volumen: sin copiar).
+    for path in &keep {
+        let to = dest.join(path);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| Error::Internal(e.into()))?;
+        }
+        std::fs::rename(src.join(path), &to).map_err(|e| Error::Internal(e.into()))?;
+    }
+    let skipped_dirs = skipped_dirs
+        .iter()
+        .filter(|d| !skipped_dirs.iter().any(|o| o != *d && d.starts_with(o)))
+        .map(|d| d.to_string_lossy().replace('\\', "/"))
+        .collect();
+    Ok(Extracted {
+        file_count: keep.len(),
+        total_bytes: total,
+        skipped_files,
+        skipped_dirs,
+    })
+}
+
 /// Si todas las rutas empiezan por la misma carpeta, la quita y la devuelve.
 fn strip_common_root(planned: &mut [Planned]) -> Option<PathBuf> {
     let first_root = |p: &Path| -> Option<PathBuf> {

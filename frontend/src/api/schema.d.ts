@@ -1071,6 +1071,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/git-repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Los repositorios git del proyecto. */
+        get: operations["list_git_repos"];
+        put?: never;
+        /** Guarda un repositorio (no lo trae: eso es `sync`). */
+        post: operations["create_git_repo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/git-repos/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Cambia un repositorio. Un token vacío conserva el que tenía. */
+        put: operations["update_git_repo"];
+        post?: never;
+        /** Borra el repositorio guardado (lo traído a `legacy/` se queda). */
+        delete: operations["delete_git_repo"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/git-repos/{name}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trae la rama del repositorio a `legacy/<nombre>/` (sin historial) y hace
+         *     el commit, como una importación de zip. El análisis se pide aparte.
+         */
+        post: operations["sync_git_repo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/git-repos/{name}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Comprueba que se llega al remoto, que las credenciales valen y que la
+         *     rama existe. El resultado queda en `last_ok_at` o `last_error`.
+         */
+        post: operations["test_git_repo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/graph": {
         parameters: {
             query?: never;
@@ -2043,6 +2119,48 @@ export interface components {
             outcome: string;
             /** Format: date-time */
             started?: string | null;
+        };
+        /** @description Un repositorio guardado. El token no sale nunca. */
+        GitRepo: {
+            /** @description Vacía = la rama por defecto del remoto. */
+            branch: string;
+            has_token: boolean;
+            /** @description Commit del workspace de esa importación. */
+            import_commit: string;
+            /** @description Commit del remoto traído la última vez. */
+            last_commit: string;
+            /** @description El último error al usarlo (vacío si fue bien). */
+            last_error: string;
+            /** Format: date-time */
+            last_ok_at?: string | null;
+            /** @description También la carpeta: `legacy/<name>/`. */
+            name: string;
+            /** @description Principio y final del token (`ghp_…a1b2`). */
+            token_hint: string;
+            /** Format: date-time */
+            updated_at?: string | null;
+            /** @description `https://…`, sin credenciales. */
+            url: string;
+            username: string;
+        };
+        GitRepoIn: {
+            branch?: string;
+            /** @description Quita el token guardado (repositorio público). */
+            clear_token?: boolean;
+            /** @description Minúsculas, números y guiones; empieza por una letra. */
+            name: string;
+            /**
+             * @description Token de acceso (PAT). Se guarda cifrado. Vacío al cambiar uno que
+             *     existe: se queda el que tenía.
+             */
+            token?: string;
+            /** @description `https://github.com/org/repo`. */
+            url: string;
+            /** @description Opcional: sin él se usa `x-access-token` (vale para GitHub). */
+            username?: string;
+        };
+        GitRepoList: {
+            repos: components["schemas"]["GitRepo"][];
         };
         Graph: {
             /** @description Commit del último análisis de código (vacío si no hay). */
@@ -5327,6 +5445,214 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_git_repos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitRepoList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_git_repo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitRepoIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitRepo"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_git_repo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitRepoIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitRepo"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_git_repo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sync_git_repo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_git_repo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitRepo"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

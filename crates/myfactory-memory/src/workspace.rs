@@ -10,11 +10,12 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use myfactory_proto::memory::v1::{
-    AcquireWorktreeRequest, ExportZipChunk, ExportZipRequest, FileContent, FileEntry,
-    ImportZipChunk, ImportZipResponse, IntegrateConflict, IntegrateRequest, IntegrateResponse,
-    IntegrateSuccess, ListFilesRequest, ListFilesResponse, ReadFilesRequest, ReadFilesResponse,
+    AcquireWorktreeRequest, DeleteGitRepoResponse, ExportZipChunk, ExportZipRequest, FileContent,
+    FileEntry, GitRepo, GitRepoRequest, ImportZipChunk, ImportZipResponse, IntegrateConflict,
+    IntegrateRequest, IntegrateResponse, IntegrateSuccess, ListFilesRequest, ListFilesResponse,
+    ListGitReposRequest, ListGitReposResponse, ReadFilesRequest, ReadFilesResponse,
     ReleaseWorktreeRequest, ReleaseWorktreeResponse, RenewWorktreeRequest, RollbackRequest,
-    RollbackResponse, Worktree, WorktreeMode, import_zip_chunk::Payload,
+    RollbackResponse, SaveGitRepoRequest, Worktree, WorktreeMode, import_zip_chunk::Payload,
     integrate_response::Result as IntegrateResult, workspace_service_server::WorkspaceService,
 };
 use myfactory_proto::tracking::v1::StepStatus;
@@ -194,6 +195,17 @@ async fn resolve(repo: &Path, commit: &str) -> Result<String> {
     git::resolve_commit(repo, commit)
         .await?
         .ok_or_else(|| not_found(format!("el commit {commit} no existe")))
+}
+
+/// Resultado de [`Workspace::commit_content`].
+pub(crate) struct Committed {
+    pub project: ProjectRow,
+    /// main antes del commit.
+    pub main: String,
+    pub commit: String,
+    pub changed: Vec<String>,
+    /// El módulo importado que se creó, si había.
+    pub row: Option<modules::ModuleRow>,
 }
 
 pub struct Workspace {
@@ -592,61 +604,27 @@ impl Workspace {
             .await
             .map_err(|e| Error::Internal(e.into()))??;
 
-        // Con el bloqueo: worktree sin checkout sobre main, se mueve el contenido
-        // a `legacy/<importación>/`, se confirma y se avanza main. En el commit,
-        // esa carpeta tiene exactamente lo del zip y el resto del workspace no cambia.
-        let mut tx = lock::project(&self.ctx.pool, project_id).await?;
-        let project = load(&mut *tx, project_id).await?;
-        let repo = project.repo();
-        let main = git::head(&repo).await?;
-        // El módulo no puede pisar una carpeta que ya existe (la importación
-        // a legacy/ sí sustituye la suya).
-        let row = match &module {
-            Some((name, kind)) => {
-                let taken =
-                    git::run_raw(&repo, ["cat-file", "-e", &format!("{main}:{name}")], None)
-                        .await?
-                        .status
-                        == 0;
-                if taken {
-                    return Err(Error::AlreadyExists(format!(
-                        "ya existe {name}/ en el repositorio"
-                    )));
-                }
-                Some(modules::insert_imported(&mut *tx, project_id, name, kind).await?)
-            }
-            None => None,
+        let label = if meta.file_name.is_empty() {
+            "zip".to_owned()
+        } else {
+            meta.file_name.clone()
         };
-        let wt_path = staging.path().join("worktree");
-        git::worktree_add(&repo, &wt_path, &main, None, true).await?;
-        let result = async {
-            if module.is_none() {
-                std::fs::create_dir_all(wt_path.join(LEGACY_DIR))
-                    .map_err(|e| Error::Internal(e.into()))?;
-            }
-            std::fs::rename(&content, wt_path.join(&import_dir))
-                .map_err(|e| Error::Internal(e.into()))?;
-            let name = if meta.file_name.is_empty() {
-                "zip".to_owned()
-            } else {
-                meta.file_name.clone()
-            };
-            let commit = git::commit_replacing_dir(
-                &wt_path,
+        let Committed {
+            project,
+            main,
+            commit,
+            changed,
+            row,
+        } = self
+            .commit_content(
+                project_id,
+                &content,
+                staging.path(),
                 &import_dir,
-                &format!("Importado {name} en {import_dir}"),
+                module.as_ref().map(|(n, k)| (n.as_str(), *k)),
+                &format!("Importado {label} en {import_dir}"),
             )
             .await?;
-            if commit != main {
-                git::update_ref(&repo, &commit, Some(&main)).await?;
-            }
-            Ok::<_, Error>(commit)
-        }
-        .await;
-        let _ = git::worktree_remove(&repo, &wt_path, None).await;
-        let commit = result?;
-        let changed = git::changed_paths(&repo, &main, &commit).await?;
-        tx.commit().await?;
 
         let mut step = tracker::step(
             &meta.project_id,
@@ -708,6 +686,71 @@ impl Workspace {
             import_name,
             path: import_dir,
             module: row.as_ref().map(modules::ModuleRow::to_proto),
+        })
+    }
+
+    /// Con el bloqueo del proyecto: worktree sin checkout sobre main, se mueve
+    /// `content` a `import_dir` (`legacy/<importación>/` o la carpeta de un
+    /// módulo importado), se confirma y se avanza main. En el commit, esa
+    /// carpeta tiene exactamente `content` y el resto del workspace no cambia.
+    /// El worktree se crea dentro de `staging`.
+    pub(crate) async fn commit_content(
+        &self,
+        project_id: Uuid,
+        content: &Path,
+        staging: &Path,
+        import_dir: &str,
+        module: Option<(&str, &'static str)>,
+        message: &str,
+    ) -> Result<Committed> {
+        let mut tx = lock::project(&self.ctx.pool, project_id).await?;
+        let project = load(&mut *tx, project_id).await?;
+        let repo = project.repo();
+        let main = git::head(&repo).await?;
+        // El módulo no puede pisar una carpeta que ya existe (la importación
+        // a legacy/ sí sustituye la suya).
+        let row = match module {
+            Some((name, kind)) => {
+                let taken =
+                    git::run_raw(&repo, ["cat-file", "-e", &format!("{main}:{name}")], None)
+                        .await?
+                        .status
+                        == 0;
+                if taken {
+                    return Err(Error::AlreadyExists(format!(
+                        "ya existe {name}/ en el repositorio"
+                    )));
+                }
+                Some(modules::insert_imported(&mut *tx, project_id, name, kind).await?)
+            }
+            None => None,
+        };
+        let wt_path = staging.join("worktree");
+        git::worktree_add(&repo, &wt_path, &main, None, true).await?;
+        let result = async {
+            if module.is_none() {
+                std::fs::create_dir_all(wt_path.join(LEGACY_DIR))
+                    .map_err(|e| Error::Internal(e.into()))?;
+            }
+            std::fs::rename(content, wt_path.join(import_dir))
+                .map_err(|e| Error::Internal(e.into()))?;
+            let commit = git::commit_replacing_dir(&wt_path, import_dir, message).await?;
+            if commit != main {
+                git::update_ref(&repo, &commit, Some(&main)).await?;
+            }
+            Ok::<_, Error>(commit)
+        }
+        .await;
+        let _ = git::worktree_remove(&repo, &wt_path, None).await;
+        let commit = result?;
+        let changed = git::changed_paths(&repo, &main, &commit).await?;
+        tx.commit().await?;
+        Ok(Committed {
+            project,
+            main,
+            commit,
+            changed,
+            row,
         })
     }
 
@@ -802,7 +845,13 @@ impl Workspace {
 
     /// Lleva el grafo del proyecto al commit nuevo. Si falla, se registra y no
     /// se deshace la operación: el grafo se puede regenerar desde git.
-    async fn sync_graph(&self, project: &ProjectRow, from: &str, to: &str, changed: &[String]) {
+    pub(crate) async fn sync_graph(
+        &self,
+        project: &ProjectRow,
+        from: &str,
+        to: &str,
+        changed: &[String],
+    ) {
         sync_graph(&self.ctx, project, from, to, changed).await;
     }
 }
@@ -888,6 +937,42 @@ pub fn worktree_path(ctx: &Ctx, id: Uuid) -> PathBuf {
 
 #[tonic::async_trait]
 impl WorkspaceService for Workspace {
+    async fn list_git_repos(
+        &self,
+        r: Request<ListGitReposRequest>,
+    ) -> std::result::Result<Response<ListGitReposResponse>, Status> {
+        Ok(Response::new(self.list_git_repos(r.into_inner()).await?))
+    }
+
+    async fn save_git_repo(
+        &self,
+        r: Request<SaveGitRepoRequest>,
+    ) -> std::result::Result<Response<GitRepo>, Status> {
+        Ok(Response::new(self.save_git_repo(r.into_inner()).await?))
+    }
+
+    async fn delete_git_repo(
+        &self,
+        r: Request<GitRepoRequest>,
+    ) -> std::result::Result<Response<DeleteGitRepoResponse>, Status> {
+        self.delete_git_repo(r.into_inner()).await?;
+        Ok(Response::new(DeleteGitRepoResponse {}))
+    }
+
+    async fn test_git_repo(
+        &self,
+        r: Request<GitRepoRequest>,
+    ) -> std::result::Result<Response<GitRepo>, Status> {
+        Ok(Response::new(self.test_git_repo(r.into_inner()).await?))
+    }
+
+    async fn sync_git_repo(
+        &self,
+        r: Request<GitRepoRequest>,
+    ) -> std::result::Result<Response<ImportZipResponse>, Status> {
+        Ok(Response::new(self.sync_git_repo(r.into_inner()).await?))
+    }
+
     async fn import_zip(
         &self,
         r: Request<Streaming<ImportZipChunk>>,

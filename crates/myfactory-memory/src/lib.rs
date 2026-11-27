@@ -11,6 +11,7 @@ pub mod databases;
 pub mod dbgraph;
 pub mod error;
 pub mod git;
+pub mod git_repos;
 pub mod graph;
 pub mod graphsvc;
 pub mod links;

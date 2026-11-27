@@ -22,8 +22,8 @@ pub use config::Config;
 pub use state::AppState;
 
 use routes::{
-    analysis, code, data, databases, ir, logs, migration, modules, projects, ship, tickets,
-    tracking, validation, values, workspace,
+    analysis, code, data, databases, git_repos, ir, logs, migration, modules, projects, ship,
+    tickets, tracking, validation, values, workspace,
 };
 
 #[derive(OpenApi)]
@@ -83,6 +83,16 @@ fn api_router() -> OpenApiRouter<AppState> {
             values::delete_module_value
         ))
         .routes(routes!(workspace::import_zip))
+        .routes(routes!(
+            git_repos::list_git_repos,
+            git_repos::create_git_repo
+        ))
+        .routes(routes!(
+            git_repos::update_git_repo,
+            git_repos::delete_git_repo
+        ))
+        .routes(routes!(git_repos::test_git_repo))
+        .routes(routes!(git_repos::sync_git_repo))
         .routes(routes!(workspace::list_files))
         .routes(routes!(workspace::read_file))
         .routes(routes!(workspace::rollback))
