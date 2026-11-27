@@ -20,8 +20,8 @@
 //!
 //! Lo usan la validación (develop, en el sandbox), memory (con un conector
 //! de servicio) y ship (el servidor del proyecto, por SSH). En el informe
-//! van recuentos y errores, nunca filas (de las filas sin referencia, solo
-//! sus claves); los errores, sin la URL ([`scrub`]).
+//! van recuentos y errores, nunca filas; los errores, sin la URL
+//! ([`scrub`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -77,9 +77,6 @@ pub struct Check {
     pub query: String,
 }
 
-/// Claves de ejemplo de las filas sin referencia que van en el informe.
-pub const ORPHAN_SAMPLE: usize = 1000;
-
 /// Una referencia (`ref`) de un término. El script solo la rellena si lleva
 /// a una fila del servicio: si no (la fila a la que apunta no está en el
 /// legacy, o no se migró), la fila se migra sin ella.
@@ -91,10 +88,8 @@ pub struct RefCheck {
     pub target: String,
     pub legacy_table: String,
     pub legacy_column: String,
-    /// Las filas legacy cuya referencia no lleva a ninguna fila del
-    /// servicio: `orphans` (bigint), y de las primeras [`ORPHAN_SAMPLE`],
-    /// `keys` (su `_key`) y `refs` (el valor legacy de la referencia), los
-    /// dos `text[]`.
+    /// Cuántas filas legacy tienen una referencia que no lleva a ninguna
+    /// fila del servicio (bigint).
     pub query: String,
     /// Quita esas filas del servicio (las que siguen sin la referencia).
     pub delete: String,
@@ -237,12 +232,6 @@ pub struct OrphanResult {
     pub legacy_column: String,
     /// Filas legacy con la referencia a algo que no está.
     pub orphans: i64,
-    /// `_key` de las primeras [`ORPHAN_SAMPLE`].
-    #[serde(default)]
-    pub keys: Vec<String>,
-    /// El valor legacy de su referencia, por el mismo orden.
-    #[serde(default)]
-    pub refs: Vec<String>,
     /// Filas quitadas del servicio en esta migración (se pidió quitarlas).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<i64>,
@@ -571,17 +560,11 @@ mod run {
                     }
                 }
             }
-            match sqlx::query_as::<_, (i64, Option<Vec<String>>, Option<Vec<String>>)>(
-                sqlx::AssertSqlSafe(rc.query.clone()),
-            )
-            .fetch_one(&mut conn)
-            .await
+            match sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(rc.query.clone()))
+                .fetch_one(&mut conn)
+                .await
             {
-                Ok((n, keys, refs)) => {
-                    r.orphans = n;
-                    r.keys = keys.unwrap_or_default();
-                    r.refs = refs.unwrap_or_default();
-                }
+                Ok(n) => r.orphans = n,
                 Err(e) => r.error = Some(short(&e.to_string(), 500)),
             }
             if r.orphans > 0 || r.error.is_some() || r.dropped.is_some_and(|n| n > 0) {

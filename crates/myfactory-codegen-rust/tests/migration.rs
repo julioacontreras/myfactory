@@ -90,6 +90,6 @@ fn copies_legacy_rows_into_the_generated_tables() {
         rows,
         "10|1|99.50|confirmed|a@x\n11|-|0|draft|-\n12|-|1.00|draft|-"
     );
-    assert_eq!(orphans, "1|{12}|{99}");
+    assert_eq!(orphans, "1");
     assert_eq!(left, "10,11");
 }

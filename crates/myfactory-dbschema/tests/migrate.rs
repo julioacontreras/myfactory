@@ -254,8 +254,7 @@ async fn rows_whose_reference_leads_nowhere_are_reported_and_can_be_dropped() {
             legacy_table: "public.invoices".into(),
             legacy_column: "customer_id".into(),
             query: format!(
-                "SELECT count(*), (array_agg(l.id::text ORDER BY l.id::text))[1:1000], \
-                 (array_agg(l.customer_id::text ORDER BY l.id::text))[1:1000] \
+                "SELECT count(*) \
                  FROM legacy__tienda.invoices AS l \
                  WHERE l.customer_id IS NOT NULL AND NOT EXISTS ({exists})"
             ),
@@ -284,10 +283,6 @@ async fn rows_whose_reference_leads_nowhere_are_reported_and_can_be_dropped() {
     assert_eq!(d.orphans.len(), 1, "{r:?}");
     let o = &d.orphans[0];
     assert_eq!((o.orphans, o.dropped), (1, None));
-    assert_eq!(
-        (o.keys.clone(), o.refs.clone()),
-        (vec!["11".to_owned()], vec!["9".to_owned()])
-    );
 
     // Quitarlas: el recuento cuadra con las quitadas.
     let dropping = source.dropping(&["invoice.customer".into(), "otra.cosa".into()]);

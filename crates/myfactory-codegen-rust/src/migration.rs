@@ -83,10 +83,10 @@ impl Migration {
     }
 }
 
+use myfactory_dbschema::migrate::RefCheck;
 /// Esquema en el que se lee el esquema `schema` de la BD legacy `db` (está
 /// en dbschema, que también migra).
 pub use myfactory_dbschema::migrate::legacy_schema;
-use myfactory_dbschema::migrate::{ORPHAN_SAMPLE, RefCheck};
 
 fn cast(ty: &IrType) -> String {
     match ty {
@@ -361,9 +361,7 @@ fn reference(r: RefSql<'_>) -> (String, RefCheck) {
         k = q("_key"),
     );
     let query = format!(
-        "SELECT count(*) AS orphans, \
-         (array_agg({key} ORDER BY {key}))[1:{ORPHAN_SAMPLE}] AS keys, \
-         (array_agg({col}::text ORDER BY {key}))[1:{ORPHAN_SAMPLE}] AS refs \
+        "SELECT count(*) AS orphans \
          FROM {src} AS l WHERE {col} IS NOT NULL AND NOT EXISTS ({exists})"
     );
     let delete = format!(
