@@ -98,6 +98,8 @@ async fn copies_the_legacy_rows_and_leaves_only_the_service_tables() {
             },
         ],
         skipped: Vec::new(),
+        refs: Vec::new(),
+        drop: Vec::new(),
     };
     let sources = vec![(source, dump.clone())];
 
@@ -142,6 +144,8 @@ async fn copies_the_legacy_rows_and_leaves_only_the_service_tables() {
         sql: "SELECT 1".into(),
         checks: Vec::new(),
         skipped: Vec::new(),
+        refs: Vec::new(),
+        drop: Vec::new(),
     };
     let mixed = vec![(missing, dir.path().join("otra.dump")), sources[0].clone()];
     let r = migrate::migrate(&service, &mixed, &Restore::default()).await;
@@ -179,4 +183,134 @@ async fn copies_the_legacy_rows_and_leaves_only_the_service_tables() {
         &format!("DROP DATABASE mf_mig_service_{id} WITH (FORCE)"),
     )
     .await;
+}
+
+#[tokio::test]
+async fn rows_whose_reference_leads_nowhere_are_reported_and_can_be_dropped() {
+    let Ok(admin) = std::env::var("TEST_DATABASE_URL") else {
+        return;
+    };
+    let id = std::process::id();
+    let legacy = fresh(&admin, &format!("mf_orph_legacy_{id}")).await;
+    let service = fresh(&admin, &format!("mf_orph_service_{id}")).await;
+
+    // La factura 11 apunta al cliente 9, que no está.
+    exec(
+        &legacy,
+        "CREATE TABLE customers (id int PRIMARY KEY);
+         INSERT INTO customers VALUES (1);
+         CREATE TABLE invoices (id int PRIMARY KEY, customer_id int);
+         INSERT INTO invoices VALUES (10, 1), (11, 9), (12, NULL);",
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let dump = dir.path().join("tienda.dump");
+    assert!(
+        std::process::Command::new("pg_dump")
+            .args(["-Fc", "-f"])
+            .arg(&dump)
+            .arg(&legacy)
+            .status()
+            .unwrap()
+            .success()
+    );
+    exec(
+        &service,
+        "CREATE SCHEMA s;
+         CREATE TABLE s.customer (_key text PRIMARY KEY);
+         CREATE TABLE s.invoice (_key text PRIMARY KEY,
+           customer_key text REFERENCES s.customer(_key) ON DELETE SET NULL);",
+    )
+    .await;
+    let exists = "SELECT 1 FROM s.customer AS r WHERE r._key = l.customer_id::text";
+    let source = Source {
+        database: "tienda".into(),
+        sql: format!(
+            "BEGIN;
+             -- customer ← public.customers
+             INSERT INTO s.customer (_key) SELECT l.id::text FROM legacy__tienda.customers AS l
+               ON CONFLICT (_key) DO NOTHING;
+             -- invoice ← public.invoices
+             INSERT INTO s.invoice (_key) SELECT l.id::text FROM legacy__tienda.invoices AS l
+               ON CONFLICT (_key) DO NOTHING;
+             UPDATE s.invoice AS s SET customer_key = l.customer_id::text
+               FROM legacy__tienda.invoices AS l
+               WHERE s._key = l.id::text AND s.customer_key IS NULL AND l.customer_id IS NOT NULL
+               AND EXISTS ({exists});
+             COMMIT;"
+        ),
+        checks: vec![Check {
+            term: "invoice".into(),
+            legacy_table: "public.invoices".into(),
+            query: "SELECT (SELECT count(*) FROM legacy__tienda.invoices), \
+                    (SELECT count(*) FROM s.invoice)"
+                .into(),
+        }],
+        skipped: Vec::new(),
+        refs: vec![migrate::RefCheck {
+            term: "invoice".into(),
+            attribute: "customer".into(),
+            target: "customer".into(),
+            legacy_table: "public.invoices".into(),
+            legacy_column: "customer_id".into(),
+            query: format!(
+                "SELECT count(*), (array_agg(l.id::text ORDER BY l.id::text))[1:1000], \
+                 (array_agg(l.customer_id::text ORDER BY l.id::text))[1:1000] \
+                 FROM legacy__tienda.invoices AS l \
+                 WHERE l.customer_id IS NOT NULL AND NOT EXISTS ({exists})"
+            ),
+            delete: format!(
+                "DELETE FROM s.invoice AS s USING legacy__tienda.invoices AS l \
+                 WHERE s._key = l.id::text AND s.customer_key IS NULL \
+                 AND l.customer_id IS NOT NULL AND NOT EXISTS ({exists})"
+            ),
+        }],
+        drop: Vec::new(),
+    };
+
+    // Se migra todo; la factura 11, sin cliente, y el informe lo dice.
+    let r = migrate::migrate(
+        &service,
+        &[(source.clone(), dump.clone())],
+        &Restore::default(),
+    )
+    .await;
+    let d = &r.databases[0];
+    assert!(r.ok, "{r:?}");
+    assert_eq!(
+        (d.checks[0].legacy, d.checks[0].service),
+        (Some(3), Some(3))
+    );
+    assert_eq!(d.orphans.len(), 1, "{r:?}");
+    let o = &d.orphans[0];
+    assert_eq!((o.orphans, o.dropped), (1, None));
+    assert_eq!(
+        (o.keys.clone(), o.refs.clone()),
+        (vec!["11".to_owned()], vec!["9".to_owned()])
+    );
+
+    // Quitarlas: el recuento cuadra con las quitadas.
+    let dropping = source.dropping(&["invoice.customer".into(), "otra.cosa".into()]);
+    assert_eq!(dropping.drop, vec!["invoice.customer"]);
+    let r = migrate::migrate(&service, &[(dropping, dump)], &Restore::default()).await;
+    let d = &r.databases[0];
+    assert!(r.ok, "{r:?}");
+    assert_eq!(
+        (d.checks[0].legacy, d.checks[0].service, d.checks[0].dropped),
+        (Some(3), Some(2), 1)
+    );
+    assert_eq!(d.orphans[0].dropped, Some(1));
+    assert_eq!(
+        scalar(&service, "SELECT count(*) FROM s.invoice WHERE _key = '11'").await,
+        0
+    );
+
+    drop(dir);
+    for db in ["legacy", "service"] {
+        exec(
+            &admin,
+            &format!("DROP DATABASE mf_orph_{db}_{id} WITH (FORCE)"),
+        )
+        .await;
+    }
 }

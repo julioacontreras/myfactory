@@ -627,7 +627,10 @@ fn hand_edited_state_keeps_its_stores_in_sync() {
     assert!(out.contains("pub config: Arc<Config>,"), "{out}");
     assert!(out.contains("config: Arc::default(),"), "{out}");
     assert!(out.contains(&format!("pub {first}: Store<")), "{out}");
-    assert!(out.contains(&format!("{first}: Store::postgres(db.clone()),")), "{out}");
+    assert!(
+        out.contains(&format!("{first}: Store::postgres(db.clone()),")),
+        "{out}"
+    );
     assert!(!out.contains("match self.viejo"), "{out}");
     // Ya al día: no se vuelve a escribir.
     assert_eq!(state.output(Some(&out)), None);

@@ -4489,6 +4489,15 @@
             }
           },
           {
+            "name": "drop",
+            "in": "query",
+            "description": "Referencias (`<término>.<atributo>`, separadas por comas) cuyas filas\nsin ella (apuntan a algo que no está) se quitan del servicio.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "project_id",
             "in": "path",
             "required": true,
