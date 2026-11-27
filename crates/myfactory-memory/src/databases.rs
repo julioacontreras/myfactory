@@ -159,16 +159,35 @@ pub fn link_target(
 }
 
 /// Aplica el enlace guardado sobre el vocabulario de `module`: lo que dice
-/// `link.json` manda sobre `table` y `column`. Devuelve cuántos términos
-/// cambió.
+/// el enlace manda sobre `table` y `column`. Devuelve los enlaces que no se
+/// pudieron aplicar porque su término ya no está en el vocabulario (las
+/// reglas se volvieron a extraer y le cambiaron el nombre), con lo que se
+/// hace en su lugar.
 pub fn apply_link(
     vocabulary: &mut myfactory_rules::Vocabulary,
     link: &myfactory_dbschema::Link,
     module: &str,
-) -> usize {
-    let mut n = 0;
+) -> Vec<String> {
+    let mut missing = Vec::new();
     for l in link.tables.iter().filter(|l| l.module == module) {
         let Some(term) = vocabulary.terms.iter_mut().find(|t| t.id == l.term) else {
+            let instead = vocabulary
+                .terms
+                .iter()
+                .find(|t| t.table.as_deref() == Some(l.legacy_table.as_str()))
+                .map(|t| {
+                    format!(
+                        "; se migra a {}, que es el término que sale de esa tabla en las reglas",
+                        t.id
+                    )
+                })
+                .unwrap_or_else(|| "; no se migra".to_owned());
+            missing.push(format!(
+                "el enlace pone {} en el término {}, que no está en el vocabulario de {module} \
+                 (las reglas le cambiaron el nombre){instead}. Vuelve a extraer las reglas: \
+                 conservan el nombre del enlace",
+                l.legacy_table, l.term
+            ));
             continue;
         };
         term.table = Some(l.legacy_table.clone());
@@ -177,9 +196,8 @@ pub fn apply_link(
                 a.column = Some(c.legacy_column.clone());
             }
         }
-        n += 1;
     }
-    n
+    missing
 }
 
 /// Donde se guarda la copia con datos de una base de datos (fuera de git).
@@ -1399,9 +1417,10 @@ impl Databases {
                         version: myfactory_rules::VERSION.into(),
                         terms: Vec::new(),
                     });
-            if let Some(link) = &link {
-                apply_link(&mut vocabulary, link, &m);
-            }
+            let unlinked = match &link {
+                Some(link) => apply_link(&mut vocabulary, link, &m),
+                None => Vec::new(),
+            };
             if !vocabulary.terms.iter().any(|t| t.table.is_some()) {
                 readme.push_str(
                     "Pendiente: su vocabulario no dice de qué tablas sale. Vuelve a extraer sus reglas con el reparto aprobado.\n",
@@ -1417,8 +1436,9 @@ impl Databases {
                 readme.push_str("Pendiente: sus reglas tienen problemas; corrígelas y vuelve a generar la migración.\n");
                 continue;
             };
-            let mig =
+            let mut mig =
                 myfactory_codegen_rust::migration::migration_sql(&ir, &vocabulary, &legacy, &name);
+            mig.pending.splice(0..0, unlinked);
             for l in &mig.mapped {
                 let _ = std::fmt::Write::write_fmt(&mut readme, format_args!("- {l}\n"));
             }
@@ -2124,8 +2144,8 @@ mod tests {
         };
         assert!(myfactory_dbschema::link::check(&link, &legacy, &[target]).is_empty());
         // De otro módulo: no se aplica.
-        assert_eq!(apply_link(&mut vocab, &link, "otro"), 0);
-        assert_eq!(apply_link(&mut vocab, &link, "tienda"), 1);
+        assert!(apply_link(&mut vocab, &link, "otro").is_empty());
+        assert!(apply_link(&mut vocab, &link, "tienda").is_empty());
         let after = myfactory_codegen_rust::migration::migration_sql(&ir, &vocab, &legacy, "");
         assert_eq!(after.mapped.len(), 1, "{after:?}");
         assert!(after.sql.contains("l.\"importe\""), "{}", after.sql);
@@ -2134,6 +2154,17 @@ mod tests {
             "{}",
             after.sql
         );
+        // Las reglas se volvieron a extraer y el término se llama de otra
+        // forma: el enlace no se aplica, y lo dice.
+        let mut renamed = link.clone();
+        renamed.tables[0].term = "pedido".into();
+        let missing = apply_link(&mut vocab, &renamed, "tienda");
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert!(
+            missing[0].contains("término pedido, que no está en el vocabulario de tienda"),
+            "{missing:?}"
+        );
+        assert!(missing[0].contains("se migra a order"), "{missing:?}");
     }
 
     #[test]

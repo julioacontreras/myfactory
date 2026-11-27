@@ -275,10 +275,18 @@ pub struct Input<'a> {
     /// reparto aprobado (`databases/<nombre>/split.json`). Guían el
     /// vocabulario: un término por tabla, con `table` y `column`.
     pub tables: &'a [myfactory_dbschema::Table],
+    /// El término de cada tabla legacy según el enlace guardado (Linkar):
+    /// `public.users` → `user`. Ese es el nombre del término (y el de su
+    /// tabla en el servicio), así que no cambia de una extracción a otra.
+    pub names: &'a BTreeMap<String, String>,
 }
 
-/// Las tablas del módulo para el prompt: una línea por tabla.
-pub fn tables_text(tables: &[myfactory_dbschema::Table]) -> String {
+/// Las tablas del módulo para el prompt: una línea por tabla, con el
+/// término que le dio el enlace, si lo tiene.
+pub fn tables_text(
+    tables: &[myfactory_dbschema::Table],
+    names: &BTreeMap<String, String>,
+) -> String {
     tables
         .iter()
         .map(|t| {
@@ -300,7 +308,11 @@ pub fn tables_text(tables: &[myfactory_dbschema::Table]) -> String {
                 .iter()
                 .map(|f| format!("{} → {}", f.columns.join(", "), f.ref_table))
                 .collect();
-            let mut line = format!("- {}: {}", t.id(), cols.join(", "));
+            let id = t.id();
+            let mut line = match names.get(&id) {
+                Some(term) => format!("- {id} (término: {term}): {}", cols.join(", ")),
+                None => format!("- {id}: {}", cols.join(", ")),
+            };
             if !fks.is_empty() {
                 line.push_str(&format!("; FK {}", fks.join("; ")));
             }
@@ -311,6 +323,59 @@ pub fn tables_text(tables: &[myfactory_dbschema::Table]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Da a cada término el nombre que el enlace (Linkar) le puso a su tabla,
+/// si el modelo eligió otro: cambia su `id` y los `ref` que apuntan a él.
+/// No lo cambia si ya hay otro término con ese nombre. Devuelve lo que hizo
+/// y lo que no pudo hacer.
+pub fn link_names(terms: &mut [Value], names: &BTreeMap<String, String>) -> Vec<String> {
+    let mut notes = Vec::new();
+    let mut renames: Vec<(String, String)> = Vec::new();
+    for i in 0..terms.len() {
+        let Some(table) = terms[i].get("table").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(want) = names.get(table) else {
+            continue;
+        };
+        let Some(id) = terms[i]
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if &id == want {
+            continue;
+        }
+        let taken = terms
+            .iter()
+            .any(|t| t.get("id").and_then(Value::as_str) == Some(want.as_str()));
+        if taken {
+            notes.push(format!(
+                "{id}: el enlace llama {want} a la tabla {table}, pero ya hay otro término {want}"
+            ));
+            continue;
+        }
+        notes.push(format!("{id} → {want} (el nombre del enlace de {table})"));
+        terms[i]["id"] = Value::String(want.clone());
+        renames.push((id, want.clone()));
+    }
+    for term in terms.iter_mut() {
+        let Some(attrs) = term.get_mut("attributes").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for a in attrs {
+            let Some(r) = a.get("ref").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some((_, to)) = renames.iter().find(|(from, _)| from == r) {
+                a["ref"] = Value::String(to.clone());
+            }
+        }
+    }
+    notes
 }
 
 /// Pone el atributo `id` (string, obligatorio) el primero en los términos
@@ -2028,8 +2093,8 @@ pub async fn extract(
         String::new()
     } else {
         format!(
-            "\nTablas de la base de datos legacy que son de este módulo (reparto aprobado). Cada tabla de negocio es un término: pon en \"table\" su nombre tal cual (esquema.tabla) y, en cada atributo que sale de una columna, \"column\" con el nombre de la columna. Las FK a otra de estas tablas son atributos ref a su término; a una tabla de otro módulo, un atributo con su id. La clave primaria no es técnica: es el atributo \"id\" (string) del término, con su \"column\". Deja fuera lo técnico (columnas de auditoría o de control) si el negocio no lo usa. No pongas \"table\" ni \"column\" que no estén aquí.\n{}\n",
-            tables_text(input.tables)
+            "\nTablas de la base de datos legacy que son de este módulo (reparto aprobado). Cada tabla de negocio es un término: pon en \"table\" su nombre tal cual (esquema.tabla) y, en cada atributo que sale de una columna, \"column\" con el nombre de la columna. Las FK a otra de estas tablas son atributos ref a su término; a una tabla de otro módulo, un atributo con su id. La clave primaria no es técnica: es el atributo \"id\" (string) del término, con su \"column\". Deja fuera lo técnico (columnas de auditoría o de control) si el negocio no lo usa. No pongas \"table\" ni \"column\" que no estén aquí. Si una tabla dice (término: x), su término se llama x: ese nombre ya está enlazado con la tabla y con la base de datos del servicio.\n{}\n",
+            tables_text(input.tables, input.names)
         )
     };
     let mut terms: Vec<Value> = Vec::new();
@@ -2055,6 +2120,11 @@ pub async fn extract(
     }
     // Cada término lleva su `id`, lo diga o no el modelo.
     add_ids(&mut terms, input.tables);
+    // Y el nombre que le dio el enlace, aunque el modelo eligiera otro: las
+    // operaciones y las reglas ya se escriben con él.
+    for note in link_names(&mut terms, input.names) {
+        tracing::info!(module = input.module, "vocabulario: {note}");
+    }
     if terms.is_empty() {
         return Err(CallError::Other(anyhow::anyhow!(
             "no se encontró ningún término del dominio en los hechos de {}/ ({} hechos útiles)",
@@ -2860,6 +2930,7 @@ mod tests {
             facts: &empty,
             others: &[],
             tables: &[],
+            names: &BTreeMap::new(),
             plan: Some(SHOP_PLAN),
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
@@ -2892,6 +2963,45 @@ mod tests {
         );
         assert!(myfactory_rules::validate(set, &Options::default()).is_valid());
         assert_eq!(out.report["coverage"]["percent"], 100.0);
+    }
+
+    #[test]
+    fn link_names_keep_the_name_of_the_link() {
+        let names: BTreeMap<String, String> = [
+            (
+                "public.reschedules".to_owned(),
+                "booking_reschedule".to_owned(),
+            ),
+            ("public.doctors".to_owned(), "booking".to_owned()),
+        ]
+        .into();
+        let mut terms = vec![
+            json!({"id": "booking", "table": "public.bookings", "attributes": []}),
+            json!({"id": "booking_reschedule_history", "table": "public.reschedules",
+                   "attributes": [{"id": "booking", "type": "ref", "ref": "booking"}]}),
+            json!({"id": "doctor", "table": "public.doctors", "attributes": []}),
+            json!({"id": "note", "attributes": [
+                {"id": "change", "type": "ref", "ref": "booking_reschedule_history"}]}),
+        ];
+        let notes = link_names(&mut terms, &names);
+        assert_eq!(terms[1]["id"], "booking_reschedule");
+        assert_eq!(terms[3]["attributes"][0]["ref"], "booking_reschedule");
+        assert_eq!(terms[1]["attributes"][0]["ref"], "booking");
+        // El nombre ya es de otro término: no se toca.
+        assert_eq!(terms[2]["id"], "doctor");
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(
+            notes[1].contains("ya hay otro término booking"),
+            "{notes:?}"
+        );
+        let tables =
+            myfactory_dbschema::parse("CREATE TABLE public.reschedules (id text PRIMARY KEY);")
+                .schema
+                .tables;
+        assert_eq!(
+            tables_text(&tables, &names),
+            "- public.reschedules (término: booking_reschedule): id text PK"
+        );
     }
 
     #[tokio::test]
@@ -2935,6 +3045,7 @@ mod tests {
             facts: &empty,
             others: &[],
             tables: &tables,
+            names: &BTreeMap::new(),
             plan: Some(SHOP_PLAN),
         };
         let mut out = extract(&mut fake, &input, &|_| {}).await.unwrap();
@@ -2981,6 +3092,7 @@ mod tests {
             facts: &empty,
             others: &[],
             tables: &[],
+            names: &BTreeMap::new(),
             plan: Some("# Plan de orders\n<!-- rellena -->\n## Responsabilidad\n- \n"),
         };
         let Err(CallError::Other(e)) = extract(&mut fake, &input, &|_| {}).await else {
@@ -3011,6 +3123,7 @@ mod tests {
             facts: &facts,
             others: &[],
             tables: &[],
+            names: &BTreeMap::new(),
             plan: Some("No migres los cupones.\n<!-- comentario -->"),
         };
         extract(&mut fake, &input, &|_| {}).await.unwrap();
@@ -3152,6 +3265,7 @@ mod tests {
             plan: None,
             others: &[],
             tables: &[],
+            names: &BTreeMap::new(),
         };
         extract(&mut fake, &input, &|_| {}).await.unwrap();
         let second = &fake.prompts[1];
@@ -3189,6 +3303,7 @@ mod tests {
             plan: None,
             others: &[],
             tables: &[],
+            names: &BTreeMap::new(),
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(out.report["counts"]["terms"], 2);
@@ -3277,6 +3392,7 @@ mod tests {
             plan: None,
             others: &[],
             tables: &[],
+            names: &BTreeMap::new(),
         };
         let stages = std::sync::Mutex::new(Vec::new());
         let progress = |s: String| stages.lock().unwrap().push(s);
@@ -3386,6 +3502,7 @@ mod tests {
             plan: None,
             others: &[],
             tables: &[],
+            names: &BTreeMap::new(),
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(out.report["counts"]["rules"], 1);
@@ -3433,6 +3550,7 @@ mod tests {
             plan: None,
             others: &[],
             tables: &[],
+            names: &BTreeMap::new(),
         };
         let out = extract(&mut fake, &input, &|_| {}).await.unwrap();
         assert_eq!(fake.prompts.len(), 3, "vocabulario, reglas y pantallas");

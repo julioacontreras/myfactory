@@ -184,10 +184,9 @@ fn cascade(
             }
             let drop = match &step {
                 FlowStep::Save { var, .. } | FlowStep::Delete { var, .. } => dead.contains(var),
-                FlowStep::Set { target, .. } | FlowStep::Append { target, .. } => target
-                    .split('.')
-                    .next()
-                    .is_some_and(|v| dead.contains(v)),
+                FlowStep::Set { target, .. } | FlowStep::Append { target, .. } => {
+                    target.split('.').next().is_some_and(|v| dead.contains(v))
+                }
                 _ => false,
             };
             if drop {
@@ -487,15 +486,20 @@ mod tests {
                 "trace": [], "confidence": "high", "status": "edited"
             })
         };
-        let voc = serde_json::json!({"version": "rules/v1", "terms": [term("user"), term("profile")]});
+        let voc =
+            serde_json::json!({"version": "rules/v1", "terms": [term("user"), term("profile")]});
         let mut flow = vec![
             serde_json::json!({"step": "load", "as": "user", "term": "user", "key": "input.id", "error": "NOT_FOUND"}),
             serde_json::json!({"step": "load", "as": "profile", "term": "profile", "key": "input.id"}),
         ];
         if fail_on_profile {
-            flow.push(serde_json::json!({"step": "fail", "when": "profile = null", "error": "NOT_FOUND"}));
+            flow.push(
+                serde_json::json!({"step": "fail", "when": "profile = null", "error": "NOT_FOUND"}),
+            );
         }
-        flow.push(serde_json::json!({"step": "return", "values": {"user": "user", "profile": "profile"}}));
+        flow.push(
+            serde_json::json!({"step": "return", "values": {"user": "user", "profile": "profile"}}),
+        );
         let ops = serde_json::json!({
             "version": "rules/v1",
             "operations": [{

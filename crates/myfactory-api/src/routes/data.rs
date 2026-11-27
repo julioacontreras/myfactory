@@ -413,13 +413,17 @@ pub async fn check_migration(
     Ok(Json(check(&s, &project_id, module.trim()).await?))
 }
 
+/// El término de cada tabla legacy según el enlace del módulo:
+/// `(bd, esquema.tabla)` → término.
+type LinkNames = std::collections::BTreeMap<(String, String), String>;
+
 /// Los scripts de migración de `module` en main, uno por BD legacy, con sus
-/// recuentos.
+/// recuentos, y el término de cada tabla legacy según su enlace.
 async fn sources(
     s: &AppState,
     project_id: &str,
     module: &str,
-) -> ApiResult<Vec<myfactory_dbschema::migrate::Source>> {
+) -> ApiResult<(Vec<myfactory_dbschema::migrate::Source>, LinkNames)> {
     use myfactory_dbschema::migrate::{Checks, Source};
     let entries = match s
         .workspace
@@ -438,7 +442,7 @@ async fn sources(
     };
     // Solo las BD legacy con las que el servicio está enlazado ahora: el
     // script de una que ya no enlaza se queda en main hasta que se borre.
-    let linked: std::collections::BTreeSet<String> = {
+    let names: LinkNames = {
         let m = s
             .databases
             .clone()
@@ -453,11 +457,17 @@ async fn sources(
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|t| t["legacy_db"].as_str())
-            .filter(|d| !d.is_empty())
-            .map(str::to_owned)
+            .filter_map(|t| {
+                let db = t["legacy_db"].as_str().filter(|d| !d.is_empty())?;
+                Some((
+                    (db.to_owned(), t["legacy_table"].as_str()?.to_owned()),
+                    t["term"].as_str()?.to_owned(),
+                ))
+            })
             .collect()
     };
+    let linked: std::collections::BTreeSet<String> =
+        names.keys().map(|(db, _)| db.clone()).collect();
     let sql_name = format!("{module}.sql");
     let dbs: Vec<String> = entries
         .iter()
@@ -527,7 +537,40 @@ async fn sources(
             drop: Vec::new(),
         });
     }
-    Ok(out)
+    Ok((out, names))
+}
+
+/// Las tablas legacy que el script copia a un término que no es el del
+/// enlace: el script se generó con unas reglas que le cambiaron el nombre
+/// (se volvieron a extraer), y la tabla del servicio que espera no es la
+/// que el enlace conectó. `None` si todo cuadra.
+fn renamed_terms(
+    module: &str,
+    sources: &[myfactory_dbschema::migrate::Source],
+    names: &LinkNames,
+) -> Option<String> {
+    let mut found = Vec::new();
+    for src in sources {
+        for c in &src.checks {
+            if let Some(term) = names.get(&(src.database.clone(), c.legacy_table.clone()))
+                && *term != c.term
+            {
+                found.push(format!(
+                    "{} de {}: el enlace la conectó con {module}.{term} y el script la copia a {module}.{}",
+                    c.legacy_table, src.database, c.term
+                ));
+            }
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "La migración de {module} no usa los nombres del enlace ({}). Las reglas de {module} se \
+         volvieron a extraer y le cambiaron el nombre al término. Vuelve a extraer sus reglas \
+         (conservan el nombre del enlace), regenera su código y genera otra vez la migración",
+        found.join("; ")
+    ))
 }
 
 /// Migrar: pasa los datos de la copia de cada BD legacy a la base de datos
@@ -556,11 +599,16 @@ pub async fn migrate_service(
     }
     let skip = csv(&q.skip);
     let drop = csv(&q.drop);
-    let sources: Vec<_> = sources(&s, &project_id, &module)
-        .await?
+    let (sources, names) = sources(&s, &project_id, &module).await?;
+    let sources: Vec<_> = sources
         .into_iter()
         .map(|src| src.without(&skip).dropping(&drop))
         .collect();
+    // Antes de cargar nada: si el script copia una tabla legacy a otro
+    // término que el del enlace, fallaría (o la dejaría en otra tabla).
+    if let Some(message) = renamed_terms(&module, &sources, &names) {
+        return Err(ApiError::new(StatusCode::CONFLICT, message));
+    }
     let sources_json = serde_json::to_string(&sources).map_err(anyhow::Error::from)?;
     let report_json = if q.env == Env::Develop {
         s.validation
@@ -604,4 +652,52 @@ pub async fn migrate_service(
         },
         report: json(&report_json)?,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myfactory_dbschema::migrate::{Check, Source};
+
+    fn source(term: &str) -> Source {
+        Source {
+            database: "maia".into(),
+            sql: String::new(),
+            checks: vec![Check {
+                term: term.into(),
+                legacy_table: "public.booking_reschedule_history".into(),
+                query: String::new(),
+            }],
+            skipped: Vec::new(),
+            refs: Vec::new(),
+            drop: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_script_with_another_name_than_the_link_is_stopped() {
+        let names: LinkNames = [(
+            (
+                "maia".to_owned(),
+                "public.booking_reschedule_history".to_owned(),
+            ),
+            "booking_reschedule".to_owned(),
+        )]
+        .into();
+        let m = renamed_terms("booking", &[source("booking_reschedule_history")], &names)
+            .expect("no cuadra");
+        assert!(
+            m.contains("el enlace la conectó con booking.booking_reschedule y el script la copia a booking.booking_reschedule_history"),
+            "{m}"
+        );
+        assert_eq!(
+            renamed_terms("booking", &[source("booking_reschedule")], &names),
+            None
+        );
+        // Una tabla sin enlace (o de otra BD) no se compara.
+        assert_eq!(
+            renamed_terms("booking", &[source("x")], &LinkNames::new()),
+            None
+        );
+    }
 }

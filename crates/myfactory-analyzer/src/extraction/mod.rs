@@ -322,7 +322,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         }
     };
     let others = other_modules(ctx, &project, &module.id).await;
-    let tables = legacy_tables(ctx, &project, &module.name).await;
+    let (tables, names) = legacy_tables(ctx, &project, &module.name).await;
     let input = agent::Input {
         module: &module.name,
         kind,
@@ -331,6 +331,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         plan: Some(&module.plan_markdown),
         others: &others,
         tables: &tables,
+        names: &names,
     };
     // Su tamaño, para escalar la estimación (un módulo grande tarda más).
     let size = progress::Size {
@@ -430,8 +431,13 @@ async fn legacy_tables(
     ctx: &Arc<Ctx>,
     project: &str,
     module: &str,
-) -> Vec<myfactory_dbschema::Table> {
+) -> (
+    Vec<myfactory_dbschema::Table>,
+    std::collections::BTreeMap<String, String>,
+) {
     use myfactory_proto::memory::v1::{GetDatabaseRequest, ListDatabasesRequest};
+    let mut out = Vec::new();
+    let mut names = std::collections::BTreeMap::new();
     let Ok(list) = ctx
         .memory
         .databases
@@ -441,9 +447,8 @@ async fn legacy_tables(
         })
         .await
     else {
-        return Vec::new();
+        return (out, names);
     };
-    let mut out = Vec::new();
     for d in list.into_inner().databases {
         if d.split_commit.is_empty() {
             continue;
@@ -465,14 +470,26 @@ async fn legacy_tables(
         let Ok(split) = serde_json::from_str::<myfactory_dbschema::Split>(&db.split_json) else {
             continue;
         };
-        let mine: Vec<&str> = split
+        // El enlace guardado (Linkar): las tablas que van a este módulo y el
+        // término de cada una. Manda sobre el reparto.
+        let link = serde_json::from_str::<myfactory_dbschema::Link>(&db.link_json).ok();
+        let linked: Vec<&myfactory_dbschema::link::TableLink> = link
+            .iter()
+            .flat_map(|l| &l.tables)
+            .filter(|t| t.module == module)
+            .collect();
+        let mut mine: Vec<&str> = split
             .tables
             .iter()
             .filter(|t| t.owner.as_deref() == Some(module))
             .map(|t| t.table.as_str())
             .collect();
+        mine.extend(linked.iter().map(|t| t.legacy_table.as_str()));
         if mine.is_empty() {
             continue;
+        }
+        for t in &linked {
+            names.insert(t.legacy_table.clone(), t.term.clone());
         }
         let schema = myfactory_dbschema::parse(&db.schema_sql).schema;
         out.extend(
@@ -482,7 +499,7 @@ async fn legacy_tables(
                 .filter(|t| mine.contains(&t.id().as_str())),
         );
     }
-    out
+    (out, names)
 }
 
 /// Escribe `<módulo>/rules/` (sustituye los `.json` que hubiera) y su
