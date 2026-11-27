@@ -182,6 +182,20 @@ export function MigrateCard({
     if (env === "develop" && db.state === "ready") void runCheck();
     else setCheck(null);
   }, [env, db.state, runCheck]);
+  // Al volver a la pestaña (p. ej. después de aprobar las reglas en Code),
+  // se comprueba otra vez: lo que se ve no se queda viejo.
+  useEffect(() => {
+    if (env !== "develop" || db.state !== "ready") return;
+    const again = () => {
+      if (document.visibilityState === "visible") void runCheck();
+    };
+    window.addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.removeEventListener("focus", again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [env, db.state, runCheck]);
 
   const blocked: string | null =
     env === "develop"
