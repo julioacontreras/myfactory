@@ -29,10 +29,6 @@ type OrphanResult = {
   legacy_table: string;
   legacy_column: string;
   orphans: number;
-  /** `_key` de las primeras (hasta 1000). */
-  keys: string[];
-  /** Su valor legacy de la referencia, por el mismo orden. */
-  refs: string[];
   /** Quitadas del servicio en esta migración. */
   dropped?: number;
   error?: string;
@@ -555,7 +551,6 @@ function ServiceOutcome({
                 key={`${o.term}.${o.attribute}`}
                 o={o}
                 total={d.checks.find((c) => c.term === o.term)?.legacy ?? null}
-                database={d.database}
                 busy={busy}
                 onDrop={onDrop}
               />
@@ -568,39 +563,22 @@ function ServiceOutcome({
 
 const fmt = (n: number) => n.toLocaleString("es-ES");
 
-/** CSV con las filas sin referencia: su clave y a qué apuntaban. */
-function downloadOrphans(o: OrphanResult, database: string) {
-  const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-  const lines = [`_key,${cell(o.legacy_column)}`, ...o.keys.map((k, i) => `${cell(k)},${cell(o.refs[i] ?? "")}`)];
-  const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${database}-${o.term}.${o.attribute}-sin-referencia.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 /** Una referencia con filas que apuntan a algo que no está: se migraron sin
- * ella. Se pueden dejar así, quitar del servicio o descargar para revisarlas. */
+ * ella. Se pueden dejar así o quitar del servicio. */
 function Orphans({
   o,
   total,
-  database,
   busy,
   onDrop,
 }: {
   o: OrphanResult;
   total: number | null;
-  database: string;
   busy: boolean;
   onDrop: (ref: string) => void;
 }) {
   const [kept, setKept] = useState(false);
   const id = `${o.term}.${o.attribute}`;
   const rows = `${fmt(o.orphans)}${total != null ? ` de ${fmt(total)}` : ""} filas`;
-  const sample = o.refs.slice(0, 3).join(", ") + (o.orphans > 3 ? ", …" : "");
-  const partial = o.keys.length < o.orphans;
 
   if (o.error) {
     return (
@@ -617,26 +595,18 @@ function Orphans({
       </p>
     );
   }
-  const download = (
-    <Button variant="secondary" onClick={() => downloadOrphans(o, database)}>
-      Descargar la lista{partial ? ` (primeras ${fmt(o.keys.length)})` : ""}
-    </Button>
-  );
   if (kept) {
     return (
-      <div className="mt-2 flex items-center gap-3 text-warn">
-        <p className="min-w-0 flex-1">
-          <span className="font-mono">{id}</span>: {rows} migradas sin {o.target}.
-        </p>
-        {download}
-      </div>
+      <p className="mt-2 text-warn">
+        <span className="font-mono">{id}</span>: {rows} migradas sin {o.target}.
+      </p>
     );
   }
   return (
     <div className="mt-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2">
       <p className="text-warn">
         <span className="font-mono">{id}</span> — {rows} apuntan a {o.target === o.term ? "otra fila" : `un ${o.target}`}{" "}
-        que no existe en el legacy (<span className="font-mono">{o.legacy_column}</span>: {sample}). Se han migrado sin{" "}
+        que no existe en el legacy (columna <span className="font-mono">{o.legacy_column}</span>). Se han migrado sin{" "}
         {o.target} (<span className="font-mono">{o.attribute}</span> vacío).
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
@@ -646,7 +616,6 @@ function Orphans({
         <Button variant="danger" disabled={busy} onClick={() => onDrop(id)}>
           Quitar esas {fmt(o.orphans)} filas
         </Button>
-        {download}
       </div>
     </div>
   );
