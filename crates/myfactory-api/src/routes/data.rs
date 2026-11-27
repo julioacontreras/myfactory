@@ -7,7 +7,10 @@
 //!
 //! Migrar (`POST .../migration/{módulo}/migrate`) escribe en esa misma base
 //! de datos, por el mismo camino: la copia con datos de cada BD legacy y su
-//! script de main (`databases/<bd>/migration/<módulo>.sql`).
+//! script de main (`databases/<bd>/migration/<módulo>.sql`). En develop,
+//! antes se comprueba (`GET .../migration/{módulo}/check`) que la base de
+//! datos tiene las tablas y columnas del vocabulario: si no, el script
+//! fallaría a medias, y se dice por qué va por detrás.
 //!
 //! La URL no sale nunca.
 
@@ -222,6 +225,194 @@ pub struct MigrationRun {
     pub report: Value,
 }
 
+/// Si la base de datos de develop de un servicio está al día con su
+/// vocabulario, y si no, por qué.
+#[derive(Serialize, ToSchema)]
+pub struct MigrationCheck {
+    pub module: String,
+    pub module_id: String,
+    /// `ok`, `behind` (le faltan tablas o columnas: migrar fallaría) o
+    /// `types` (todo está, pero alguna columna tiene otro tipo).
+    pub status: String,
+    /// Por qué va por detrás: `rules_unapproved` (hay que aprobar las
+    /// reglas), `code_stale` (el código es anterior a las reglas: hay que
+    /// regenerarlo y validar) o `db_stale` (el código está al día, pero la
+    /// base de datos es de una validación anterior: hay que validar). Vacío
+    /// si `ok`.
+    pub cause: String,
+    /// Lo mismo, en una frase.
+    pub message: String,
+    /// `{missing_tables, missing_columns: [{table, column, data_type}],
+    /// type_mismatches: [{table, column, expected, actual}]}`.
+    #[schema(value_type = Object)]
+    pub drift: Value,
+    /// De qué base de datos es (la de qué validación).
+    pub source: String,
+}
+
+async fn module_by_name(s: &AppState, project_id: &str, name: &str) -> ApiResult<mem::Module> {
+    s.modules
+        .clone()
+        .list_modules(mem::ListModulesRequest {
+            project_id: project_id.to_owned(),
+        })
+        .await?
+        .into_inner()
+        .modules
+        .into_iter()
+        .find(|m| m.name == name)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("no hay módulo {name}")))
+}
+
+/// El `src/generated/schema.sql` del módulo en main, si está.
+async fn generated_schema(s: &AppState, m: &mem::Module) -> ApiResult<Option<String>> {
+    let path = format!("{}/src/generated/schema.sql", m.path);
+    let read = s
+        .workspace
+        .clone()
+        .read_files(mem::ReadFilesRequest {
+            project_id: m.project_id.clone(),
+            commit: String::new(),
+            paths: vec![path.clone()],
+        })
+        .await;
+    match read {
+        Ok(r) => Ok(r
+            .into_inner()
+            .files
+            .into_iter()
+            .find(|f| f.path == path && !f.truncated)
+            .map(|f| String::from_utf8_lossy(&f.content).into_owned())),
+        Err(e) if e.code() == tonic::Code::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Compara la base de datos de develop de `module` con su vocabulario de
+/// main y, si va por detrás, mira por qué: reglas sin aprobar, código
+/// anterior a las reglas (su `schema.sql` no es el que sale de ellas) o una
+/// base de datos de una validación anterior. Determinista: no cambia nada.
+async fn check(s: &AppState, project_id: &str, module: &str) -> ApiResult<MigrationCheck> {
+    use myfactory_codegen_rust::drift::drift;
+    let m = module_by_name(s, project_id, module).await?;
+    let (_, files) = super::modules::read_rules_files(s, &m).await?;
+    let (mut set, _) = myfactory_rules::RuleSet::parse(&files);
+    if m.kind() == mem::ModuleKind::Api {
+        set = set.selected();
+    }
+    let Some(vocabulary) = set.vocabulary.clone() else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!("{module} no tiene vocabulario: no hay tablas que comprobar"),
+        ));
+    };
+    let dev = s
+        .validation
+        .clone()
+        .get_dev_schema(val::GetServiceDataRequest {
+            project_id: project_id.to_owned(),
+            module: module.to_owned(),
+        })
+        .await?
+        .into_inner();
+    let live: myfactory_dbschema::Schema = serde_json::from_str(&dev.schema_json)
+        .map_err(|e| anyhow::anyhow!("el schema de develop no se entiende: {e}"))?;
+    let d = drift(module, &vocabulary, &live);
+
+    let status = if d.behind() {
+        "behind"
+    } else if !d.type_mismatches.is_empty() {
+        "types"
+    } else {
+        "ok"
+    };
+    let (cause, why) = if status == "ok" {
+        ("", String::new())
+    } else if m.rules_commit.is_empty() {
+        (
+            "rules_unapproved",
+            "sus reglas cambiaron y no están aprobadas: apruébalas, regenera su código y valida"
+                .to_owned(),
+        )
+    } else {
+        let expected = myfactory_ir::lower(module, &set)
+            .ok()
+            .map(|ir| myfactory_codegen_rust::pg_schema_sql(&ir));
+        let current = generated_schema(s, &m).await?;
+        if expected.is_some() && expected != current {
+            (
+                "code_stale",
+                "su código es anterior a sus reglas: hay que regenerarlo y validar".to_owned(),
+            )
+        } else {
+            (
+                "db_stale",
+                "su código está al día, pero la base de datos es de una validación anterior: \
+                 hay que validar otra vez"
+                    .to_owned(),
+            )
+        }
+    };
+    let message = match status {
+        "ok" => format!("la base de datos de develop de {module} está al día con su vocabulario"),
+        "types" => format!(
+            "en la base de datos de develop de {module}, {} columnas tienen otro tipo que en el \
+             vocabulario ({}); validar no lo cambia: {why}",
+            d.type_mismatches.len(),
+            d.type_mismatches
+                .iter()
+                .map(|t| format!(
+                    "{}.{}: {} en vez de {}",
+                    t.table, t.column, t.actual, t.expected
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => {
+            let mut missing: Vec<String> = d
+                .missing_tables
+                .iter()
+                .map(|t| format!("tabla {t}"))
+                .collect();
+            missing.extend(
+                d.missing_columns
+                    .iter()
+                    .map(|c| format!("{}.{}", c.table, c.column)),
+            );
+            format!(
+                "a la base de datos de develop de {module} le falta {} ({}): {why}",
+                if missing.len() == 1 {
+                    "1 cosa".to_owned()
+                } else {
+                    format!("{} cosas", missing.len())
+                },
+                missing.join(", ")
+            )
+        }
+    };
+    Ok(MigrationCheck {
+        module: module.to_owned(),
+        module_id: m.id,
+        status: status.to_owned(),
+        cause: cause.to_owned(),
+        message,
+        drift: serde_json::to_value(&d).map_err(anyhow::Error::from)?,
+        source: dev.source,
+    })
+}
+
+/// Comprueba la base de datos de develop de un servicio antes de migrar:
+/// si tiene las tablas y columnas de su vocabulario y, si no, por qué.
+#[utoipa::path(get, path = "/api/projects/{project_id}/migration/{module}/check", tag = TAG,
+    responses((status = 200, body = MigrationCheck), (status = 404, body = ErrorBody),
+              (status = 409, body = ErrorBody)))]
+pub async fn check_migration(
+    State(s): State<AppState>,
+    Path((project_id, module)): Path<(String, String)>,
+) -> ApiResult<Json<MigrationCheck>> {
+    Ok(Json(check(&s, &project_id, module.trim()).await?))
+}
+
 /// Los scripts de migración de `module` en main, uno por BD legacy, con sus
 /// recuentos.
 async fn sources(
@@ -354,6 +545,15 @@ pub async fn migrate_service(
     Query(q): Query<MigrateQuery>,
 ) -> ApiResult<Json<MigrationRun>> {
     let module = module.trim().to_owned();
+    // En develop, una base de datos sin las tablas o columnas del
+    // vocabulario haría fallar el script a medias: se dice antes y por qué.
+    // Si no se puede comprobar, se migra como siempre.
+    if q.env == Env::Develop
+        && let Ok(c) = check(&s, &project_id, &module).await
+        && c.status == "behind"
+    {
+        return Err(ApiError::new(StatusCode::CONFLICT, c.message));
+    }
     let skip = csv(&q.skip);
     let drop = csv(&q.drop);
     let sources: Vec<_> = sources(&s, &project_id, &module)

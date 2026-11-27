@@ -25,7 +25,8 @@ pub fn scrub(message: &str, url: &str) -> String {
     out
 }
 
-async fn read_schema(url: &str) -> Result<crate::Schema, String> {
+/// El schema de la base de datos de `url`, leído (solo lectura).
+pub async fn read_schema(url: &str) -> Result<crate::Schema, String> {
     let ddl = introspect::introspect(url)
         .await
         .map_err(|e| format!("no se pudo leer la base de datos: {}", scrub(&e, url)))?;

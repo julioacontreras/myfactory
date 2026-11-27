@@ -787,7 +787,7 @@ pub async fn get_module_rules(
 
 /// Los ficheros `.json` de `<módulo>/rules/` en main, por nombre, y el
 /// commit. Vacío si todavía no hay repositorio o reglas.
-async fn read_rules_files(
+pub(crate) async fn read_rules_files(
     s: &AppState,
     module: &mem::Module,
 ) -> ApiResult<(String, std::collections::BTreeMap<String, String>)> {

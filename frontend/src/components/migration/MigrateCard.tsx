@@ -7,9 +7,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
-import { api, type CodePlan, type DataEnv, type ModuleRules, type Validation } from "../../api/client";
+import {
+  api,
+  type CodePlan,
+  type DataEnv,
+  type MigrationCheck,
+  type ModuleRules,
+  type Validation,
+} from "../../api/client";
 import { moduleFlow } from "../../lib/moduleFlow";
 import { Button, Card, ErrorText, inputClass } from "../ui";
+import { DriftPanel } from "./DriftPanel";
 
 type CheckResult = {
   term: string;
@@ -126,7 +134,7 @@ export function useDevDb(projectId: string, module: string, moduleId: string) {
       setError((e as Error).message);
     }
   }, [projectId, moduleId]);
-  return { db, validate, error };
+  return { db, validate, error, reload: loadDb };
 }
 
 export function MigrateCard({
@@ -134,7 +142,7 @@ export function MigrateCard({
   module,
   moduleId,
   hasServiceConnector,
-  devDb: { db, validate, error: dbError },
+  devDb: { db, validate, error: dbError, reload: reloadDb },
   onState,
 }: {
   projectId: string;
@@ -156,6 +164,25 @@ export function MigrateCard({
   }, [module]);
   const running = outcome?.state === "running";
 
+  // En develop, antes de migrar: ¿tiene la BD las tablas y columnas del
+  // vocabulario? Si no, se dice qué falta y por qué en vez de migrar.
+  const [check, setCheck] = useState<MigrationCheck | null>(null);
+  const runCheck = useCallback(async (): Promise<MigrationCheck | null> => {
+    try {
+      const c = await api.checkMigration(projectId, module);
+      setCheck(c);
+      return c;
+    } catch {
+      // Sin BD o sin vocabulario: lo dice lo de siempre (devDb, Migrar).
+      setCheck(null);
+      return null;
+    }
+  }, [projectId, module]);
+  useEffect(() => {
+    if (env === "develop" && db.state === "ready") void runCheck();
+    else setCheck(null);
+  }, [env, db.state, runCheck]);
+
   const blocked: string | null =
     env === "develop"
       ? db.state === "loading"
@@ -164,10 +191,16 @@ export function MigrateCard({
           ? "Hay una validación en marcha"
           : db.state === "missing"
             ? `${module} no tiene base de datos en develop: valídalo primero`
-            : null
+            : check?.status === "behind"
+              ? `La base de datos de develop de ${module} no está al día: pulsa «Poner al día»`
+              : null
       : null;
 
   const migrate = async (skipped: string[] = skip, ask = true, dropped: string[] = drop) => {
+    if (env === "develop") {
+      const c = await runCheck();
+      if (c?.status === "behind") return;
+    }
     const where =
       env === "production"
         ? `en PRODUCCIÓN (${hasServiceConnector ? "la base de datos de su conector" : "la base de datos del servidor"})`
@@ -246,6 +279,18 @@ export function MigrateCard({
           Validando {db.v.module_ids.length ? module : "el proyecto"}
           {db.v.stage ? ` · ${db.v.stage}` : ""}… Migrar se habilita cuando acabe.
         </p>
+      )}
+      {env === "develop" && check && check.status !== "ok" && (
+        <DriftPanel
+          projectId={projectId}
+          check={check}
+          busy={running}
+          onRecheck={async () => {
+            await reloadDb();
+            return runCheck();
+          }}
+          onMigrate={() => migrate(skip, false)}
+        />
       )}
       <ErrorText error={dbError} />
       {skip.length > 0 && (

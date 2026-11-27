@@ -13,6 +13,7 @@
 //!
 //! La salida es determinista: las mismas reglas dan los mismos ficheros.
 
+pub mod drift;
 mod emit;
 mod expr;
 mod flow;

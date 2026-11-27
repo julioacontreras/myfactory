@@ -143,6 +143,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(data::get_service_data))
         .routes(routes!(data::get_service_rows))
         .routes(routes!(data::migrate_service))
+        .routes(routes!(data::check_migration))
         .routes(routes!(
             databases::detect_legacy_databases,
             databases::import_legacy_database

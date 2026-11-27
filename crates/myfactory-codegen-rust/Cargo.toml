@@ -13,8 +13,12 @@ myfactory-rules.workspace = true
 myfactory-dbschema.workspace = true
 prettyplease.workspace = true
 syn.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio.workspace = true
+sqlx.workspace = true
+myfactory-dbschema = { workspace = true, features = ["connect"] }

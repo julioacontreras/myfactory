@@ -1283,6 +1283,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/migration/{module}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Comprueba la base de datos de develop de un servicio antes de migrar:
+         *     si tiene las tablas y columnas de su vocabulario y, si no, por qué.
+         */
+        get: operations["check_migration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/migration/{module}/links": {
         parameters: {
             query?: never;
@@ -2350,6 +2370,36 @@ export interface components {
             lines: components["schemas"]["LogLine"][];
             /** Format: int64 */
             next_before_id?: number | null;
+        };
+        /**
+         * @description Si la base de datos de develop de un servicio está al día con su
+         *     vocabulario, y si no, por qué.
+         */
+        MigrationCheck: {
+            /**
+             * @description Por qué va por detrás: `rules_unapproved` (hay que aprobar las
+             *     reglas), `code_stale` (el código es anterior a las reglas: hay que
+             *     regenerarlo y validar) o `db_stale` (el código está al día, pero la
+             *     base de datos es de una validación anterior: hay que validar). Vacío
+             *     si `ok`.
+             */
+            cause: string;
+            /**
+             * @description `{missing_tables, missing_columns: [{table, column, data_type}],
+             *     type_mismatches: [{table, column, expected, actual}]}`.
+             */
+            drift: Record<string, never>;
+            /** @description Lo mismo, en una frase. */
+            message: string;
+            module: string;
+            module_id: string;
+            /** @description De qué base de datos es (la de qué validación). */
+            source: string;
+            /**
+             * @description `ok`, `behind` (le faltan tablas o columnas: migrar fallaría) o
+             *     `types` (todo está, pero alguna columna tiene otro tipo).
+             */
+            status: string;
         };
         /** @description Lo que pasó al migrar un servicio. */
         MigrationRun: {
@@ -5979,6 +6029,44 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    check_migration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                module: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationCheck"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
