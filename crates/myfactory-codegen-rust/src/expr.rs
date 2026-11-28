@@ -162,6 +162,23 @@ pub fn path(root_name: &str, steps: &[PathStep]) -> String {
     code
 }
 
+/// Una lista de entidades para guardarla en un campo (`Vec<T>`). Una ruta
+/// que pasa por una lista de entidades (`budget.items`) las da por
+/// referencia (`Vec<&T>`), que es lo que quieren las reglas y los filtros:
+/// aquí se copian.
+pub fn owned_list(code: String, value: &TExpr, to: &IrType) -> String {
+    let refs = matches!(to, IrType::List(e) if matches!(**e, IrType::Ref(_)))
+        && matches!(&value.kind, ExprKind::Path { steps, .. } if !steps.is_empty());
+    if !refs {
+        return code;
+    }
+    const COLLECT: &str = ".collect::<Vec<_>>()";
+    match code.strip_suffix(COLLECT) {
+        Some(iter) => format!("{iter}.cloned(){COLLECT}"),
+        None => format!("{code}.into_iter().cloned(){COLLECT}"),
+    }
+}
+
 /// Compila una expresión a Rust (ver el convenio del módulo).
 pub fn compile(e: &TExpr) -> String {
     match &e.kind {
@@ -371,7 +388,13 @@ fn call(b: Builtin, args: &[TExpr], ty: &IrType) -> String {
         ),
         Builtin::Today => "Some(Utc::now().date_naive())".into(),
         Builtin::Now => "Some(Utc::now())".into(),
-        Builtin::Date => format!("{}.and_then(|s| feel::date(&s))", arg(0)),
+        // date() de un texto lo lee; de una fecha-hora se queda con su día
+        // y de una fecha no cambia nada.
+        Builtin::Date => match &args[0].ty {
+            IrType::DateTime => format!("{}.map(|v| v.date_naive())", arg(0)),
+            IrType::Date => arg(0),
+            _ => format!("{}.and_then(|s| feel::date(&s))", arg(0)),
+        },
         Builtin::Duration => match &args[0].kind {
             ExprKind::Lit(Lit::String(s)) => format!("feel::duration({})", quoted(s)),
             _ => format!("{}.and_then(|s| feel::duration(&s))", arg(0)),

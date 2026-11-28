@@ -11,7 +11,7 @@
 //! - `SANDBOX=docker`: usa myfactory-sandbox-proxy para build y tests; si no,
 //!   no se ejecutan (solo para desarrollo).
 //! - `SANDBOX_ROOT`, `SANDBOX_VOLUME`, `SANDBOX_EGRESS_NETWORK`,
-//!   `SANDBOX_STEP_SECONDS`, `MAX_CONCURRENT_TASKS`.
+//!   `SANDBOX_STEP_SECONDS`, `SANDBOX_MEMORY_MB`, `MAX_CONCURRENT_TASKS`.
 //!
 //! Subcomandos:
 //! - `healthcheck`: comprueba que el servicio responde (Docker Compose).
@@ -111,7 +111,7 @@ async fn main() -> anyhow::Result<()> {
             volume: env("SANDBOX_VOLUME").unwrap_or_else(|| "myfactory_workspaces".into()),
             egress_network: env("SANDBOX_EGRESS_NETWORK")
                 .unwrap_or_else(|| "myfactory_sandbox-egress".into()),
-            memory_bytes: 2 * 1024 * 1024 * 1024,
+            memory_bytes: myfactory_sandbox::memory_bytes_from_env(),
             nano_cpus: 2_000_000_000,
             pids: 512,
             step_timeout: Duration::from_secs(

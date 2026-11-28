@@ -21,6 +21,17 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::net::UnixStream;
 
+/// Memoria de cada contenedor del sandbox: `SANDBOX_MEMORY_MB` (4096 por
+/// defecto, el máximo que deja myfactory-sandbox-proxy).
+pub fn memory_bytes_from_env() -> i64 {
+    let mb: i64 = std::env::var("SANDBOX_MEMORY_MB")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(4096);
+    mb * 1024 * 1024
+}
+
 /// Salida que se guarda de cada paso (el final, que es donde está el error).
 pub const OUTPUT_TAIL: usize = 6000;
 /// Fichero con el hash de lo que determina las dependencias instaladas.
@@ -228,6 +239,19 @@ pub fn env(eco: &Ecosystem, module_dir: &str, deps: bool) -> Vec<String> {
             env.push(format!("CARGO_HOME={base}/.cargo-home"));
             if !deps {
                 env.push(format!("CARGO_TARGET_DIR={base}/target"));
+                // Un service generado tiene decenas de miles de líneas en
+                // un crate: rustc compilando a la vez la librería y sus tests,
+                // con información de depuración, pasa de 2 GiB y el kernel lo
+                // mata. De uno en uno y sin depuración cabe (~2,5 GiB).
+                env.extend(
+                    [
+                        "CARGO_BUILD_JOBS=1",
+                        "CARGO_INCREMENTAL=0",
+                        "CARGO_PROFILE_DEV_DEBUG=0",
+                        "CARGO_PROFILE_TEST_DEBUG=0",
+                    ]
+                    .map(String::from),
+                );
             }
         }
         Ecosystem::Python => env.push("PIP_DISABLE_PIP_VERSION_CHECK=1".to_owned()),

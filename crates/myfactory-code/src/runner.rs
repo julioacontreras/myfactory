@@ -390,6 +390,12 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
         // compila o no pasa sus tests, el plan empieza por arreglarla: si no,
         // cada tarea chocaría con errores que no son suyos.
         let base = plan_base(ctx, &project, &job, &listing_commit, &plan.module_name).await;
+        if let Some(why) = base
+            .as_ref()
+            .and_then(|b| agents::generated_is_broken(&plan.module_name, b))
+        {
+            return Err(CallError::Other(anyhow::anyhow!(why)));
+        }
         if let Some(base) = &base {
             rules_context.push_str(&agents::broken_base_for_planner(base));
         }
@@ -989,6 +995,11 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         stage_time(ctx, task.id, store::Stage::Checks, stage).await;
         if base.infra_error {
             return block(ctx, &task, &base.note).await;
+        }
+        if !base.passed
+            && let Some(why) = agents::generated_is_broken(&plan.module_name, &base)
+        {
+            return block(ctx, &task, &why).await;
         }
         if !base.passed {
             record(

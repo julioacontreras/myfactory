@@ -220,6 +220,12 @@ fn extra_rules() -> RuleSet {
         "target": "order.status", "value": "\"confirmed\"", "terms": ["order.status"],
         "applies_to": [], "trace": [], "confidence": "high", "status": "edited"
     }));
+    // date() de una fecha-hora (no de un texto): se queda con su día.
+    rules["rules"].as_array_mut().unwrap().push(serde_json::json!({
+        "id": "R-011", "kind": "prohibition", "statement": "Un pedido no tiene fecha futura.",
+        "condition": "date(order.created_at) > today()", "terms": ["order.created_at"],
+        "applies_to": [], "trace": [], "confidence": "high", "status": "edited"
+    }));
     files.insert("rules.json".into(), rules.to_string());
     let mut ops: serde_json::Value = serde_json::from_str(&files["operations.json"]).unwrap();
     let tier = serde_json::json!({"id": "tier", "type": "enum", "values": ["basic", "gold", "vip"], "required": true});
@@ -266,6 +272,26 @@ fn extra_rules() -> RuleSet {
             {"step": "derive", "rule": "R-001"},
             {"step": "derive", "rule": "R-010"},
             {"step": "save", "var": "order", "key": "input.order_id"},
+            {"step": "return"}
+        ],
+        "trace": [], "confidence": "high", "status": "edited"
+    }));
+    // Una lista de entidades copiada de otra entidad, en `create` y en `set`.
+    list.push(serde_json::json!({
+        "id": "CopyOrder", "kind": "command", "description": "Repite un pedido.",
+        "exposure": "internal",
+        "input": [{"id": "order_id", "type": "string", "required": true},
+                  {"id": "copy_id", "type": "string", "required": true}],
+        "output": [{"id": "copy", "type": "ref", "ref": "order", "required": true}],
+        "errors": [{"id": "ORDER_NOT_FOUND", "description": "No hay ningún pedido con ese id."}],
+        "reads": ["order"], "writes": ["order"],
+        "flow": [
+            {"step": "load", "as": "order", "term": "order", "key": "input.order_id", "error": "ORDER_NOT_FOUND"},
+            {"step": "create", "as": "copy", "term": "order", "values": {
+                "lines": "order.lines", "total": "order.total",
+                "status": "order.status", "created_at": "now()"}},
+            {"step": "set", "target": "copy.lines", "value": "order.lines"},
+            {"step": "save", "var": "copy", "key": "input.copy_id"},
             {"step": "return"}
         ],
         "trace": [], "confidence": "high", "status": "edited"

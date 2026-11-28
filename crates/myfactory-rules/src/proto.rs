@@ -174,6 +174,21 @@ pub fn generate(module: &str, set: &RuleSet) -> Result<String, ProtoError> {
         out.push_str("import \"google/protobuf/timestamp.proto\";\n\n");
     }
 
+    // Dentro de `service { }` un nombre resuelve antes a una rpc que a un
+    // mensaje: con las operaciones `CreateReschedule` y
+    // `CreateRescheduleRequest`, el mensaje `CreateRescheduleRequest` de la
+    // primera se llama como la rpc de la segunda y protoc lo rechaza («is not
+    // a message type»). Solo esos mensajes van con su nombre completo, para
+    // que el .proto de los demás módulos no cambie.
+    let rpc_ids: BTreeSet<&str> = rpcs.iter().map(|o| o.id.as_str()).collect();
+    let message_ref = |name: String| {
+        if rpc_ids.contains(name.as_str()) {
+            format!(".{package}.{name}")
+        } else {
+            name
+        }
+    };
+
     if !rpcs.is_empty() {
         let _ = writeln!(out, "service {service} {{");
         for (i, o) in rpcs.iter().enumerate() {
@@ -195,7 +210,9 @@ pub fn generate(module: &str, set: &RuleSet) -> Result<String, ProtoError> {
             comment(&mut out, "  ", &refs.join(" "));
             let _ = writeln!(
                 out,
-                "  rpc {id}({id}Request) returns ({id}Response);",
+                "  rpc {id}({}) returns ({});",
+                message_ref(format!("{}Request", o.id)),
+                message_ref(format!("{}Response", o.id)),
                 id = o.id
             );
         }

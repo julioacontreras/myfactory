@@ -628,6 +628,78 @@ fn files_in_errors(module_dir: &str, base: &CheckReport) -> Vec<String> {
     out
 }
 
+/// Si el módulo falla solo por el código que sale de las reglas (el .proto o
+/// `src/generated/`), ningún programador lo puede arreglar: esas carpetas
+/// están protegidas. Devuelve por qué, para parar en vez de crear una tarea
+/// que agota sus ciclos. `None` si algún error está en lo escrito a mano o no
+/// se sabe dónde está.
+pub fn generated_is_broken(module_dir: &str, base: &CheckReport) -> Option<String> {
+    let places = error_places(module_dir, base);
+    if places.is_empty() {
+        return None;
+    }
+    let protected = crate::rules::protected(module_dir);
+    let all_generated = places.iter().all(|p| {
+        protected
+            .iter()
+            .any(|d| p == d || p.starts_with(&format!("{d}/")))
+    });
+    all_generated.then(|| {
+        format!(
+            "el código generado desde las reglas no compila ({}). Es un fallo del generador o \
+             de las reglas: un programador no puede tocar proto/ ni src/generated/, así que no se \
+             crea una tarea para arreglarlo. Fallo: {}",
+            places.join(", "),
+            base.failures()
+        )
+    })
+}
+
+/// Ficheros del módulo donde están los errores (no los avisos): los ` --> `
+/// que siguen a una línea `error…` y el .proto que rechaza protoc.
+fn error_places(module_dir: &str, base: &CheckReport) -> Vec<String> {
+    let full = |path: &str| {
+        if module_dir.is_empty() || path.starts_with(&format!("{module_dir}/")) {
+            path.to_owned()
+        } else {
+            format!("{module_dir}/{path}")
+        }
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |p: String| {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    };
+    for m in &base.modules {
+        for st in m.steps.iter().filter(|s| !s.ok) {
+            let mut in_error = false;
+            for line in st.output.lines() {
+                let t = line.trim_start();
+                if let Some(i) = t.find("protoc failed: ") {
+                    let rest = &t[i + "protoc failed: ".len()..];
+                    let path = rest.split(':').next().unwrap_or("").trim();
+                    if !path.is_empty() && !path.starts_with('/') {
+                        push(full(path));
+                    }
+                    continue;
+                }
+                if t.starts_with("error") {
+                    in_error = true;
+                } else if t.starts_with("warning") {
+                    in_error = false;
+                } else if in_error && let Some(rest) = t.strip_prefix("--> ") {
+                    let path = rest.split(':').next().unwrap_or("").trim();
+                    if !path.is_empty() && !path.starts_with('/') {
+                        push(full(path));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Cómo acabó un intento del programador.
 #[derive(Debug, PartialEq)]
 pub enum Attempt {
@@ -1103,6 +1175,11 @@ mod tests {
         );
         assert!(repair.description.contains("no field `session`"));
         assert!(broken_base_for_planner(&base).contains("no la incluyas en el plan"));
+        assert_eq!(
+            generated_is_broken("auth", &base),
+            None,
+            "hay errores en lo escrito a mano: eso sí lo arregla una tarea"
+        );
 
         let t = |seq: i32, deps: &[i32]| NewTask {
             seq,
@@ -1124,6 +1201,48 @@ mod tests {
             &shape[1..],
             [(2, "t1", vec![1]), (3, "t2", vec![2]), (4, "t3", vec![1])]
         );
+    }
+
+    /// Lo que pasó en invoice: los errores están en el .proto o en
+    /// src/generated/ (los avisos de otros ficheros no cuentan).
+    #[test]
+    fn broken_generated_code_is_not_a_task() {
+        use crate::sandbox::{ModuleCheck, StepResult};
+        let report = |output: &str| CheckReport {
+            passed: false,
+            modules: vec![ModuleCheck {
+                dir: "invoice".into(),
+                ecosystem: crate::sandbox::Ecosystem::Rust,
+                steps: vec![StepResult {
+                    name: "build".into(),
+                    ok: false,
+                    output: output.into(),
+                }],
+            }],
+            ..Default::default()
+        };
+        let types = report(
+            "warning: unused variable\n  --> src/ops/a.rs:1:1\n\
+             error[E0308]: mismatched types\n    --> src/generated/flows.rs:2403:20\n\
+             error[E0308]: mismatched types\n    --> src/generated/rules.rs:3430:42\n\
+             error: could not compile `invoice` (lib) due to 5 previous errors",
+        );
+        let why = generated_is_broken("invoice", &types).expect("solo falla lo generado");
+        assert!(
+            why.contains("invoice/src/generated/flows.rs, invoice/src/generated/rules.rs"),
+            "{why}"
+        );
+        let protoc = report(
+            "error: failed to run custom build command for `invoice v0.1.0 (/work/invoice)`\n  \
+             Error: Custom { kind: Other, error: \"protoc failed: proto/invoice.proto:1220:24: x\" }",
+        );
+        assert!(generated_is_broken("invoice", &protoc).is_some());
+        let mixed = report(
+            "error[E0308]: x\n  --> src/generated/flows.rs:1:1\n\
+             error[E0425]: y\n  --> src/ops/a.rs:2:2",
+        );
+        assert_eq!(generated_is_broken("invoice", &mixed), None);
+        assert_eq!(generated_is_broken("invoice", &report("killed")), None);
     }
 
     #[test]

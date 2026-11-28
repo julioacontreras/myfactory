@@ -76,7 +76,10 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("fallaron las migraciones")?;
 
-    let mut sandbox = myfactory_validation::run::Sandbox::default();
+    let mut sandbox = myfactory_validation::run::Sandbox {
+        memory_bytes: myfactory_sandbox::memory_bytes_from_env(),
+        ..Default::default()
+    };
     if let Some(v) = env("SANDBOX_ROOT") {
         sandbox.root = v.into();
     }

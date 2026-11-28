@@ -56,22 +56,7 @@ impl CheckReport {
         let mut out = Vec::new();
         for m in &self.modules {
             for st in m.steps.iter().filter(|s| !s.ok) {
-                let lines: Vec<&str> = st
-                    .output
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .collect();
-                let line = lines
-                    .iter()
-                    .find(|l| {
-                        let l = l.to_lowercase();
-                        l.contains("error") || l.contains("failed") || l.contains("panicked")
-                    })
-                    .or(lines.last())
-                    .copied()
-                    .unwrap_or("");
-                let mut line = line.to_owned();
+                let mut line = failure_line(&st.output);
                 crate::tools::truncate_bytes(&mut line, 240);
                 let dir = if m.dir.is_empty() { "/" } else { &m.dir };
                 out.push(if line.is_empty() {
@@ -112,6 +97,54 @@ impl CheckReport {
         s
     }
 }
+
+/// La línea que mejor dice por qué falla una comprobación. No vale la
+/// primera que contenga «error»: `Compiling thiserror v2` la contiene, y las
+/// líneas de órdenes de rustc también.
+fn failure_line(output: &str) -> String {
+    let lines: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    // Lo que no es el código: rustc muerto por falta de memoria.
+    if lines.iter().any(|l| l.contains("(signal: 9, SIGKILL")) {
+        return OUT_OF_MEMORY.to_owned();
+    }
+    // El build.rs de un service: protoc rechaza el .proto.
+    if let Some(l) = lines.iter().find_map(|l| l.find("protoc failed").map(|i| &l[i..])) {
+        return l.trim_end_matches(['"', '\\', 'n', ' ', '}']).to_owned();
+    }
+    let summary = |l: &str| {
+        l.starts_with("error: could not compile")
+            || l.starts_with("error: test failed")
+            || l.starts_with("error: build failed")
+    };
+    let noise = |l: &str| {
+        ["Compiling ", "Downloaded ", "Downloading ", "Running ", "Finished ", "Checking "]
+            .iter()
+            .any(|p| l.starts_with(p))
+            || l.starts_with("warning: build failed")
+            || l.starts_with("process didn't exit successfully")
+    };
+    lines
+        .iter()
+        .find(|l| l.starts_with("error[") || (l.starts_with("error") && !summary(l)))
+        .or_else(|| {
+            lines.iter().find(|l| {
+                l.contains("panicked") || l.contains("FAILED") || l.starts_with("Error")
+            })
+        })
+        .or_else(|| lines.iter().find(|l| l.starts_with("error")))
+        .or_else(|| lines.iter().rev().find(|l| !noise(l)))
+        .or(lines.last())
+        .map(|l| (*l).to_owned())
+        .unwrap_or_default()
+}
+
+/// Lo que se dice cuando el sandbox mata el build por memoria.
+pub const OUT_OF_MEMORY: &str = "el sandbox se quedó sin memoria compilando (rustc terminó con SIGKILL); \
+     súbela con SANDBOX_MEMORY_MB";
 
 /// Lo que se pide comprobar.
 pub struct CheckRequest<'a> {
@@ -360,6 +393,11 @@ impl DockerSandbox {
                 Ok((code, out)) => (code == 0, tail(&out)),
                 Err(e) => return infra(dir, eco, format!("{e:#}")),
             };
+            // El kernel mató a rustc por memoria: no es un fallo del código,
+            // y el programador no lo puede arreglar.
+            if !ok && output.contains("(signal: 9, SIGKILL") {
+                return infra(dir, eco, OUT_OF_MEMORY.to_owned());
+            }
             steps.push(StepResult { name, ok, output });
             if !ok {
                 break;
@@ -411,7 +449,11 @@ impl Sandbox for DockerSandbox {
             if m.steps.iter().any(|s| !s.ok) {
                 report.passed = false;
             }
-            if m.steps.iter().any(|s| s.name == "sandbox") {
+            let dir_name = if m.dir.is_empty() { "/" } else { &m.dir };
+            if m.steps.iter().any(|s| s.name == "sandbox" && s.output == OUT_OF_MEMORY) {
+                report.infra_error = true;
+                report.note = format!("{dir_name}: {OUT_OF_MEMORY}");
+            } else if m.steps.iter().any(|s| s.name == "sandbox") {
                 report.infra_error = true;
                 report.note = format!(
                     "El sandbox no pudo ejecutar las comprobaciones de {}: {}. Revisa que myfactory-sandbox-proxy esté en marcha y las imágenes descargadas (scripts/setup.sh).",
@@ -463,6 +505,27 @@ mod tests {
             report.failures(),
             "api · test: error[E0432]: unresolved import `crate::support`; api · lint: last line"
         );
+    }
+
+    /// Salidas de verdad del build de un service (invoice): ni «Compiling
+    /// thiserror» ni la línea de órdenes de rustc dicen qué pasa.
+    #[test]
+    fn failure_line_skips_crate_names_and_rustc_commands() {
+        let types = "   Compiling thiserror v2.0.21\n   Compiling invoice v0.1.0 (/work/invoice)\n\
+                     error[E0308]: mismatched types\n    --> src/generated/flows.rs:2403:20\n\
+                     error: could not compile `invoice` (lib) due to 5 previous errors";
+        assert_eq!(failure_line(types), "error[E0308]: mismatched types");
+        let protoc = "   Compiling thiserror v2.0.21\n\
+                      error: failed to run custom build command for `invoice v0.1.0 (/work/invoice)`\n\
+                      Caused by:\n  --- stderr\n  Error: Custom { kind: Other, error: \"protoc failed: \
+                      proto/invoice.proto:1220:24: \\\"CreateRescheduleRequest\\\" is not a message type.\\n\" }";
+        assert_eq!(
+            failure_line(protoc),
+            "protoc failed: proto/invoice.proto:1220:24: \\\"CreateRescheduleRequest\\\" is not a message type."
+        );
+        let oom = "   Compiling invoice v0.1.0\nerror: could not compile `invoice` (lib)\n\
+                   Caused by:\n  process didn't exit successfully: `rustc --crate-name invoice -L dependency=/work/x` (signal: 9, SIGKILL: kill)";
+        assert_eq!(failure_line(oom), OUT_OF_MEMORY);
     }
 
     fn write(root: &Path, p: &str, c: &str) {

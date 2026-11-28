@@ -470,9 +470,47 @@ fn proto_is_deterministic() {
 
 #[test]
 fn proto_compiles_with_protoc() {
+    protoc_accepts(&shop_proto());
+}
+
+/// Una operación que se llama como el mensaje de otra (`ConfirmOrder` y
+/// `ConfirmOrderRequest`): dentro del servicio ese nombre es la rpc, así que
+/// el mensaje va con su nombre completo.
+#[test]
+fn an_operation_named_like_the_request_of_another() {
+    let mut files = fixture_files();
+    let mut ops: Value = serde_json::from_str(&files["operations.json"]).unwrap();
+    let list = ops["operations"].as_array_mut().unwrap();
+    let mut twin = list
+        .iter()
+        .find(|o| o["id"] == "ConfirmOrder")
+        .expect("la operación ConfirmOrder del ejemplo")
+        .clone();
+    twin["id"] = "ConfirmOrderRequest".into();
+    list.push(twin);
+    files.insert("operations.json".into(), ops.to_string());
+    let (set, issues) = RuleSet::parse(&files);
+    assert!(issues.is_empty(), "{issues:?}");
+    let p = proto::generate("order-service", &set).unwrap();
+    assert!(
+        p.contains(
+            "  rpc ConfirmOrder(.order_service.v1.ConfirmOrderRequest) returns (ConfirmOrderResponse);"
+        ),
+        "{p}"
+    );
+    assert!(
+        p.contains(
+            "  rpc ConfirmOrderRequest(ConfirmOrderRequestRequest) returns (ConfirmOrderRequestResponse);"
+        ),
+        "{p}"
+    );
+    protoc_accepts(&p);
+}
+
+fn protoc_accepts(proto: &str) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("order_service.proto");
-    std::fs::write(&file, shop_proto()).unwrap();
+    std::fs::write(&file, proto).unwrap();
     let protoc = protoc_bin_vendored::protoc_bin_path().unwrap();
     let include = protoc_bin_vendored::include_path().unwrap();
     let out = std::process::Command::new(protoc)
@@ -489,7 +527,7 @@ fn proto_compiles_with_protoc() {
         out.status.success(),
         "protoc:\n{}\n{}",
         String::from_utf8_lossy(&out.stderr),
-        shop_proto()
+        proto
     );
 }
 

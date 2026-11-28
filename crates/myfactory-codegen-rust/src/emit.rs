@@ -494,7 +494,9 @@ fn decisions(ir: &Ir) -> String {
                 .iter()
                 .zip(&d.inputs)
                 .zip(&input_types)
-                .map(|((cell, (name, _)), t)| cell_code(cell, &format!("in_{name}"), t))
+                .map(|((cell, (name, _)), t)| {
+                    cell_code(cell, &format!("in_{name}"), t, row.cells.len() == 1)
+                })
                 .collect();
             let fields: Vec<String> = row
                 .outputs
@@ -523,7 +525,9 @@ fn decisions(ir: &Ir) -> String {
     s
 }
 
-fn cell_code(cell: &TCell, var: &str, ty: &IrType) -> String {
+/// La condición de una celda. `alone`: es la única de su fila (no se une a
+/// otras con `&&`).
+fn cell_code(cell: &TCell, var: &str, ty: &IrType, alone: bool) -> String {
     match cell {
         TCell::Any => "true".into(),
         TCell::Tests { negated, tests } => {
@@ -557,7 +561,13 @@ fn cell_code(cell: &TCell, var: &str, ty: &IrType) -> String {
                     ),
                 })
                 .collect();
-            let any = format!("({})", parts.join(" || "));
+            // Entre paréntesis solo si hace falta: `if (a) {` da un aviso de
+            // rustc por cada fila, y entre todos tapan los errores.
+            let any = if parts.len() > 1 && (*negated || !alone) {
+                format!("({})", parts.join(" || "))
+            } else {
+                parts.join(" || ")
+            };
             if *negated { format!("!{any}") } else { any }
         }
     }

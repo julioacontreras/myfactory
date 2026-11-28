@@ -12,7 +12,7 @@ use std::fmt::Write;
 use myfactory_ir::*;
 
 use crate::emit::{PRELUDE, header};
-use crate::expr::{compile, compile_as, root, with_roots};
+use crate::expr::{compile, compile_as, owned_list, root, with_roots};
 use crate::names::{doc, field_type, ident, quoted};
 
 /// Código de cada raíz: `input` y las variables que se pueden usar en
@@ -46,7 +46,7 @@ fn field_value(f: &FieldDef, value: &TExpr) -> String {
     if value.ty == IrType::Null {
         return "Default::default()".into();
     }
-    let code = compile_as(value, &f.ty);
+    let code = owned_list(compile_as(value, &f.ty), value, &f.ty);
     match &f.ty {
         IrType::List(_) => code,
         _ if f.optional => code,
@@ -82,7 +82,7 @@ fn set_value(f: &FieldDef, value: &TExpr) -> String {
             "None".into()
         };
     }
-    compile_as(value, &f.ty)
+    owned_list(compile_as(value, &f.ty), value, &f.ty)
 }
 
 fn fail(error: &str) -> String {
