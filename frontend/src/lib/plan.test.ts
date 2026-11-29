@@ -30,8 +30,9 @@ describe("parar y volver a elegir", () => {
     expect(approvable(tasks).map((t) => t.seq)).toEqual([2, 3]);
   });
 
-  it("se para en marcha, o terminado con tareas sin integrar", () => {
+  it("se para en marcha o pausado, o terminado con tareas sin integrar", () => {
     expect(canStop({ status: "running", tasks: [] })).toBe(true);
+    expect(canStop({ status: "paused", tasks: [] })).toBe(true);
     expect(canStop({ status: "done", tasks: [task(1, [], "integrated"), task(2, [], "skipped")] })).toBe(true);
     expect(canStop({ status: "done", tasks: [task(1, [], "integrated")] })).toBe(false);
     expect(canStop({ status: "proposed", tasks: [task(1)] })).toBe(false);

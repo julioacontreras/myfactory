@@ -88,6 +88,7 @@ impl PlanRow {
                 "running" => PlanStatus::Running,
                 "done" => PlanStatus::Done,
                 "failed" => PlanStatus::Failed,
+                "paused" => PlanStatus::Paused,
                 _ => PlanStatus::Unspecified,
             } as i32,
             error: self.error.clone(),
@@ -384,7 +385,7 @@ pub async fn create_plan(
     Ok((PlanRow::from_row(&r)?, false))
 }
 
-/// Último plan del módulo que no ha terminado (propuesto o en marcha) y sus
+/// Último plan del módulo que no ha terminado (propuesto, en marcha o pausado) y sus
 /// tareas sin integrar.
 pub async fn module_unfinished_plan(
     pool: &PgPool,
@@ -393,7 +394,7 @@ pub async fn module_unfinished_plan(
     sqlx::query_as(
         "SELECT p.status, (SELECT count(*) FROM tasks t WHERE t.plan_id = p.id \
            AND t.status NOT IN ('integrated', 'cancelled', 'skipped')) \
-         FROM plans p WHERE p.module_id = $1 AND p.status IN ('proposed', 'running') \
+         FROM plans p WHERE p.module_id = $1 AND p.status IN ('proposed', 'running', 'paused') \
          ORDER BY p.created_at DESC LIMIT 1",
     )
     .bind(module_id)
@@ -630,9 +631,11 @@ pub async fn get_task(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<TaskRow>> 
 }
 
 /// Tareas en cola cuyas dependencias ya están integradas, por orden de llegada.
+/// Las de un plan pausado esperan a que se reanude.
 pub async fn ready_tasks(pool: &PgPool, limit: i64) -> sqlx::Result<Vec<TaskRow>> {
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {TASK_COLUMNS} FROM tasks t WHERE status = 'queued' AND NOT t.split_requested \
+         AND NOT EXISTS (SELECT 1 FROM plans p WHERE p.id = t.plan_id AND p.status = 'paused') \
          AND NOT EXISTS ( \
            SELECT 1 FROM tasks d WHERE d.plan_id = t.plan_id AND d.seq = ANY(t.depends_on) \
            AND d.status <> 'integrated') \
@@ -1070,11 +1073,11 @@ pub async fn project_spend(pool: &PgPool, project_id: Uuid) -> sqlx::Result<i64>
     .try_get("total")
 }
 
-/// Cierra los planes aprobados que ya no tienen tareas pendientes. Devuelve
-/// los que cerró.
+/// Cierra los planes aprobados (en marcha o pausados) que ya no tienen tareas
+/// pendientes. Devuelve los que cerró.
 pub async fn finish_plans(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
     sqlx::query_scalar(
-        "UPDATE plans p SET status = 'done', updated_at = now() WHERE status = 'running' \
+        "UPDATE plans p SET status = 'done', updated_at = now() WHERE status IN ('running', 'paused') \
          AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.plan_id = p.id \
                          AND (t.status IN ('queued', 'running', 'verifying') OR t.split_requested)) \
          RETURNING id",
@@ -1098,12 +1101,12 @@ pub async fn latest_done_plans(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
 /// a estar pendientes de aprobación; a las que están en marcha se les pide
 /// que paren (vuelven al soltarlas el runner, ver [`back_if_stopped`]).
 /// Devuelve (las que vuelven ya, las que se están parando); `None` si el
-/// plan no está en marcha ni terminado.
+/// plan no está en marcha, pausado ni terminado.
 pub async fn stop_plan(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<Option<(u64, u64)>> {
     let mut tx = pool.begin().await?;
     let plan = sqlx::query(
         "UPDATE plans SET status = 'proposed', updated_at = now() \
-         WHERE id = $1 AND status IN ('running', 'done')",
+         WHERE id = $1 AND status IN ('running', 'paused', 'done')",
     )
     .bind(plan_id)
     .execute(&mut *tx)
@@ -1130,6 +1133,31 @@ pub async fn stop_plan(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<Option<(u64
     .rows_affected();
     tx.commit().await?;
     Ok(Some((back, stopping)))
+}
+
+/// Pausa un plan en marcha: el runner deja de despachar sus tareas en cola
+/// (ver [`ready_tasks`]); las que están en marcha terminan. `false` si no
+/// estaba en marcha.
+pub async fn pause_plan(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE plans SET status = 'paused', updated_at = now() WHERE id = $1 AND status = 'running'",
+    )
+    .bind(plan_id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// Reanuda un plan pausado: su cola vuelve a despacharse. `false` si no
+/// estaba pausado.
+pub async fn resume_plan(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE plans SET status = 'running', updated_at = now() WHERE id = $1 AND status = 'paused'",
+    )
+    .bind(plan_id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
 }
 
 /// Una tarea que el runner acaba de soltar sin integrar vuelve a estar

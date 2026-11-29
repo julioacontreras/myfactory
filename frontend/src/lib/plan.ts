@@ -18,6 +18,7 @@ export const PLAN_STATUS: Record<string, { label: string; style: string }> = {
   planning: { label: "Planificando", style: "bg-violet/20 text-[#c4a1ff]" },
   proposed: { label: "Pendiente de aprobación", style: "bg-warn/15 text-warn" },
   running: { label: "Generando código", style: "bg-link/15 text-link" },
+  paused: { label: "Pausado", style: "bg-warn/15 text-warn" },
   done: { label: "Terminado", style: "bg-ok/15 text-ok" },
   failed: { label: "Fallido", style: "bg-danger/15 text-danger" },
 };
@@ -91,9 +92,9 @@ export function toggleSelection(tasks: CodeTask[], selected: Set<number>, seq: n
 /** Tareas que se pueden aprobar (las pendientes: tras parar un plan, no las integradas). */
 export const approvable = (tasks: CodeTask[]) => tasks.filter((t) => t.status === "proposed");
 
-/** Se puede parar el plan y volver a elegir: en marcha, o terminado con tareas sin integrar. */
+/** Se puede parar el plan y volver a elegir: en marcha o pausado, o terminado con tareas sin integrar. */
 export function canStop(plan: { status: string; tasks: CodeTask[] }): boolean {
-  if (plan.status === "running") return true;
+  if (plan.status === "running" || plan.status === "paused") return true;
   return plan.status === "done" && plan.tasks.some((t) => ["skipped", "blocked", "failed", "cancelled"].includes(t.status));
 }
 

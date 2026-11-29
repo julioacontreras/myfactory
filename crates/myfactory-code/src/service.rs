@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use myfactory_proto::code::v1::{
     ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetPlanRequest, ListPlansRequest,
-    ListPlansResponse, Plan, RetryTaskRequest, SetTaskCyclesRequest, SplitTaskRequest,
-    StartTaskRequest, StopPlanRequest, Task, code_service_server::CodeService,
+    ListPlansResponse, PausePlanRequest, Plan, ResumePlanRequest, RetryTaskRequest,
+    SetTaskCyclesRequest, SplitTaskRequest, StartTaskRequest, StopPlanRequest, Task,
+    code_service_server::CodeService,
 };
 use myfactory_proto::memory::v1::{
     GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest, ListFilesRequest, ModuleKind,
@@ -181,7 +182,7 @@ impl CodeService for Coder {
                 .await
                 .map_err(db)?
             {
-                Some((status, left)) if status == "running" => format!(
+                Some((status, left)) if status == "running" || status == "paused" => format!(
                     "su plan aún no ha terminado ({left} tareas sin integrar): termínalo en Modules (reintenta las bloqueadas) y luego pide cambios"
                 ),
                 Some(_) => "su plan está esperando aprobación: apruébalo en Modules y, cuando termine, pide cambios".to_owned(),
@@ -403,7 +404,7 @@ impl CodeService for Coder {
             .ok_or_else(|| Status::not_found("el plan no existe"))?;
         let Some((back, stopping)) = store::stop_plan(&self.ctx.pool, id).await.map_err(db)? else {
             return Err(Status::failed_precondition(
-                "solo se para un plan en marcha o terminado",
+                "solo se para un plan en marcha, pausado o terminado",
             ));
         };
         self.step(
@@ -424,6 +425,75 @@ impl CodeService for Coder {
             },
         )
         .await;
+        Ok(Response::new(self.plan_with_tasks(id).await?))
+    }
+
+    async fn pause_plan(
+        &self,
+        request: Request<PausePlanRequest>,
+    ) -> Result<Response<Plan>, Status> {
+        let req = request.into_inner();
+        let id = uuid(&req.plan_id, "plan_id")?;
+        let plan = store::get_plan(&self.ctx.pool, id)
+            .await
+            .map_err(db)?
+            .ok_or_else(|| Status::not_found("el plan no existe"))?;
+        if !store::pause_plan(&self.ctx.pool, id).await.map_err(db)? {
+            return Err(Status::failed_precondition(
+                "solo se pausa un plan en marcha",
+            ));
+        }
+        let running = store::tasks_of(&self.ctx.pool, id)
+            .await
+            .map_err(db)?
+            .iter()
+            .filter(|t| matches!(t.status.as_str(), "running" | "verifying"))
+            .count();
+        self.step(
+            &plan.project_id.to_string(),
+            &plan.id.to_string(),
+            "plan.paused",
+            StepStatus::Progress,
+            if running > 0 {
+                format!(
+                    "Plan pausado por {}: no se lanzan más tareas; {running} en marcha terminan",
+                    who(&req.paused_by)
+                )
+            } else {
+                format!(
+                    "Plan pausado por {}: no se lanzan más tareas",
+                    who(&req.paused_by)
+                )
+            },
+        )
+        .await;
+        Ok(Response::new(self.plan_with_tasks(id).await?))
+    }
+
+    async fn resume_plan(
+        &self,
+        request: Request<ResumePlanRequest>,
+    ) -> Result<Response<Plan>, Status> {
+        let req = request.into_inner();
+        let id = uuid(&req.plan_id, "plan_id")?;
+        let plan = store::get_plan(&self.ctx.pool, id)
+            .await
+            .map_err(db)?
+            .ok_or_else(|| Status::not_found("el plan no existe"))?;
+        if !store::resume_plan(&self.ctx.pool, id).await.map_err(db)? {
+            return Err(Status::failed_precondition(
+                "solo se reanuda un plan pausado",
+            ));
+        }
+        self.step(
+            &plan.project_id.to_string(),
+            &plan.id.to_string(),
+            "plan.resumed",
+            StepStatus::Progress,
+            format!("Plan reanudado por {}", who(&req.resumed_by)),
+        )
+        .await;
+        self.ctx.wake.notify_waiters();
         Ok(Response::new(self.plan_with_tasks(id).await?))
     }
 

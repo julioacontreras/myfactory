@@ -849,7 +849,7 @@ pub struct CodePlan {
     /// Módulo del plan (vacío en los planes anteriores a los módulos).
     pub module_id: Option<String>,
     pub module_name: String,
-    /// planning, proposed, running, done o failed.
+    /// planning, proposed, running, paused, done o failed.
     pub status: String,
     pub error: String,
     pub base_commit: String,
@@ -882,6 +882,7 @@ impl From<myfactory_proto::code::v1::Plan> for CodePlan {
             S::Running => "running",
             S::Done => "done",
             S::Failed => "failed",
+            S::Paused => "paused",
             S::Unspecified => "unknown",
         };
         Self {

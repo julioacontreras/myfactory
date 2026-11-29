@@ -72,6 +72,7 @@ function codeStage(plan: CodePlan | null, ready: boolean): Stage {
   const broken = counted.filter((t) => ["failed", "blocked"].includes(t.status)).length;
   const of = `${integrated} de ${counted.length} ${counted.length === 1 ? "tarea" : "tareas"}`;
   if (plan.status === "running") return { ...base, state: "running", detail: `Generando · ${of}` };
+  if (plan.status === "paused") return { ...base, state: "todo", detail: `Pausado · ${of}` };
   if (broken > 0 || plan.status === "failed")
     return { ...base, state: "error", detail: `${broken || "Alguna"} con fallo · ${of}` };
   return { ...base, state: "done", detail: `Generado · ${of}` };

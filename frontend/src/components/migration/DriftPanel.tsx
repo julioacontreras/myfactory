@@ -26,7 +26,7 @@ const LABEL: Record<StepId, string> = {
 };
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
-const ACTIVE_PLAN = new Set(["planning", "running"]);
+const ACTIVE_PLAN = new Set(["planning", "running", "paused"]);
 const ACTIVE_VALIDATION = new Set(["queued", "running"]);
 
 /** Espera a que el plan deje de planificar. */

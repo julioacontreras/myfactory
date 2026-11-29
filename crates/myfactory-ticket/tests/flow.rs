@@ -175,6 +175,18 @@ impl CodeService for FakeCode {
     ) -> Result<Response<Plan>, Status> {
         Err(Status::unimplemented("stop_plan"))
     }
+    async fn pause_plan(
+        &self,
+        _: Request<myfactory_proto::code::v1::PausePlanRequest>,
+    ) -> Result<Response<Plan>, Status> {
+        Err(Status::unimplemented("pause_plan"))
+    }
+    async fn resume_plan(
+        &self,
+        _: Request<myfactory_proto::code::v1::ResumePlanRequest>,
+    ) -> Result<Response<Plan>, Status> {
+        Err(Status::unimplemented("resume_plan"))
+    }
 }
 
 async fn pool(url: &str, prefix: &str) -> sqlx::PgPool {

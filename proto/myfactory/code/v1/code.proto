@@ -29,6 +29,11 @@ service CodeService {
   // tareas sin integrar vuelven a estar pendientes de aprobación (las que
   // están en marcha, cuando se paran). Las integradas no se tocan.
   rpc StopPlan(StopPlanRequest) returns (Plan);
+  // Pausa un plan en marcha: no se lanzan más tareas suyas (las que están en
+  // marcha terminan) y la cola se queda como está, sin volver a elegir.
+  rpc PausePlan(PausePlanRequest) returns (Plan);
+  // Reanuda un plan pausado: sigue con la cola donde la dejó.
+  rpc ResumePlan(ResumePlanRequest) returns (Plan);
   // Empieza una tarea que no se aprobó (omitida) de un plan ya aprobado: la
   // pone en cola. Sus dependencias tienen que estar integradas o en marcha.
   rpc StartTask(StartTaskRequest) returns (Task);
@@ -48,6 +53,7 @@ enum PlanStatus {
   PLAN_STATUS_RUNNING = 3;      // aprobado: las tareas se están ejecutando
   PLAN_STATUS_DONE = 4;         // todas las tareas terminaron
   PLAN_STATUS_FAILED = 5;       // el planificador falló
+  PLAN_STATUS_PAUSED = 6;       // pausado: no se lanzan tareas nuevas
 }
 
 enum TaskStatus {
@@ -185,4 +191,14 @@ message SplitTaskRequest {
 message StopPlanRequest {
   string plan_id = 1;
   string stopped_by = 2;
+}
+
+message PausePlanRequest {
+  string plan_id = 1;
+  string paused_by = 2;
+}
+
+message ResumePlanRequest {
+  string plan_id = 1;
+  string resumed_by = 2;
 }

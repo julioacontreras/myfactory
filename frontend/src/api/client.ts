@@ -376,6 +376,12 @@ export const api = {
     request<CodePlan>("GET", `/api/plans/${enc(planId)}`),
   stopCodePlan: (planId: string) =>
     request<CodePlan>("POST", `/api/plans/${enc(planId)}/stop`),
+  /** Pausa un plan en marcha: no lanza más tareas; las que están en marcha terminan. */
+  pauseCodePlan: (planId: string) =>
+    request<CodePlan>("POST", `/api/plans/${enc(planId)}/pause`),
+  /** Reanuda un plan pausado: sigue con la cola donde la dejó. */
+  resumeCodePlan: (planId: string) =>
+    request<CodePlan>("POST", `/api/plans/${enc(planId)}/resume`),
   approveCodePlan: (planId: string, approved_seqs: number[], max_cycles: Record<number, number> = {}) =>
     request<CodePlan>("POST", `/api/plans/${enc(planId)}/approve`, {
       approved_seqs,

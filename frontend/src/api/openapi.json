@@ -1701,6 +1701,102 @@
         }
       }
     },
+    "/api/plans/{plan_id}/pause": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Pausa un plan en marcha: no se lanzan más tareas suyas (las que están en\nmarcha terminan) y la cola se queda como está.",
+        "operationId": "pause_plan",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodePlan"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/plans/{plan_id}/resume": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Reanuda un plan pausado: sigue con la cola donde la dejó.",
+        "operationId": "resume_plan",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodePlan"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/plans/{plan_id}/stop": {
       "post": {
         "tags": [
@@ -6038,7 +6134,7 @@
           },
           "status": {
             "type": "string",
-            "description": "planning, proposed, running, done o failed."
+            "description": "planning, proposed, running, paused, done o failed."
           },
           "tasks": {
             "type": "array",

@@ -364,13 +364,15 @@ export function CodePlanPanel({
   const stopping = proposed ? tasks.filter((t) => t.status === "running" || t.status === "verifying").length : 0;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const generating = plan.status === "running";
+  const paused = plan.status === "paused";
+  const generating = plan.status === "running" || paused;
   const now = useNow(generating || plan.status === "planning");
   const running = tasks.filter((t) => t.status === "running" || t.status === "verifying").length;
   const taskBar = generating ? tasksProgress(tasks, now) : null;
+  const barLabel = (label: string) =>
+    [label, running > 0 && `${running} en curso`, paused && "pausado"].filter(Boolean).join(" · ");
   const progress =
-    planningProgress(plan, steps, previousPlanning, now) ??
-    (taskBar && running > 0 ? { ...taskBar, label: `${taskBar.label} · ${running} en curso` } : taskBar);
+    planningProgress(plan, steps, previousPlanning, now) ?? (taskBar && { ...taskBar, label: barLabel(taskBar.label) });
   const timings = tasks.some((t) => t.finished_at) || plan.planning_seconds > 0 ? planTimings(plan) : null;
   const counts = tasks.reduce<Record<string, number>>((acc, t) => ({ ...acc, [t.status]: (acc[t.status] ?? 0) + 1 }), {});
 
@@ -403,6 +405,20 @@ export function CodePlanPanel({
     setError(null);
     try {
       await api.stopCodePlan(plan.id);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Pausar o reanudar: la cola se queda como está, no se vuelve a elegir.
+  const togglePause = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await (paused ? api.resumeCodePlan(plan.id) : api.pauseCodePlan(plan.id));
       onChanged();
     } catch (e) {
       setError((e as Error).message);
@@ -448,15 +464,30 @@ export function CodePlanPanel({
             {counts.blocked ? ` · ${counts.blocked} bloqueadas` : ""}
           </span>
         )}
+        {generating && (
+          <Button
+            variant={paused ? "primary" : "secondary"}
+            className="ml-auto"
+            onClick={() => void togglePause()}
+            disabled={busy}
+            title={
+              paused
+                ? "Sigue generando las tareas en cola donde se quedó"
+                : "No lanza más tareas hasta que reanudes; las que están en marcha terminan. La cola no cambia"
+            }
+          >
+            {paused ? "Reanudar" : "Pausar"}
+          </Button>
+        )}
         {canStop(plan) && (
           <Button
             variant="secondary"
-            className="ml-auto"
+            className={generating ? "" : "ml-auto"}
             onClick={() => void stop()}
             disabled={busy}
             title="Para la generación y vuelve a las tareas propuestas, para elegir de nuevo cuáles aprobar"
           >
-            {plan.status === "running" ? "Parar y volver a elegir" : "Volver a elegir tareas"}
+            {generating ? "Parar y volver a elegir" : "Volver a elegir tareas"}
           </Button>
         )}
       </div>
@@ -464,6 +495,13 @@ export function CodePlanPanel({
         <div className="mb-3">
           <ProgressBar progress={progress} />
         </div>
+      )}
+      {paused && (
+        <p className="mb-3 text-sm text-muted">
+          {running > 0
+            ? `Pausado: no se lanzan tareas nuevas; ${running === 1 ? "la que está en marcha termina" : `las ${running} en marcha terminan`}.`
+            : "Pausado: no se lanzan tareas nuevas hasta que lo reanudes."}
+        </p>
       )}
       {plan.status === "planning" && !progress && (
         <p className="text-sm text-muted">El planificador está dividiendo el plan en tareas…</p>

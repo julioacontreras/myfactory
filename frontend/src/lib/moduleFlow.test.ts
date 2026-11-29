@@ -61,6 +61,12 @@ describe("moduleFlow", () => {
     expect(f.current).toBe("code");
   });
 
+  it("pausado: espera a que lo reanudes", () => {
+    const f = moduleFlow(approved, plan("paused", [task("integrated"), task("queued")]));
+    expect(f.stages[2]).toMatchObject({ state: "todo", detail: "Pausado · 1 de 2 tareas" });
+    expect(f.current).toBe("code");
+  });
+
   it("terminado con fallos es un error; sin ellos, hecho", () => {
     expect(moduleFlow(approved, plan("done", [task("integrated"), task("failed")])).stages[2]!.state).toBe("error");
     const ok = moduleFlow(approved, plan("done", [task("integrated")]));

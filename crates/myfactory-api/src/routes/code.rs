@@ -165,6 +165,45 @@ pub async fn stop_plan(
     Ok(Json(p.into()))
 }
 
+/// Pausa un plan en marcha: no se lanzan más tareas suyas (las que están en
+/// marcha terminan) y la cola se queda como está.
+#[utoipa::path(post, path = "/api/plans/{plan_id}/pause", tag = TAG,
+    responses((status = 200, body = CodePlan), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn pause_plan(
+    State(s): State<AppState>,
+    Path(plan_id): Path<String>,
+) -> ApiResult<Json<CodePlan>> {
+    let p = s
+        .code
+        .clone()
+        .pause_plan(code::PausePlanRequest {
+            plan_id,
+            paused_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(p.into()))
+}
+
+/// Reanuda un plan pausado: sigue con la cola donde la dejó.
+#[utoipa::path(post, path = "/api/plans/{plan_id}/resume", tag = TAG,
+    responses((status = 200, body = CodePlan), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn resume_plan(
+    State(s): State<AppState>,
+    Path(plan_id): Path<String>,
+) -> ApiResult<Json<CodePlan>> {
+    let p = s
+        .code
+        .clone()
+        .resume_plan(code::ResumePlanRequest {
+            plan_id,
+            resumed_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(p.into()))
+}
+
 /// Empieza una tarea que no se aprobó, de un plan ya aprobado (la pone en
 /// cola). Sus dependencias tienen que estar integradas o en marcha.
 #[utoipa::path(post, path = "/api/tasks/{task_id}/start", tag = TAG,

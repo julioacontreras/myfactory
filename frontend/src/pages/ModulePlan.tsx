@@ -287,7 +287,7 @@ function ModulePlan({ module }: { module: Module }) {
   const generate = async () => {
     if (
       codePlan &&
-      ["planning", "proposed", "running"].includes(codePlan.status)
+      ["planning", "proposed", "running", "paused"].includes(codePlan.status)
     ) {
       if (
         !confirm(
@@ -462,7 +462,7 @@ function ModulePlan({ module }: { module: Module }) {
         onChange={setChosen}
         onGenerate={() => void generate()}
         dirty={!codePlan || selectionChanged || !flow.planIsCurrent}
-        busy={planBusy || codePlan?.status === "planning" || codePlan?.status === "running"}
+        busy={planBusy || ["planning", "running", "paused"].includes(codePlan?.status ?? "")}
         error={endpointsError}
       />
     );

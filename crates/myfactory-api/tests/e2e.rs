@@ -276,7 +276,7 @@ async fn health_and_openapi() {
         .json()
         .await
         .unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 87);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 91);
     assert!(spec["paths"]["/api/projects/{project_id}/git-repos/{name}/sync"]["post"].is_object());
     assert!(
         spec["paths"]["/api/projects/{project_id}/migration/{module}/migrate"]["post"].is_object()

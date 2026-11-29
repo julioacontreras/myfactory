@@ -297,6 +297,7 @@ async fn plan_approve_program_verify_integrate() {
     let socket = dir.path().join("myfactory-code.sock");
     let (stop, rx) = tokio::sync::oneshot::channel::<()>();
     let s = socket.clone();
+    let code_pool = ctx.pool.clone();
     let server = tokio::spawn(async move {
         myfactory_code::serve(ctx, &s, async {
             let _ = rx.await;
@@ -717,6 +718,103 @@ async fn plan_approve_program_verify_integrate() {
             .unwrap()
             .iter()
             .any(|s| s.action == "plan.stopped" && s.job_id == plan2.id)
+    );
+
+    // Pausar: solo un plan en marcha. Un plan pausado no despacha su cola, y
+    // se puede parar (vuelve a propuesto) o reanudar.
+    use myfactory_proto::code::v1::{PausePlanRequest, ResumePlanRequest};
+    let pause = |id: String| PausePlanRequest {
+        plan_id: id,
+        paused_by: "test".into(),
+    };
+    let resume = |id: String| ResumePlanRequest {
+        plan_id: id,
+        resumed_by: "test".into(),
+    };
+    let r = code.pause_plan(pause(plan2.id.clone())).await;
+    assert_eq!(r.unwrap_err().code(), tonic::Code::FailedPrecondition);
+    let r = code.resume_plan(resume(plan2.id.clone())).await;
+    assert_eq!(r.unwrap_err().code(), tonic::Code::FailedPrecondition);
+    let plan2_id: uuid::Uuid = plan2.id.parse().unwrap();
+    sqlx::query("UPDATE plans SET status = 'paused' WHERE id = $1")
+        .bind(plan2_id)
+        .execute(&code_pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET status = 'queued', queued_at = now() WHERE plan_id = $1")
+        .bind(plan2_id)
+        .execute(&code_pool)
+        .await
+        .unwrap();
+    let ready = myfactory_code::store::ready_tasks(&code_pool, 100)
+        .await
+        .unwrap();
+    assert!(ready.iter().all(|t| t.plan_id != plan2_id));
+    // Sigue pausado (el runner no lo cierra: le queda cola) y no se pausa dos veces.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let paused = code
+        .get_plan(GetPlanRequest {
+            plan_id: plan2.id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(paused.status(), PlanStatus::Paused);
+    assert_eq!(paused.tasks[0].status(), TaskStatus::Queued);
+    let r = code.pause_plan(pause(plan2.id.clone())).await;
+    assert_eq!(r.unwrap_err().code(), tonic::Code::FailedPrecondition);
+    let stopped = code
+        .stop_plan(myfactory_proto::code::v1::StopPlanRequest {
+            plan_id: plan2.id.clone(),
+            stopped_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(stopped.status(), PlanStatus::Proposed);
+    assert_eq!(stopped.tasks[0].status(), TaskStatus::Proposed);
+    // Reanudar uno pausado despacha su cola donde la dejó.
+    llm.push(myfactory_llm::scripted::response(
+        SONNET,
+        StopReason::Refusal {
+            category: Some("cyber".into()),
+        },
+        vec![],
+        0,
+    ));
+    let mut tx = code_pool.begin().await.unwrap();
+    sqlx::query("UPDATE plans SET status = 'paused' WHERE id = $1")
+        .bind(plan2_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET status = 'queued', queued_at = now() WHERE plan_id = $1")
+        .bind(plan2_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let resumed = code
+        .resume_plan(resume(plan2.id.clone()))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_ne!(resumed.status(), PlanStatus::Paused);
+    let done = wait(&mut code, &plan2.id, |pl| pl.status() == PlanStatus::Done).await;
+    assert_eq!(done.tasks[0].status(), TaskStatus::Blocked);
+    code.stop_plan(myfactory_proto::code::v1::StopPlanRequest {
+        plan_id: plan2.id.clone(),
+        stopped_by: "test".into(),
+    })
+    .await
+    .unwrap();
+    assert!(
+        tracker
+            .steps
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.action == "plan.resumed")
     );
 
     // Un cambio pedido con un prompt, ya con código: el planificador propone
