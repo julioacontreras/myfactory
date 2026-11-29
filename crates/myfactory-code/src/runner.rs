@@ -29,7 +29,7 @@ use crate::llmcall::{CallError, Caller, Job};
 use crate::rules;
 use crate::store::{self, PlanRow, TaskRow};
 use crate::tools::Workspace;
-use crate::{Ctx, sandbox, tracker};
+use crate::{Ctx, cleanup, sandbox, tracker};
 use myfactory_readme as readme;
 
 /// Tamaño máximo del diff que ve el verificador.
@@ -724,9 +724,60 @@ fn overlaps(a: &[String], b: &[String]) -> bool {
 
 /// Toma tareas listas respetando el límite global, el del proyecto y que no
 /// toquen los mismos ficheros que otra en marcha del mismo proyecto.
+/// Entre dos limpiezas por falta de recursos, como poco.
+const CLEANUP_EVERY: Duration = Duration::from_secs(600);
+/// Principio del motivo de las tareas que esperan disco o memoria.
+const WAITING: &str = "esperando recursos";
+
+/// Si la máquina tiene disco y memoria para empezar otra tarea.
+#[derive(Default)]
+struct Gate {
+    last_cleanup: Option<std::time::Instant>,
+    /// El motivo con el que esperan ahora las tareas (`None` si no esperan).
+    waiting: Option<String>,
+}
+
+impl Gate {
+    /// `None` si se puede empezar; si no, el motivo. Antes de rendirse limpia
+    /// (como mucho cada `CLEANUP_EVERY`) y vuelve a medir.
+    async fn check(&mut self, ctx: &Ctx) -> Option<String> {
+        let short = ctx.sandbox.shortfall()?;
+        if self
+            .last_cleanup
+            .is_some_and(|t| t.elapsed() < CLEANUP_EVERY)
+        {
+            return Some(short);
+        }
+        self.last_cleanup = Some(std::time::Instant::now());
+        tracing::warn!(motivo = %short, "faltan recursos para empezar tareas: se limpia");
+        cleanup::free_space(ctx).await;
+        ctx.sandbox.shortfall()
+    }
+}
+
 pub async fn dispatch_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<bool>) {
     let mut running: JoinSet<()> = JoinSet::new();
     let mut settings_cache: HashMap<Uuid, u32> = HashMap::new();
+    let mut gate = Gate::default();
+    // Al arrancar, las copias del sandbox que dejó el reinicio (y la caché
+    // de Docker, si falta sitio, en la primera vuelta).
+    {
+        let ctx = ctx.clone();
+        tokio::spawn(async move {
+            let r = ctx.config.sandbox_root.clone();
+            // Sin saber qué está en marcha no se borra nada.
+            let Ok(active) = store::sandbox_jobs(&ctx.pool).await else {
+                return;
+            };
+            let active = active.into_iter().collect();
+            let removed = tokio::task::spawn_blocking(move || sandbox::remove_orphans(&r, &active))
+                .await
+                .unwrap_or(0);
+            if removed > 0 {
+                tracing::info!(removed, "copias del sandbox sin tarea en marcha borradas");
+            }
+        });
+    }
     // Al arrancar, el README.md de los módulos con un plan terminado (los que
     // terminaron antes de que existiera, o con el generador de antes).
     match store::latest_done_plans(&ctx.pool).await {
@@ -758,7 +809,8 @@ pub async fn dispatch_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver
             .max_concurrent_tasks
             .saturating_sub(running.len());
         if capacity > 0
-            && let Err(e) = dispatch(&ctx, capacity, &mut running, &mut settings_cache).await
+            && let Err(e) =
+                dispatch(&ctx, capacity, &mut running, &mut settings_cache, &mut gate).await
         {
             tracing::warn!(error = format!("{e:#}"), "no se pudo despachar tareas");
         }
@@ -779,10 +831,43 @@ async fn dispatch(
     mut capacity: usize,
     running: &mut JoinSet<()>,
     parallel_cache: &mut HashMap<Uuid, u32>,
+    gate: &mut Gate,
 ) -> anyhow::Result<()> {
     let ready = store::ready_tasks(&ctx.pool, 50).await?;
     if ready.is_empty() {
         return Ok(());
+    }
+    // Sin disco o memoria para un build, las tareas esperan en la cola con
+    // el motivo a la vista, y arrancan solas cuando hay sitio.
+    match gate.check(ctx).await {
+        Some(reason) => {
+            let ids: Vec<Uuid> = ready.iter().map(|t| t.id).collect();
+            store::set_waiting_reason(&ctx.pool, &ids, &reason).await?;
+            if gate.waiting.as_deref() != Some(reason.as_str()) {
+                if gate.waiting.is_none() {
+                    for t in &ready {
+                        record(
+                            ctx,
+                            &t.project_id.to_string(),
+                            &t.id.to_string(),
+                            "task.waiting",
+                            StepStatus::Progress,
+                            format!("Tarea {} en espera: {reason}", t.seq),
+                            "",
+                        )
+                        .await;
+                    }
+                }
+                tracing::warn!(motivo = %reason, "las tareas esperan recursos");
+                gate.waiting = Some(reason);
+            }
+            return Ok(());
+        }
+        None if gate.waiting.take().is_some() => {
+            tracing::info!("vuelve a haber recursos: se despachan las tareas");
+            store::clear_waiting_reason(&ctx.pool, WAITING).await?;
+        }
+        None => {}
     }
     let mut active = store::active_tasks(&ctx.pool).await?;
     for task in ready {
@@ -993,6 +1078,9 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         let stage = std::time::Instant::now();
         let base = tools_ctx.baseline(&plan.module_name).await;
         stage_time(ctx, task.id, store::Stage::Checks, stage).await;
+        if base.out_of_disk() {
+            return back_to_queue(ctx, &task, &base.note).await;
+        }
         if base.infra_error {
             return block(ctx, &task, &base.note).await;
         }
@@ -1181,6 +1269,9 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                 let stage = std::time::Instant::now();
                 let checks = tools_ctx.checks().await;
                 stage_time(ctx, task.id, store::Stage::Checks, stage).await;
+                if checks.out_of_disk() {
+                    return back_to_queue(ctx, &task, &checks.note).await;
+                }
                 if checks.infra_error {
                     return block(ctx, &task, &checks.note).await;
                 }
@@ -1367,6 +1458,27 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         Err(e) => tracing::error!(error = %e, "no se pudo devolver la tarea a pendiente"),
     }
     outcome.map(|_| ())
+}
+
+/// El disco de Docker se llenó a media tarea: no es culpa del código. Se
+/// borra su copia del sandbox, se limpia y la tarea vuelve a la cola (sin
+/// gastar un reintento); el despachador la arranca cuando haya sitio.
+async fn back_to_queue(ctx: &Arc<Ctx>, task: &TaskRow, reason: &str) -> anyhow::Result<Outcome> {
+    let (project, job) = (task.project_id.to_string(), task.id.to_string());
+    sandbox::cleanup(&ctx.config.sandbox_root, &project, &job);
+    let freed = cleanup::free_space(ctx).await;
+    store::requeue(&ctx.pool, task.id, reason, 0).await?;
+    record(
+        ctx,
+        &project,
+        &job,
+        "task.waiting",
+        StepStatus::Progress,
+        format!("Tarea {} vuelve a la cola: {reason}. {freed}", task.seq),
+        "",
+    )
+    .await;
+    Ok(Outcome::Requeued)
 }
 
 async fn block(ctx: &Arc<Ctx>, task: &TaskRow, reason: &str) -> anyhow::Result<Outcome> {

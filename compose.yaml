@@ -175,6 +175,7 @@ services:
       SANDBOX: docker
       SANDBOX_VOLUME: myfactory_workspaces
       SANDBOX_MEMORY_MB: ${SANDBOX_MEMORY_MB:-4096}
+      SANDBOX_MIN_DISK_GB: ${SANDBOX_MIN_DISK_GB:-10}
     secrets:
       - anthropic_api_key
     volumes:

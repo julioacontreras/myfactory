@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::net::UnixStream;
 
+pub mod resources;
+
 /// Memoria de cada contenedor del sandbox: `SANDBOX_MEMORY_MB` (4096 por
 /// defecto, el máximo que deja myfactory-sandbox-proxy).
 pub fn memory_bytes_from_env() -> i64 {
@@ -448,6 +450,23 @@ impl DockerClient {
             return Err(Self::error(s, &b));
         }
         Ok(())
+    }
+
+    /// Limpia Docker cuando falta disco: la caché de build y las imágenes
+    /// colgantes (qué se borra lo fija myfactory-sandbox-proxy). Devuelve los
+    /// bytes recuperados.
+    pub async fn prune(&self) -> anyhow::Result<u64> {
+        let mut freed = 0;
+        for path in ["/build/prune", "/images/prune"] {
+            let (s, b) = self.request(Method::POST, path, None).await?;
+            if s != 200 {
+                return Err(Self::error(s, &b));
+            }
+            freed += serde_json::from_slice::<Value>(&b)?["SpaceReclaimed"]
+                .as_u64()
+                .unwrap_or(0);
+        }
+        Ok(freed)
     }
 
     /// Borra una red de validación. No falla si no existe.

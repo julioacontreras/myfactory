@@ -79,6 +79,8 @@ Extracción de reglas (variables de `myfactory-analyzer`): `RULES_WORKERS` (mód
 
 Sandbox (`myfactory-code` y `myfactory-validation`): `SANDBOX_MEMORY_MB` es la memoria de cada contenedor de build y tests (4096 por defecto, el máximo que deja `myfactory-sandbox-proxy`). Los módulos Rust se compilan de uno en uno y sin información de depuración: un `service` generado grande no cabe de otra forma. Si rustc se queda sin memoria, la tarea se bloquea con ese motivo en vez de volver al programador.
 
+Antes de empezar una tarea, `myfactory-code` comprueba que en el disco de Docker queden `SANDBOX_MIN_DISK_GB` libres (10 por defecto) y en la máquina `SANDBOX_MEMORY_MB` de memoria. Si no, limpia: las copias del sandbox de tareas que ya no están en marcha, la caché de build y las imágenes colgantes de Docker (como mucho cada 10 minutos; qué se borra lo fija `myfactory-sandbox-proxy`, nunca imágenes etiquetadas ni volúmenes). Si no basta, las tareas esperan en la cola con «esperando recursos: …» y arrancan solas cuando hay sitio. Si el disco se llena a media tarea, la tarea vuelve a la cola en vez de gastar ciclos.
+
 Datos reales del legacy: una copia `pg_dump -Fc` (o `-Ft`) con datos subida en Bases de datos se guarda fuera de git (`<workspaces>/data/<proyecto>/`) y la validación la usa en la fase `legacy`: la restaura en la base de datos de cada servicio, ejecuta su `migration/<módulo>.sql`, compara las filas y repite las peticiones que leen datos. Tamaño máximo de la copia: `DATABASE_DUMP_MAX_BYTES` (en `myfactory-api` y `myfactory-memory`, 5 GiB por defecto); tiempo máximo de la restauración: `VALIDATION_LEGACY_TIMEOUT_SECS` (`myfactory-validation`, 3600 s). Los datos no se anonimizan.
 
 ## Desarrollo

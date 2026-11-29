@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::policy::{
-    Allowed, ContainerOp, PHASE_LABEL, Policy, check_create_query, is_sandbox,
-    is_validation_network, route,
+    Allowed, ContainerOp, PHASE_LABEL, PRUNE_BUILD_CACHE, PRUNE_DANGLING_IMAGES, Policy,
+    check_create_query, is_sandbox, is_validation_network, route,
 };
 
 type Body = BoxBody<Bytes, hyper::Error>;
@@ -119,6 +119,25 @@ impl Proxy {
         let (parts, body) = req.into_parts();
         match allowed {
             Allowed::Ping => self.forward(parts, body.boxed()).await,
+            Allowed::PruneBuildCache | Allowed::PruneDanglingImages => {
+                // La consulta de quien llama no se reenvía: el proxy fija qué
+                // se borra (nunca imágenes etiquetadas ni volúmenes).
+                let path = if matches!(allowed, Allowed::PruneBuildCache) {
+                    PRUNE_BUILD_CACHE
+                } else {
+                    PRUNE_DANGLING_IMAGES
+                };
+                match self.docker_json(Method::POST, path).await {
+                    Ok((status, v)) => {
+                        tracing::info!(%path, %status, liberado = %v["SpaceReclaimed"], "limpieza de Docker");
+                        full(status, v)
+                    }
+                    Err(e) => full(
+                        StatusCode::BAD_GATEWAY,
+                        json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                    ),
+                }
+            }
             Allowed::Create => {
                 if let Err(e) = check_create_query(parts.uri.query()) {
                     return denied(e);

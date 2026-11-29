@@ -12,6 +12,9 @@
 //!   no se ejecutan (solo para desarrollo).
 //! - `SANDBOX_ROOT`, `SANDBOX_VOLUME`, `SANDBOX_EGRESS_NETWORK`,
 //!   `SANDBOX_STEP_SECONDS`, `SANDBOX_MEMORY_MB`, `MAX_CONCURRENT_TASKS`.
+//! - `SANDBOX_MIN_DISK_GB` (10): disco libre que hace falta para empezar una
+//!   tarea; con menos (o sin `SANDBOX_MEMORY_MB` de memoria libre) se limpia
+//!   y, si no basta, las tareas esperan en la cola.
 //!
 //! Subcomandos:
 //! - `healthcheck`: comprueba que el servicio responde (Docker Compose).
@@ -119,6 +122,7 @@ async fn main() -> anyhow::Result<()> {
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(900),
             ),
+            needs: myfactory_sandbox::resources::Needs::from_env(),
         })
     } else {
         tracing::warn!("SANDBOX no es docker: no se ejecutarán build ni tests");

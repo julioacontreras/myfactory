@@ -131,6 +131,12 @@ pub enum Allowed {
     DeleteNetwork {
         name: String,
     },
+    /// Borra la caché de build de Docker cuando falta disco. La consulta la
+    /// fija el proxy: quien llama no elige qué se borra.
+    PruneBuildCache,
+    /// Borra las imágenes colgantes (`<none>`), nunca las etiquetadas: el
+    /// filtro `dangling` lo pone el proxy.
+    PruneDanglingImages,
     /// Operación sobre un contenedor existente: hay que comprobar su etiqueta.
     OnContainer {
         id: String,
@@ -183,6 +189,8 @@ pub fn route(method: &str, path: &str) -> Result<Allowed, String> {
         ("GET" | "HEAD", ["_ping"]) => Ok(Allowed::Ping),
         ("POST", ["containers", "create"]) => Ok(Allowed::Create),
         ("POST", ["networks", "create"]) => Ok(Allowed::CreateNetwork),
+        ("POST", ["build", "prune"]) => Ok(Allowed::PruneBuildCache),
+        ("POST", ["images", "prune"]) => Ok(Allowed::PruneDanglingImages),
         ("DELETE", ["networks", name]) if valid_validation_network(name) => {
             Ok(Allowed::DeleteNetwork {
                 name: (*name).to_owned(),
@@ -205,6 +213,12 @@ pub fn route(method: &str, path: &str) -> Result<Allowed, String> {
         _ => Err(format!("operación no permitida: {method} {p}")),
     }
 }
+
+/// Lo que el proxy pide de verdad a Docker para cada limpieza, sea cual sea
+/// la consulta de quien llama.
+pub const PRUNE_BUILD_CACHE: &str = "/build/prune?all=true";
+pub const PRUNE_DANGLING_IMAGES: &str =
+    "/images/prune?filters=%7B%22dangling%22%3A%5B%22true%22%5D%7D";
 
 /// Parámetros de consulta permitidos en la creación (solo `name`).
 pub fn check_create_query(query: Option<&str>) -> Result<(), String> {
@@ -737,6 +751,12 @@ mod tests {
             ("POST", "/build"),
             ("DELETE", "/networks/bridge"),
             ("POST", "/networks/mfv-1/connect"),
+            ("POST", "/volumes/prune"),
+            ("POST", "/containers/prune"),
+            ("POST", "/networks/prune"),
+            ("POST", "/system/prune"),
+            ("GET", "/images/prune"),
+            ("DELETE", "/images/abc"),
         ] {
             assert!(route(m, p).is_err(), "{m} {p}");
         }
@@ -750,6 +770,15 @@ mod tests {
             route("POST", "/networks/create"),
             Ok(Allowed::CreateNetwork)
         );
+        assert_eq!(
+            route("POST", "/v1.47/build/prune"),
+            Ok(Allowed::PruneBuildCache)
+        );
+        assert_eq!(
+            route("POST", "/images/prune"),
+            Ok(Allowed::PruneDanglingImages)
+        );
+        assert!(PRUNE_DANGLING_IMAGES.contains("dangling"));
         check_create_query(Some("name=mf-sandbox-1")).unwrap();
         assert!(check_create_query(Some("platform=linux")).is_err());
     }

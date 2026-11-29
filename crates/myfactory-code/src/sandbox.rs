@@ -107,12 +107,19 @@ fn failure_line(output: &str) -> String {
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
-    // Lo que no es el código: rustc muerto por falta de memoria.
+    // Lo que no es el código: rustc muerto por falta de memoria, o el disco
+    // de Docker lleno.
     if lines.iter().any(|l| l.contains("(signal: 9, SIGKILL")) {
         return OUT_OF_MEMORY.to_owned();
     }
+    if is_out_of_disk(output) {
+        return OUT_OF_DISK.to_owned();
+    }
     // El build.rs de un service: protoc rechaza el .proto.
-    if let Some(l) = lines.iter().find_map(|l| l.find("protoc failed").map(|i| &l[i..])) {
+    if let Some(l) = lines
+        .iter()
+        .find_map(|l| l.find("protoc failed").map(|i| &l[i..]))
+    {
         return l.trim_end_matches(['"', '\\', 'n', ' ', '}']).to_owned();
     }
     let summary = |l: &str| {
@@ -121,9 +128,16 @@ fn failure_line(output: &str) -> String {
             || l.starts_with("error: build failed")
     };
     let noise = |l: &str| {
-        ["Compiling ", "Downloaded ", "Downloading ", "Running ", "Finished ", "Checking "]
-            .iter()
-            .any(|p| l.starts_with(p))
+        [
+            "Compiling ",
+            "Downloaded ",
+            "Downloading ",
+            "Running ",
+            "Finished ",
+            "Checking ",
+        ]
+        .iter()
+        .any(|p| l.starts_with(p))
             || l.starts_with("warning: build failed")
             || l.starts_with("process didn't exit successfully")
     };
@@ -131,9 +145,9 @@ fn failure_line(output: &str) -> String {
         .iter()
         .find(|l| l.starts_with("error[") || (l.starts_with("error") && !summary(l)))
         .or_else(|| {
-            lines.iter().find(|l| {
-                l.contains("panicked") || l.contains("FAILED") || l.starts_with("Error")
-            })
+            lines
+                .iter()
+                .find(|l| l.contains("panicked") || l.contains("FAILED") || l.starts_with("Error"))
         })
         .or_else(|| lines.iter().find(|l| l.starts_with("error")))
         .or_else(|| lines.iter().rev().find(|l| !noise(l)))
@@ -146,6 +160,15 @@ fn failure_line(output: &str) -> String {
 pub const OUT_OF_MEMORY: &str = "el sandbox se quedó sin memoria compilando (rustc terminó con SIGKILL); \
      súbela con SANDBOX_MEMORY_MB";
 
+/// Lo que se dice cuando el build no cabe en el disco de Docker.
+pub const OUT_OF_DISK: &str = "el disco de Docker se llenó compilando (No space left on device); \
+     la tarea vuelve a la cola hasta que haya sitio";
+
+/// La salida dice que el disco está lleno (`ENOSPC`).
+pub fn is_out_of_disk(output: &str) -> bool {
+    output.contains("No space left on device") || output.contains("os error 28")
+}
+
 /// Lo que se pide comprobar.
 pub struct CheckRequest<'a> {
     pub project_id: &'a str,
@@ -157,6 +180,18 @@ pub struct CheckRequest<'a> {
 #[tonic::async_trait]
 pub trait Sandbox: Send + Sync + 'static {
     async fn check(&self, req: CheckRequest<'_>) -> CheckReport;
+
+    /// Qué falta (disco o memoria) para empezar un build: `None` si cabe o
+    /// si este sandbox no ejecuta nada.
+    fn shortfall(&self) -> Option<String> {
+        None
+    }
+
+    /// Limpia lo que es del sandbox fuera del volumen (caché de build e
+    /// imágenes colgantes de Docker). Devuelve los bytes recuperados.
+    async fn prune(&self) -> anyhow::Result<u64> {
+        Ok(0)
+    }
 }
 
 /// Sin contenedores (pruebas o sin proxy configurado): no comprueba nada.
@@ -295,6 +330,8 @@ pub struct DockerSandbox {
     pub nano_cpus: i64,
     pub pids: i64,
     pub step_timeout: Duration,
+    /// Disco y memoria libres que hacen falta para empezar una tarea.
+    pub needs: myfactory_sandbox::resources::Needs,
 }
 
 impl DockerSandbox {
@@ -359,6 +396,9 @@ impl DockerSandbox {
                     Ok((code, out)) => (code == 0, tail(&out)),
                     Err(e) => return infra(dir, eco, format!("{e:#}")),
                 };
+                if !ok && is_out_of_disk(&output) {
+                    return infra(dir, eco, OUT_OF_DISK.to_owned());
+                }
                 if ok {
                     // El lockfile que creó la instalación vuelve al worktree
                     // (entra en el commit). La marca se calcula después, con
@@ -393,10 +433,13 @@ impl DockerSandbox {
                 Ok((code, out)) => (code == 0, tail(&out)),
                 Err(e) => return infra(dir, eco, format!("{e:#}")),
             };
-            // El kernel mató a rustc por memoria: no es un fallo del código,
-            // y el programador no lo puede arreglar.
+            // El kernel mató a rustc por memoria, o el disco se llenó: no es
+            // un fallo del código, y el programador no lo puede arreglar.
             if !ok && output.contains("(signal: 9, SIGKILL") {
                 return infra(dir, eco, OUT_OF_MEMORY.to_owned());
+            }
+            if !ok && is_out_of_disk(&output) {
+                return infra(dir, eco, OUT_OF_DISK.to_owned());
             }
             steps.push(StepResult { name, ok, output });
             if !ok {
@@ -431,10 +474,15 @@ impl Sandbox for DockerSandbox {
             .map_err(anyhow::Error::from)
             .and_then(|r| r.map_err(anyhow::Error::from))
         {
+            let e = format!("{e:#}");
             return CheckReport {
                 passed: false,
                 modules: Vec::new(),
-                note: format!("No se pudo preparar el sandbox: {e:#}"),
+                note: if is_out_of_disk(&e) {
+                    OUT_OF_DISK.to_owned()
+                } else {
+                    format!("No se pudo preparar el sandbox: {e}")
+                },
                 infra_error: true,
             };
         }
@@ -450,9 +498,11 @@ impl Sandbox for DockerSandbox {
                 report.passed = false;
             }
             let dir_name = if m.dir.is_empty() { "/" } else { &m.dir };
-            if m.steps.iter().any(|s| s.name == "sandbox" && s.output == OUT_OF_MEMORY) {
+            if let Some(s) = m.steps.iter().find(|s| {
+                s.name == "sandbox" && (s.output == OUT_OF_MEMORY || s.output == OUT_OF_DISK)
+            }) {
                 report.infra_error = true;
-                report.note = format!("{dir_name}: {OUT_OF_MEMORY}");
+                report.note = format!("{dir_name}: {}", s.output);
             } else if m.steps.iter().any(|s| s.name == "sandbox") {
                 report.infra_error = true;
                 report.note = format!(
@@ -465,11 +515,59 @@ impl Sandbox for DockerSandbox {
         }
         report
     }
+
+    fn shortfall(&self) -> Option<String> {
+        myfactory_sandbox::resources::shortfall(
+            self.needs,
+            myfactory_sandbox::resources::measure(&self.root),
+        )
+    }
+
+    async fn prune(&self) -> anyhow::Result<u64> {
+        self.docker.prune().await
+    }
+}
+
+impl CheckReport {
+    /// Falló porque el disco de Docker está lleno: la tarea espera en la cola
+    /// en vez de bloquearse.
+    pub fn out_of_disk(&self) -> bool {
+        self.infra_error && self.note.contains(OUT_OF_DISK)
+    }
 }
 
 /// Borra la copia del sandbox de una tarea.
 pub fn cleanup(root: &Path, project_id: &str, task_id: &str) {
     let _ = std::fs::remove_dir_all(root.join(project_id).join(task_id));
+}
+
+/// Borra las copias de tareas que ya no están en marcha (las que dejó un
+/// reinicio, un pánico o una tarea devuelta a la cola). Solo toca carpetas
+/// con nombre de tarea (un UUID): `validation/` y `preview/` son de
+/// myfactory-validation. Devuelve cuántas borró.
+pub fn remove_orphans(root: &Path, active: &std::collections::HashSet<uuid::Uuid>) -> usize {
+    let mut removed = 0;
+    let Ok(projects) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    for project in projects.flatten() {
+        let Ok(tasks) = std::fs::read_dir(project.path()) else {
+            continue;
+        };
+        for task in tasks.flatten() {
+            let name = task.file_name();
+            let Some(id) = name.to_str().and_then(|n| uuid::Uuid::parse_str(n).ok()) else {
+                continue;
+            };
+            if !active.contains(&id)
+                && task.path().is_dir()
+                && std::fs::remove_dir_all(task.path()).is_ok()
+            {
+                removed += 1;
+            }
+        }
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -526,12 +624,34 @@ mod tests {
         let oom = "   Compiling invoice v0.1.0\nerror: could not compile `invoice` (lib)\n\
                    Caused by:\n  process didn't exit successfully: `rustc --crate-name invoice -L dependency=/work/x` (signal: 9, SIGKILL: kill)";
         assert_eq!(failure_line(oom), OUT_OF_MEMORY);
+        // La de verdad de invoice (tareas 4 y 8 del plan que se atascó).
+        let disk = "   Compiling invoice v0.1.0 (/work/invoice)\n\
+                    error: failed to write to `/work/invoice/target/debug/build/invoice/efc1685c9f7c7497/out/rmetaK17Zci/full.rmeta`: \
+                    No space left on device (os error 28)\n\
+                    error: could not compile `invoice` (lib)";
+        assert_eq!(failure_line(disk), OUT_OF_DISK);
     }
 
     fn write(root: &Path, p: &str, c: &str) {
         let p = root.join(p);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, c).unwrap();
+    }
+
+    #[test]
+    fn removes_only_copies_of_tasks_not_running() {
+        let d = tempfile::tempdir().unwrap();
+        let (running, stale) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+        write(d.path(), &format!("p/{running}/m/a.rs"), "1");
+        write(d.path(), &format!("p/{stale}/m/target/x"), "1");
+        write(d.path(), "p/validation/api/target/x", "1");
+        write(d.path(), "p/preview/web/index.html", "1");
+        let active = [running].into_iter().collect();
+        assert_eq!(remove_orphans(d.path(), &active), 1);
+        assert!(d.path().join(format!("p/{running}")).exists());
+        assert!(!d.path().join(format!("p/{stale}")).exists());
+        assert!(d.path().join("p/validation/api/target/x").exists());
+        assert!(d.path().join("p/preview/web/index.html").exists());
     }
 
     #[test]
@@ -620,6 +740,10 @@ mod tests {
             nano_cpus: 2_000_000_000,
             pids: 512,
             step_timeout: Duration::from_secs(60),
+            needs: myfactory_sandbox::resources::Needs {
+                disk_bytes: 0,
+                mem_bytes: 0,
+            },
         };
         let policy = Policy::default();
         for eco in [

@@ -658,6 +658,17 @@ pub async fn active_tasks(pool: &PgPool) -> sqlx::Result<Vec<TaskRow>> {
     .collect()
 }
 
+/// Los trabajos que pueden tener ahora una copia en el sandbox: las tareas
+/// en marcha y los planes que comprueban su base al planificar.
+pub async fn sandbox_jobs(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT id FROM tasks WHERE status IN ('running', 'verifying') \
+         UNION SELECT id FROM plans WHERE status = 'planning'",
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// Pasa una tarea de la cola a en marcha. `false` si otro ya la tomó.
 pub async fn start_task(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
     let r = sqlx::query(
@@ -758,6 +769,34 @@ pub async fn already_done(pool: &PgPool, id: Uuid, reason: &str) -> sqlx::Result
     )
     .bind(id)
     .bind(reason)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// El motivo por el que esperan las tareas de la cola (p. ej. «esperando
+/// recursos: …»); vacío cuando ya no esperan. `start_task` lo borra al
+/// arrancar cada una.
+pub async fn set_waiting_reason(pool: &PgPool, ids: &[Uuid], reason: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tasks SET status_reason = $2 WHERE id = ANY($1) AND status = 'queued' \
+         AND status_reason IS DISTINCT FROM $2",
+    )
+    .bind(ids)
+    .bind(reason)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Quita «esperando recursos» de las tareas de la cola cuando ya hay sitio
+/// (sin tocar otros motivos, como un conflicto al integrar).
+pub async fn clear_waiting_reason(pool: &PgPool, prefix: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tasks SET status_reason = '' WHERE status = 'queued' \
+         AND starts_with(status_reason, $1)",
+    )
+    .bind(prefix)
     .execute(pool)
     .await?;
     Ok(())
