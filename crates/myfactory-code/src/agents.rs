@@ -648,7 +648,9 @@ pub fn generated_is_broken(module_dir: &str, base: &CheckReport) -> Option<Strin
         format!(
             "el código generado desde las reglas no compila ({}). Es un fallo del generador o \
              de las reglas: un programador no puede tocar proto/ ni src/generated/, así que no se \
-             crea una tarea para arreglarlo. Fallo: {}",
+             crea una tarea para arreglarlo. Corregido el generador o las reglas, lanza un plan \
+             nuevo: el código se regenera al planificar (reintentar o volver a aprobar este no lo \
+             regenera). Fallo: {}",
             places.join(", "),
             base.failures()
         )
