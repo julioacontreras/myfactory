@@ -724,31 +724,24 @@ fn overlaps(a: &[String], b: &[String]) -> bool {
 
 /// Toma tareas listas respetando el límite global, el del proyecto y que no
 /// toquen los mismos ficheros que otra en marcha del mismo proyecto.
-/// Entre dos limpiezas por falta de recursos, como poco.
-const CLEANUP_EVERY: Duration = Duration::from_secs(600);
 /// Principio del motivo de las tareas que esperan disco o memoria.
-const WAITING: &str = "esperando recursos";
+pub const WAITING: &str = "esperando recursos";
 
 /// Si la máquina tiene disco y memoria para empezar otra tarea.
 #[derive(Default)]
 struct Gate {
-    last_cleanup: Option<std::time::Instant>,
     /// El motivo con el que esperan ahora las tareas (`None` si no esperan).
     waiting: Option<String>,
 }
 
 impl Gate {
     /// `None` si se puede empezar; si no, el motivo. Antes de rendirse limpia
-    /// (como mucho cada `CLEANUP_EVERY`) y vuelve a medir.
+    /// (como mucho cada `cleanup::MIN_GAP`) y vuelve a medir.
     async fn check(&mut self, ctx: &Ctx) -> Option<String> {
         let short = ctx.sandbox.shortfall()?;
-        if self
-            .last_cleanup
-            .is_some_and(|t| t.elapsed() < CLEANUP_EVERY)
-        {
+        if cleanup::recently_cleaned() {
             return Some(short);
         }
-        self.last_cleanup = Some(std::time::Instant::now());
         tracing::warn!(motivo = %short, "faltan recursos para empezar tareas: se limpia");
         cleanup::free_space(ctx).await;
         ctx.sandbox.shortfall()
@@ -759,20 +752,11 @@ pub async fn dispatch_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver
     let mut running: JoinSet<()> = JoinSet::new();
     let mut settings_cache: HashMap<Uuid, u32> = HashMap::new();
     let mut gate = Gate::default();
-    // Al arrancar, las copias del sandbox que dejó el reinicio (y la caché
-    // de Docker, si falta sitio, en la primera vuelta).
+    // Al arrancar, las copias del sandbox que dejó el reinicio.
     {
         let ctx = ctx.clone();
         tokio::spawn(async move {
-            let r = ctx.config.sandbox_root.clone();
-            // Sin saber qué está en marcha no se borra nada.
-            let Ok(active) = store::sandbox_jobs(&ctx.pool).await else {
-                return;
-            };
-            let active = active.into_iter().collect();
-            let removed = tokio::task::spawn_blocking(move || sandbox::remove_orphans(&r, &active))
-                .await
-                .unwrap_or(0);
+            let removed = cleanup::remove_orphans(&ctx).await;
             if removed > 0 {
                 tracing::info!(removed, "copias del sandbox sin tarea en marcha borradas");
             }
@@ -842,7 +826,7 @@ async fn dispatch(
     match gate.check(ctx).await {
         Some(reason) => {
             let ids: Vec<Uuid> = ready.iter().map(|t| t.id).collect();
-            store::set_waiting_reason(&ctx.pool, &ids, &reason).await?;
+            store::set_waiting_reason(&ctx.pool, &ids, &reason, WAITING).await?;
             if gate.waiting.as_deref() != Some(reason.as_str()) {
                 if gate.waiting.is_none() {
                     for t in &ready {

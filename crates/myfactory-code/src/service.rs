@@ -4,10 +4,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use myfactory_proto::code::v1::{
-    ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetPlanRequest, ListPlansRequest,
-    ListPlansResponse, PausePlanRequest, Plan, ResumePlanRequest, RetryTaskRequest,
-    SetTaskCyclesRequest, SplitTaskRequest, StartTaskRequest, StopPlanRequest, Task,
-    code_service_server::CodeService,
+    ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetHealthRequest, GetPlanRequest,
+    Health, ListPlansRequest, ListPlansResponse, PausePlanRequest, Plan, ResumePlanRequest,
+    RetryTaskRequest, SetTaskCyclesRequest, SplitTaskRequest, StartTaskRequest, StopPlanRequest,
+    Task, code_service_server::CodeService,
 };
 use myfactory_proto::memory::v1::{
     GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest, ListFilesRequest, ModuleKind,
@@ -653,6 +653,15 @@ impl CodeService for Coder {
         )
         .await;
         Ok(Response::new(self.task(id).await?.to_proto()))
+    }
+
+    async fn get_health(
+        &self,
+        _request: Request<GetHealthRequest>,
+    ) -> Result<Response<Health>, Status> {
+        Ok(Response::new(
+            crate::health::health(&self.ctx).await.map_err(db)?,
+        ))
     }
 
     async fn cancel_task(

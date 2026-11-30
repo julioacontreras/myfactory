@@ -61,10 +61,46 @@ pub fn mem_available() -> Option<u64> {
     parse_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)
 }
 
+/// `MemTotal` de `/proc/meminfo`: la memoria de la VM de Docker.
+pub fn mem_total() -> Option<u64> {
+    meminfo_field(&std::fs::read_to_string("/proc/meminfo").ok()?, "MemTotal:")
+}
+
 fn parse_meminfo(text: &str) -> Option<u64> {
-    let line = text.lines().find(|l| l.starts_with("MemAvailable:"))?;
+    meminfo_field(text, "MemAvailable:")
+}
+
+fn meminfo_field(text: &str, field: &str) -> Option<u64> {
+    let line = text.lines().find(|l| l.starts_with(field))?;
     let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
     Some(kb * 1024)
+}
+
+/// Memoria que se deja para lo que no es el sandbox (Postgres, los servicios
+/// de la fábrica, la validación) al calcular cuántos builds caben a la vez.
+pub const RESERVED_BYTES: u64 = 2 * GB;
+
+/// Cuántos builds del sandbox pueden ir a la vez: `SANDBOX_MAX_BUILDS` si
+/// está; si no, los que caben en la memoria de la máquina menos
+/// `RESERVED_BYTES`, cada uno con `mem_need`. Como poco uno.
+pub fn parallel_builds(mem_total: Option<u64>, mem_need: u64) -> usize {
+    if let Some(n) = std::env::var("SANDBOX_MAX_BUILDS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        return n.max(1);
+    }
+    builds_that_fit(mem_total, mem_need)
+}
+
+fn builds_that_fit(mem_total: Option<u64>, mem_need: u64) -> usize {
+    match mem_total {
+        Some(total) if mem_need > 0 => {
+            (total.saturating_sub(RESERVED_BYTES) / mem_need).max(1) as usize
+        }
+        // Sin medida ni límite de memoria, como antes: sin tope propio.
+        _ => usize::MAX >> 4,
+    }
 }
 
 /// Qué falta, para el motivo de una tarea que espera: `None` si cabe.
@@ -132,6 +168,16 @@ mod tests {
         let text = "MemTotal:        8025180 kB\nMemFree:          212340 kB\nMemAvailable:    5242880 kB\n";
         assert_eq!(parse_meminfo(text), Some(5 * GB));
         assert_eq!(parse_meminfo("MemTotal: 1 kB"), None);
+    }
+
+    #[test]
+    fn counts_builds_that_fit() {
+        // La VM de Docker Desktop por defecto (7,8 GB) con 4 GB por build.
+        assert_eq!(builds_that_fit(Some(7_837 * 1024 * 1024), 4 * GB), 1);
+        assert_eq!(builds_that_fit(Some(16 * GB), 4 * GB), 3);
+        // Aunque no quepa ninguno, uno: la memoria la limita Docker.
+        assert_eq!(builds_that_fit(Some(GB), 4 * GB), 1);
+        assert!(builds_that_fit(None, 4 * GB) > 1000);
     }
 
     #[test]

@@ -12,6 +12,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use myfactory_sandbox::{
@@ -160,6 +161,9 @@ fn failure_line(output: &str) -> String {
 pub const OUT_OF_MEMORY: &str = "el sandbox se quedó sin memoria compilando (rustc terminó con SIGKILL); \
      súbela con SANDBOX_MEMORY_MB";
 
+/// Principio de lo que se dice cuando el sandbox no pudo ejecutar nada.
+pub const SANDBOX_DOWN: &str = "El sandbox no pudo ejecutar las comprobaciones de";
+
 /// Lo que se dice cuando el build no cabe en el disco de Docker.
 pub const OUT_OF_DISK: &str = "el disco de Docker se llenó compilando (No space left on device); \
      la tarea vuelve a la cola hasta que haya sitio";
@@ -192,6 +196,21 @@ pub trait Sandbox: Send + Sync + 'static {
     async fn prune(&self) -> anyhow::Result<u64> {
         Ok(0)
     }
+
+    /// Lo que hace falta, lo que hay libre y los builds en marcha, para la
+    /// salud de la fábrica. `None` si este sandbox no ejecuta nada.
+    fn resources(&self) -> Option<Resources> {
+        None
+    }
+}
+
+/// Estado de los recursos del sandbox.
+#[derive(Clone, Copy, Debug)]
+pub struct Resources {
+    pub needs: myfactory_sandbox::resources::Needs,
+    pub free: myfactory_sandbox::resources::Free,
+    pub builds_running: usize,
+    pub builds_total: usize,
 }
 
 /// Sin contenedores (pruebas o sin proxy configurado): no comprueba nada.
@@ -332,6 +351,11 @@ pub struct DockerSandbox {
     pub step_timeout: Duration,
     /// Disco y memoria libres que hacen falta para empezar una tarea.
     pub needs: myfactory_sandbox::resources::Needs,
+    /// Builds a la vez (`resources::parallel_builds`): las tareas escriben
+    /// código en paralelo, pero dos rustc de 4 GB en una VM de 8 GB acaban
+    /// muertos por falta de memoria.
+    pub builds: Arc<tokio::sync::Semaphore>,
+    pub builds_total: usize,
 }
 
 impl DockerSandbox {
@@ -466,6 +490,8 @@ impl Sandbox for DockerSandbox {
                 infra_error: false,
             };
         }
+        // El semáforo no se cierra nunca.
+        let _build = self.builds.acquire().await.expect("semáforo de builds");
         let subpath = format!("{SANDBOX_DIR}/{}/{}", req.project_id, req.task_id);
         let scratch = self.root.join(req.project_id).join(req.task_id);
         let (wt, sc) = (req.worktree.to_path_buf(), scratch.clone());
@@ -506,7 +532,7 @@ impl Sandbox for DockerSandbox {
             } else if m.steps.iter().any(|s| s.name == "sandbox") {
                 report.infra_error = true;
                 report.note = format!(
-                    "El sandbox no pudo ejecutar las comprobaciones de {}: {}. Revisa que myfactory-sandbox-proxy esté en marcha y las imágenes descargadas (scripts/setup.sh).",
+                    "{SANDBOX_DOWN} {}: {}. Revisa que myfactory-sandbox-proxy esté en marcha y las imágenes descargadas (scripts/setup.sh).",
                     if m.dir.is_empty() { "/" } else { &m.dir },
                     m.steps.last().map(|s| s.output.as_str()).unwrap_or("")
                 );
@@ -521,6 +547,17 @@ impl Sandbox for DockerSandbox {
             self.needs,
             myfactory_sandbox::resources::measure(&self.root),
         )
+    }
+
+    fn resources(&self) -> Option<Resources> {
+        Some(Resources {
+            needs: self.needs,
+            free: myfactory_sandbox::resources::measure(&self.root),
+            builds_running: self
+                .builds_total
+                .saturating_sub(self.builds.available_permits()),
+            builds_total: self.builds_total,
+        })
     }
 
     async fn prune(&self) -> anyhow::Result<u64> {
@@ -744,6 +781,8 @@ mod tests {
                 disk_bytes: 0,
                 mem_bytes: 0,
             },
+            builds: Arc::new(tokio::sync::Semaphore::new(1)),
+            builds_total: 1,
         };
         let policy = Policy::default();
         for eco in [

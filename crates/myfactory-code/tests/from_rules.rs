@@ -202,6 +202,7 @@ async fn service_module_is_written_from_its_rules_in_rust() {
             poll_interval: Duration::from_millis(100),
             max_concurrent_tasks: 2,
             sandbox_root: dir.path().join("sandbox"),
+            ..Default::default()
         },
         memory: myfactory_code::Memory::new(mem.clone()),
         tracker: tracker.clone(),

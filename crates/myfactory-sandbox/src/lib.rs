@@ -364,7 +364,11 @@ impl DockerClient {
         }
         .await;
         let _ = self
-            .request(Method::DELETE, &format!("/containers/{id}?force=1"), None)
+            .request(
+                Method::DELETE,
+                &format!("/containers/{id}?force=1&v=1"),
+                None,
+            )
             .await;
         result
     }
@@ -416,7 +420,11 @@ impl DockerClient {
     /// Borra un contenedor (aunque siga en marcha). No falla si no existe.
     pub async fn remove(&self, id: &str) {
         let _ = self
-            .request(Method::DELETE, &format!("/containers/{id}?force=1"), None)
+            .request(
+                Method::DELETE,
+                &format!("/containers/{id}?force=1&v=1"),
+                None,
+            )
             .await;
     }
 

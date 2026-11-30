@@ -76,6 +76,9 @@ async fn main() -> anyhow::Result<()> {
     if let Some(v) = env("MAX_CONCURRENT_TASKS") {
         config.max_concurrent_tasks = v.parse()?;
     }
+    if let Some(v) = env("HYGIENE_MINUTES") {
+        config.hygiene_interval = Duration::from_secs(v.parse::<u64>()?.max(1) * 60);
+    }
 
     let mut providers = myfactory_llm::Providers::new();
     let key = api_key()?;
@@ -108,6 +111,12 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let sandbox: Arc<dyn Sandbox> = if env("SANDBOX").as_deref() == Some("docker") {
+        let needs = myfactory_sandbox::resources::Needs::from_env();
+        let builds = myfactory_sandbox::resources::parallel_builds(
+            myfactory_sandbox::resources::mem_total(),
+            needs.mem_bytes,
+        );
+        tracing::info!(builds, "builds del sandbox a la vez");
         Arc::new(DockerSandbox {
             docker: DockerClient::new(socket("myfactory-sandbox-proxy")),
             root: config.sandbox_root.clone(),
@@ -122,7 +131,9 @@ async fn main() -> anyhow::Result<()> {
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(900),
             ),
-            needs: myfactory_sandbox::resources::Needs::from_env(),
+            needs,
+            builds: Arc::new(tokio::sync::Semaphore::new(builds)),
+            builds_total: builds,
         })
     } else {
         tracing::warn!("SANDBOX no es docker: no se ejecutarán build ni tests");

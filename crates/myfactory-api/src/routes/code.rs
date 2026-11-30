@@ -8,7 +8,8 @@ use myfactory_proto::memory::v1 as mem;
 
 use crate::error::{ApiResult, ErrorBody};
 use crate::models::{
-    ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn, CyclesIn, RetryIn, SplitIn,
+    ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn, CyclesIn, FactoryHealth, RetryIn,
+    SplitIn,
 };
 use crate::state::AppState;
 
@@ -79,6 +80,21 @@ pub async fn list_module_plans(
     Ok(Json(CodePlanList {
         plans: r.plans.into_iter().map(Into::into).collect(),
     }))
+}
+
+/// Salud de la fábrica: disco y memoria del sandbox, builds en marcha,
+/// tareas esperando recursos y bloqueadas por la máquina, y la última
+/// limpieza.
+#[utoipa::path(get, path = "/api/code/health", tag = TAG,
+    responses((status = 200, body = FactoryHealth)))]
+pub async fn get_health(State(s): State<AppState>) -> ApiResult<Json<FactoryHealth>> {
+    let h = s
+        .code
+        .clone()
+        .get_health(code::GetHealthRequest {})
+        .await?
+        .into_inner();
+    Ok(Json(h.into()))
 }
 
 /// Planes de todos los módulos del proyecto, del más reciente al más antiguo,

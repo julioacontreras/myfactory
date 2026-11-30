@@ -12,6 +12,7 @@
 
 pub mod agents;
 pub mod cleanup;
+pub mod health;
 pub mod llmcall;
 pub mod rules;
 pub mod runner;
@@ -43,6 +44,8 @@ pub struct Config {
     pub max_concurrent_tasks: usize,
     /// Carpeta `sandbox/` del volumen de workspaces.
     pub sandbox_root: PathBuf,
+    /// Cada cuánto se limpia sin esperar a que falte sitio (`HYGIENE_MINUTES`).
+    pub hygiene_interval: Duration,
 }
 
 impl Default for Config {
@@ -51,6 +54,7 @@ impl Default for Config {
             poll_interval: Duration::from_secs(3),
             max_concurrent_tasks: 3,
             sandbox_root: "/workspaces/sandbox".into(),
+            hygiene_interval: Duration::from_secs(30 * 60),
         }
     }
 }
@@ -107,6 +111,7 @@ pub async fn serve(
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let planner = tokio::spawn(runner::planner_loop(ctx.clone(), stop_rx.clone()));
     let splitter = tokio::spawn(runner::splitter_loop(ctx.clone(), stop_rx.clone()));
+    let hygiene = tokio::spawn(cleanup::hygiene_loop(ctx.clone(), stop_rx.clone()));
     let dispatcher = tokio::spawn(runner::dispatch_loop(ctx.clone(), stop_rx));
 
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
@@ -123,6 +128,7 @@ pub async fn serve(
     let _ = stop_tx.send(true);
     planner.abort();
     splitter.abort();
+    hygiene.abort();
     dispatcher.abort();
     let _ = std::fs::remove_file(socket);
     tracing::info!("myfactory-code parado");

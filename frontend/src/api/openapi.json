@@ -93,6 +93,26 @@
         }
       }
     },
+    "/api/code/health": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Salud de la fábrica: disco y memoria del sandbox, builds en marcha,\ntareas esperando recursos y bloqueadas por la máquina, y la última\nlimpieza.",
+        "operationId": "get_health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactoryHealth"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/deploys/{deploy_id}": {
       "get": {
         "tags": [
@@ -6826,6 +6846,92 @@
           }
         }
       },
+      "FactoryHealth": {
+        "type": "object",
+        "description": "Salud de la fábrica: lo que hace esperar o bloquea tareas por la máquina.",
+        "required": [
+          "measured",
+          "disk_free_bytes",
+          "disk_need_bytes",
+          "mem_free_bytes",
+          "mem_need_bytes",
+          "builds_running",
+          "builds_total",
+          "waiting_tasks",
+          "waiting_reason",
+          "blocked_by_machine",
+          "last_cleanup"
+        ],
+        "properties": {
+          "blocked_by_machine": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MachineBlockedTask"
+            },
+            "description": "Bloqueadas en las últimas 24 h por la máquina, no por su código."
+          },
+          "builds_running": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "builds_total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "disk_free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "disk_need_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "last_cleanup": {
+            "type": "string"
+          },
+          "last_cleanup_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "measured": {
+            "type": "boolean",
+            "description": "Sin sandbox de Docker no hay medidas de disco ni memoria."
+          },
+          "mem_free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "mem_need_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "waiting_reason": {
+            "type": "string"
+          },
+          "waiting_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "waiting_tasks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tareas en la cola esperando disco o memoria.",
+            "minimum": 0
+          }
+        }
+      },
       "FileContent": {
         "type": "object",
         "required": [
@@ -7566,6 +7672,45 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "MachineBlockedTask": {
+        "type": "object",
+        "required": [
+          "task_id",
+          "plan_id",
+          "project_id",
+          "seq",
+          "title",
+          "reason"
+        ],
+        "properties": {
+          "blocked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "plan_id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },

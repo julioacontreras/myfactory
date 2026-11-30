@@ -38,6 +38,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/code/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Salud de la fábrica: disco y memoria del sandbox, builds en marcha,
+         *     tareas esperando recursos y bloqueadas por la máquina, y la última
+         *     limpieza.
+         */
+        get: operations["get_health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/deploys/{deploy_id}": {
         parameters: {
             query?: never;
@@ -2162,6 +2183,36 @@ export interface components {
             code: string;
             detail: string;
         };
+        /** @description Salud de la fábrica: lo que hace esperar o bloquea tareas por la máquina. */
+        FactoryHealth: {
+            /** @description Bloqueadas en las últimas 24 h por la máquina, no por su código. */
+            blocked_by_machine: components["schemas"]["MachineBlockedTask"][];
+            /** Format: int32 */
+            builds_running: number;
+            /** Format: int32 */
+            builds_total: number;
+            /** Format: int64 */
+            disk_free_bytes: number;
+            /** Format: int64 */
+            disk_need_bytes: number;
+            last_cleanup: string;
+            /** Format: date-time */
+            last_cleanup_at?: string | null;
+            /** @description Sin sandbox de Docker no hay medidas de disco ni memoria. */
+            measured: boolean;
+            /** Format: int64 */
+            mem_free_bytes: number;
+            /** Format: int64 */
+            mem_need_bytes: number;
+            waiting_reason: string;
+            /** Format: date-time */
+            waiting_since?: string | null;
+            /**
+             * Format: int32
+             * @description Tareas en la cola esperando disco o memoria.
+             */
+            waiting_tasks: number;
+        };
         FileContent: {
             commit: string;
             content: string;
@@ -2407,6 +2458,17 @@ export interface components {
             lines: components["schemas"]["LogLine"][];
             /** Format: int64 */
             next_before_id?: number | null;
+        };
+        MachineBlockedTask: {
+            /** Format: date-time */
+            blocked_at?: string | null;
+            plan_id: string;
+            project_id: string;
+            reason: string;
+            /** Format: int32 */
+            seq: number;
+            task_id: string;
+            title: string;
         };
         /**
          * @description Si la base de datos de develop de un servicio está al día con su
@@ -3116,6 +3178,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactoryHealth"];
                 };
             };
         };

@@ -286,6 +286,7 @@ async fn plan_approve_program_verify_integrate() {
             poll_interval: Duration::from_millis(100),
             max_concurrent_tasks: 3,
             sandbox_root: dir.path().join("sandbox"),
+            ..Default::default()
         },
         memory: myfactory_code::Memory::new(mem_channel.clone()),
         tracker: tracker.clone(),

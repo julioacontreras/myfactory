@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import type { FactoryHealth } from "../api/client";
+import { healthAlerts } from "./factoryHealth";
+
+const GB = 1024 ** 3;
+const ok: FactoryHealth = {
+  measured: true,
+  disk_free_bytes: 35 * GB,
+  disk_need_bytes: 10 * GB,
+  mem_free_bytes: 7 * GB,
+  mem_need_bytes: 4 * GB,
+  builds_running: 0,
+  builds_total: 1,
+  waiting_tasks: 0,
+  waiting_since: null,
+  waiting_reason: "",
+  blocked_by_machine: [],
+  last_cleanup_at: null,
+  last_cleanup: "",
+};
+const now = Date.parse("2026-11-30T12:00:00Z");
+const blocked = (seq: number, reason: string) => ({
+  task_id: `t${seq}`,
+  plan_id: "p",
+  project_id: "pr",
+  seq,
+  title: "",
+  reason,
+  blocked_at: "2026-11-30T11:00:00Z",
+});
+
+describe("healthAlerts", () => {
+  it("no avisa si todo va bien", () => {
+    expect(healthAlerts(ok, now)).toEqual([]);
+  });
+
+  it("avisa de las tareas bloqueadas por memoria y por el sandbox caído", () => {
+    const a = healthAlerts(
+      {
+        ...ok,
+        blocked_by_machine: [
+          blocked(3, "/: el sandbox se quedó sin memoria compilando (rustc terminó con SIGKILL)"),
+          blocked(5, "El sandbox no pudo ejecutar las comprobaciones de /: ..."),
+        ],
+      },
+      now,
+    );
+    expect(a.map((x) => x.level)).toEqual(["danger", "danger"]);
+    expect(a[0]!.text).toContain("1 tarea bloqueada por falta de memoria");
+    expect(a[0]!.text).toContain("#3");
+    expect(a[1]!.text).toContain("sandbox no pudo ejecutarse");
+  });
+
+  it("avisa de la espera solo pasada media hora", () => {
+    const waiting = {
+      ...ok,
+      waiting_tasks: 2,
+      waiting_reason: "esperando recursos: 3,1 GB de disco libres de 10,0 GB (SANDBOX_MIN_DISK_GB)",
+    };
+    expect(healthAlerts({ ...waiting, waiting_since: "2026-11-30T11:45:00Z" }, now)).toEqual([]);
+    const [a] = healthAlerts({ ...waiting, waiting_since: "2026-11-30T10:50:00Z" }, now);
+    expect(a!.text).toBe("2 tareas esperan recursos desde hace 1 h 10 min: 3,1 GB de disco libres de 10,0 GB (SANDBOX_MIN_DISK_GB).");
+  });
+
+  it("avisa de los recursos justos y no de lo que no se pudo medir", () => {
+    const [a] = healthAlerts({ ...ok, disk_free_bytes: 12 * GB, mem_free_bytes: 5 * GB }, now);
+    expect(a!.level).toBe("warn");
+    expect(a!.text).toContain("disco 12 GB libres");
+    expect(a!.text).toContain("memoria 5.0 GB libres");
+    expect(healthAlerts({ ...ok, disk_free_bytes: 0, mem_free_bytes: 0 }, now)).toEqual([]);
+    expect(healthAlerts({ ...ok, measured: false, disk_free_bytes: 1 }, now)).toEqual([]);
+  });
+});

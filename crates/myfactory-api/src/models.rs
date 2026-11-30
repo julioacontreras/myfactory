@@ -750,6 +750,70 @@ impl From<mem::GetGraphResponse> for Graph {
 
 // --- Generación de código (myfactory-code) -------------------------------------
 
+/// Salud de la fábrica: lo que hace esperar o bloquea tareas por la máquina.
+#[derive(Serialize, ToSchema)]
+pub struct FactoryHealth {
+    /// Sin sandbox de Docker no hay medidas de disco ni memoria.
+    pub measured: bool,
+    pub disk_free_bytes: u64,
+    pub disk_need_bytes: u64,
+    pub mem_free_bytes: u64,
+    pub mem_need_bytes: u64,
+    pub builds_running: u32,
+    pub builds_total: u32,
+    /// Tareas en la cola esperando disco o memoria.
+    pub waiting_tasks: u32,
+    pub waiting_since: Option<DateTime<Utc>>,
+    pub waiting_reason: String,
+    /// Bloqueadas en las últimas 24 h por la máquina, no por su código.
+    pub blocked_by_machine: Vec<MachineBlockedTask>,
+    pub last_cleanup_at: Option<DateTime<Utc>>,
+    pub last_cleanup: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MachineBlockedTask {
+    pub task_id: String,
+    pub plan_id: String,
+    pub project_id: String,
+    pub seq: i32,
+    pub title: String,
+    pub reason: String,
+    pub blocked_at: Option<DateTime<Utc>>,
+}
+
+impl From<myfactory_proto::code::v1::Health> for FactoryHealth {
+    fn from(h: myfactory_proto::code::v1::Health) -> Self {
+        Self {
+            measured: h.measured,
+            disk_free_bytes: h.disk_free_bytes,
+            disk_need_bytes: h.disk_need_bytes,
+            mem_free_bytes: h.mem_free_bytes,
+            mem_need_bytes: h.mem_need_bytes,
+            builds_running: h.builds_running,
+            builds_total: h.builds_total,
+            waiting_tasks: h.waiting_tasks,
+            waiting_since: ts(h.waiting_since),
+            waiting_reason: h.waiting_reason,
+            blocked_by_machine: h
+                .blocked_by_machine
+                .into_iter()
+                .map(|t| MachineBlockedTask {
+                    task_id: t.task_id,
+                    plan_id: t.plan_id,
+                    project_id: t.project_id,
+                    seq: t.seq,
+                    title: t.title,
+                    reason: t.reason,
+                    blocked_at: ts(t.blocked_at),
+                })
+                .collect(),
+            last_cleanup_at: ts(h.last_cleanup_at),
+            last_cleanup: h.last_cleanup,
+        }
+    }
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct CodeTask {
     pub id: String,

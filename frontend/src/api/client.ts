@@ -30,6 +30,7 @@ export type GraphNode = S["GraphNode"];
 export type GraphEdge = S["GraphEdge"];
 export type CodePlan = S["CodePlan"];
 export type CodeTask = S["CodeTask"];
+export type FactoryHealth = S["FactoryHealth"];
 export type ShipRun = S["ShipRun"];
 export type ModuleShip = S["ModuleShip"];
 export type Preview = S["Preview"];
@@ -395,6 +396,8 @@ export const api = {
   /** Cambia los ciclos (1–20) de una tarea aprobada que no ha terminado. */
   setTaskCycles: (taskId: string, max_cycles: number) =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cycles`, { max_cycles }),
+  /** Salud de la fábrica: recursos del sandbox y tareas paradas por la máquina. */
+  getFactoryHealth: () => request<FactoryHealth>("GET", "/api/code/health"),
   cancelTask: (taskId: string) =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cancel`),
   /** Quiebra una tarea en subtareas; `hint` dice cómo (opcional). */

@@ -148,6 +148,7 @@ fn api_router() -> OpenApiRouter<AppState> {
             databases::detect_legacy_databases,
             databases::import_legacy_database
         ))
+        .routes(routes!(code::get_health))
         .routes(routes!(code::list_plans))
         .routes(routes!(code::create_plan, code::list_module_plans))
         .routes(routes!(code::get_plan))

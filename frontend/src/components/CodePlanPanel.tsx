@@ -25,6 +25,7 @@ import {
   toggleSelection,
   waitingOn,
 } from "../lib/plan";
+import { FactoryHealth } from "./FactoryHealth";
 import { ProgressBar, useNow } from "./ProgressBar";
 import { TimingsTable } from "./Timings";
 import { Button, ErrorText, inputClass } from "./ui";
@@ -446,6 +447,7 @@ export function CodePlanPanel({
 
   return (
     <div>
+      <FactoryHealth active={generating} />
       {plan.request && (
         <div className="mb-3 rounded-lg border border-line bg-elevated px-3 py-2 text-sm">
           <span className="mb-1 block text-xs text-muted">Cambio pedido</span>

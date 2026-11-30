@@ -44,6 +44,10 @@ service CodeService {
   // Cambia los ciclos de una tarea aprobada que no ha terminado (en cola, en
   // marcha, bloqueada…). Si está en marcha, cuentan desde el ciclo siguiente.
   rpc SetTaskCycles(SetTaskCyclesRequest) returns (Task);
+  // Salud de la fábrica: disco y memoria del sandbox, builds en marcha,
+  // tareas esperando recursos y bloqueadas por la máquina, y la última
+  // limpieza.
+  rpc GetHealth(GetHealthRequest) returns (Health);
 }
 
 enum PlanStatus {
@@ -201,4 +205,37 @@ message PausePlanRequest {
 message ResumePlanRequest {
   string plan_id = 1;
   string resumed_by = 2;
+}
+
+message GetHealthRequest {}
+
+message Health {
+  // Sin sandbox de Docker no hay medidas: todo lo de recursos va a 0.
+  bool measured = 1;
+  // 0 si no se pudo medir.
+  uint64 disk_free_bytes = 2;
+  uint64 disk_need_bytes = 3;
+  uint64 mem_free_bytes = 4;
+  uint64 mem_need_bytes = 5;
+  uint32 builds_running = 6;
+  uint32 builds_total = 7;
+  // Tareas en la cola esperando disco o memoria, y desde cuándo la primera.
+  uint32 waiting_tasks = 8;
+  google.protobuf.Timestamp waiting_since = 9;
+  string waiting_reason = 10;
+  // Tareas bloqueadas en las últimas 24 h por la máquina (sin memoria, el
+  // sandbox caído), no por el código.
+  repeated BlockedTask blocked_by_machine = 11;
+  google.protobuf.Timestamp last_cleanup_at = 12;
+  string last_cleanup = 13;
+}
+
+message BlockedTask {
+  string task_id = 1;
+  string plan_id = 2;
+  string project_id = 3;
+  int32 seq = 4;
+  string title = 5;
+  string reason = 6;
+  google.protobuf.Timestamp blocked_at = 7;
 }

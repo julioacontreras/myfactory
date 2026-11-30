@@ -780,23 +780,99 @@ pub async fn already_done(pool: &PgPool, id: Uuid, reason: &str) -> sqlx::Result
 /// El motivo por el que esperan las tareas de la cola (p. ej. «esperando
 /// recursos: …»); vacío cuando ya no esperan. `start_task` lo borra al
 /// arrancar cada una.
-pub async fn set_waiting_reason(pool: &PgPool, ids: &[Uuid], reason: &str) -> sqlx::Result<()> {
+pub async fn set_waiting_reason(
+    pool: &PgPool,
+    ids: &[Uuid],
+    reason: &str,
+    prefix: &str,
+) -> sqlx::Result<()> {
+    // `waiting_since` se queda en la primera vez que esperó: las cifras del
+    // motivo cambian, pero la espera sigue siendo la misma.
     sqlx::query(
-        "UPDATE tasks SET status_reason = $2 WHERE id = ANY($1) AND status = 'queued' \
-         AND status_reason IS DISTINCT FROM $2",
+        "UPDATE tasks SET status_reason = $2, \
+         waiting_since = CASE WHEN starts_with(status_reason, $3) \
+                              THEN COALESCE(waiting_since, now()) ELSE now() END \
+         WHERE id = ANY($1) AND status = 'queued' AND status_reason IS DISTINCT FROM $2",
     )
     .bind(ids)
     .bind(reason)
+    .bind(prefix)
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Tareas de la cola esperando recursos: cuántas, desde cuándo la primera y
+/// el motivo de esa.
+pub async fn waiting_tasks(
+    pool: &PgPool,
+    prefix: &str,
+) -> sqlx::Result<(i64, Option<DateTime<Utc>>, String)> {
+    let row = sqlx::query(
+        "SELECT count(*) AS n, min(waiting_since) AS since, \
+                (array_agg(status_reason ORDER BY waiting_since))[1] AS reason \
+         FROM tasks WHERE status = 'queued' AND starts_with(status_reason, $1)",
+    )
+    .bind(prefix)
+    .fetch_one(pool)
+    .await?;
+    Ok((
+        row.get("n"),
+        row.get("since"),
+        row.get::<Option<String>, _>("reason").unwrap_or_default(),
+    ))
+}
+
+/// Una tarea bloqueada por la máquina, no por su código.
+#[derive(Clone, Debug)]
+pub struct BlockedByMachine {
+    pub id: Uuid,
+    pub plan_id: Uuid,
+    pub project_id: Uuid,
+    pub seq: i32,
+    pub title: String,
+    pub reason: String,
+    pub blocked_at: Option<DateTime<Utc>>,
+}
+
+/// Tareas bloqueadas en las últimas `hours` horas con un motivo que contiene
+/// alguno de `markers` (sin memoria, el sandbox caído), la más reciente
+/// primero.
+pub async fn blocked_by_machine(
+    pool: &PgPool,
+    markers: &[&str],
+    hours: i32,
+) -> sqlx::Result<Vec<BlockedByMachine>> {
+    let markers: Vec<String> = markers.iter().map(|m| (*m).to_owned()).collect();
+    let rows = sqlx::query(
+        "SELECT id, plan_id, project_id, seq, title, status_reason, finished_at FROM tasks \
+         WHERE status = 'blocked' AND finished_at > now() - make_interval(hours => $2) \
+           AND EXISTS (SELECT 1 FROM unnest($1::text[]) m WHERE strpos(status_reason, m) > 0) \
+         ORDER BY finished_at DESC LIMIT 20",
+    )
+    .bind(&markers)
+    .bind(hours)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| BlockedByMachine {
+            id: r.get("id"),
+            plan_id: r.get("plan_id"),
+            project_id: r.get("project_id"),
+            seq: r.get("seq"),
+            title: r.get("title"),
+            reason: r.get("status_reason"),
+            blocked_at: r.get("finished_at"),
+        })
+        .collect())
 }
 
 /// Quita «esperando recursos» de las tareas de la cola cuando ya hay sitio
 /// (sin tocar otros motivos, como un conflicto al integrar).
 pub async fn clear_waiting_reason(pool: &PgPool, prefix: &str) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE tasks SET status_reason = '' WHERE status = 'queued' \
+        "UPDATE tasks SET status_reason = '', waiting_since = NULL WHERE status = 'queued' \
          AND starts_with(status_reason, $1)",
     )
     .bind(prefix)

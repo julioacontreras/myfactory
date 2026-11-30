@@ -8,32 +8,98 @@
 //!
 //! Lo que falle se avisa en el registro y no para nada: la tarea sigue en la
 //! cola hasta que haya sitio.
+//!
+//! Además de cuando falta sitio, `hygiene_loop` limpia cada
+//! `Config::hygiene_interval`: las copias huérfanas siempre, y Docker si el
+//! disco libre baja del doble de lo que hace falta, antes de que las tareas
+//! tengan que esperar.
 
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use myfactory_sandbox::resources::{disk_free, gb};
 
 use crate::{Ctx, sandbox, store};
 
-/// Limpia y devuelve, para el registro, lo que se recuperó.
-pub async fn free_space(ctx: &Ctx) -> String {
-    let root = ctx.config.sandbox_root.clone();
-    let before = disk_free(&root);
-    let mut parts = Vec::new();
+/// La última limpieza de Docker (la de las copias huérfanas es barata y no
+/// cuenta): para no repetirla antes de `MIN_GAP` y para la salud.
+#[derive(Clone, Debug)]
+pub struct Last {
+    pub at: SystemTime,
+    pub summary: String,
+    started: Instant,
+}
+
+static LAST: Mutex<Option<Last>> = Mutex::new(None);
+
+/// Entre dos limpiezas de Docker, como poco.
+pub const MIN_GAP: Duration = Duration::from_secs(600);
+
+/// La última limpieza de Docker, si hubo.
+pub fn last() -> Option<Last> {
+    LAST.lock().ok()?.clone()
+}
+
+/// Si la última limpieza de Docker fue hace menos de `MIN_GAP`.
+pub fn recently_cleaned() -> bool {
+    last().is_some_and(|l| l.started.elapsed() < MIN_GAP)
+}
+
+/// Borra las copias del sandbox de tareas que ya no están en marcha.
+/// Devuelve cuántas. Sin saber qué está en marcha no borra nada.
+pub async fn remove_orphans(ctx: &Ctx) -> usize {
     match store::sandbox_jobs(&ctx.pool).await {
         Ok(active) => {
             let active: HashSet<uuid::Uuid> = active.into_iter().collect();
-            let r = root.clone();
-            let removed = tokio::task::spawn_blocking(move || sandbox::remove_orphans(&r, &active))
+            let r = ctx.config.sandbox_root.clone();
+            tokio::task::spawn_blocking(move || sandbox::remove_orphans(&r, &active))
                 .await
-                .unwrap_or(0);
-            if removed > 0 {
-                parts.push(format!("{removed} copias del sandbox sin tarea en marcha"));
-            }
+                .unwrap_or(0)
         }
         Err(e) => {
-            tracing::warn!(error = %e, "no se pudieron leer las tareas en marcha para limpiar")
+            tracing::warn!(error = %e, "no se pudieron leer las tareas en marcha para limpiar");
+            0
         }
+    }
+}
+
+/// Cada `Config::hygiene_interval`: las copias huérfanas y, si el disco
+/// libre baja del doble de lo que hace falta, la limpieza de Docker.
+pub async fn hygiene_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<bool>) {
+    let mut tick = tokio::time::interval(ctx.config.hygiene_interval);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = stop.changed() => return,
+        }
+        let low = ctx.sandbox.resources().is_some_and(|r| {
+            r.free
+                .disk_bytes
+                .is_some_and(|d| d < r.needs.disk_bytes.saturating_mul(2))
+        });
+        if low && !recently_cleaned() {
+            tracing::warn!("queda poco disco para el sandbox: se limpia antes de que falte");
+            free_space(&ctx).await;
+        } else {
+            let removed = remove_orphans(&ctx).await;
+            if removed > 0 {
+                tracing::info!(removed, "copias del sandbox sin tarea en marcha borradas");
+            }
+        }
+    }
+}
+
+/// Limpia y devuelve, para el registro, lo que se recuperó.
+pub async fn free_space(ctx: &Ctx) -> String {
+    let started = Instant::now();
+    let root = ctx.config.sandbox_root.clone();
+    let before = disk_free(&root);
+    let mut parts = Vec::new();
+    let removed = remove_orphans(ctx).await;
+    if removed > 0 {
+        parts.push(format!("{removed} copias del sandbox sin tarea en marcha"));
     }
     match ctx.sandbox.prune().await {
         Ok(0) => {}
@@ -59,5 +125,12 @@ pub async fn free_space(ctx: &Ctx) -> String {
         _ => format!("Limpieza: {}", parts.join(", ")),
     };
     tracing::info!(%summary, "limpieza del sandbox");
+    if let Ok(mut last) = LAST.lock() {
+        *last = Some(Last {
+            at: SystemTime::now(),
+            summary: summary.clone(),
+            started,
+        });
+    }
     summary
 }
