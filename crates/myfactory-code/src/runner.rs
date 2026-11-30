@@ -752,16 +752,8 @@ pub async fn dispatch_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver
     let mut running: JoinSet<()> = JoinSet::new();
     let mut settings_cache: HashMap<Uuid, u32> = HashMap::new();
     let mut gate = Gate::default();
-    // Al arrancar, las copias del sandbox que dejó el reinicio.
-    {
-        let ctx = ctx.clone();
-        tokio::spawn(async move {
-            let removed = cleanup::remove_orphans(&ctx).await;
-            if removed > 0 {
-                tracing::info!(removed, "copias del sandbox sin tarea en marcha borradas");
-            }
-        });
-    }
+    // Las copias del sandbox que dejó el reinicio las borra la primera vuelta
+    // de `cleanup::hygiene_loop`, nada más arrancar.
     // Al arrancar, el README.md de los módulos con un plan terminado (los que
     // terminaron antes de que existiera, o con el generador de antes).
     match store::latest_done_plans(&ctx.pool).await {
