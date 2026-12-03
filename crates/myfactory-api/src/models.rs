@@ -771,6 +771,13 @@ pub struct FactoryHealth {
     pub last_cleanup: String,
 }
 
+/// Resultado de liberar memoria.
+#[derive(Serialize, ToSchema)]
+pub struct FreedMemory {
+    /// Qué se borró y cuánta memoria hay libre ahora.
+    pub summary: String,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct MachineBlockedTask {
     pub task_id: String,

@@ -31,6 +31,7 @@ export type GraphEdge = S["GraphEdge"];
 export type CodePlan = S["CodePlan"];
 export type CodeTask = S["CodeTask"];
 export type FactoryHealth = S["FactoryHealth"];
+export type FreedMemory = S["FreedMemory"];
 export type ShipRun = S["ShipRun"];
 export type ModuleShip = S["ModuleShip"];
 export type Preview = S["Preview"];
@@ -398,6 +399,8 @@ export const api = {
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cycles`, { max_cycles }),
   /** Salud de la fábrica: recursos del sandbox y tareas paradas por la máquina. */
   getFactoryHealth: () => request<FactoryHealth>("GET", "/api/code/health"),
+  /** Para los contenedores de build del sandbox sin tarea en marcha. */
+  freeMemory: () => request<FreedMemory>("POST", "/api/code/health/free-memory"),
   cancelTask: (taskId: string) =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cancel`),
   /** Quiebra una tarea en subtareas; `hint` dice cómo (opcional). */

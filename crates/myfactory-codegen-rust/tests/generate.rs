@@ -221,11 +221,14 @@ fn extra_rules() -> RuleSet {
         "applies_to": [], "trace": [], "confidence": "high", "status": "edited"
     }));
     // date() de una fecha-hora (no de un texto): se queda con su día.
-    rules["rules"].as_array_mut().unwrap().push(serde_json::json!({
-        "id": "R-011", "kind": "prohibition", "statement": "Un pedido no tiene fecha futura.",
-        "condition": "date(order.created_at) > today()", "terms": ["order.created_at"],
-        "applies_to": [], "trace": [], "confidence": "high", "status": "edited"
-    }));
+    rules["rules"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "R-011", "kind": "prohibition", "statement": "Un pedido no tiene fecha futura.",
+            "condition": "date(order.created_at) > today()", "terms": ["order.created_at"],
+            "applies_to": [], "trace": [], "confidence": "high", "status": "edited"
+        }));
     files.insert("rules.json".into(), rules.to_string());
     let mut ops: serde_json::Value = serde_json::from_str(&files["operations.json"]).unwrap();
     let tier = serde_json::json!({"id": "tier", "type": "enum", "values": ["basic", "gold", "vip"], "required": true});

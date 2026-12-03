@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use myfactory_sandbox::resources::{disk_free, gb};
+use myfactory_sandbox::resources::{disk_free, gb, mem_available};
 
 use crate::{Ctx, sandbox, store};
 
@@ -133,4 +133,56 @@ pub async fn free_space(ctx: &Ctx) -> String {
         });
     }
     summary
+}
+
+/// Libera memoria a mano (el botón de la salud de la fábrica): para y borra
+/// los contenedores de build del sandbox que siguen vivos sin una tarea en
+/// marcha (los que dejó un reinicio o una tarea cancelada a medias). Los
+/// builds de tareas en marcha y los contenedores de myfactory-validation no
+/// se tocan. Devuelve lo que pasó, para enseñarlo.
+pub async fn free_memory(ctx: &Ctx) -> anyhow::Result<String> {
+    let active: HashSet<uuid::Uuid> = store::sandbox_jobs(&ctx.pool).await?.into_iter().collect();
+    let before = mem_available();
+    let removed = ctx.sandbox.free_memory(&active).await?;
+    // Docker tarda un momento en devolver la memoria de lo que borró.
+    if removed > 0 {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    let after = mem_available();
+    let mem = match (before, after) {
+        (Some(b), Some(a)) => format!("{} de memoria libres (antes {})", gb(a), gb(b)),
+        _ => String::new(),
+    };
+    let summary = if removed == 0 {
+        let running = ctx.sandbox.resources().map_or(0, |r| r.builds_running);
+        format!(
+            "No había contenedores del sandbox sin tarea en marcha{}{}",
+            if running > 0 {
+                format!(": la memoria la usan los {running} builds en marcha")
+            } else {
+                String::new()
+            },
+            if mem.is_empty() {
+                String::new()
+            } else {
+                format!(". {mem}")
+            }
+        )
+    } else {
+        format!(
+            "{removed} {} del sandbox sin tarea en marcha{}",
+            if removed == 1 {
+                "contenedor borrado"
+            } else {
+                "contenedores borrados"
+            },
+            if mem.is_empty() {
+                String::new()
+            } else {
+                format!(": {mem}")
+            }
+        )
+    };
+    tracing::info!(%summary, "memoria liberada a mano");
+    Ok(summary)
 }

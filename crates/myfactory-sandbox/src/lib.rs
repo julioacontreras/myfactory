@@ -15,7 +15,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request};
 use hyper_util::rt::TokioIo;
 pub use myfactory_sandbox_proxy::policy::{
-    LABEL, PHASE_LABEL, SANDBOX_DIR, VALIDATION_NETWORK_PREFIX, WORKDIR,
+    LABEL, PHASE_LABEL, SANDBOX_DIR, TASK_LABEL, VALIDATION_NETWORK_PREFIX, WORKDIR,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -477,12 +477,50 @@ impl DockerClient {
         Ok(freed)
     }
 
+    /// Los contenedores del sandbox (también los parados), con sus etiquetas
+    /// `myfactory.sandbox*`.
+    pub async fn list_sandbox(&self) -> anyhow::Result<Vec<SandboxContainer>> {
+        let (s, b) = self.request(Method::GET, "/containers/json", None).await?;
+        if s != 200 {
+            return Err(Self::error(s, &b));
+        }
+        Ok(serde_json::from_slice::<Value>(&b)?
+            .as_array()
+            .map(|a| a.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|c| {
+                Some(SandboxContainer {
+                    id: c["Id"].as_str()?.to_owned(),
+                    phase: c["Labels"][PHASE_LABEL].as_str().unwrap_or("").to_owned(),
+                    task: c["Labels"][TASK_LABEL].as_str().map(String::from),
+                    running: c["State"] == "running",
+                    created: c["Created"].as_i64().unwrap_or(0),
+                })
+            })
+            .collect())
+    }
+
     /// Borra una red de validación. No falla si no existe.
     pub async fn remove_network(&self, name: &str) {
         let _ = self
             .request(Method::DELETE, &format!("/networks/{name}"), None)
             .await;
     }
+}
+
+/// Un contenedor del sandbox, según el listado del proxy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SandboxContainer {
+    pub id: String,
+    /// `deps`, `check` (myfactory-code), `validate` o `stack`
+    /// (myfactory-validation).
+    pub phase: String,
+    /// La tarea de myfactory-code que lo creó, si lo dice.
+    pub task: Option<String>,
+    pub running: bool,
+    /// Segundos desde 1970.
+    pub created: i64,
 }
 
 /// Salida de `logs` sin terminal: tramas con cabecera de 8 bytes.

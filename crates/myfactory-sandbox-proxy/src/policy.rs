@@ -1,7 +1,7 @@
 //! Reglas del proxy: qué peticiones a la API de Docker se permiten.
 //!
-//! Solo se puede crear, arrancar, esperar, leer los logs y borrar
-//! contenedores de sandbox. La creación se rechaza si no cumple todo esto:
+//! Solo se puede crear, arrancar, esperar, leer los logs, borrar y listar
+//! contenedores de sandbox (el listado lo filtra el proxy: nunca ve otros). La creación se rechaza si no cumple todo esto:
 //! - imagen de la lista permitida;
 //! - un único montaje: un volumen con nombre fijo y subcarpeta dentro de
 //!   `sandbox/`, sin `..`, en `/work`; sin binds ni otros volúmenes;
@@ -23,6 +23,9 @@ use serde_json::Value;
 pub const LABEL: &str = "myfactory.sandbox";
 /// Fase del contenedor: `deps` (instalación con red) o `check` (sin red).
 pub const PHASE_LABEL: &str = "myfactory.sandbox.phase";
+/// Tarea de myfactory-code que creó el contenedor: para parar los que se
+/// quedaron vivos sin tarea en marcha y liberar su memoria.
+pub const TASK_LABEL: &str = "myfactory.sandbox.task";
 /// Carpeta del volumen de workspaces donde están las copias del sandbox.
 pub const SANDBOX_DIR: &str = "sandbox";
 /// Ruta del montaje dentro del contenedor.
@@ -137,6 +140,10 @@ pub enum Allowed {
     /// Borra las imágenes colgantes (`<none>`), nunca las etiquetadas: el
     /// filtro `dangling` lo pone el proxy.
     PruneDanglingImages,
+    /// Lista los contenedores del sandbox: el filtro por etiqueta lo pone el
+    /// proxy y la respuesta solo lleva id, etiquetas del sandbox, estado y
+    /// fecha de creación.
+    ListSandbox,
     /// Operación sobre un contenedor existente: hay que comprobar su etiqueta.
     OnContainer {
         id: String,
@@ -191,6 +198,7 @@ pub fn route(method: &str, path: &str) -> Result<Allowed, String> {
         ("POST", ["networks", "create"]) => Ok(Allowed::CreateNetwork),
         ("POST", ["build", "prune"]) => Ok(Allowed::PruneBuildCache),
         ("POST", ["images", "prune"]) => Ok(Allowed::PruneDanglingImages),
+        ("GET", ["containers", "json"]) => Ok(Allowed::ListSandbox),
         ("DELETE", ["networks", name]) if valid_validation_network(name) => {
             Ok(Allowed::DeleteNetwork {
                 name: (*name).to_owned(),
@@ -219,6 +227,39 @@ pub fn route(method: &str, path: &str) -> Result<Allowed, String> {
 pub const PRUNE_BUILD_CACHE: &str = "/build/prune?all=true";
 pub const PRUNE_DANGLING_IMAGES: &str =
     "/images/prune?filters=%7B%22dangling%22%3A%5B%22true%22%5D%7D";
+/// Lo que el proxy pide de verdad a Docker al listar: todos los contenedores
+/// (también los parados) con `myfactory.sandbox=true`.
+pub const LIST_SANDBOX: &str =
+    "/containers/json?all=1&filters=%7B%22label%22%3A%5B%22myfactory.sandbox%3Dtrue%22%5D%7D";
+
+/// Recorta la respuesta del listado de Docker: solo los contenedores del
+/// sandbox (aunque Docker ya filtró), con su id, sus etiquetas
+/// `myfactory.sandbox*`, estado y fecha de creación.
+pub fn trim_sandbox_list(list: &Value) -> Value {
+    let items = list
+        .as_array()
+        .map(|a| a.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .filter(|c| c["Labels"][LABEL] == "true")
+        .map(|c| {
+            let labels: serde_json::Map<String, Value> = c["Labels"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(k, _)| k.starts_with(LABEL))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            serde_json::json!({
+                "Id": c["Id"],
+                "Labels": labels,
+                "State": c["State"],
+                "Created": c["Created"],
+            })
+        })
+        .collect();
+    Value::Array(items)
+}
 
 /// Parámetros de consulta permitidos en la creación (solo `name`).
 pub fn check_create_query(query: Option<&str>) -> Result<(), String> {
@@ -721,6 +762,22 @@ mod tests {
     }
 
     #[test]
+    fn list_keeps_only_sandbox_containers_and_fields() {
+        let list = json!([
+            {"Id": "a", "State": "running", "Created": 10, "Image": "rust",
+             "Labels": {LABEL: "true", PHASE_LABEL: "check", TASK_LABEL: "t1",
+                        "com.docker.compose.service": "x"}},
+            {"Id": "b", "State": "running", "Created": 11, "Labels": {"other": "1"}},
+        ]);
+        assert_eq!(
+            trim_sandbox_list(&list),
+            json!([{"Id": "a", "State": "running", "Created": 10,
+                    "Labels": {LABEL: "true", PHASE_LABEL: "check", TASK_LABEL: "t1"}}])
+        );
+        assert_eq!(trim_sandbox_list(&json!({"message": "x"})), json!([]));
+    }
+
+    #[test]
     fn routes() {
         assert_eq!(route("GET", "/_ping"), Ok(Allowed::Ping));
         assert_eq!(
@@ -743,7 +800,6 @@ mod tests {
         );
         for (m, p) in [
             ("POST", "/containers/abc/exec"),
-            ("GET", "/containers/json"),
             ("POST", "/images/create"),
             ("POST", "/volumes/create"),
             ("GET", "/containers/abc/archive"),
@@ -779,6 +835,11 @@ mod tests {
             Ok(Allowed::PruneDanglingImages)
         );
         assert!(PRUNE_DANGLING_IMAGES.contains("dangling"));
+        assert_eq!(
+            route("GET", "/v1.47/containers/json"),
+            Ok(Allowed::ListSandbox)
+        );
+        assert!(route("POST", "/containers/json").is_err());
         check_create_query(Some("name=mf-sandbox-1")).unwrap();
         assert!(check_create_query(Some("platform=linux")).is_err());
     }

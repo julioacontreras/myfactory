@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::policy::{
-    Allowed, ContainerOp, PHASE_LABEL, PRUNE_BUILD_CACHE, PRUNE_DANGLING_IMAGES, Policy,
-    check_create_query, is_sandbox, is_validation_network, route,
+    Allowed, ContainerOp, LIST_SANDBOX, PHASE_LABEL, PRUNE_BUILD_CACHE, PRUNE_DANGLING_IMAGES,
+    Policy, check_create_query, is_sandbox, is_validation_network, route, trim_sandbox_list,
 };
 
 type Body = BoxBody<Bytes, hyper::Error>;
@@ -132,6 +132,18 @@ impl Proxy {
                         tracing::info!(%path, %status, liberado = %v["SpaceReclaimed"], "limpieza de Docker");
                         full(status, v)
                     }
+                    Err(e) => full(
+                        StatusCode::BAD_GATEWAY,
+                        json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                    ),
+                }
+            }
+            Allowed::ListSandbox => {
+                // La consulta de quien llama no se reenvía: el proxy fija el
+                // filtro y recorta la respuesta.
+                match self.docker_json(Method::GET, LIST_SANDBOX).await {
+                    Ok((status, v)) if status.is_success() => full(status, trim_sandbox_list(&v)),
+                    Ok((status, v)) => full(status, v),
                     Err(e) => full(
                         StatusCode::BAD_GATEWAY,
                         json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),

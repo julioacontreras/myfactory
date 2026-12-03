@@ -48,6 +48,10 @@ service CodeService {
   // tareas esperando recursos y bloqueadas por la máquina, y la última
   // limpieza.
   rpc GetHealth(GetHealthRequest) returns (Health);
+  // Libera memoria: para y borra los contenedores de build del sandbox que
+  // siguen vivos sin una tarea en marcha. Los builds en marcha y los
+  // contenedores de la validación no se tocan.
+  rpc FreeMemory(FreeMemoryRequest) returns (FreeMemoryResponse);
 }
 
 enum PlanStatus {
@@ -208,6 +212,13 @@ message ResumePlanRequest {
 }
 
 message GetHealthRequest {}
+
+message FreeMemoryRequest {}
+
+message FreeMemoryResponse {
+  // Qué se borró y cuánta memoria hay libre ahora.
+  string summary = 1;
+}
 
 message Health {
   // Sin sandbox de Docker no hay medidas: todo lo de recursos va a 0.

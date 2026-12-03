@@ -3,7 +3,8 @@
 import type { FactoryHealth } from "../api/client";
 import { formatBytes } from "./format";
 
-export type Alert = { level: "warn" | "danger"; text: string };
+/** `memory`: el aviso es por memoria (se ofrece liberarla). */
+export type Alert = { level: "warn" | "danger"; text: string; memory?: boolean };
 
 /** Minutos esperando recursos a partir de los que se avisa. */
 export const WAITING_MINUTES = 30;
@@ -17,6 +18,7 @@ export function healthAlerts(h: FactoryHealth, now: number = Date.now()): Alert[
   if (memBlocked.length > 0) {
     out.push({
       level: "danger",
+      memory: true,
       text:
         `${plural(memBlocked.length, "tarea bloqueada", "tareas bloqueadas")} por falta de memoria en las últimas 24 h ` +
         `(${memBlocked.map((t) => `#${t.seq}`).join(", ")}): el build necesita más que SANDBOX_MEMORY_MB.`,
@@ -40,15 +42,22 @@ export function healthAlerts(h: FactoryHealth, now: number = Date.now()): Alert[
   }
   if (h.measured) {
     const low: string[] = [];
+    let memLow = false;
     if (h.disk_free_bytes > 0 && h.disk_free_bytes < h.disk_need_bytes * LOW_FACTOR) {
       low.push(`disco ${formatBytes(h.disk_free_bytes)} libres (hacen falta ${formatBytes(h.disk_need_bytes)})`);
     }
     if (h.mem_free_bytes > 0 && h.mem_free_bytes < h.mem_need_bytes * LOW_FACTOR) {
+      memLow = true;
       low.push(`memoria ${formatBytes(h.mem_free_bytes)} libres (un build usa hasta ${formatBytes(h.mem_need_bytes)})`);
     }
-    if (low.length > 0) out.push({ level: "warn", text: `Recursos justos: ${low.join("; ")}.` });
+    if (low.length > 0) out.push({ level: "warn", memory: memLow, text: `Recursos justos: ${low.join("; ")}.` });
   }
   return out;
+}
+
+/** Si hay que ofrecer liberar memoria: algún aviso es por memoria. */
+export function offersFreeMemory(alerts: Alert[]): boolean {
+  return alerts.some((a) => a.memory);
 }
 
 function plural(n: number, one: string, many: string): string {

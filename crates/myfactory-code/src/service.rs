@@ -4,10 +4,11 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use myfactory_proto::code::v1::{
-    ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetHealthRequest, GetPlanRequest,
-    Health, ListPlansRequest, ListPlansResponse, PausePlanRequest, Plan, ResumePlanRequest,
-    RetryTaskRequest, SetTaskCyclesRequest, SplitTaskRequest, StartTaskRequest, StopPlanRequest,
-    Task, code_service_server::CodeService,
+    ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, FreeMemoryRequest,
+    FreeMemoryResponse, GetHealthRequest, GetPlanRequest, Health, ListPlansRequest,
+    ListPlansResponse, PausePlanRequest, Plan, ResumePlanRequest, RetryTaskRequest,
+    SetTaskCyclesRequest, SplitTaskRequest, StartTaskRequest, StopPlanRequest, Task,
+    code_service_server::CodeService,
 };
 use myfactory_proto::memory::v1::{
     GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest, ListFilesRequest, ModuleKind,
@@ -662,6 +663,16 @@ impl CodeService for Coder {
         Ok(Response::new(
             crate::health::health(&self.ctx).await.map_err(db)?,
         ))
+    }
+
+    async fn free_memory(
+        &self,
+        _request: Request<FreeMemoryRequest>,
+    ) -> Result<Response<FreeMemoryResponse>, Status> {
+        let summary = crate::cleanup::free_memory(&self.ctx)
+            .await
+            .map_err(|e| Status::unavailable(format!("no se pudo liberar memoria: {e:#}")))?;
+        Ok(Response::new(FreeMemoryResponse { summary }))
     }
 
     async fn cancel_task(

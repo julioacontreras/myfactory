@@ -8,8 +8,8 @@ use myfactory_proto::memory::v1 as mem;
 
 use crate::error::{ApiResult, ErrorBody};
 use crate::models::{
-    ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn, CyclesIn, FactoryHealth, RetryIn,
-    SplitIn,
+    ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn, CyclesIn, FactoryHealth,
+    FreedMemory, RetryIn, SplitIn,
 };
 use crate::state::AppState;
 
@@ -95,6 +95,21 @@ pub async fn get_health(State(s): State<AppState>) -> ApiResult<Json<FactoryHeal
         .await?
         .into_inner();
     Ok(Json(h.into()))
+}
+
+/// Libera memoria: para y borra los contenedores de build del sandbox que
+/// siguen vivos sin una tarea en marcha. Los builds en marcha y los
+/// contenedores de la validación no se tocan.
+#[utoipa::path(post, path = "/api/code/health/free-memory", tag = TAG,
+    responses((status = 200, body = FreedMemory), (status = 503, body = ErrorBody)))]
+pub async fn free_memory(State(s): State<AppState>) -> ApiResult<Json<FreedMemory>> {
+    let r = s
+        .code
+        .clone()
+        .free_memory(code::FreeMemoryRequest {})
+        .await?
+        .into_inner();
+    Ok(Json(FreedMemory { summary: r.summary }))
 }
 
 /// Planes de todos los módulos del proyecto, del más reciente al más antiguo,

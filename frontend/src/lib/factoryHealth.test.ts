@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FactoryHealth } from "../api/client";
-import { healthAlerts } from "./factoryHealth";
+import { healthAlerts, offersFreeMemory } from "./factoryHealth";
 
 const GB = 1024 ** 3;
 const ok: FactoryHealth = {
@@ -69,5 +69,18 @@ describe("healthAlerts", () => {
     expect(a!.text).toContain("memoria 5.0 GB libres");
     expect(healthAlerts({ ...ok, disk_free_bytes: 0, mem_free_bytes: 0 }, now)).toEqual([]);
     expect(healthAlerts({ ...ok, measured: false, disk_free_bytes: 1 }, now)).toEqual([]);
+  });
+
+  it("ofrece liberar memoria solo con un aviso de memoria", () => {
+    expect(offersFreeMemory(healthAlerts({ ...ok, disk_free_bytes: 11 * GB }, now))).toBe(false);
+    expect(offersFreeMemory(healthAlerts({ ...ok, mem_free_bytes: 5 * GB }, now))).toBe(true);
+    expect(
+      offersFreeMemory(
+        healthAlerts({ ...ok, blocked_by_machine: [blocked(3, "el sandbox se quedó sin memoria compilando")] }, now),
+      ),
+    ).toBe(true);
+    expect(
+      offersFreeMemory(healthAlerts({ ...ok, blocked_by_machine: [blocked(4, "el sandbox no responde")] }, now)),
+    ).toBe(false);
   });
 });

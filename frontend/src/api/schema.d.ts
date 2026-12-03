@@ -59,6 +59,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/code/health/free-memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Libera memoria: para y borra los contenedores de build del sandbox que
+         *     siguen vivos sin una tarea en marcha. Los builds en marcha y los
+         *     contenedores de la validación no se tocan.
+         */
+        post: operations["free_memory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/deploys/{deploy_id}": {
         parameters: {
             query?: never;
@@ -2249,6 +2270,11 @@ export interface components {
             /** Format: date-time */
             started?: string | null;
         };
+        /** @description Resultado de liberar memoria. */
+        FreedMemory: {
+            /** @description Qué se borró y cuánta memoria hay libre ahora. */
+            summary: string;
+        };
         /** @description Un repositorio guardado. El token no sale nunca. */
         GitRepo: {
             /** @description Vacía = la rama por defecto del remoto. */
@@ -3197,6 +3223,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FactoryHealth"];
+                };
+            };
+        };
+    };
+    free_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreedMemory"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

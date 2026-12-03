@@ -10,7 +10,7 @@
 //! - Docker se usa a través de myfactory-sandbox-proxy, que valida cada
 //!   petición; este servicio nunca ve el socket de Docker.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +19,7 @@ pub use myfactory_sandbox::{
     DEPS_MARKER, DockerClient, Ecosystem, adopt_lockfiles, demux, env, hash_inputs, image,
     install_command, manifest_of, mirror, tail,
 };
-use myfactory_sandbox::{LABEL, PHASE_LABEL, SANDBOX_DIR, WORKDIR};
+use myfactory_sandbox::{LABEL, PHASE_LABEL, SANDBOX_DIR, SandboxContainer, TASK_LABEL, WORKDIR};
 use serde_json::{Value, json};
 
 #[derive(Clone, Debug)]
@@ -197,6 +197,12 @@ pub trait Sandbox: Send + Sync + 'static {
         Ok(0)
     }
 
+    /// Para y borra los contenedores de build que siguen vivos sin una tarea
+    /// en marcha (`active`), para liberar su memoria. Devuelve cuántos.
+    async fn free_memory(&self, _active: &HashSet<uuid::Uuid>) -> anyhow::Result<usize> {
+        Ok(0)
+    }
+
     /// Lo que hace falta, lo que hay libre y los builds en marcha, para la
     /// salud de la fábrica. `None` si este sandbox no ejecuta nada.
     fn resources(&self) -> Option<Resources> {
@@ -367,6 +373,9 @@ impl DockerSandbox {
         deps: bool,
         cmd: Vec<String>,
     ) -> Value {
+        // `sandbox/<proyecto>/<tarea>`: la tarea va en una etiqueta para saber
+        // luego si el contenedor sigue teniendo una en marcha.
+        let task = subpath.rsplit('/').next().unwrap_or("");
         let workdir = if module_dir.is_empty() {
             WORKDIR.to_owned()
         } else {
@@ -378,7 +387,8 @@ impl DockerSandbox {
             "Env": env(eco, module_dir, deps),
             "WorkingDir": workdir,
             "User": "10001:10001",
-            "Labels": {LABEL: "true", PHASE_LABEL: if deps { "deps" } else { "check" }},
+            "Labels": {LABEL: "true", PHASE_LABEL: if deps { "deps" } else { "check" },
+                       TASK_LABEL: task},
             "HostConfig": {
                 "Mounts": [{"Type": "volume", "Source": self.volume, "Target": WORKDIR,
                             "VolumeOptions": {"Subpath": subpath}}],
@@ -562,6 +572,40 @@ impl Sandbox for DockerSandbox {
 
     async fn prune(&self) -> anyhow::Result<u64> {
         self.docker.prune().await
+    }
+
+    async fn free_memory(&self, active: &HashSet<uuid::Uuid>) -> anyhow::Result<usize> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let mut removed = 0;
+        for c in self.docker.list_sandbox().await? {
+            if without_task(&c, active, now) {
+                tracing::info!(container = %c.id, task = ?c.task, "contenedor del sandbox sin tarea en marcha: se borra");
+                self.docker.remove(&c.id).await;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+}
+
+/// Lo que puede vivir un contenedor sin etiqueta de tarea (los de antes de
+/// la etiqueta) antes de darlo por perdido: lo que deja vivir el proxy.
+const UNLABELED_MAX_SECS: i64 = 1200;
+
+/// Si un contenedor de build (fases `deps` y `check`; los de
+/// myfactory-validation no se tocan) ya no tiene tarea en marcha.
+fn without_task(c: &SandboxContainer, active: &HashSet<uuid::Uuid>, now: i64) -> bool {
+    if c.phase != "deps" && c.phase != "check" {
+        return false;
+    }
+    match c.task.as_deref().map(uuid::Uuid::parse_str) {
+        Some(Ok(id)) => !active.contains(&id),
+        // Sin etiqueta (o con una que no es una tarea): solo si ya debería
+        // haber terminado.
+        _ => now - c.created > UNLABELED_MAX_SECS,
     }
 }
 
@@ -817,6 +861,7 @@ mod tests {
                 policy
                     .check_create(&spec)
                     .unwrap_or_else(|e| panic!("{eco:?} check: {e}"));
+                assert_eq!(spec["Labels"][TASK_LABEL], "t");
             }
         }
         let steps: Vec<_> = check_steps(&Ecosystem::Node, &d.path().join("m"))
@@ -824,6 +869,46 @@ mod tests {
             .map(|(n, _)| n)
             .collect();
         assert_eq!(steps, ["build", "tests"]);
+    }
+
+    #[test]
+    fn frees_only_build_containers_without_a_running_task() {
+        let running = uuid::Uuid::new_v4();
+        let gone = uuid::Uuid::new_v4();
+        let active: HashSet<_> = [running].into();
+        let c = |phase: &str, task: Option<String>, created| SandboxContainer {
+            id: "x".into(),
+            phase: phase.into(),
+            task,
+            running: true,
+            created,
+        };
+        let now = 10_000;
+        assert!(!without_task(
+            &c("check", Some(running.to_string()), 0),
+            &active,
+            now
+        ));
+        assert!(without_task(
+            &c("check", Some(gone.to_string()), now),
+            &active,
+            now
+        ));
+        assert!(without_task(
+            &c("deps", Some(gone.to_string()), now),
+            &active,
+            now
+        ));
+        // Los de la validación son de otro servicio.
+        assert!(!without_task(
+            &c("validate", Some(gone.to_string()), 0),
+            &active,
+            now
+        ));
+        assert!(!without_task(&c("stack", None, 0), &active, now));
+        // Sin etiqueta: solo los que pasaron del tiempo máximo.
+        assert!(!without_task(&c("check", None, now - 60), &active, now));
+        assert!(without_task(&c("check", None, now - 3600), &active, now));
     }
 
     #[test]

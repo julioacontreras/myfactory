@@ -113,6 +113,35 @@
         }
       }
     },
+    "/api/code/health/free-memory": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Libera memoria: para y borra los contenedores de build del sandbox que\nsiguen vivos sin una tarea en marcha. Los builds en marcha y los\ncontenedores de la validación no se tocan.",
+        "operationId": "free_memory",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FreedMemory"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/deploys/{deploy_id}": {
       "get": {
         "tags": [
@@ -7059,6 +7088,19 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "FreedMemory": {
+        "type": "object",
+        "description": "Resultado de liberar memoria.",
+        "required": [
+          "summary"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "Qué se borró y cuánta memoria hay libre ahora."
           }
         }
       },

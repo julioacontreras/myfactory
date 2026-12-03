@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use myfactory_proto::code::v1::{
-    ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, GetHealthRequest, GetPlanRequest,
-    Health, ListPlansRequest, ListPlansResponse, Plan, RetryTaskRequest, SetTaskCyclesRequest,
-    Task, TaskStatus,
+    ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, FreeMemoryRequest,
+    FreeMemoryResponse, GetHealthRequest, GetPlanRequest, Health, ListPlansRequest,
+    ListPlansResponse, Plan, RetryTaskRequest, SetTaskCyclesRequest, Task, TaskStatus,
     code_service_server::{CodeService, CodeServiceServer},
 };
 use myfactory_proto::memory::v1::{
@@ -126,6 +126,12 @@ impl FakeCode {
 #[tonic::async_trait]
 impl CodeService for FakeCode {
     async fn get_health(&self, _: Request<GetHealthRequest>) -> Result<Response<Health>, Status> {
+        Err(Status::unimplemented(""))
+    }
+    async fn free_memory(
+        &self,
+        _: Request<FreeMemoryRequest>,
+    ) -> Result<Response<FreeMemoryResponse>, Status> {
         Err(Status::unimplemented(""))
     }
     async fn set_task_cycles(
