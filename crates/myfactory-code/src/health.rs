@@ -1,7 +1,7 @@
 //! Salud de la fábrica: lo que hace que las tareas esperen o se bloqueen por
 //! la máquina y no por su código.
 
-use myfactory_proto::code::v1::{BlockedTask, Health};
+use myfactory_proto::code::v1::{BlockedTask, BuildMemory, Health};
 
 use crate::sandbox::{OUT_OF_MEMORY, SANDBOX_DOWN};
 use crate::store::{self, timestamp};
@@ -44,5 +44,14 @@ pub async fn health(ctx: &Ctx) -> sqlx::Result<Health> {
         h.last_cleanup_at = Some(prost_types::Timestamp::from(last.at));
         h.last_cleanup = last.summary;
     }
+    h.build_memory = crate::build_memory::summary()
+        .into_iter()
+        .map(|b| BuildMemory {
+            ecosystem: b.ecosystem.to_owned(),
+            builds: b.builds as u32,
+            peak_max_bytes: b.peak_max,
+            oom_killed: b.oom_killed as u32,
+        })
+        .collect();
     Ok(h)
 }

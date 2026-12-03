@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { api, type FactoryHealth as Health } from "../api/client";
 import { formatDate } from "../lib/format";
-import { healthAlerts, offersFreeMemory } from "../lib/factoryHealth";
+import { buildMemoryLine, healthAlerts, offersFreeMemory } from "../lib/factoryHealth";
 import { Button } from "./ui";
 
 /** Cada cuánto se vuelve a pedir la salud. */
@@ -84,6 +84,9 @@ export function FactoryHealth({ active }: { active: boolean }) {
           Builds en marcha: {health.builds_running}/{health.builds_total}
           {health.last_cleanup_at && ` · última limpieza ${formatDate(health.last_cleanup_at)}: ${health.last_cleanup}`}
         </p>
+      )}
+      {health.measured && buildMemoryLine(health) && (
+        <p className="text-xs text-muted">{buildMemoryLine(health)}</p>
       )}
     </div>
   );

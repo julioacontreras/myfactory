@@ -6103,6 +6103,38 @@
           }
         }
       },
+      "BuildMemory": {
+        "type": "object",
+        "description": "Pico de memoria de los builds de un ecosistema.",
+        "required": [
+          "ecosystem",
+          "builds",
+          "peak_max_bytes",
+          "oom_killed"
+        ],
+        "properties": {
+          "builds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Builds medidos.",
+            "minimum": 0
+          },
+          "ecosystem": {
+            "type": "string"
+          },
+          "oom_killed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Los que Docker mató por pasarse de su memoria.",
+            "minimum": 0
+          },
+          "peak_max_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "CodePlan": {
         "type": "object",
         "required": [
@@ -6889,7 +6921,8 @@
           "waiting_tasks",
           "waiting_reason",
           "blocked_by_machine",
-          "last_cleanup"
+          "last_cleanup",
+          "build_memory"
         ],
         "properties": {
           "blocked_by_machine": {
@@ -6898,6 +6931,13 @@
               "$ref": "#/components/schemas/MachineBlockedTask"
             },
             "description": "Bloqueadas en las últimas 24 h por la máquina, no por su código."
+          },
+          "build_memory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BuildMemory"
+            },
+            "description": "Picos de memoria de los últimos builds, por ecosistema."
           },
           "builds_running": {
             "type": "integer",

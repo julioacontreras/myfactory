@@ -315,6 +315,14 @@ impl DockerClient {
     /// Crea, arranca y espera un contenedor; devuelve el código de salida y
     /// la salida combinada. Siempre lo borra al terminar.
     pub async fn run(&self, spec: Value, timeout: Duration) -> anyhow::Result<(i64, String)> {
+        self.run_measured(spec, timeout)
+            .await
+            .map(|r| (r.code, r.output))
+    }
+
+    /// Como `run`, y además su pico de memoria y si Docker lo mató por
+    /// pasarse de ella.
+    pub async fn run_measured(&self, spec: Value, timeout: Duration) -> anyhow::Result<RunOutcome> {
         let (s, b) = self
             .request(Method::POST, "/containers/create", Some(spec))
             .await?;
@@ -332,14 +340,29 @@ impl DockerClient {
             if s != 204 && s != 304 {
                 return Err(Self::error(s, &b));
             }
-            let waited = tokio::time::timeout(
-                timeout,
-                self.request(Method::POST, &format!("/containers/{id}/wait"), None),
-            )
-            .await;
+            // La memoria se lee mientras se espera: al acabar, Docker ya no
+            // la da.
+            let mut peak: Option<u64> = None;
+            let wait_path = format!("/containers/{id}/wait");
+            let wait = self.request(Method::POST, &wait_path, None);
+            tokio::pin!(wait);
+            let deadline = tokio::time::sleep(timeout);
+            tokio::pin!(deadline);
+            let mut tick = tokio::time::interval(MEMORY_SAMPLE);
+            let waited = loop {
+                tokio::select! {
+                    r = &mut wait => break Some(r),
+                    _ = &mut deadline => break None,
+                    _ = tick.tick() => {
+                        if let Some(m) = self.memory_in_use(&id).await {
+                            peak = Some(peak.map_or(m, |p| p.max(m)));
+                        }
+                    }
+                }
+            };
             let code = match waited {
-                Err(_) => -1,
-                Ok(r) => {
+                None => -1,
+                Some(r) => {
                     let (s, b) = r?;
                     if s != 200 {
                         return Err(Self::error(s, &b));
@@ -349,6 +372,7 @@ impl DockerClient {
                         .unwrap_or(-1)
                 }
             };
+            let oom_killed = self.oom_killed(&id).await;
             let (_, logs) = self
                 .request(
                     Method::GET,
@@ -356,11 +380,19 @@ impl DockerClient {
                     None,
                 )
                 .await?;
-            let mut out = demux(&logs);
+            let mut output = demux(&logs);
             if code == -1 {
-                out.push_str(&format!("\n[parado: superó {} s]", timeout.as_secs()));
+                output.push_str(&format!("\n[parado: superó {} s]", timeout.as_secs()));
             }
-            Ok((code, out))
+            if oom_killed {
+                output.push_str("\n[parado: se quedó sin memoria (SANDBOX_MEMORY_MB)]");
+            }
+            Ok(RunOutcome {
+                code,
+                output,
+                mem_peak: peak,
+                oom_killed,
+            })
         }
         .await;
         let _ = self
@@ -372,6 +404,52 @@ impl DockerClient {
             .await;
         result
     }
+
+    /// Memoria en uso de un contenedor en marcha, sin la caché de ficheros
+    /// inactiva. `None` si no se pudo leer.
+    async fn memory_in_use(&self, id: &str) -> Option<u64> {
+        let (s, b) = self
+            .request(Method::GET, &format!("/containers/{id}/stats"), None)
+            .await
+            .ok()?;
+        if s != 200 {
+            return None;
+        }
+        serde_json::from_slice::<Value>(&b).ok()?["usage"]
+            .as_u64()
+            .filter(|m| *m > 0)
+    }
+
+    /// Si Docker mató el contenedor por pasarse de su memoria.
+    async fn oom_killed(&self, id: &str) -> bool {
+        match self
+            .request(Method::GET, &format!("/containers/{id}/json"), None)
+            .await
+        {
+            Ok((200, b)) => serde_json::from_slice::<Value>(&b)
+                .ok()
+                .and_then(|v| v["OOMKilled"].as_bool())
+                .unwrap_or(false),
+            _ => false,
+        }
+    }
+}
+
+/// Cada cuánto se lee la memoria de un contenedor que se espera.
+const MEMORY_SAMPLE: Duration = Duration::from_secs(2);
+
+/// Cómo acabó un contenedor de `DockerClient::run`.
+#[derive(Clone, Debug, Default)]
+pub struct RunOutcome {
+    /// Código de salida (-1 si se paró por tiempo).
+    pub code: i64,
+    /// Salida combinada.
+    pub output: String,
+    /// La memoria más alta leída mientras corría (cada 2 s: un pico más
+    /// corto puede no verse). `None` si no se pudo leer ninguna vez.
+    pub mem_peak: Option<u64>,
+    /// Docker lo mató por pasarse de su límite de memoria.
+    pub oom_killed: bool,
 }
 
 impl DockerClient {

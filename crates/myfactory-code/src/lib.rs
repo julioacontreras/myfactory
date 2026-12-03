@@ -11,6 +11,7 @@
 //! de IA de cada llamada) en myfactory-tracking.
 
 pub mod agents;
+pub mod build_memory;
 pub mod cleanup;
 pub mod health;
 pub mod llmcall;

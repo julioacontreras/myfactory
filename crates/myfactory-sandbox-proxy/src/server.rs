@@ -15,7 +15,8 @@ use tokio::net::{UnixListener, UnixStream};
 
 use crate::policy::{
     Allowed, ContainerOp, LIST_SANDBOX, PHASE_LABEL, PRUNE_BUILD_CACHE, PRUNE_DANGLING_IMAGES,
-    Policy, check_create_query, is_sandbox, is_validation_network, route, trim_sandbox_list,
+    Policy, check_create_query, is_sandbox, is_validation_network, memory_stats_path, route,
+    trim_memory_stats, trim_sandbox_list, trim_state,
 };
 
 type Body = BoxBody<Bytes, hyper::Error>;
@@ -230,11 +231,11 @@ impl Proxy {
             }
             Allowed::OnContainer { id, op } => {
                 // Solo contenedores con la etiqueta del sandbox.
-                match self
+                let inspect = match self
                     .docker_json(Method::GET, &format!("/containers/{id}/json"))
                     .await
                 {
-                    Ok((s, v)) if s.is_success() && is_sandbox(&v) => {}
+                    Ok((s, v)) if s.is_success() && is_sandbox(&v) => v,
                     Ok((StatusCode::NOT_FOUND, _)) => {
                         return full(StatusCode::NOT_FOUND, json!({"message": "no existe"}));
                     }
@@ -245,6 +246,22 @@ impl Proxy {
                             json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
                         );
                     }
+                };
+                // Lecturas: la consulta de quien llama no se reenvía y la
+                // respuesta va recortada.
+                match op {
+                    ContainerOp::State => return full(StatusCode::OK, trim_state(&inspect)),
+                    ContainerOp::Memory => {
+                        return match self.docker_json(Method::GET, &memory_stats_path(&id)).await {
+                            Ok((s, v)) if s.is_success() => full(s, trim_memory_stats(&v)),
+                            Ok((s, v)) => full(s, v),
+                            Err(e) => full(
+                                StatusCode::BAD_GATEWAY,
+                                json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                            ),
+                        };
+                    }
+                    _ => {}
                 }
                 let resp = self.forward(parts, body.boxed()).await;
                 if op == ContainerOp::Start && resp.status().is_success() {

@@ -769,6 +769,19 @@ pub struct FactoryHealth {
     pub blocked_by_machine: Vec<MachineBlockedTask>,
     pub last_cleanup_at: Option<DateTime<Utc>>,
     pub last_cleanup: String,
+    /// Picos de memoria de los últimos builds, por ecosistema.
+    pub build_memory: Vec<BuildMemory>,
+}
+
+/// Pico de memoria de los builds de un ecosistema.
+#[derive(Serialize, ToSchema)]
+pub struct BuildMemory {
+    pub ecosystem: String,
+    /// Builds medidos.
+    pub builds: u32,
+    pub peak_max_bytes: u64,
+    /// Los que Docker mató por pasarse de su memoria.
+    pub oom_killed: u32,
 }
 
 /// Resultado de liberar memoria.
@@ -817,6 +830,16 @@ impl From<myfactory_proto::code::v1::Health> for FactoryHealth {
                 .collect(),
             last_cleanup_at: ts(h.last_cleanup_at),
             last_cleanup: h.last_cleanup,
+            build_memory: h
+                .build_memory
+                .into_iter()
+                .map(|b| BuildMemory {
+                    ecosystem: b.ecosystem,
+                    builds: b.builds,
+                    peak_max_bytes: b.peak_max_bytes,
+                    oom_killed: b.oom_killed,
+                })
+                .collect(),
         }
     }
 }

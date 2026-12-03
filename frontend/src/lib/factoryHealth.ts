@@ -10,6 +10,8 @@ export type Alert = { level: "warn" | "danger"; text: string; memory?: boolean }
 export const WAITING_MINUTES = 30;
 /** Se avisa si lo libre baja de esto veces lo que hace falta. */
 export const LOW_FACTOR = 1.5;
+/** Se avisa si el pico de un build pasa de esta parte de SANDBOX_MEMORY_MB. */
+export const NEAR_LIMIT = 0.9;
 
 /** Las alarmas que hay ahora, la más grave primero. Vacío si todo va bien. */
 export function healthAlerts(h: FactoryHealth, now: number = Date.now()): Alert[] {
@@ -51,8 +53,28 @@ export function healthAlerts(h: FactoryHealth, now: number = Date.now()): Alert[
       low.push(`memoria ${formatBytes(h.mem_free_bytes)} libres (un build usa hasta ${formatBytes(h.mem_need_bytes)})`);
     }
     if (low.length > 0) out.push({ level: "warn", memory: memLow, text: `Recursos justos: ${low.join("; ")}.` });
+    const near = h.build_memory.filter((b) => h.mem_need_bytes > 0 && b.peak_max_bytes >= h.mem_need_bytes * NEAR_LIMIT);
+    if (near.length > 0) {
+      out.push({
+        level: "warn",
+        text:
+          `Builds cerca de su límite de memoria (${formatBytes(h.mem_need_bytes)}, SANDBOX_MEMORY_MB): ` +
+          `${near.map((b) => `${b.ecosystem} llega a ${formatBytes(b.peak_max_bytes)}`).join(", ")}.`,
+      });
+    }
   }
   return out;
+}
+
+/** «Pico de memoria por build: Node 1.2 GB (12) · Rust 2.6 GB (4)», o vacío
+ *  si aún no se midió ninguno. */
+export function buildMemoryLine(h: FactoryHealth): string {
+  if (h.build_memory.length === 0) return "";
+  const parts = h.build_memory.map((b) => {
+    const oom = b.oom_killed > 0 ? `, ${b.oom_killed} sin memoria` : "";
+    return `${b.ecosystem} ${formatBytes(b.peak_max_bytes)} (${plural(b.builds, "build", "builds")}${oom})`;
+  });
+  return `Pico de memoria por build: ${parts.join(" · ")} · límite ${formatBytes(h.mem_need_bytes)}`;
 }
 
 /** Si hay que ofrecer liberar memoria: algún aviso es por memoria. */

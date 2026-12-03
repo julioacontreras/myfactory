@@ -239,6 +239,17 @@ message Health {
   repeated BlockedTask blocked_by_machine = 11;
   google.protobuf.Timestamp last_cleanup_at = 12;
   string last_cleanup = 13;
+  // Picos de memoria de los últimos builds, por ecosistema (desde que
+  // arrancó myfactory-code).
+  repeated BuildMemory build_memory = 14;
+}
+
+message BuildMemory {
+  string ecosystem = 1;
+  uint32 builds = 2;
+  uint64 peak_max_bytes = 3;
+  // Los que Docker mató por pasarse de SANDBOX_MEMORY_MB.
+  uint32 oom_killed = 4;
 }
 
 message BlockedTask {

@@ -110,7 +110,10 @@ fn failure_line(output: &str) -> String {
         .collect();
     // Lo que no es el código: rustc muerto por falta de memoria, o el disco
     // de Docker lleno.
-    if lines.iter().any(|l| l.contains("(signal: 9, SIGKILL")) {
+    if lines
+        .iter()
+        .any(|l| l.contains("(signal: 9, SIGKILL") || l.contains(OOM_MARK))
+    {
         return OUT_OF_MEMORY.to_owned();
     }
     if is_out_of_disk(output) {
@@ -158,8 +161,12 @@ fn failure_line(output: &str) -> String {
 }
 
 /// Lo que se dice cuando el sandbox mata el build por memoria.
-pub const OUT_OF_MEMORY: &str = "el sandbox se quedó sin memoria compilando (rustc terminó con SIGKILL); \
+pub const OUT_OF_MEMORY: &str = "el sandbox se quedó sin memoria en el build (Docker lo paró o rustc terminó con SIGKILL); \
      súbela con SANDBOX_MEMORY_MB";
+
+/// Lo que `DockerClient::run` añade a la salida cuando Docker mata el
+/// contenedor por memoria.
+const OOM_MARK: &str = "[parado: se quedó sin memoria";
 
 /// Principio de lo que se dice cuando el sandbox no pudo ejecutar nada.
 pub const SANDBOX_DOWN: &str = "El sandbox no pudo ejecutar las comprobaciones de";
@@ -425,9 +432,15 @@ impl DockerSandbox {
                     true,
                     cmd.iter().map(|s| s.to_string()).collect(),
                 );
-                let r = self.docker.run(spec, self.step_timeout).await;
+                let r = self.docker.run_measured(spec, self.step_timeout).await;
                 let (ok, output) = match r {
-                    Ok((code, out)) => (code == 0, tail(&out)),
+                    Ok(r) => {
+                        crate::build_memory::record(&eco, r.mem_peak, r.oom_killed);
+                        if r.oom_killed {
+                            return infra(dir, eco, OUT_OF_MEMORY.to_owned());
+                        }
+                        (r.code == 0, tail(&r.output))
+                    }
                     Err(e) => return infra(dir, eco, format!("{e:#}")),
                 };
                 if !ok && is_out_of_disk(&output) {
@@ -463,13 +476,17 @@ impl DockerSandbox {
                 false,
                 vec!["sh".into(), "-c".into(), script],
             );
-            let (ok, output) = match self.docker.run(spec, self.step_timeout).await {
-                Ok((code, out)) => (code == 0, tail(&out)),
+            let (ok, output, oom) = match self.docker.run_measured(spec, self.step_timeout).await {
+                Ok(r) => {
+                    crate::build_memory::record(&eco, r.mem_peak, r.oom_killed);
+                    (r.code == 0, tail(&r.output), r.oom_killed)
+                }
                 Err(e) => return infra(dir, eco, format!("{e:#}")),
             };
-            // El kernel mató a rustc por memoria, o el disco se llenó: no es
-            // un fallo del código, y el programador no lo puede arreglar.
-            if !ok && output.contains("(signal: 9, SIGKILL") {
+            // Docker o el kernel mataron el build por memoria, o el disco se
+            // llenó: no es un fallo del código, y el programador no lo puede
+            // arreglar.
+            if !ok && (oom || output.contains("(signal: 9, SIGKILL")) {
                 return infra(dir, eco, OUT_OF_MEMORY.to_owned());
             }
             if !ok && is_out_of_disk(&output) {

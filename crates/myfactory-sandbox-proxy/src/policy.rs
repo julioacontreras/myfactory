@@ -158,6 +158,12 @@ pub enum ContainerOp {
     Logs,
     Stop,
     Delete,
+    /// Memoria en uso (`GET /containers/{id}/stats`): el proxy pide una sola
+    /// lectura y devuelve solo la memoria.
+    Memory,
+    /// Cómo acabó (`GET /containers/{id}/json`): el proxy devuelve solo el
+    /// código de salida y si Docker lo mató por falta de memoria.
+    State,
 }
 
 /// Quita el prefijo de versión (`/v1.47/containers/...`).
@@ -211,6 +217,8 @@ pub fn route(method: &str, path: &str) -> Result<Allowed, String> {
                 ("GET", ["logs"]) => ContainerOp::Logs,
                 ("POST", ["stop"]) => ContainerOp::Stop,
                 ("DELETE", []) => ContainerOp::Delete,
+                ("GET", ["stats"]) => ContainerOp::Memory,
+                ("GET", ["json"]) => ContainerOp::State,
                 _ => return Err(format!("operación no permitida: {m} {p}")),
             };
             Ok(Allowed::OnContainer {
@@ -555,6 +563,39 @@ pub fn is_sandbox(inspect: &Value) -> bool {
     inspect["Config"]["Labels"][LABEL] == "true"
 }
 
+/// Lo que el proxy pide de verdad a Docker para la memoria de un contenedor:
+/// una sola lectura, sin esperar a la segunda muestra de CPU.
+pub fn memory_stats_path(id: &str) -> String {
+    format!("/containers/{id}/stats?stream=false&one-shot=true")
+}
+
+/// Recorta las estadísticas de Docker a la memoria en uso sin la caché de
+/// ficheros inactiva (como `docker stats`) y el límite.
+pub fn trim_memory_stats(stats: &Value) -> Value {
+    let m = &stats["memory_stats"];
+    let usage = m["usage"].as_u64().unwrap_or(0);
+    // cgroup v2 da `inactive_file`; v1, `total_inactive_file`.
+    let inactive = m["stats"]["inactive_file"]
+        .as_u64()
+        .or_else(|| m["stats"]["total_inactive_file"].as_u64())
+        .unwrap_or(0);
+    serde_json::json!({
+        "usage": usage.saturating_sub(inactive),
+        "limit": m["limit"].as_u64().unwrap_or(0),
+    })
+}
+
+/// Recorta la inspección de un contenedor a cómo acabó (nada de su
+/// configuración ni de su entorno).
+pub fn trim_state(inspect: &Value) -> Value {
+    let st = &inspect["State"];
+    serde_json::json!({
+        "Running": st["Running"].as_bool().unwrap_or(false),
+        "ExitCode": st["ExitCode"].as_i64().unwrap_or(0),
+        "OOMKilled": st["OOMKilled"].as_bool().unwrap_or(false),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -840,7 +881,44 @@ mod tests {
             Ok(Allowed::ListSandbox)
         );
         assert!(route("POST", "/containers/json").is_err());
+        assert_eq!(
+            route("GET", "/v1.47/containers/abc/stats"),
+            Ok(Allowed::OnContainer {
+                id: "abc".into(),
+                op: ContainerOp::Memory
+            })
+        );
+        assert_eq!(
+            route("GET", "/containers/abc/json"),
+            Ok(Allowed::OnContainer {
+                id: "abc".into(),
+                op: ContainerOp::State
+            })
+        );
+        assert!(route("POST", "/containers/abc/stats").is_err());
         check_create_query(Some("name=mf-sandbox-1")).unwrap();
         assert!(check_create_query(Some("platform=linux")).is_err());
+    }
+
+    #[test]
+    fn trims_memory_and_state() {
+        let stats = json!({"memory_stats": {"usage": 3000, "limit": 4096,
+            "stats": {"inactive_file": 1000, "anon": 1900}}, "cpu_stats": {"x": 1}});
+        assert_eq!(
+            trim_memory_stats(&stats),
+            json!({"usage": 2000, "limit": 4096})
+        );
+        assert_eq!(
+            trim_memory_stats(&json!({})),
+            json!({"usage": 0, "limit": 0})
+        );
+        let inspect = json!({"State": {"Running": false, "ExitCode": 137, "OOMKilled": true},
+            "Config": {"Env": ["SECRET=x"], "Labels": {LABEL: "true"}}});
+        let t = trim_state(&inspect);
+        assert_eq!(
+            t,
+            json!({"Running": false, "ExitCode": 137, "OOMKilled": true})
+        );
+        assert!(!t.to_string().contains("SECRET"));
     }
 }

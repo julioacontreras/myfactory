@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FactoryHealth } from "../api/client";
-import { healthAlerts, offersFreeMemory } from "./factoryHealth";
+import { buildMemoryLine, healthAlerts, offersFreeMemory } from "./factoryHealth";
 
 const GB = 1024 ** 3;
 const ok: FactoryHealth = {
@@ -17,6 +17,7 @@ const ok: FactoryHealth = {
   blocked_by_machine: [],
   last_cleanup_at: null,
   last_cleanup: "",
+  build_memory: [],
 };
 const now = Date.parse("2026-11-30T12:00:00Z");
 const blocked = (seq: number, reason: string) => ({
@@ -82,5 +83,31 @@ describe("healthAlerts", () => {
     expect(
       offersFreeMemory(healthAlerts({ ...ok, blocked_by_machine: [blocked(4, "el sandbox no responde")] }, now)),
     ).toBe(false);
+  });
+});
+
+describe("memoria de los builds", () => {
+  const mem = (ecosystem: string, peak: number, builds = 3, oom_killed = 0) => ({
+    ecosystem,
+    builds,
+    peak_max_bytes: peak,
+    oom_killed,
+  });
+
+  it("avisa si un ecosistema llega cerca de SANDBOX_MEMORY_MB", () => {
+    const h = { ...ok, mem_need_bytes: 3 * GB, build_memory: [mem("Node", 1 * GB), mem("Rust", 2.8 * GB)] };
+    const a = healthAlerts(h, now);
+    expect(a).toHaveLength(1);
+    expect(a[0]?.text).toContain("Rust llega a");
+    expect(a[0]?.text).not.toContain("Node");
+    expect(healthAlerts({ ...h, build_memory: [mem("Rust", 2 * GB)] }, now)).toEqual([]);
+  });
+
+  it("resume el pico por ecosistema", () => {
+    expect(buildMemoryLine(ok)).toBe("");
+    const line = buildMemoryLine({ ...ok, build_memory: [mem("Node", 1 * GB, 1), mem("Rust", 2 * GB, 4, 1)] });
+    expect(line).toContain("Node");
+    expect(line).toContain("(1 build)");
+    expect(line).toContain("(4 builds, 1 sin memoria)");
   });
 });

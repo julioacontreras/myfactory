@@ -1899,6 +1899,22 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** @description Pico de memoria de los builds de un ecosistema. */
+        BuildMemory: {
+            /**
+             * Format: int32
+             * @description Builds medidos.
+             */
+            builds: number;
+            ecosystem: string;
+            /**
+             * Format: int32
+             * @description Los que Docker mató por pasarse de su memoria.
+             */
+            oom_killed: number;
+            /** Format: int64 */
+            peak_max_bytes: number;
+        };
         CodePlan: {
             base_commit: string;
             /**
@@ -2208,6 +2224,8 @@ export interface components {
         FactoryHealth: {
             /** @description Bloqueadas en las últimas 24 h por la máquina, no por su código. */
             blocked_by_machine: components["schemas"]["MachineBlockedTask"][];
+            /** @description Picos de memoria de los últimos builds, por ecosistema. */
+            build_memory: components["schemas"]["BuildMemory"][];
             /** Format: int32 */
             builds_running: number;
             /** Format: int32 */
