@@ -251,7 +251,8 @@ pub fn parse_response(v: &Value, requested_model: &str) -> Result<Response, LlmE
         Some(other) => StopReason::Other(other.into()),
     };
     let u = &v["usage"];
-    let mut history = json!({"role": "assistant", "content": msg["content"].as_str().unwrap_or("")});
+    let mut history =
+        json!({"role": "assistant", "content": msg["content"].as_str().unwrap_or("")});
     if let Some(calls) = msg.get("tool_calls").filter(|c| c.is_array()) {
         history["tool_calls"] = calls.clone();
     }
@@ -292,11 +293,12 @@ mod tests {
             content: vec![Block::Raw(json!({"role": "assistant", "content": "",
                 "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]}))],
         });
-        r.messages.push(Message::tool_results(vec![Block::ToolResult {
-            tool_use_id: "c1".into(),
-            content: "x".into(),
-            is_error: false,
-        }]));
+        r.messages
+            .push(Message::tool_results(vec![Block::ToolResult {
+                tool_use_id: "c1".into(),
+                content: "x".into(),
+                is_error: false,
+            }]));
         let b = request_body(&r, "default_model");
         assert_eq!(b["model"], "default_model");
         let roles: Vec<_> = b["messages"]
@@ -317,7 +319,10 @@ mod tests {
             "usage": {"prompt_tokens": 10, "completion_tokens": 3}});
         let r = parse_response(&v, "student").unwrap();
         assert_eq!(r.stop_reason, StopReason::ToolUse);
-        assert_eq!(r.tool_uses(), vec![("c1", "read_file", &json!({"path": "a"}))]);
+        assert_eq!(
+            r.tool_uses(),
+            vec![("c1", "read_file", &json!({"path": "a"}))]
+        );
         assert_eq!(r.usage.input_tokens, 10);
         assert_eq!(r.usage.cost_micros_usd, 0);
     }

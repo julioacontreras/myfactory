@@ -19,6 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         proto_root.join("myfactory/ticket/v1/ticket.proto"),
         proto_root.join("myfactory/logs/v1/logs.proto"),
         proto_root.join("myfactory/validation/v1/validation.proto"),
+        proto_root.join("myfactory/distill/v1/distill.proto"),
     ];
 
     tonic_prost_build::configure()

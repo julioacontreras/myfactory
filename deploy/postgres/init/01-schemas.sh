@@ -32,3 +32,4 @@ create_service myfactory_ship     ship     "${SHIP_DB_PASSWORD:?falta SHIP_DB_PA
 create_service myfactory_ticket   ticket   "${TICKET_DB_PASSWORD:?falta TICKET_DB_PASSWORD}"
 create_service myfactory_validation validation "${VALIDATION_DB_PASSWORD:?falta VALIDATION_DB_PASSWORD}"
 create_service myfactory_logs     logs     "${LOGS_DB_PASSWORD:?falta LOGS_DB_PASSWORD}"
+create_service myfactory_distill  distill  "${DISTILL_DB_PASSWORD:?falta DISTILL_DB_PASSWORD}"

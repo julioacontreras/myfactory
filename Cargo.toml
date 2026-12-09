@@ -20,6 +20,7 @@ members = [
     "crates/myfactory-codegen-rust",
     "crates/myfactory-dbschema",
     "crates/myfactory-readme",
+    "crates/myfactory-distill",
 ]
 
 [workspace.package]

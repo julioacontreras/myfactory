@@ -58,3 +58,6 @@ lcov.info
 *.tsbuildinfo
 
 docs/
+
+# Modelos propios: datasets y adaptadores (MODELS_DIR)
+/models/

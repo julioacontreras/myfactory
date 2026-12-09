@@ -1,0 +1,281 @@
+syntax = "proto3";
+
+// myfactory-distill: los modelos propios (docs/llm-plan.md). Guarda los
+// ejemplos que la fábrica ya validó, congela datasets, lleva las versiones
+// del modelo (el Student) y la cola de trabajos: el entrenador del host
+// (trainer/, por myfactory-api) entrena y genera; myfactory-code evalúa.
+package myfactory.distill.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service DistillService {
+  // Captura (myfactory-code). Si el ejemplo ya está (mismo content_hash),
+  // devuelve el que había.
+  rpc RecordExample(RecordExampleRequest) returns (Example);
+  // Un intento del Student que no pasó. No entrena: sirve para analizar.
+  rpc RecordFailure(RecordFailureRequest) returns (Failure);
+
+  rpc ListExamples(ListExamplesRequest) returns (ListExamplesResponse);
+  rpc GetExample(GetExampleRequest) returns (Example);
+  // Aprobar, rechazar o poner en cuarentena a mano.
+  rpc SetExampleStatus(SetExampleStatusRequest) returns (Example);
+  rpc ListFailures(ListFailuresRequest) returns (ListFailuresResponse);
+  // Recuentos, la versión activa, datasets, versiones y trabajos.
+  rpc GetOverview(GetOverviewRequest) returns (Overview);
+
+  // Congela los ejemplos aprobados en una versión de dataset y escribe sus
+  // JSONL en MODELS_DIR/datasets/<versión>/.
+  rpc FreezeDataset(FreezeDatasetRequest) returns (Dataset);
+  // Versión nueva del modelo: entrena un adaptador sobre un dataset o, sin
+  // entrenar (train = false), prueba un modelo base (el Checker).
+  rpc CreateModelVersion(CreateModelVersionRequest) returns (ModelVersion);
+  // Activa una versión evaluada (o vuelve a una anterior).
+  rpc ActivateModelVersion(ModelVersionRequest) returns (ModelVersion);
+  rpc RetireModelVersion(ModelVersionRequest) returns (ModelVersion);
+  // Si hay versión activa (myfactory-code, antes de usar el perfil local).
+  rpc GetActiveModel(GetActiveModelRequest) returns (ActiveModel);
+
+  // Cola de trabajos (FOR UPDATE SKIP LOCKED).
+  rpc ClaimJob(ClaimJobRequest) returns (ClaimJobResponse);
+  rpc FinishJob(FinishJobRequest) returns (Job);
+}
+
+enum Origin {
+  ORIGIN_UNSPECIFIED = 0;
+  ORIGIN_TEACHER = 1;             // Claude programó la tarea
+  ORIGIN_STUDENT = 2;             // el Student la programó y pasó
+  ORIGIN_TEACHER_CORRECTION = 3;  // Claude la resolvió tras fallar el Student
+}
+
+enum ExampleStatus {
+  EXAMPLE_STATUS_UNSPECIFIED = 0;
+  EXAMPLE_STATUS_CANDIDATE = 1;
+  EXAMPLE_STATUS_APPROVED = 2;
+  EXAMPLE_STATUS_QUARANTINED = 3;  // el filtro de secretos saltó
+  EXAMPLE_STATUS_REJECTED = 4;
+}
+
+enum Split {
+  SPLIT_UNSPECIFIED = 0;
+  SPLIT_TRAIN = 1;
+  SPLIT_VALID = 2;
+  SPLIT_BENCHMARK = 3;
+}
+
+message RecordExampleRequest {
+  string project_id = 1;
+  string module = 2;              // carpeta del módulo
+  string module_kind = 3;         // service, api
+  string operation = 4;           // nombre del fichero de src/ops/ sin .rs
+  string task_id = 5;
+  string base_commit = 6;         // main antes de la tarea
+  string commit = 7;              // el commit integrado
+  Origin origin = 8;
+  string system = 9;              // instrucciones fijas del Student
+  string input = 10;              // el contexto armado por código
+  string output = 11;             // el fichero tal como quedó
+  string model = 12;              // modelo que lo escribió
+  int32 cycles = 13;
+  string checks = 14;             // resumen de las comprobaciones (CheckReport)
+  string review = 15;             // veredicto del revisor
+  // Intentos del Student que corrige (teacher_correction).
+  repeated string corrects_failure_ids = 16;
+}
+
+message Example {
+  string id = 1;
+  string project_id = 2;
+  string module = 3;
+  string module_kind = 4;
+  string operation = 5;
+  string task_id = 6;
+  string base_commit = 7;
+  string commit = 8;
+  Origin origin = 9;
+  ExampleStatus status = 10;
+  string status_reason = 11;
+  Split split = 12;
+  string system = 13;
+  string input = 14;
+  string output = 15;
+  string model = 16;
+  int32 cycles = 17;
+  string checks = 18;
+  string review = 19;
+  string content_hash = 20;
+  google.protobuf.Timestamp created_at = 21;
+  bool duplicate = 22;            // ya estaba: es el que había
+}
+
+message RecordFailureRequest {
+  string project_id = 1;
+  string module = 2;
+  string operation = 3;
+  string task_id = 4;
+  string base_commit = 5;
+  string model_version_id = 6;
+  string input = 7;
+  string output = 8;              // lo que escribió el Student
+  string errors = 9;              // por qué no pasó
+}
+
+message Failure {
+  string id = 1;
+  string project_id = 2;
+  string module = 3;
+  string operation = 4;
+  string task_id = 5;
+  string base_commit = 6;
+  string model_version_id = 7;
+  string input = 8;
+  string output = 9;
+  string errors = 10;
+  string corrected_by = 11;       // id del ejemplo que lo corrigió
+  google.protobuf.Timestamp created_at = 12;
+}
+
+message ListExamplesRequest {
+  string project_id = 1;          // vacío = todos
+  ExampleStatus status = 2;       // sin especificar = todos
+  Split split = 3;
+  int32 limit = 4;
+  int32 offset = 5;
+  bool with_text = 6;             // sin él, input y output van vacíos
+}
+
+message ListExamplesResponse {
+  repeated Example examples = 1;
+  int64 total = 2;
+}
+
+message GetExampleRequest {
+  string id = 1;
+}
+
+message SetExampleStatusRequest {
+  string id = 1;
+  ExampleStatus status = 2;
+  string reason = 3;
+}
+
+message ListFailuresRequest {
+  string project_id = 1;
+  int32 limit = 2;
+}
+
+message ListFailuresResponse {
+  repeated Failure failures = 1;
+}
+
+message GetOverviewRequest {}
+
+message Count {
+  string key = 1;
+  int64 count = 2;
+}
+
+message Overview {
+  repeated Count by_status = 1;
+  repeated Count by_split = 2;        // solo los aprobados
+  repeated Count by_origin = 3;
+  int64 failures = 4;
+  ModelVersion active = 5;            // vacío si no hay
+  repeated Dataset datasets = 6;      // los últimos
+  repeated ModelVersion versions = 7;
+  repeated Job jobs = 8;              // los últimos
+  int64 approved_since_last_dataset = 9;
+}
+
+message FreezeDatasetRequest {
+  string requested_by = 1;
+}
+
+message Dataset {
+  string id = 1;
+  string version = 2;                 // d0001, d0002...
+  int32 train = 3;
+  int32 valid = 4;
+  int32 benchmark = 5;
+  string hash = 6;                    // de la lista de ejemplos
+  repeated string projects = 7;
+  string path = 8;                    // datasets/<versión> en MODELS_DIR
+  google.protobuf.Timestamp created_at = 9;
+}
+
+message CreateModelVersionRequest {
+  string dataset_id = 1;              // vacío = el último
+  string base_model = 2;              // vacío = el de DISTILL_BASE_MODEL
+  bool train = 3;                     // false: el modelo base sin adaptador (Checker)
+  string hyperparams = 4;             // JSON; vacío = los de por defecto
+  int64 seed = 5;
+  string requested_by = 6;
+}
+
+enum ModelStatus {
+  MODEL_STATUS_UNSPECIFIED = 0;
+  MODEL_STATUS_TRAINING = 1;          // entrenando o generando el benchmark
+  MODEL_STATUS_EVALUATING = 2;
+  MODEL_STATUS_EVALUATED = 3;
+  MODEL_STATUS_ACTIVE = 4;
+  MODEL_STATUS_RETIRED = 5;
+  MODEL_STATUS_FAILED = 6;
+}
+
+message ModelVersion {
+  string id = 1;
+  string version = 2;                 // m0001...
+  string dataset_id = 3;
+  string dataset_version = 4;
+  string base_model = 5;
+  bool trained = 6;                   // false: modelo base (Checker)
+  string hyperparams = 7;             // JSON
+  int64 seed = 8;
+  string adapter_path = 9;            // adapters/<versión> en MODELS_DIR
+  string mlx_version = 10;
+  ModelStatus status = 11;
+  string error = 12;
+  string metrics = 13;                // JSON: entrenamiento y benchmark
+  google.protobuf.Timestamp created_at = 14;
+  google.protobuf.Timestamp activated_at = 15;
+}
+
+message ModelVersionRequest {
+  string id = 1;
+  string requested_by = 2;
+}
+
+message GetActiveModelRequest {}
+
+message ActiveModel {
+  bool active = 1;
+  ModelVersion version = 2;
+}
+
+message ClaimJobRequest {
+  repeated string kinds = 1;          // train, evaluate, serve
+  string worker = 2;
+}
+
+message ClaimJobResponse {
+  Job job = 1;                        // vacío si no hay
+}
+
+message FinishJobRequest {
+  string id = 1;
+  bool ok = 2;
+  string error = 3;
+  string result = 4;                  // JSON según el tipo
+}
+
+message Job {
+  string id = 1;
+  string kind = 2;
+  string status = 3;                  // queued, running, done, failed
+  string model_version_id = 4;
+  string payload = 5;                 // JSON
+  string result = 6;                  // JSON
+  string error = 7;
+  string worker = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp finished_at = 10;
+}

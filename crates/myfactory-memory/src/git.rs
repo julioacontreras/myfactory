@@ -138,16 +138,21 @@ pub async fn head(repo: &Path) -> anyhow::Result<String> {
 }
 
 /// Resuelve un commit (hash corto, largo o vacío = `main`) a su hash completo.
+/// `<hash>^` es su primer padre: en una integración, `main` justo antes.
 /// Devuelve `None` si no existe.
 pub async fn resolve_commit(repo: &Path, commit: &str) -> anyhow::Result<Option<String>> {
     let rev = if commit.is_empty() {
         MAIN_REF.to_owned()
     } else {
+        let (hash, parent) = match commit.strip_suffix('^') {
+            Some(h) => (h, "^1"),
+            None => (commit, ""),
+        };
         // Solo hashes: evita que se pasen opciones o expresiones de git.
-        if !commit.chars().all(|c| c.is_ascii_hexdigit()) || commit.len() < 4 {
+        if !hash.chars().all(|c| c.is_ascii_hexdigit()) || hash.len() < 4 {
             return Ok(None);
         }
-        commit.to_owned()
+        format!("{hash}{parent}")
     };
     let out = run_raw(
         repo,

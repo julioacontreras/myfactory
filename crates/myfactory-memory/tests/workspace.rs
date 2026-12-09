@@ -344,6 +344,17 @@ async fn write_worktrees_integrate_merge_and_conflict() {
     );
     assert_eq!(parents(&repo, &s2.commit), 2);
     assert_eq!(read(&mut ws, &project, "legacy/codigo/a.txt").await, "a1\n");
+    // `<commit>^` es main justo antes de la integración (el primer padre).
+    let before = ws
+        .read_files(ReadFilesRequest {
+            project_id: project.clone(),
+            commit: format!("{}^", s2.commit),
+            paths: vec!["legacy/codigo/a.txt".into()],
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(before.commit, s1.commit);
     assert_eq!(read(&mut ws, &project, "legacy/codigo/b.txt").await, "b2\n");
 
     // Integrar otra vez un worktree ya devuelto no se puede.

@@ -619,6 +619,31 @@ pub async fn tasks_of(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<Vec<TaskRow>
     .collect()
 }
 
+/// Tareas integradas de los planes desde reglas de un proyecto, con su plan.
+pub async fn integrated_from_rules(
+    pool: &PgPool,
+    project_id: Uuid,
+) -> sqlx::Result<Vec<(PlanRow, TaskRow)>> {
+    let plans: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM plans WHERE project_id = $1 AND rules_commit <> '' ORDER BY created_at",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::new();
+    for id in plans {
+        let Some(plan) = get_plan(pool, id).await? else {
+            continue;
+        };
+        for t in tasks_of(pool, id).await? {
+            if t.status == "integrated" && !t.commit.is_empty() {
+                out.push((plan.clone(), t));
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub async fn get_task(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<TaskRow>> {
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {TASK_COLUMNS} FROM tasks WHERE id = $1"

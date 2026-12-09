@@ -210,6 +210,7 @@ async fn service_module_is_written_from_its_rules_in_rust() {
         sandbox: Arc::new(PassingSandbox::default()),
         wake: tokio::sync::Notify::new(),
         ship: None,
+        distill: None,
     });
     let socket = dir.path().join("myfactory-code.sock");
     let s = socket.clone();

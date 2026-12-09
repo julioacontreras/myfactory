@@ -13,6 +13,7 @@
 pub mod agents;
 pub mod build_memory;
 pub mod cleanup;
+pub mod evaluate;
 pub mod health;
 pub mod llmcall;
 pub mod rules;
@@ -20,6 +21,7 @@ pub mod runner;
 pub mod sandbox;
 pub mod service;
 pub mod store;
+pub mod student;
 pub mod tools;
 pub mod tracker;
 
@@ -97,6 +99,13 @@ pub struct Ctx {
             tonic::transport::Channel,
         >,
     >,
+    /// myfactory-distill: ejemplos para los modelos propios y la versión
+    /// activa del Student. `None` si no está (las tareas siguen igual).
+    pub distill: Option<
+        myfactory_proto::distill::v1::distill_service_client::DistillServiceClient<
+            tonic::transport::Channel,
+        >,
+    >,
 }
 
 /// Arranca el servidor gRPC y los trabajadores hasta que `shutdown` termine.
@@ -113,6 +122,7 @@ pub async fn serve(
     let planner = tokio::spawn(runner::planner_loop(ctx.clone(), stop_rx.clone()));
     let splitter = tokio::spawn(runner::splitter_loop(ctx.clone(), stop_rx.clone()));
     let hygiene = tokio::spawn(cleanup::hygiene_loop(ctx.clone(), stop_rx.clone()));
+    let evaluator = tokio::spawn(evaluate::evaluate_loop(ctx.clone(), stop_rx.clone()));
     let dispatcher = tokio::spawn(runner::dispatch_loop(ctx.clone(), stop_rx));
 
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
@@ -130,6 +140,7 @@ pub async fn serve(
     planner.abort();
     splitter.abort();
     hygiene.abort();
+    evaluator.abort();
     dispatcher.abort();
     let _ = std::fs::remove_file(socket);
     tracing::info!("myfactory-code parado");

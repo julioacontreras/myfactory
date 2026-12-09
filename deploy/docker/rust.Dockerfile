@@ -15,13 +15,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked \
         -p myfactory-tracking -p myfactory-memory -p myfactory-api -p myfactory-analyzer \
         -p myfactory-code -p myfactory-sandbox-proxy -p myfactory-ship -p myfactory-ticket \
-        -p myfactory-validation -p myfactory-logs \
+        -p myfactory-validation -p myfactory-logs -p myfactory-distill \
  && mkdir -p /out \
  && cp target/release/myfactory-tracking target/release/myfactory-memory \
        target/release/myfactory-api target/release/myfactory-analyzer \
        target/release/myfactory-code target/release/myfactory-sandbox-proxy \
        target/release/myfactory-ship target/release/myfactory-ticket \
-       target/release/myfactory-validation target/release/myfactory-logs /out/
+       target/release/myfactory-validation target/release/myfactory-logs \
+       target/release/myfactory-distill /out/
 
 # --- Claude Code --------------------------------------------------------------
 # El binario oficial, para la IA con la suscripción (LLM_PROVIDER=claude-code):
@@ -170,6 +171,14 @@ ENTRYPOINT ["/usr/local/bin/app"]
 FROM runtime AS myfactory-logs
 COPY --from=build /out/myfactory-logs /usr/local/bin/app
 USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/app"]
+
+# myfactory-distill: ejemplos, datasets y versiones del Student. Escribe los
+# datasets en MODELS_DIR (carpeta del host, la del entrenador).
+FROM runtime AS myfactory-distill
+COPY --from=build /out/myfactory-distill /usr/local/bin/app
+USER 10001:10001
+ENV MODELS_DIR=/models
 ENTRYPOINT ["/usr/local/bin/app"]
 
 FROM runtime AS myfactory-api

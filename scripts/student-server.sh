@@ -6,14 +6,14 @@
 #
 # Variables:
 # - STUDENT_BASE_MODEL: modelo base (por defecto, Qwen2.5-Coder 1.5B a 4 bits).
-# - MODELS_DIR: carpeta de los modelos (por defecto ~/myfactory-models). Si
+# - MODELS_DIR: carpeta de los modelos (por defecto models/ del repositorio). Si
 #   existe MODELS_DIR/active (enlace a adapters/<versión>), se usa.
 # - STUDENT_PORT: puerto (por defecto 8090; el 8080 es el del frontend).
 #
 # Requiere: pip install mlx-lm (en un entorno virtual; ver trainer/README.md).
 set -eu
 BASE="${STUDENT_BASE_MODEL:-mlx-community/Qwen2.5-Coder-1.5B-Instruct-4bit}"
-MODELS_DIR="${MODELS_DIR:-$HOME/myfactory-models}"
+MODELS_DIR="${MODELS_DIR:-$(cd "$(dirname "$0")/.." && pwd)/models}"
 PORT="${STUDENT_PORT:-8090}"
 
 set -- --model "$BASE" --host 127.0.0.1 --port "$PORT"

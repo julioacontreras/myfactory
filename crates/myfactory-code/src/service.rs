@@ -4,11 +4,11 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use myfactory_proto::code::v1::{
-    ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, FreeMemoryRequest,
-    FreeMemoryResponse, GetHealthRequest, GetPlanRequest, Health, ListPlansRequest,
-    ListPlansResponse, PausePlanRequest, Plan, ResumePlanRequest, RetryTaskRequest,
-    SetTaskCyclesRequest, SplitTaskRequest, StartTaskRequest, StopPlanRequest, Task,
-    code_service_server::CodeService,
+    ApprovePlanRequest, BackfillExamplesRequest, BackfillExamplesResponse, CancelTaskRequest,
+    CreatePlanRequest, FreeMemoryRequest, FreeMemoryResponse, GetHealthRequest, GetPlanRequest,
+    Health, ListPlansRequest, ListPlansResponse, PausePlanRequest, Plan, ResumePlanRequest,
+    RetryTaskRequest, SetTaskCyclesRequest, SplitTaskRequest, StartTaskRequest, StopPlanRequest,
+    Task, code_service_server::CodeService,
 };
 use myfactory_proto::memory::v1::{
     GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest, ListFilesRequest, ModuleKind,
@@ -663,6 +663,64 @@ impl CodeService for Coder {
         Ok(Response::new(
             crate::health::health(&self.ctx).await.map_err(db)?,
         ))
+    }
+
+    async fn backfill_examples(
+        &self,
+        request: Request<BackfillExamplesRequest>,
+    ) -> Result<Response<BackfillExamplesResponse>, Status> {
+        let req = request.into_inner();
+        let project_id = uuid(&req.project_id, "project_id")?;
+        if self.ctx.distill.is_none() {
+            return Err(Status::unavailable("myfactory-distill no está configurado"));
+        }
+        let settings = self
+            .ctx
+            .memory
+            .projects
+            .clone()
+            .get_llm_settings(GetLlmSettingsRequest {
+                project_id: req.project_id.clone(),
+            })
+            .await
+            .map_err(memory_error)?
+            .into_inner();
+        let effective = settings
+            .effective
+            .as_ref()
+            .map(myfactory_rpc::json::struct_to_json)
+            .unwrap_or_default();
+        let collect = myfactory_llm::settings::LlmSettings::from_json(&effective)
+            .map(|s| s.distill.collect)
+            .unwrap_or(false);
+        if !collect {
+            return Err(Status::failed_precondition(
+                "el proyecto no deja que sus tareas entrenen: activa distill.collect en sus ajustes de IA",
+            ));
+        }
+        let tasks = store::integrated_from_rules(&self.ctx.pool, project_id)
+            .await
+            .map_err(db)?;
+        let n = tasks.len() as i32;
+        let ctx = self.ctx.clone();
+        tokio::spawn(async move {
+            let (new, dup, skipped) = crate::student::backfill(&ctx, project_id, tasks).await;
+            tracker::record_best_effort(
+                &ctx.tracker,
+                tracker::step(
+                    &project_id.to_string(),
+                    "",
+                    "distill.backfill",
+                    StepStatus::Succeeded,
+                    format!(
+                        "Ejemplos de las tareas ya integradas: {new} nuevos, {dup} ya estaban y \
+                         {skipped} tareas no valen (no tocan solo un fichero de src/ops/)"
+                    ),
+                ),
+            )
+            .await;
+        });
+        Ok(Response::new(BackfillExamplesResponse { tasks: n }))
     }
 
     async fn free_memory(

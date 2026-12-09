@@ -47,3 +47,9 @@ pub mod validation {
         tonic::include_proto!("myfactory.validation.v1");
     }
 }
+
+pub mod distill {
+    pub mod v1 {
+        tonic::include_proto!("myfactory.distill.v1");
+    }
+}

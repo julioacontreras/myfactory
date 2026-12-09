@@ -294,6 +294,7 @@ async fn plan_approve_program_verify_integrate() {
         sandbox: sandbox.clone(),
         wake: tokio::sync::Notify::new(),
         ship: None,
+        distill: None,
     });
     let socket = dir.path().join("myfactory-code.sock");
     let (stop, rx) = tokio::sync::oneshot::channel::<()>();

@@ -179,6 +179,13 @@ async fn main() -> anyhow::Result<()> {
                 myfactory_rpc::uds::channel(socket("myfactory-ship"))?,
             ),
         ),
+        // El canal es perezoso: si myfactory-distill no está, capturar falla
+        // con un aviso y la tarea sigue.
+        distill: Some(
+            myfactory_proto::distill::v1::distill_service_client::DistillServiceClient::new(
+                myfactory_rpc::uds::channel(socket("myfactory-distill"))?,
+            ),
+        ),
     });
     myfactory_code::serve(
         ctx,

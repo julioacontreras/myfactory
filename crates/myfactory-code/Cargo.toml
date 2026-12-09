@@ -43,6 +43,7 @@ sha2 = "0.10"
 
 [dev-dependencies]
 myfactory-memory = { path = "../myfactory-memory" }
+myfactory-distill = { path = "../myfactory-distill" }
 tempfile.workspace = true
 zip.workspace = true
 tokio-stream.workspace = true

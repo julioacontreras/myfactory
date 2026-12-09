@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 use myfactory_llm::Message;
-use myfactory_llm::settings::LlmSettings;
+use myfactory_llm::settings::{LOCAL_PROFILE, LlmSettings};
 use myfactory_proto::memory::v1::{
     AcquireWorktreeRequest, GetModuleRequest, IntegrateRequest, ListFilesRequest, ReadFilesRequest,
     ReleaseWorktreeRequest, WorktreeMode, integrate_response::Result as IntegrateResult,
@@ -28,6 +28,7 @@ use crate::agents::{self, Attempt, ToolCtx};
 use crate::llmcall::{CallError, Caller, Job};
 use crate::rules;
 use crate::store::{self, PlanRow, TaskRow};
+use crate::student;
 use crate::tools::Workspace;
 use crate::{Ctx, cleanup, sandbox, tracker};
 use myfactory_readme as readme;
@@ -1038,6 +1039,73 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         task_id: job.clone(),
         workspace,
     };
+    // El Student (perfil local): solo tareas bajas de un módulo con reglas
+    // que tocan un único fichero de src/ops/, con el permiso del proyecto y
+    // una versión activa. Si algo falla al prepararlo, sigue como siempre.
+    let mut student_run: Option<student::Run> = None;
+    if task.complexity == "low"
+        && from_rules
+        && settings.distill.use_student
+        && ctx.providers.get("local").is_some()
+        && let Some(op) = student::single_op(&plan.module_name, &task.files)
+        && let Ok(local) = settings.choose_profile(&choice.purpose, LOCAL_PROFILE)
+        && let Some((version_id, version)) = student::active_version(ctx).await
+    {
+        let text = student::TaskText {
+            title: task.title.clone(),
+            description: task.description.clone(),
+            acceptance: task.acceptance.clone(),
+        };
+        match student::build_input(
+            ctx,
+            &project,
+            &wt.base_commit,
+            &plan.module_name,
+            &plan.module_kind,
+            &text,
+            &op,
+        )
+        .await
+        {
+            Ok((input, base)) => {
+                let path = student::op_path(&plan.module_name, &op);
+                record(
+                    ctx,
+                    &project,
+                    &job,
+                    "task.student",
+                    StepStatus::Progress,
+                    format!(
+                        "Programa el Student (versión {version}, {}): {path}",
+                        local.model
+                    ),
+                    "",
+                )
+                .await;
+                choice = local;
+                if let Err(e) =
+                    store::set_task_model(&ctx.pool, task.id, &choice.profile, &choice.model).await
+                {
+                    tracing::warn!(error = %e, "no se pudo guardar el modelo de la tarea");
+                }
+                student_run = Some(student::Run {
+                    op,
+                    path,
+                    model_version_id: version_id,
+                    version,
+                    input,
+                    base,
+                    last_output: String::new(),
+                    rejection: None,
+                });
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, task = %task.id, "no se pudo armar el contexto del Student");
+            }
+        }
+    }
+    // Intentos del Student rechazados (los corrige quien programe después).
+    let mut student_failures: Vec<String> = Vec::new();
     let mut conversation = vec![Message::user_text(brief.clone())];
     let deadline = tokio::time::Instant::now() + timeout;
     let mut rejections = 0u32;
@@ -1109,16 +1177,24 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             )
             .await;
             let stage = std::time::Instant::now();
-            let attempt = agents::program(
-                &mut caller,
-                &choice,
-                &mut conversation,
-                &mut tools_ctx,
-                limits.tool_turns_per_attempt.max(1),
-                deadline,
-                &cancel,
-            )
-            .await;
+            let attempt = match student_run
+                .as_mut()
+                .filter(|_| choice.profile == LOCAL_PROFILE)
+            {
+                Some(run) => student::program(&mut caller, &choice, &mut tools_ctx, run).await,
+                None => {
+                    agents::program(
+                        &mut caller,
+                        &choice,
+                        &mut conversation,
+                        &mut tools_ctx,
+                        limits.tool_turns_per_attempt.max(1),
+                        deadline,
+                        &cancel,
+                    )
+                    .await
+                }
+            };
             stage_time(ctx, task.id, store::Stage::Program, stage).await;
             let summary = match attempt {
                 Ok(Attempt::Done(s)) => s,
@@ -1332,6 +1408,18 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                         let stage = std::time::Instant::now();
                         let r = integrate(ctx, &task, &wt.id, &summary, &changed).await;
                         stage_time(ctx, task.id, store::Stage::Integrate, stage).await;
+                        if matches!(r, Ok(Outcome::Integrated)) && settings.distill.collect {
+                            spawn_capture(
+                                ctx,
+                                &task,
+                                &plan,
+                                &choice,
+                                cycle,
+                                checks.render(),
+                                review.summary.clone(),
+                                student_failures.clone(),
+                            );
+                        }
                         return r;
                     }
                     record(
@@ -1360,6 +1448,17 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                 }
             };
             rejections += 1;
+            if choice.profile == LOCAL_PROFILE
+                && let Some(run) = &mut student_run
+            {
+                if let Some(id) =
+                    student::record_failure(ctx, &project, &plan.module_name, &job, run, &feedback)
+                        .await
+                {
+                    student_failures.push(id);
+                }
+                run.rejection = Some(feedback.clone());
+            }
             agents::push_user_text(&mut conversation, feedback);
             // Subida de perfil tras dos rechazos.
             if rejections.is_multiple_of(2)
@@ -1378,6 +1477,11 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                     "",
                 )
                 .await;
+                // Los ciclos del Student no cuentan para quien sube: Claude
+                // empieza con todos los suyos.
+                if choice.profile == LOCAL_PROFILE {
+                    max_cycles += cycle;
+                }
                 choice = up;
                 store::set_task_model(&ctx.pool, task.id, &choice.profile, &choice.model).await?;
             }
@@ -1434,6 +1538,57 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         Err(e) => tracing::error!(error = %e, "no se pudo devolver la tarea a pendiente"),
     }
     outcome.map(|_| ())
+}
+
+/// Guarda la tarea integrada como ejemplo para los modelos propios, en
+/// segundo plano: capturar nunca bloquea la tarea.
+#[allow(clippy::too_many_arguments)]
+fn spawn_capture(
+    ctx: &Arc<Ctx>,
+    task: &TaskRow,
+    plan: &PlanRow,
+    choice: &myfactory_llm::settings::Choice,
+    cycles: u32,
+    checks: String,
+    review: String,
+    student_failures: Vec<String>,
+) {
+    if ctx.distill.is_none() {
+        return;
+    }
+    let ctx = ctx.clone();
+    let (task_id, module, kind) = (task.id, plan.module_name.clone(), plan.module_kind.clone());
+    let text = student::TaskText {
+        title: task.title.clone(),
+        description: task.description.clone(),
+        acceptance: task.acceptance.clone(),
+    };
+    let origin = student::origin(&choice.profile, !student_failures.is_empty());
+    let model = choice.model.clone();
+    tokio::spawn(async move {
+        let row = match store::get_task(&ctx.pool, task_id).await {
+            Ok(Some(t)) => t,
+            _ => return,
+        };
+        let c = student::Capture {
+            project_id: row.project_id.to_string(),
+            task_id: task_id.to_string(),
+            module,
+            kind,
+            task: text,
+            commit: row.commit.clone(),
+            changed: row.changed_paths.clone(),
+            origin,
+            model,
+            cycles: cycles as i32,
+            checks,
+            review,
+            corrects: student_failures,
+        };
+        if let Err(e) = student::capture(&ctx, c).await {
+            tracing::warn!(error = %e, task = %task_id, "no se pudo guardar el ejemplo");
+        }
+    });
 }
 
 /// El disco de Docker se llenó a media tarea: no es culpa del código. Se

@@ -171,6 +171,7 @@ async fn start_with(tune: impl FnOnce(&mut myfactory_api::Config)) -> Option<Env
         sandbox: Arc::new(myfactory_code::sandbox::NoSandbox),
         wake: tokio::sync::Notify::new(),
         ship: None,
+        distill: None,
     });
     let code_socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-code");
     let s = code_socket.clone();

@@ -31,6 +31,7 @@ services:
       TICKET_DB_PASSWORD: ${TICKET_DB_PASSWORD:?ejecuta scripts/setup.sh}
       VALIDATION_DB_PASSWORD: ${VALIDATION_DB_PASSWORD:?ejecuta scripts/setup.sh}
       LOGS_DB_PASSWORD: ${LOGS_DB_PASSWORD:?ejecuta scripts/setup.sh}
+      DISTILL_DB_PASSWORD: ${DISTILL_DB_PASSWORD:?ejecuta scripts/setup.sh}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -330,6 +331,32 @@ services:
       postgres:
         condition: service_healthy
       myfactory-ship:
+        condition: service_healthy
+    healthcheck: *grpc-health
+
+  # Modelos propios (docs/llm-plan.md): los ejemplos que la fábrica ya
+  # validó, los datasets, las versiones del Student y su cola de trabajos. El
+  # entrenador (trainer/) corre en el host, fuera de Docker (Docker en macOS
+  # no ve la GPU), y usa la misma carpeta de modelos.
+  myfactory-distill:
+    <<: *service
+    build:
+      <<: *rust-build
+      target: myfactory-distill
+    image: myfactory/distill:dev
+    environment:
+      DATABASE_URL: postgres://myfactory_distill:${DISTILL_DB_PASSWORD}@postgres:5432/myfactory
+      DISTILL_BASE_MODEL: ${DISTILL_BASE_MODEL:-}
+      DISTILL_CHECK_MINUTES: ${DISTILL_CHECK_MINUTES:-60}
+      DISTILL_MIN_NEW_EXAMPLES: ${DISTILL_MIN_NEW_EXAMPLES:-0}
+      DISTILL_AUTO_PROMOTE: ${DISTILL_AUTO_PROMOTE:-false}
+    volumes:
+      - sockets:/run/myfactory
+      - ${MODELS_DIR:-./models}:/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      myfactory-tracking:
         condition: service_healthy
     healthcheck: *grpc-health
 

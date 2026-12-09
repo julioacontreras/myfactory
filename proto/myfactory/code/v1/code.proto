@@ -52,6 +52,10 @@ service CodeService {
   // siguen vivos sin una tarea en marcha. Los builds en marcha y los
   // contenedores de la validación no se tocan.
   rpc FreeMemory(FreeMemoryRequest) returns (FreeMemoryResponse);
+  // Modelos propios: guarda como ejemplos en myfactory-distill las tareas
+  // ya integradas del proyecto (las que tocan solo un fichero de src/ops/),
+  // en segundo plano. Necesita el permiso distill.collect del proyecto.
+  rpc BackfillExamples(BackfillExamplesRequest) returns (BackfillExamplesResponse);
 }
 
 enum PlanStatus {
@@ -212,6 +216,15 @@ message ResumePlanRequest {
 }
 
 message GetHealthRequest {}
+
+message BackfillExamplesRequest {
+  string project_id = 1;
+}
+
+message BackfillExamplesResponse {
+  // Tareas integradas que se van a mirar (cada una da un ejemplo o ninguno).
+  int32 tasks = 1;
+}
 
 message FreeMemoryRequest {}
 
