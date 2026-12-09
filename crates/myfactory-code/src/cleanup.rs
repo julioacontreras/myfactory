@@ -157,7 +157,9 @@ pub async fn free_memory(ctx: &Ctx) -> anyhow::Result<String> {
         let running = ctx.sandbox.resources().map_or(0, |r| r.builds_running);
         format!(
             "No había contenedores del sandbox sin tarea en marcha{}{}",
-            if running > 0 {
+            if running == 1 {
+                ": la memoria la usa el build en marcha".to_string()
+            } else if running > 1 {
                 format!(": la memoria la usan los {running} builds en marcha")
             } else {
                 String::new()

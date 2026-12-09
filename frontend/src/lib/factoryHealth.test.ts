@@ -86,6 +86,25 @@ describe("healthAlerts", () => {
   });
 });
 
+describe("memoria justa según el pico real", () => {
+  const rust = (peak: number) => [{ ecosystem: "Rust", builds: 12, peak_max_bytes: peak, oom_killed: 0 }];
+
+  it("no avisa si cabe otro build con margen sobre el pico real", () => {
+    // 5 GB libres, límite 4 GB, pico 3 GB: 5 ≥ 4,5.
+    expect(healthAlerts({ ...ok, mem_free_bytes: 5 * GB, build_memory: rust(3 * GB) }, now)).toEqual([]);
+  });
+
+  it("avisa si el margen sobre el pico real no llega", () => {
+    const [a] = healthAlerts({ ...ok, mem_free_bytes: 4.2 * GB, build_memory: rust(3 * GB) }, now);
+    expect(a!.memory).toBe(true);
+  });
+
+  it("avisa siempre si no llega a SANDBOX_MEMORY_MB, aunque el pico sea bajo", () => {
+    const [a] = healthAlerts({ ...ok, mem_free_bytes: 3.5 * GB, build_memory: rust(1 * GB) }, now);
+    expect(a!.text).toContain("memoria 3.5 GB libres");
+  });
+});
+
 describe("memoria de los builds", () => {
   const mem = (ecosystem: string, peak: number, builds = 3, oom_killed = 0) => ({
     ecosystem,

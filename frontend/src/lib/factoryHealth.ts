@@ -8,7 +8,8 @@ export type Alert = { level: "warn" | "danger"; text: string; memory?: boolean }
 
 /** Minutos esperando recursos a partir de los que se avisa. */
 export const WAITING_MINUTES = 30;
-/** Se avisa si lo libre baja de esto veces lo que hace falta. */
+/** Se avisa si lo libre baja de esto veces lo que hace falta. En memoria, lo
+ *  que hace falta es el pico real de los builds medidos (si los hay). */
 export const LOW_FACTOR = 1.5;
 /** Se avisa si el pico de un build pasa de esta parte de SANDBOX_MEMORY_MB. */
 export const NEAR_LIMIT = 0.9;
@@ -48,7 +49,7 @@ export function healthAlerts(h: FactoryHealth, now: number = Date.now()): Alert[
     if (h.disk_free_bytes > 0 && h.disk_free_bytes < h.disk_need_bytes * LOW_FACTOR) {
       low.push(`disco ${formatBytes(h.disk_free_bytes)} libres (hacen falta ${formatBytes(h.disk_need_bytes)})`);
     }
-    if (h.mem_free_bytes > 0 && h.mem_free_bytes < h.mem_need_bytes * LOW_FACTOR) {
+    if (h.mem_free_bytes > 0 && h.mem_free_bytes < memLowThreshold(h)) {
       memLow = true;
       low.push(`memoria ${formatBytes(h.mem_free_bytes)} libres (un build usa hasta ${formatBytes(h.mem_need_bytes)})`);
     }
@@ -64,6 +65,17 @@ export function healthAlerts(h: FactoryHealth, now: number = Date.now()): Alert[
     }
   }
   return out;
+}
+
+/** Por debajo de cuánta memoria libre se avisa. El siguiente build se queda
+ *  esperando si lo libre no llega a SANDBOX_MEMORY_MB, así que eso siempre
+ *  avisa. Por encima, el margen se toma sobre el pico real de los builds
+ *  medidos, que suele quedar bastante por debajo del límite; sin medidas,
+ *  sobre el límite. */
+export function memLowThreshold(h: FactoryHealth): number {
+  const peak = Math.max(0, ...h.build_memory.map((b) => b.peak_max_bytes));
+  if (peak === 0) return h.mem_need_bytes * LOW_FACTOR;
+  return Math.max(h.mem_need_bytes, Math.min(peak, h.mem_need_bytes) * LOW_FACTOR);
 }
 
 /** «Pico de memoria por build: Node 1.2 GB (12) · Rust 2.6 GB (4)», o vacío
