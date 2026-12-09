@@ -214,7 +214,7 @@ async fn one(
             return Ok(false);
         }
         // Solo el fichero de la operación: si tocó más, no es un ejemplo.
-        if student::single_op(module, &tools_ctx.workspace.changed()).as_deref() != Some(op) {
+        if student::captured_op(module, &tools_ctx.workspace.changed()).as_deref() != Some(op) {
             return Ok(false);
         }
         let diff = tools_ctx.workspace.diff(MAX_DIFF);

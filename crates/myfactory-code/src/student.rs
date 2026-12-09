@@ -65,6 +65,19 @@ pub fn single_op(module: &str, paths: &[String]) -> Option<String> {
     (ops.len() == 1).then(|| ops.into_iter().next().unwrap())
 }
 
+/// La operación de un commit que vale como ejemplo: toca un solo fichero de
+/// `src/ops/` del módulo (sin `mod.rs`) y, como mucho, también sus tests en
+/// `tests/`. La salida del ejemplo es solo el fichero de la operación.
+pub fn captured_op(module: &str, paths: &[String]) -> Option<String> {
+    let tests = format!("{module}/tests/");
+    let ops: Vec<String> = paths
+        .iter()
+        .filter(|p| !p.starts_with(&tests))
+        .cloned()
+        .collect();
+    single_op(module, &ops)
+}
+
 /// La tarea, tal como entra en el contexto.
 #[derive(Clone, Debug, Default)]
 pub struct TaskText {
@@ -475,8 +488,8 @@ pub fn skip_reason(kind: &str, module: &str, changed: &[String]) -> Option<Strin
     if !matches!(kind, "service" | "api") {
         return Some(format!("el módulo es {kind}: solo service y api"));
     }
-    if single_op(module, changed).is_none() {
-        return Some("el commit no toca solo un fichero de src/ops/".into());
+    if captured_op(module, changed).is_none() {
+        return Some("el commit no toca solo un fichero de src/ops/ (y sus tests)".into());
     }
     None
 }
@@ -492,7 +505,7 @@ pub async fn capture(ctx: &Ctx, c: Capture) -> anyhow::Result<Option<dpb::Exampl
         tracing::debug!(task = %c.task_id, why, "la tarea no es un ejemplo");
         return Ok(None);
     }
-    let op = single_op(&c.module, &c.changed).expect("comprobado");
+    let op = captured_op(&c.module, &c.changed).expect("comprobado");
     let path = op_path(&c.module, &op);
     let (_, files) = read_at(ctx, &c.project_id, &c.commit, std::slice::from_ref(&path)).await?;
     let Some((_, output)) = files.into_iter().next() else {
@@ -616,6 +629,33 @@ mod tests {
             None
         );
         assert_eq!(single_op("pedidos", &[]), None);
+    }
+
+    #[test]
+    fn captured_op_allows_its_tests() {
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            captured_op(
+                "pedidos",
+                &p(&["pedidos/src/ops/crear.rs", "pedidos/tests/crear.rs"])
+            ),
+            Some("crear".into())
+        );
+        assert_eq!(captured_op("pedidos", &p(&["pedidos/tests/x.rs"])), None);
+        assert_eq!(
+            captured_op(
+                "pedidos",
+                &p(&["pedidos/src/ops/crear.rs", "pedidos/src/lib.rs"])
+            ),
+            None
+        );
+        assert_eq!(
+            captured_op(
+                "pedidos",
+                &p(&["pedidos/src/ops/crear.rs", "otro/tests/x.rs"])
+            ),
+            None
+        );
     }
 
     #[test]
