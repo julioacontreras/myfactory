@@ -61,7 +61,7 @@ Analyze tiene tres pestañas, con su progreso dibujado encima: Source (traer el 
 | `crates/myfactory-logs` | Logs de los módulos de los proyectos (validación y despliegue), parseados del JSON de `tracing`, con su `trackingId`; consulta, recorrido de un `trackingId` (`GetFlow`), en vivo y retención |
 | `crates/myfactory-sandbox` | Cliente del sandbox compartido por `myfactory-code` y `myfactory-validation`: Docker a través del proxy, copia del worktree y órdenes por ecosistema |
 | `crates/myfactory-sandbox-proxy` | Único servicio con el socket de Docker: solo deja crear contenedores de sandbox sin privilegios, sin red (salvo la instalación de dependencias con órdenes fijas, y las redes internas `mfv-*` de las validaciones, sin salida) y con límites |
-| `crates/myfactory-distill` | Modelos propios ([docs/llm-plan.md](docs/llm-plan.md)): ejemplos que la fábrica ya validó (filtro de secretos, duplicados, benchmark apartado por operación), datasets congelados en `MODELS_DIR`, versiones del Student, activar y volver atrás, cola de trabajos (`train` y `serve` para el entrenador del host; `evaluate` y `teacher` para `myfactory-code`) y el bucle de aprendizaje continuo |
+| `crates/myfactory-distill` | Modelos propios ([docs/llm-plan.md](docs/llm-plan.md)): ejemplos que la fábrica ya validó (filtro de secretos, duplicados, benchmark apartado por operación), datasets congelados en `MODELS_DIR`, versiones del Student, activar y volver atrás, cola de trabajos (`train` y `serve` para el entrenador del host; `evaluate` y `teacher` para `myfactory-code`) y el bucle de aprendizaje continuo. Ver [Modelos propios](#modelos-propios-el-student) |
 | `trainer/` | Entrenador del Student en el host, en Python con MLX (la única pieza fuera de Rust): QLoRA con `mlx_lm.lora`, salidas del benchmark y `mlx_lm.server` con la versión activa |
 | `crates/myfactory-api` | API REST (axum) para el frontend, con OpenAPI en `/api/openapi.json` y progreso por SSE |
 | `crates/myfactory-proto`, `crates/myfactory-rpc` | Contratos gRPC (`proto/`) y utilidades comunes de gRPC sobre UDS |
@@ -79,10 +79,6 @@ La aplicación queda en <http://127.0.0.1:8080>. No hay autenticación: el puert
 
 Extracción de reglas (variables de `myfactory-analyzer`): `RULES_WORKERS` (módulos a la vez, 3 por defecto) y `RULES_PARALLEL_CHUNKS` (trozos de una misma fase que se preguntan a la vez al modelo, 2 por defecto; 1 = de uno en uno). Con la suscripción de Claude Code, cada llamada a la vez es una sesión de `claude`: el máximo a la vez es el producto de las dos.
 
-Modelos propios (página Models): con el permiso del proyecto (`distill.collect`), cada tarea integrada que toca solo un fichero de `src/ops/` se guarda como ejemplo; con `distill.use_student` y una versión activa, el Student programa las tareas `code_low` y, si el revisor lo rechaza dos veces, sube a Claude. El plan muestra qué parte de sus tareas hace el Student y cuál Claude. El entrenador va en el host: ver [trainer/README.md](trainer/README.md). Aprendizaje continuo: `DISTILL_MIN_NEW_EXAMPLES` (0 = no entrena solo), `DISTILL_CHECK_MINUTES` y `DISTILL_AUTO_PROMOTE`.
-
-Modelo local (el Student, ver [docs/llm-plan.md](docs/llm-plan.md)): el entrenador (`--serve`) o `./scripts/student-server.sh` arrancan `mlx_lm.server` en el host, fuera de Docker, en el puerto 8090. Con `LOCAL_LLM_URL=http://host.docker.internal:8090` en el `.env`, `myfactory-code` tiene el proveedor `local` y el perfil `local` (por debajo de `fast`; de él se sube al perfil normal del propósito). Sale con coste 0 en Tracking.
-
 Sandbox (`myfactory-code` y `myfactory-validation`): `SANDBOX_MEMORY_MB` es la memoria de cada contenedor de build y tests (4096 por defecto, el máximo que deja `myfactory-sandbox-proxy`). Los módulos Rust se compilan de uno en uno y sin información de depuración: un `service` generado grande no cabe de otra forma. Si un build se queda sin memoria (Docker lo para o rustc termina con SIGKILL), la tarea se bloquea con ese motivo en vez de volver al programador.
 
 Antes de empezar una tarea, `myfactory-code` comprueba que en el disco de Docker queden `SANDBOX_MIN_DISK_GB` libres (10 por defecto) y en la máquina `SANDBOX_MEMORY_MB` de memoria. Si no, limpia: las copias del sandbox de tareas que ya no están en marcha, la caché de build y las imágenes colgantes de Docker (como mucho cada 10 minutos; qué se borra lo fija `myfactory-sandbox-proxy`, nunca imágenes etiquetadas ni volúmenes). Si no basta, las tareas esperan en la cola con «esperando recursos: …» y arrancan solas cuando hay sitio. Si el disco se llena a media tarea, la tarea vuelve a la cola en vez de gastar ciclos.
@@ -92,6 +88,43 @@ Además, cada `HYGIENE_MINUTES` (30 por defecto) `myfactory-code` borra las copi
 Salud de la fábrica: `GET /api/code/health` da el disco y la memoria libres, los builds en marcha, las tareas que esperan recursos y desde cuándo, las bloqueadas en las últimas 24 h por la máquina (sin memoria o con el sandbox caído), la última limpieza y el pico de memoria de los últimos builds por ecosistema (se lee cada 2 s mientras corren; se pierde al reiniciar `myfactory-code`), para ajustar `SANDBOX_MEMORY_MB` con datos. Mientras un plan genera, el panel del plan avisa con una franja si una tarea lleva más de 30 minutos esperando recursos, si alguna se bloqueó por la máquina o si queda menos de 1,5 veces el disco o la memoria que hacen falta o si el pico de los builds de algún ecosistema pasa del 90 % de `SANDBOX_MEMORY_MB`.
 
 Datos reales del legacy: una copia `pg_dump -Fc` (o `-Ft`) con datos subida en Bases de datos se guarda fuera de git (`<workspaces>/data/<proyecto>/`) y la validación la usa en la fase `legacy`: la restaura en la base de datos de cada servicio, ejecuta su `migration/<módulo>.sql`, compara las filas y repite las peticiones que leen datos. Tamaño máximo de la copia: `DATABASE_DUMP_MAX_BYTES` (en `myfactory-api` y `myfactory-memory`, 5 GiB por defecto); tiempo máximo de la restauración: `VALIDATION_LEGACY_TIMEOUT_SECS` (`myfactory-validation`, 3600 s). Los datos no se anonimizan.
+
+## Modelos propios (el Student)
+
+Un modelo pequeño y local (el Student) aprende de Claude con las tareas que la fábrica ya validó, y programa las tareas sencillas. Plan completo en [docs/llm-plan.md](docs/llm-plan.md). Hay un solo Student para toda la fábrica: cada proyecto decide si sus tareas entrenan y si el Student programa las suyas.
+
+**Primera vez** (instalaciones que ya existían antes de `myfactory-distill`):
+
+```sh
+./scripts/setup.sh                    # añade DISTILL_DB_PASSWORD al .env
+docker compose up -d postgres
+docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh   # rol y esquema distill
+docker compose up -d --build
+```
+
+**El entrenador**, en el Mac (Apple Silicon), fuera de Docker: Docker en macOS no ve la GPU. Detalles en [trainer/README.md](trainer/README.md).
+
+```sh
+python3 -m venv .venv-trainer
+.venv-trainer/bin/pip install -r trainer/requirements.txt
+.venv-trainer/bin/python trainer/trainer.py --serve
+```
+
+Pide sus trabajos a `myfactory-api` cada 15 s, entrena con MLX y, con `--serve`, mantiene `mlx_lm.server` en `127.0.0.1:8090` con la versión activa. Los datasets y los adaptadores van en `models/` (`MODELS_DIR`), la misma carpeta que monta `myfactory-distill`.
+
+**Pasos, en la página Models del proyecto:**
+
+1. **«Sus tareas entrenan»** (`distill.collect`): cada tarea integrada que toca solo ficheros de `src/ops/` (y sus tests) se guarda como ejemplo, uno por operación. Nunca entra código de `legacy/` ni datos.
+2. **«Guardar las tareas ya integradas»**: el mismo proceso para lo ya hecho (el resultado sale en Tracking, `distill.backfill`).
+3. **«Congelar dataset»**: los ejemplos aprobados pasan a `models/datasets/dNNNN/` (entrenamiento, validación y benchmark; el benchmark se aparta por operación).
+4. **«Probar sin entrenar»**: el modelo base contesta el benchmark y `myfactory-code` lo comprueba en el sandbox (build, tests y test por regla, sin IA). Es el punto de partida.
+5. **«Entrenar»**: QLoRA sobre el modelo base; el adaptador queda en `models/adapters/mNNNN/`. Después se evalúa igual.
+6. **«Activar»** la versión que mejora a la anterior en el benchmark. Volver atrás es activar otra: los adaptadores no se borran.
+7. Para que el Student programe: `LOCAL_LLM_URL=http://host.docker.internal:8090` en el `.env`, `docker compose up -d myfactory-code` y **«El Student programa sus tareas bajas»** (`distill.use_student`). Solo toma tareas `code_low` de un único fichero de `src/ops/`; si el revisor lo rechaza dos veces, sube a Claude. La revisión del diff sigue en Claude.
+
+Debajo de las tareas de cada plan, el panel «Teacher y Student» muestra qué parte hace cada uno y con qué modelo. El conocimiento del Student está en su adaptador LoRA: solo aprende cuando se entrena una versión nueva con un dataset nuevo.
+
+Aprendizaje continuo (variables de `myfactory-distill`): `DISTILL_MIN_NEW_EXAMPLES` (aprobados nuevos para entrenar solo; 0 = nunca), `DISTILL_CHECK_MINUTES` (60) y `DISTILL_AUTO_PROMOTE` (`false`: activa una persona).
 
 ## Desarrollo
 
