@@ -19,11 +19,23 @@ class TrainerTest(unittest.TestCase):
         self.assertEqual(
             trainer.parse_losses(log), {"train_loss": 0.9, "iters": 20, "valid_loss": 1.2}
         )
+        table = (
+            "  iter   train_loss     tok/s     tokens\n"
+            "     1    val 1.675    144.05s\n"
+            "    10        1.234     350.1       2048\n"
+            "    20        0.876     351.0       4096\n"
+            "    20    val 1.100    10.00s\n"
+        )
+        self.assertEqual(
+            trainer.parse_losses(table), {"train_loss": 0.876, "iters": 20, "valid_loss": 1.1}
+        )
 
     def test_command_and_config(self):
         hp = dict(trainer.DEFAULTS)
         cmd = trainer.lora_command("base", Path("d"), Path("a"), hp, 7, Path("c.json"))
         self.assertIn("--train", cmd)
+        self.assertIn("--grad-checkpoint", cmd)
+        self.assertIn("--mask-prompt", cmd)
         self.assertEqual(cmd[cmd.index("--seed") + 1], "7")
         self.assertEqual(cmd[cmd.index("--adapter-path") + 1], "a")
         self.assertEqual(trainer.lora_config(hp)["lora_parameters"]["rank"], 8)
@@ -34,8 +46,12 @@ class TrainerTest(unittest.TestCase):
             ds.mkdir()
             (ds / "train.jsonl").write_text('{"a":1}\n{"a":2}\n')
             (ds / "valid.jsonl").write_text("")
-            out = trainer.training_data(ds, Path(tmp) / "data")
-            self.assertEqual((out / "valid.jsonl").read_text(), '{"a":2}\n')
+            line = lambda n: json.dumps({"messages": [{"role": "user", "content": "x" * n}]})
+            (ds / "train.jsonl").write_text(line(10) + "\n" + line(20) + "\n" + line(500) + "\n")
+            out, dropped = trainer.training_data(ds, Path(tmp) / "data", max_chars=100)
+            self.assertEqual(dropped, 1, "el demasiado largo se quita, no se corta")
+            self.assertEqual((out / "valid.jsonl").read_text(), line(20) + "\n")
+            self.assertEqual(len((out / "train.jsonl").read_text().splitlines()), 2)
 
     def test_active_link_and_env(self):
         with tempfile.TemporaryDirectory() as tmp:

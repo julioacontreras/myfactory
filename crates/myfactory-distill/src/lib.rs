@@ -72,16 +72,22 @@ impl Default for Config {
     }
 }
 
+/// Pensados para un Mac de 16-18 GB (los mismos que `trainer/trainer.py`):
+/// de uno en uno, con gradient checkpointing y la pérdida solo sobre la
+/// respuesta. Los ejemplos más largos que `max_seq_length` los quita el
+/// entrenador (cortarlos dejaría fuera la respuesta).
 pub fn default_hyperparams() -> Value {
     json!({
         "iters": 600,
-        "batch_size": 2,
+        "batch_size": 1,
         "num_layers": 16,
         "learning_rate": 1e-4,
-        "max_seq_length": 8192,
+        "max_seq_length": 12288,
         "lora_rank": 8,
         "lora_scale": 20.0,
         "lora_dropout": 0.0,
+        "grad_checkpoint": true,
+        "mask_prompt": true,
     })
 }
 

@@ -70,25 +70,43 @@ class Api:
 
 # --- Entrenamiento ---------------------------------------------------------------
 
+# Pensados para un Mac de 16-18 GB: de uno en uno, con gradient
+# checkpointing, y la pérdida solo sobre la respuesta (el fichero), no sobre
+# el contexto. Los ejemplos más largos que max_seq_length se quitan: cortarlos
+# dejaría fuera la respuesta, que va al final.
 DEFAULTS: dict[str, Any] = {
     "iters": 600,
-    "batch_size": 2,
+    "batch_size": 1,
     "num_layers": 16,
     "learning_rate": 1e-4,
-    "max_seq_length": 8192,
+    "max_seq_length": 12288,
     "lora_rank": 8,
     "lora_scale": 20.0,
     "lora_dropout": 0.0,
+    "grad_checkpoint": True,
+    "mask_prompt": True,
 }
 
+# Caracteres por token, a la baja (el código tiene tokens cortos): para
+# quitar los ejemplos que no caben sin cargar el tokenizador.
+CHARS_PER_TOKEN = 3.0
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Formato antiguo («Iter 10: Train loss 1.234») y tabla de mlx-lm >= 0.30
+# («    10    1.234    350.1    2048» y «     1    val 1.675    144.05s»).
 TRAIN_LOSS = re.compile(r"Iter (\d+): Train loss ([0-9.]+)")
 VAL_LOSS = re.compile(r"Iter (\d+): Val loss ([0-9.]+)")
+TRAIN_ROW = re.compile(r"^\s*(\d+)\s+([0-9]+\.[0-9]+)\s+[0-9.]+\s+\d+", re.M)
+VAL_ROW = re.compile(r"^\s*(\d+)\s+val\s+([0-9.]+)", re.M)
 
 
 def parse_losses(log: str) -> dict[str, Any]:
     """Pérdidas de la salida de ``mlx_lm lora``: la última de cada una."""
-    train = [(int(i), float(v)) for i, v in TRAIN_LOSS.findall(log)]
-    val = [(int(i), float(v)) for i, v in VAL_LOSS.findall(log)]
+    log = ANSI.sub("", log)
+    train = [(int(i), float(v)) for i, v in TRAIN_LOSS.findall(log) + TRAIN_ROW.findall(log)]
+    val = [(int(i), float(v)) for i, v in VAL_LOSS.findall(log) + VAL_ROW.findall(log)]
+    train.sort()
+    val.sort()
     out: dict[str, Any] = {}
     if train:
         out["train_loss"] = train[-1][1]
@@ -123,22 +141,41 @@ def lora_command(base: str, data: Path, adapter: Path, hp: dict[str, Any], seed:
         "--max-seq-length", str(int(hp["max_seq_length"])),
         "--seed", str(seed),
         "-c", str(config),
-    ]
+    ] + (["--grad-checkpoint"] if hp.get("grad_checkpoint") else []) + (
+        ["--mask-prompt"] if hp.get("mask_prompt") else []
+    )
 
 
-def training_data(dataset: Path, into: Path) -> Path:
-    """``mlx_lm lora`` necesita ``valid.jsonl`` con algo: con pocos ejemplos
-    va vacío y se usa el último de entrenamiento."""
+def fits(line: str, max_chars: int) -> bool:
+    msgs = json.loads(line)["messages"]
+    return sum(len(m["content"]) for m in msgs) <= max_chars
+
+
+def training_data(dataset: Path, into: Path, max_chars: int | None = None) -> tuple[Path, int]:
+    """Los ficheros que lee ``mlx_lm lora``, sin los ejemplos que no caben
+    (``max_chars``). Devuelve la carpeta y cuántos se quitaron.
+    ``valid.jsonl`` necesita algo: si queda vacío se usa el último de
+    entrenamiento."""
     into.mkdir(parents=True, exist_ok=True)
-    train = (dataset / "train.jsonl").read_text()
-    valid_path = dataset / "valid.jsonl"
-    valid = valid_path.read_text() if valid_path.exists() else ""
-    if not valid.strip():
-        lines = [l for l in train.splitlines() if l.strip()]
-        valid = lines[-1] + "\n" if lines else ""
-    (into / "train.jsonl").write_text(train)
-    (into / "valid.jsonl").write_text(valid)
-    return into
+
+    def lines(name: str) -> list[str]:
+        p = dataset / name
+        return [l for l in p.read_text().splitlines() if l.strip()] if p.exists() else []
+
+    train, valid = lines("train.jsonl"), lines("valid.jsonl")
+    dropped = 0
+    if max_chars:
+        before = len(train) + len(valid)
+        train = [l for l in train if fits(l, max_chars)]
+        valid = [l for l in valid if fits(l, max_chars)]
+        dropped = before - len(train) - len(valid)
+    if not train:
+        raise RuntimeError("ningún ejemplo de entrenamiento cabe en max_seq_length")
+    if not valid:
+        valid = train[-1:]
+    (into / "train.jsonl").write_text("\n".join(train) + "\n")
+    (into / "valid.jsonl").write_text("\n".join(valid) + "\n")
+    return into, dropped
 
 
 def mlx_version() -> str:
@@ -198,7 +235,8 @@ def run_train(models: Path, payload: dict[str, Any]) -> dict[str, Any]:
         adapter = models / payload["adapter_path"]
         adapter.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory() as tmp:
-            data = training_data(dataset, Path(tmp) / "data")
+            max_chars = int(int(hp["max_seq_length"]) * CHARS_PER_TOKEN)
+            data, dropped = training_data(dataset, Path(tmp) / "data", max_chars)
             config = Path(tmp) / "lora.json"
             # mlx_lm lee YAML; JSON es YAML válido.
             config.write_text(json.dumps(lora_config(hp)))
@@ -212,6 +250,7 @@ def run_train(models: Path, payload: dict[str, Any]) -> dict[str, Any]:
                 raise RuntimeError(f"mlx_lm lora falló ({p.returncode}): {log[-3000:]}")
             metrics = parse_losses(log)
             metrics["seconds"] = int(time.monotonic() - start)
+            metrics["dropped_too_long"] = dropped
         (adapter / "hyperparams.json").write_text(json.dumps(hp, indent=2))
     benchmark = generate_benchmark(base, adapter, dataset / "benchmark.jsonl")
     return {"mlx_version": mlx_version(), "metrics": metrics, "benchmark": benchmark}
