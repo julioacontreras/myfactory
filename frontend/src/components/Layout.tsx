@@ -15,6 +15,7 @@ const PAGES = [
   { to: "ship", label: "Ship" },
   { to: "verifier", label: "Verifier" },
   { to: "tracking", label: "Tracking" },
+  { to: "models", label: "Models" },
   { to: "settings", label: "Settings" },
 ];
 

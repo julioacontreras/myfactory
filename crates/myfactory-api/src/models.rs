@@ -864,8 +864,12 @@ pub struct CodeTask {
     pub cycles: i32,
     /// Ciclos que puede gastar (0 = el límite del proyecto).
     pub max_cycles: i32,
+    /// Perfil con el que va (o terminó): `local` es el Student.
     pub profile: String,
     pub model: String,
+    /// El Student programó algún ciclo; si `profile` no es `local`, la
+    /// terminó Claude tras subir de perfil.
+    pub student_tried: bool,
     pub cost_usd: f64,
     /// Tokens que leyó el modelo: entrada + caché (leída y escrita).
     pub tokens_read: i64,
@@ -928,6 +932,7 @@ impl From<myfactory_proto::code::v1::Task> for CodeTask {
             max_cycles: t.max_cycles,
             profile: t.profile,
             model: t.model,
+            student_tried: t.student_tried,
             commit: t.commit,
             changed_paths: t.changed_paths,
             split_requested: t.split_requested,

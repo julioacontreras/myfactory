@@ -456,6 +456,7 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
     assert_eq!(t2.status(), TaskStatus::Integrated, "{}", t2.status_reason);
     assert_eq!(t1.profile, "local");
     assert_eq!(t2.profile, "standard", "subió a Claude");
+    assert!(t1.student_tried && t2.student_tried);
     assert_eq!(t2.cycles, 3);
     assert_eq!(claude.remaining(), 0, "se usó todo el guion de Claude");
     assert_eq!(local.remaining(), 0, "se usó todo el guion del Student");

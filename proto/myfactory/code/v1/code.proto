@@ -112,6 +112,7 @@ message Task {
   int32 max_cycles = 26;                  // ciclos que puede gastar; 0 = el límite del proyecto
   bool split_requested = 27;              // se va a quebrar (o se está quebrando)
   int32 split_from = 28;                  // seq de la tarea de la que sale; 0 = ninguna
+  bool student_tried = 29;                // el Student programó algún ciclo (modelos propios)
 }
 
 message Plan {

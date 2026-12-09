@@ -26,6 +26,7 @@ import {
   waitingOn,
 } from "../lib/plan";
 import { FactoryHealth } from "./FactoryHealth";
+import { ModelSharePanel } from "./ModelSharePanel";
 import { ProgressBar, useNow } from "./ProgressBar";
 import { TimingsTable } from "./Timings";
 import { Button, ErrorText, inputClass } from "./ui";
@@ -573,6 +574,7 @@ export function CodePlanPanel({
           ))}
         </ol>
       )}
+      <ModelSharePanel tasks={tasks} projectId={projectId} />
       {timings && (
         <details className="mt-4" open={plan.status === "done"}>
           <summary className="cursor-pointer text-sm font-semibold">Dónde se va el tiempo</summary>

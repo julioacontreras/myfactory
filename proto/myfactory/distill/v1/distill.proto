@@ -34,6 +34,10 @@ service DistillService {
   rpc RetireModelVersion(ModelVersionRequest) returns (ModelVersion);
   // Si hay versión activa (myfactory-code, antes de usar el perfil local).
   rpc GetActiveModel(GetActiveModelRequest) returns (ActiveModel);
+  // Más ejemplos: Claude programa operaciones de un módulo con reglas
+  // aprobadas en un worktree que no se integra (trabajo teacher, lo hace
+  // myfactory-code). Gasta cuota de la suscripción.
+  rpc RequestTeacherExamples(RequestTeacherExamplesRequest) returns (Job);
 
   // Cola de trabajos (FOR UPDATE SKIP LOCKED).
   rpc ClaimJob(ClaimJobRequest) returns (ClaimJobResponse);
@@ -245,6 +249,13 @@ message ModelVersionRequest {
 }
 
 message GetActiveModelRequest {}
+
+message RequestTeacherExamplesRequest {
+  string project_id = 1;
+  string module = 2;                  // carpeta del módulo
+  int32 limit = 3;                    // operaciones como mucho (0 = 5)
+  string requested_by = 4;
+}
 
 message ActiveModel {
   bool active = 1;

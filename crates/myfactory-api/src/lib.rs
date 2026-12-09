@@ -22,8 +22,8 @@ pub use config::Config;
 pub use state::AppState;
 
 use routes::{
-    analysis, code, data, databases, git_repos, ir, logs, migration, modules, projects, ship,
-    tickets, tracking, validation, values, workspace,
+    analysis, code, data, databases, distill, git_repos, ir, logs, migration, modules, projects,
+    ship, tickets, tracking, validation, values, workspace,
 };
 
 #[derive(OpenApi)]
@@ -148,6 +148,19 @@ fn api_router() -> OpenApiRouter<AppState> {
             databases::detect_legacy_databases,
             databases::import_legacy_database
         ))
+        .routes(routes!(distill::get_overview))
+        .routes(routes!(distill::list_examples))
+        .routes(routes!(distill::get_example))
+        .routes(routes!(distill::set_example_status))
+        .routes(routes!(distill::list_failures))
+        .routes(routes!(distill::freeze_dataset))
+        .routes(routes!(distill::create_version))
+        .routes(routes!(distill::activate_version))
+        .routes(routes!(distill::retire_version))
+        .routes(routes!(distill::backfill))
+        .routes(routes!(distill::request_teacher))
+        .routes(routes!(distill::claim_job))
+        .routes(routes!(distill::finish_job))
         .routes(routes!(code::get_health))
         .routes(routes!(code::free_memory))
         .routes(routes!(code::list_plans))

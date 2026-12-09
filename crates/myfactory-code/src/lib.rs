@@ -22,6 +22,7 @@ pub mod sandbox;
 pub mod service;
 pub mod store;
 pub mod student;
+pub mod teacher;
 pub mod tools;
 pub mod tracker;
 

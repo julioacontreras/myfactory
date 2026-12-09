@@ -1102,6 +1102,7 @@ mod tests {
             split_requested: true,
             split_hint: String::new(),
             split_from: None,
+            student_tried: false,
             started_at: None,
             finished_at: None,
         };

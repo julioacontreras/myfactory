@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use myfactory_proto::analyzer::v1::analyzer_service_client::AnalyzerServiceClient;
 use myfactory_proto::code::v1::code_service_client::CodeServiceClient;
+use myfactory_proto::distill::v1::distill_service_client::DistillServiceClient;
 use myfactory_proto::logs::v1::logs_service_client::LogsServiceClient;
 use myfactory_proto::memory::v1::{
     database_service_client::DatabaseServiceClient, graph_service_client::GraphServiceClient,
@@ -36,6 +37,8 @@ pub struct AppState {
     pub tickets: TicketServiceClient<Channel>,
     pub validation: ValidationServiceClient<Channel>,
     pub logs: LogsServiceClient<Channel>,
+    /// Modelos propios: ejemplos, datasets, versiones y la cola del entrenador.
+    pub distill: DistillServiceClient<Channel>,
 }
 
 /// Mensajes gRPC de hasta 64 MiB (la lectura directa de ficheros).
@@ -75,7 +78,14 @@ impl AppState {
             &config.socket_dir,
             "myfactory-logs",
         ))?;
+        let distill = myfactory_rpc::uds::channel(myfactory_rpc::uds::socket_path(
+            &config.socket_dir,
+            "myfactory-distill",
+        ))?;
         Ok(Self {
+            distill: DistillServiceClient::new(distill)
+                .max_decoding_message_size(MAX_MESSAGE)
+                .max_encoding_message_size(MAX_MESSAGE),
             validation: ValidationServiceClient::new(validation),
             logs: LogsServiceClient::new(logs).max_decoding_message_size(MAX_MESSAGE),
             tickets: TicketServiceClient::new(tickets),

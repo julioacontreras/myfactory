@@ -726,6 +726,51 @@ impl DistillService for Distill {
         }))
     }
 
+    async fn request_teacher_examples(
+        &self,
+        request: Request<pb::RequestTeacherExamplesRequest>,
+    ) -> Result<Response<pb::Job>, Status> {
+        let r = request.into_inner();
+        uuid(&r.project_id, "project_id")?;
+        if r.module.trim().is_empty() {
+            return Err(Status::invalid_argument("module es obligatorio"));
+        }
+        let limit = if r.limit <= 0 { 5 } else { r.limit.min(50) };
+        let id = self
+            .ctx
+            .store
+            .enqueue(
+                "teacher",
+                None,
+                &json!({"project_id": r.project_id, "module": r.module.trim(), "limit": limit,
+                        "requested_by": r.requested_by}),
+            )
+            .await
+            .map_err(db)?;
+        tracker::record_project(
+            &self.ctx,
+            &r.project_id,
+            "",
+            "distill.teacher",
+            true,
+            format!(
+                "Encolado: Claude programa hasta {limit} operaciones de {} para tener ejemplos",
+                r.module.trim()
+            ),
+        )
+        .await;
+        let job = self
+            .ctx
+            .store
+            .list_jobs(50)
+            .await
+            .map_err(db)?
+            .into_iter()
+            .find(|j| j.id == id)
+            .ok_or_else(|| Status::internal("el trabajo no aparece"))?;
+        Ok(Response::new(job_pb(job)))
+    }
+
     async fn claim_job(
         &self,
         request: Request<pb::ClaimJobRequest>,
@@ -787,6 +832,26 @@ impl DistillService for Distill {
             }
             ("train", Some(m)) => self.finish_train(&m, &result).await?,
             ("evaluate", Some(m)) => self.finish_evaluate(&m, &job, &result).await?,
+            ("teacher", _) => {
+                tracker::record_project(
+                    &self.ctx,
+                    job.payload["project_id"].as_str().unwrap_or(""),
+                    "",
+                    "distill.teacher",
+                    r.ok,
+                    if r.ok {
+                        format!(
+                            "Ejemplos del Teacher en {}: {} de {} operaciones pasaron todo",
+                            job.payload["module"].as_str().unwrap_or(""),
+                            result["saved"],
+                            result["tried"]
+                        )
+                    } else {
+                        format!("Ejemplos del Teacher: falló: {}", r.error)
+                    },
+                )
+                .await;
+            }
             ("serve", m) => {
                 tracker::record(
                     &self.ctx,

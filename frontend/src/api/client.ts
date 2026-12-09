@@ -31,6 +31,14 @@ export type GraphEdge = S["GraphEdge"];
 export type CodePlan = S["CodePlan"];
 export type CodeTask = S["CodeTask"];
 export type FactoryHealth = S["FactoryHealth"];
+export type DistillOverview = S["DistillOverview"];
+export type DistillExample = S["DistillExample"];
+export type DistillExampleList = S["DistillExampleList"];
+export type DistillFailure = S["DistillFailure"];
+export type DistillDataset = S["DistillDataset"];
+export type DistillVersion = S["DistillVersion"];
+export type DistillJob = S["DistillJob"];
+export type BackfillStarted = S["BackfillStarted"];
 export type FreedMemory = S["FreedMemory"];
 export type ShipRun = S["ShipRun"];
 export type ModuleShip = S["ModuleShip"];
@@ -401,6 +409,29 @@ export const api = {
   getFactoryHealth: () => request<FactoryHealth>("GET", "/api/code/health"),
   /** Para los contenedores de build del sandbox sin tarea en marcha. */
   freeMemory: () => request<FreedMemory>("POST", "/api/code/health/free-memory"),
+
+  // Modelos propios (myfactory-distill).
+  getDistill: () => request<DistillOverview>("GET", "/api/distill"),
+  listDistillExamples: (q: { project_id?: string; status?: string; split?: string; limit?: number; offset?: number } = {}) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") params.set(k, String(v));
+    return request<DistillExampleList>("GET", `/api/distill/examples?${params}`);
+  },
+  getDistillExample: (id: string) => request<DistillExample>("GET", `/api/distill/examples/${enc(id)}`),
+  setDistillExampleStatus: (id: string, status: string, reason = "") =>
+    request<DistillExample>("POST", `/api/distill/examples/${enc(id)}/status`, { status, reason }),
+  listDistillFailures: (projectId = "", limit = 50) =>
+    request<DistillFailure[]>("GET", `/api/distill/failures?project_id=${enc(projectId)}&limit=${limit}`),
+  freezeDataset: () => request<DistillDataset>("POST", "/api/distill/datasets", { requested_by: "web" }),
+  /** Entrena una versión nueva o, con `train: false`, prueba un modelo base (el Checker). */
+  createDistillVersion: (body: { train: boolean; base_model?: string; dataset_id?: string }) =>
+    request<DistillVersion>("POST", "/api/distill/versions", { requested_by: "web", ...body }),
+  activateDistillVersion: (id: string) =>
+    request<DistillVersion>("POST", `/api/distill/versions/${enc(id)}/activate`),
+  retireDistillVersion: (id: string) =>
+    request<DistillVersion>("POST", `/api/distill/versions/${enc(id)}/retire`),
+  backfillExamples: (projectId: string) =>
+    request<BackfillStarted>("POST", `${p(projectId)}/distill/backfill`),
   cancelTask: (taskId: string) =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cancel`),
   /** Quiebra una tarea en subtareas; `hint` dice cómo (opcional). */

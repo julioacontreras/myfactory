@@ -229,6 +229,448 @@
         }
       }
     },
+    "/api/distill": {
+      "get": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "Resumen: ejemplos, la versión activa, datasets, versiones y trabajos.",
+        "operationId": "get_overview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DistillOverview"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/distill/datasets": {
+      "post": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "Congela los ejemplos aprobados en un dataset nuevo.",
+        "operationId": "freeze_dataset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FreezeDataset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DistillDataset"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/distill/examples": {
+      "get": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "Ejemplos, sin su texto.",
+        "operationId": "list_examples",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "candidate, approved, quarantined o rejected.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "split",
+            "in": "query",
+            "description": "train, valid o benchmark.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DistillExampleList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/distill/examples/{id}": {
+      "get": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "Un ejemplo con su entrada y su salida.",
+        "operationId": "get_example",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DistillExample"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/distill/examples/{id}/status": {
+      "post": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "Aprueba, rechaza o pone en cuarentena un ejemplo a mano.",
+        "operationId": "set_example_status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetExampleStatus"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DistillExample"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/distill/failures": {
+      "get": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "Intentos del Student que no pasaron.",
+        "operationId": "list_failures",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DistillFailure"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/distill/jobs/claim": {
+      "post": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "El entrenador pide su siguiente trabajo (`train` o `serve`).",
+        "operationId": "claim_job",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimJob"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimedJob"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/distill/jobs/{id}/finish": {
+      "post": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "El entrenador termina un trabajo.",
+        "operationId": "finish_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishJob"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DistillJob"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/distill/versions": {
+      "post": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "Versión nueva: entrena un adaptador o prueba un modelo base.",
+        "operationId": "create_version",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DistillVersion"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/distill/versions/{id}/activate": {
+      "post": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "Activa una versión evaluada (o vuelve a una anterior).",
+        "operationId": "activate_version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DistillVersion"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/distill/versions/{id}/retire": {
+      "post": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "Retira una versión. Si era la activa, el Student deja de programar.",
+        "operationId": "retire_version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DistillVersion"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events": {
       "get": {
         "tags": [
@@ -3629,6 +4071,94 @@
         }
       }
     },
+    "/api/projects/{project_id}/distill/backfill": {
+      "post": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "Guarda como ejemplos las tareas ya integradas del proyecto (en segundo\nplano; necesita el permiso distill.collect).",
+        "operationId": "backfill",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackfillStarted"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/distill/teacher": {
+      "post": {
+        "tags": [
+          "distill"
+        ],
+        "summary": "Más ejemplos: Claude programa operaciones del módulo en un worktree que\nno se integra. Gasta cuota de la suscripción.",
+        "operationId": "request_teacher",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeacherRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DistillJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/events": {
       "get": {
         "tags": [
@@ -6103,6 +6633,19 @@
           }
         }
       },
+      "BackfillStarted": {
+        "type": "object",
+        "required": [
+          "tasks"
+        ],
+        "properties": {
+          "tasks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tareas integradas que se van a mirar."
+          }
+        }
+      },
       "BuildMemory": {
         "type": "object",
         "description": "Pico de memoria de los builds de un ecosistema.",
@@ -6132,6 +6675,39 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "ClaimJob": {
+        "type": "object",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "train, serve (los del entrenador)."
+          },
+          "worker": {
+            "type": "string"
+          }
+        }
+      },
+      "ClaimedJob": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DistillJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -6274,6 +6850,7 @@
           "max_cycles",
           "profile",
           "model",
+          "student_tried",
           "cost_usd",
           "tokens_read",
           "tokens_written",
@@ -6359,7 +6936,8 @@
             "type": "string"
           },
           "profile": {
-            "type": "string"
+            "type": "string",
+            "description": "Perfil con el que va (o terminó): `local` es el Student."
           },
           "program_seconds": {
             "type": "number",
@@ -6400,6 +6978,10 @@
           },
           "status_reason": {
             "type": "string"
+          },
+          "student_tried": {
+            "type": "boolean",
+            "description": "El Student programó algún ciclo; si `profile` no es `local`, la\nterminó Claude tras subir de perfil."
           },
           "title": {
             "type": "string"
@@ -6544,6 +7126,37 @@
           "request": {
             "type": "string",
             "description": "Cambio pedido con un prompt sobre el código que ya tiene el módulo.\nVacío o sin cuerpo = el plan completo del módulo."
+          }
+        }
+      },
+      "CreateVersion": {
+        "type": "object",
+        "required": [
+          "train"
+        ],
+        "properties": {
+          "base_model": {
+            "type": "string",
+            "description": "Vacío = el de por defecto (DISTILL_BASE_MODEL)."
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Vacío = el último dataset."
+          },
+          "hyperparams": {
+            "type": "object",
+            "description": "Vacío = los de por defecto."
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "train": {
+            "type": "boolean",
+            "description": "false: probar el modelo base sin entrenar (el Checker)."
           }
         }
       },
@@ -6891,6 +7504,434 @@
           }
         }
       },
+      "DistillCount": {
+        "type": "object",
+        "required": [
+          "key",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "key": {
+            "type": "string"
+          }
+        }
+      },
+      "DistillDataset": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "train",
+          "valid",
+          "benchmark",
+          "hash",
+          "projects",
+          "path"
+        ],
+        "properties": {
+          "benchmark": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hash": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "train": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "valid": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "DistillExample": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "module",
+          "module_kind",
+          "operation",
+          "task_id",
+          "base_commit",
+          "commit",
+          "origin",
+          "status",
+          "status_reason",
+          "split",
+          "system",
+          "input",
+          "output",
+          "model",
+          "cycles",
+          "checks",
+          "review"
+        ],
+        "properties": {
+          "base_commit": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cycles": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string"
+          },
+          "input": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "module_kind": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string",
+            "description": "teacher, student o teacher_correction."
+          },
+          "output": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "review": {
+            "type": "string"
+          },
+          "split": {
+            "type": "string",
+            "description": "train, valid o benchmark."
+          },
+          "status": {
+            "type": "string",
+            "description": "candidate, approved, quarantined o rejected."
+          },
+          "status_reason": {
+            "type": "string"
+          },
+          "system": {
+            "type": "string",
+            "description": "Vacíos en los listados."
+          },
+          "task_id": {
+            "type": "string"
+          }
+        }
+      },
+      "DistillExampleList": {
+        "type": "object",
+        "required": [
+          "examples",
+          "total"
+        ],
+        "properties": {
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DistillExample"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "DistillFailure": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "module",
+          "operation",
+          "task_id",
+          "model_version_id",
+          "output",
+          "errors",
+          "corrected_by"
+        ],
+        "properties": {
+          "corrected_by": {
+            "type": "string",
+            "description": "Ejemplo que lo corrigió (vacío si ninguno)."
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errors": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "model_version_id": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        }
+      },
+      "DistillJob": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "model_version_id",
+          "payload",
+          "result",
+          "error",
+          "worker"
+        ],
+        "properties": {
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "train, evaluate, serve o teacher."
+          },
+          "model_version_id": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "object"
+          },
+          "result": {
+            "type": "object"
+          },
+          "status": {
+            "type": "string",
+            "description": "queued, running, done o failed."
+          },
+          "worker": {
+            "type": "string"
+          }
+        }
+      },
+      "DistillOverview": {
+        "type": "object",
+        "required": [
+          "by_status",
+          "by_split",
+          "by_origin",
+          "failures",
+          "datasets",
+          "versions",
+          "jobs",
+          "approved_since_last_dataset"
+        ],
+        "properties": {
+          "active": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DistillVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approved_since_last_dataset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "by_origin": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DistillCount"
+            }
+          },
+          "by_split": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DistillCount"
+            },
+            "description": "Solo los aprobados."
+          },
+          "by_status": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DistillCount"
+            }
+          },
+          "datasets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DistillDataset"
+            }
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DistillJob"
+            }
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DistillVersion"
+            }
+          }
+        }
+      },
+      "DistillVersion": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "dataset_id",
+          "dataset_version",
+          "base_model",
+          "trained",
+          "hyperparams",
+          "seed",
+          "adapter_path",
+          "mlx_version",
+          "status",
+          "error",
+          "metrics"
+        ],
+        "properties": {
+          "activated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "adapter_path": {
+            "type": "string"
+          },
+          "base_model": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dataset_id": {
+            "type": "string"
+          },
+          "dataset_version": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "hyperparams": {
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "metrics": {
+            "type": "object",
+            "description": "`train` (pérdidas) y `benchmark` (casos, compiled, tests_passed,\nrules_tested, passed, latency_ms_avg)."
+          },
+          "mlx_version": {
+            "type": "string"
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string",
+            "description": "training, evaluating, evaluated, active, retired o failed."
+          },
+          "trained": {
+            "type": "boolean",
+            "description": "false: el modelo base sin entrenar (el Checker)."
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "Cuerpo de los errores.",
@@ -7068,6 +8109,24 @@
           }
         }
       },
+      "FinishJob": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "description": "`train`: `{mlx_version, metrics, benchmark: [{example_id, output,\nlatency_ms}]}`."
+          }
+        }
+      },
       "Flow": {
         "type": "object",
         "description": "El recorrido de un trackingId por los módulos.",
@@ -7141,6 +8200,14 @@
           "summary": {
             "type": "string",
             "description": "Qué se borró y cuánta memoria hay libre ahora."
+          }
+        }
+      },
+      "FreezeDataset": {
+        "type": "object",
+        "properties": {
+          "requested_by": {
+            "type": "string"
           }
         }
       },
@@ -8835,6 +9902,21 @@
           }
         }
       },
+      "SetExampleStatus": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "approved, quarantined o rejected."
+          }
+        }
+      },
       "SetLogCollection": {
         "type": "object",
         "required": [
@@ -9220,6 +10302,23 @@
               "type": "string"
             },
             "description": "Términos sin tabla en esta base de datos."
+          }
+        }
+      },
+      "TeacherRequest": {
+        "type": "object",
+        "required": [
+          "module"
+        ],
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Operaciones como mucho (0 = 5)."
+          },
+          "module": {
+            "type": "string",
+            "description": "Carpeta del módulo (service o api con reglas aprobadas)."
           }
         }
       },

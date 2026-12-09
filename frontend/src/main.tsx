@@ -15,6 +15,7 @@ import { Databases } from "./pages/Databases";
 import { Code, CodeGraphTab, CodeWorkspace } from "./pages/Code";
 import { ModulePage, ModulesRedirect, PlanRedirect } from "./pages/ModulePlan";
 import { ModuleDetails } from "./pages/ModuleDetails";
+import { Models } from "./pages/Models";
 import { Modules } from "./pages/Modules";
 import { CodeTicket, TicketChanges, TicketSettings } from "./pages/CodeTicket";
 import { Projects } from "./pages/Projects";
@@ -66,6 +67,7 @@ const router = createBrowserRouter([
       { path: "ship", element: <Ship /> },
       { path: "verifier", element: <Verifier /> },
       { path: "tracking", element: <Tracking /> },
+      { path: "models", element: <Models /> },
       { path: "settings", element: <Settings /> },
     ],
   },

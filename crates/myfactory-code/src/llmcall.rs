@@ -23,12 +23,15 @@ use crate::{Ctx, store, tracker};
 pub enum Job {
     Plan(Uuid),
     Task(Uuid),
+    /// Un trabajo de myfactory-distill (ejemplos del Teacher): su coste solo
+    /// queda en Tracking.
+    Distill(Uuid),
 }
 
 impl Job {
     pub fn id(&self) -> String {
         match self {
-            Job::Plan(id) | Job::Task(id) => id.to_string(),
+            Job::Plan(id) | Job::Task(id) | Job::Distill(id) => id.to_string(),
         }
     }
 }
@@ -211,6 +214,7 @@ impl Caller {
                 Job::Task(id) => store::add_task_cost(&self.ctx.pool, id, used)
                     .await
                     .map(|_| ()),
+                Job::Distill(_) => Ok(()),
             };
             if let Err(e) = r {
                 tracing::error!(error = %e, "no se pudo guardar el coste");

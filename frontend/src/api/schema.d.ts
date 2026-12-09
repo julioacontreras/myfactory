@@ -117,6 +117,193 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/distill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resumen: ejemplos, la versión activa, datasets, versiones y trabajos. */
+        get: operations["get_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distill/datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Congela los ejemplos aprobados en un dataset nuevo. */
+        post: operations["freeze_dataset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distill/examples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ejemplos, sin su texto. */
+        get: operations["list_examples"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distill/examples/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Un ejemplo con su entrada y su salida. */
+        get: operations["get_example"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distill/examples/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Aprueba, rechaza o pone en cuarentena un ejemplo a mano. */
+        post: operations["set_example_status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distill/failures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Intentos del Student que no pasaron. */
+        get: operations["list_failures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distill/jobs/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** El entrenador pide su siguiente trabajo (`train` o `serve`). */
+        post: operations["claim_job"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distill/jobs/{id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** El entrenador termina un trabajo. */
+        post: operations["finish_job"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distill/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Versión nueva: entrena un adaptador o prueba un modelo base. */
+        post: operations["create_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distill/versions/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activa una versión evaluada (o vuelve a una anterior). */
+        post: operations["activate_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distill/versions/{id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retira una versión. Si era la activa, el Student deja de programar. */
+        post: operations["retire_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -1105,6 +1292,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/distill/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Guarda como ejemplos las tareas ya integradas del proyecto (en segundo
+         *     plano; necesita el permiso distill.collect).
+         */
+        post: operations["backfill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/distill/teacher": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Más ejemplos: Claude programa operaciones del módulo en un worktree que
+         *     no se integra. Gasta cuota de la suscripción.
+         */
+        post: operations["request_teacher"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/events": {
         parameters: {
             query?: never;
@@ -1899,6 +2126,13 @@ export interface components {
                 [key: string]: number;
             };
         };
+        BackfillStarted: {
+            /**
+             * Format: int32
+             * @description Tareas integradas que se van a mirar.
+             */
+            tasks: number;
+        };
         /** @description Pico de memoria de los builds de un ecosistema. */
         BuildMemory: {
             /**
@@ -1914,6 +2148,14 @@ export interface components {
             oom_killed: number;
             /** Format: int64 */
             peak_max_bytes: number;
+        };
+        ClaimJob: {
+            /** @description train, serve (los del entrenador). */
+            kinds: string[];
+            worker?: string;
+        };
+        ClaimedJob: {
+            job?: components["schemas"]["DistillJob"] | null;
         };
         CodePlan: {
             base_commit: string;
@@ -1989,6 +2231,7 @@ export interface components {
             max_cycles: number;
             model: string;
             plan_id: string;
+            /** @description Perfil con el que va (o terminó): `local` es el Student. */
             profile: string;
             /**
              * Format: double
@@ -2018,6 +2261,11 @@ export interface components {
              */
             status: string;
             status_reason: string;
+            /**
+             * @description El Student programó algún ciclo; si `profile` no es `local`, la
+             *     terminó Claude tras subir de perfil.
+             */
+            student_tried: boolean;
             title: string;
             /**
              * Format: int64
@@ -2077,6 +2325,19 @@ export interface components {
              *     Vacío o sin cuerpo = el plan completo del módulo.
              */
             request?: string;
+        };
+        CreateVersion: {
+            /** @description Vacío = el de por defecto (DISTILL_BASE_MODEL). */
+            base_model?: string;
+            /** @description Vacío = el último dataset. */
+            dataset_id?: string;
+            /** @description Vacío = los de por defecto. */
+            hyperparams?: Record<string, never>;
+            requested_by?: string;
+            /** Format: int64 */
+            seed?: number;
+            /** @description false: probar el modelo base sin entrenar (el Checker). */
+            train: boolean;
         };
         CyclesIn: {
             /**
@@ -2215,6 +2476,122 @@ export interface components {
         DeployList: {
             deploys: components["schemas"]["Deploy"][];
         };
+        DistillCount: {
+            /** Format: int64 */
+            count: number;
+            key: string;
+        };
+        DistillDataset: {
+            /** Format: int32 */
+            benchmark: number;
+            created_at?: string | null;
+            hash: string;
+            id: string;
+            path: string;
+            projects: string[];
+            /** Format: int32 */
+            train: number;
+            /** Format: int32 */
+            valid: number;
+            version: string;
+        };
+        DistillExample: {
+            base_commit: string;
+            checks: string;
+            commit: string;
+            created_at?: string | null;
+            /** Format: int32 */
+            cycles: number;
+            id: string;
+            input: string;
+            model: string;
+            module: string;
+            module_kind: string;
+            operation: string;
+            /** @description teacher, student o teacher_correction. */
+            origin: string;
+            output: string;
+            project_id: string;
+            review: string;
+            /** @description train, valid o benchmark. */
+            split: string;
+            /** @description candidate, approved, quarantined o rejected. */
+            status: string;
+            status_reason: string;
+            /** @description Vacíos en los listados. */
+            system: string;
+            task_id: string;
+        };
+        DistillExampleList: {
+            examples: components["schemas"]["DistillExample"][];
+            /** Format: int64 */
+            total: number;
+        };
+        DistillFailure: {
+            /** @description Ejemplo que lo corrigió (vacío si ninguno). */
+            corrected_by: string;
+            created_at?: string | null;
+            errors: string;
+            id: string;
+            model_version_id: string;
+            module: string;
+            operation: string;
+            output: string;
+            project_id: string;
+            task_id: string;
+        };
+        DistillJob: {
+            created_at?: string | null;
+            error: string;
+            finished_at?: string | null;
+            id: string;
+            /** @description train, evaluate, serve o teacher. */
+            kind: string;
+            model_version_id: string;
+            payload: Record<string, never>;
+            result: Record<string, never>;
+            /** @description queued, running, done o failed. */
+            status: string;
+            worker: string;
+        };
+        DistillOverview: {
+            active?: components["schemas"]["DistillVersion"] | null;
+            /** Format: int64 */
+            approved_since_last_dataset: number;
+            by_origin: components["schemas"]["DistillCount"][];
+            /** @description Solo los aprobados. */
+            by_split: components["schemas"]["DistillCount"][];
+            by_status: components["schemas"]["DistillCount"][];
+            datasets: components["schemas"]["DistillDataset"][];
+            /** Format: int64 */
+            failures: number;
+            jobs: components["schemas"]["DistillJob"][];
+            versions: components["schemas"]["DistillVersion"][];
+        };
+        DistillVersion: {
+            activated_at?: string | null;
+            adapter_path: string;
+            base_model: string;
+            created_at?: string | null;
+            dataset_id: string;
+            dataset_version: string;
+            error: string;
+            hyperparams: Record<string, never>;
+            id: string;
+            /**
+             * @description `train` (pérdidas) y `benchmark` (casos, compiled, tests_passed,
+             *     rules_tested, passed, latency_ms_avg).
+             */
+            metrics: Record<string, never>;
+            mlx_version: string;
+            /** Format: int64 */
+            seed: number;
+            /** @description training, evaluating, evaluated, active, retired o failed. */
+            status: string;
+            /** @description false: el modelo base sin entrenar (el Checker). */
+            trained: boolean;
+            version: string;
+        };
         /** @description Cuerpo de los errores. */
         ErrorBody: {
             code: string;
@@ -2270,6 +2647,15 @@ export interface components {
             commit: string;
             entries: components["schemas"]["FileEntry"][];
         };
+        FinishJob: {
+            error?: string;
+            ok: boolean;
+            /**
+             * @description `train`: `{mlx_version, metrics, benchmark: [{example_id, output,
+             *     latency_ms}]}`.
+             */
+            result?: Record<string, never>;
+        };
         /** @description El recorrido de un trackingId por los módulos. */
         Flow: {
             hops: components["schemas"]["FlowHop"][];
@@ -2292,6 +2678,9 @@ export interface components {
         FreedMemory: {
             /** @description Qué se borró y cuánta memoria hay libre ahora. */
             summary: string;
+        };
+        FreezeDataset: {
+            requested_by?: string;
         };
         /** @description Un repositorio guardado. El token no sale nunca. */
         GitRepo: {
@@ -2924,6 +3313,11 @@ export interface components {
              */
             tokens_written: number;
         };
+        SetExampleStatus: {
+            reason?: string;
+            /** @description approved, quarantined o rejected. */
+            status: string;
+        };
         SetLogCollection: {
             enabled: boolean;
         };
@@ -3048,6 +3442,15 @@ export interface components {
             tables: unknown;
             /** @description Términos sin tabla en esta base de datos. */
             unmatched_terms: string[];
+        };
+        TeacherRequest: {
+            /**
+             * Format: int32
+             * @description Operaciones como mucho (0 = 5).
+             */
+            limit?: number;
+            /** @description Carpeta del módulo (service o api con reglas aprobadas). */
+            module: string;
         };
         Ticket: {
             /** @description Último error con Jira. */
@@ -3334,6 +3737,304 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistillOverview"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    freeze_dataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FreezeDataset"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistillDataset"];
+                };
+            };
+        };
+    };
+    list_examples: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                /** @description candidate, approved, quarantined o rejected. */
+                status?: string;
+                /** @description train, valid o benchmark. */
+                split?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistillExampleList"];
+                };
+            };
+        };
+    };
+    get_example: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistillExample"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_example_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetExampleStatus"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistillExample"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_failures: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistillFailure"][];
+                };
+            };
+        };
+    };
+    claim_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimJob"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimedJob"];
+                };
+            };
+        };
+    };
+    finish_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinishJob"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistillJob"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVersion"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistillVersion"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    activate_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistillVersion"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    retire_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistillVersion"];
                 };
             };
         };
@@ -5731,6 +6432,68 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    backfill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackfillStarted"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    request_teacher: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeacherRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistillJob"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

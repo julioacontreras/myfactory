@@ -1,0 +1,3 @@
+# Entrenador del Student (Apple Silicon). La versión se guarda en cada
+# versión del modelo (model_versions.mlx_version).
+mlx-lm>=0.28

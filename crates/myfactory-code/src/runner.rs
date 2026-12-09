@@ -1088,6 +1088,9 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                 {
                     tracing::warn!(error = %e, "no se pudo guardar el modelo de la tarea");
                 }
+                if let Err(e) = store::set_student_tried(&ctx.pool, task.id).await {
+                    tracing::warn!(error = %e, "no se pudo marcar la tarea del Student");
+                }
                 student_run = Some(student::Run {
                     op,
                     path,

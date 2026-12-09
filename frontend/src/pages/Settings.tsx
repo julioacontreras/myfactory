@@ -45,8 +45,8 @@ const LIMIT_LABEL: Record<string, string> = {
   allow_escalation: "Permitir subir de perfil",
 };
 
-/** Perfiles de más rápido a más capaz; los añadidos por el proyecto, al final. */
-const PROFILE_ORDER = ["fast", "standard", "deep"];
+/** Perfiles de más rápido a más capaz (local es el Student); los añadidos por el proyecto, al final. */
+const PROFILE_ORDER = ["local", "fast", "standard", "deep"];
 function sortProfiles<T>(entries: [string, T][]): [string, T][] {
   const rank = (n: string) => (PROFILE_ORDER.includes(n) ? PROFILE_ORDER.indexOf(n) : PROFILE_ORDER.length);
   return [...entries].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));

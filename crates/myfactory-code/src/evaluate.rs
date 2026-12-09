@@ -141,7 +141,7 @@ pub async fn check_case(ctx: &Arc<Ctx>, version: &str, case: &Case) -> Value {
     out
 }
 
-/// Pide un trabajo `evaluate` y lo hace. `false` si no había.
+/// Pide un trabajo `evaluate` (o `teacher`) y lo hace. `false` si no había.
 pub async fn evaluate_next(ctx: &Arc<Ctx>) -> anyhow::Result<bool> {
     let Some(client) = ctx.distill.clone() else {
         return Ok(false);
@@ -149,7 +149,7 @@ pub async fn evaluate_next(ctx: &Arc<Ctx>) -> anyhow::Result<bool> {
     let Some(job) = client
         .clone()
         .claim_job(ClaimJobRequest {
-            kinds: vec!["evaluate".into()],
+            kinds: vec!["evaluate".into(), "teacher".into()],
             worker: crate::tracker::SERVICE.to_owned(),
         })
         .await?
@@ -159,6 +159,23 @@ pub async fn evaluate_next(ctx: &Arc<Ctx>) -> anyhow::Result<bool> {
         return Ok(false);
     };
     let payload: Value = serde_json::from_str(&job.payload).unwrap_or_default();
+    if job.kind == "teacher" {
+        let id = uuid::Uuid::parse_str(&job.id).unwrap_or_default();
+        let (ok, error, result) = match crate::teacher::run(ctx, id, &payload).await {
+            Ok(r) => (true, String::new(), r),
+            Err(e) => (false, format!("{e:#}"), json!({})),
+        };
+        client
+            .clone()
+            .finish_job(FinishJobRequest {
+                id: job.id,
+                ok,
+                error,
+                result: result.to_string(),
+            })
+            .await?;
+        return Ok(true);
+    }
     let version = payload["version"].as_str().unwrap_or("").to_owned();
     let cases: Vec<Case> = serde_json::from_value(payload["cases"].clone()).unwrap_or_default();
     tracing::info!(

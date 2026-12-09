@@ -145,6 +145,8 @@ pub struct TaskRow {
     pub split_hint: String,
     /// seq de la tarea de la que sale, si es una subtarea.
     pub split_from: Option<i32>,
+    /// El Student programó algún ciclo.
+    pub student_tried: bool,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
 }
@@ -153,7 +155,7 @@ const TASK_COLUMNS: &str = "id, plan_id, project_id, seq, title, description, fi
     complexity, depends_on, status, status_reason, cycles, profile, model, cost_micros, \
     extra_budget_micros, commit, changed_paths, cancel_requested, started_at, finished_at, \
     tokens_read, tokens_written, program_ms, checks_ms, review_ms, integrate_ms, max_cycles, \
-    split_requested, split_hint, split_from";
+    split_requested, split_hint, split_from, student_tried";
 
 fn strings(v: serde_json::Value) -> Vec<String> {
     serde_json::from_value(v).unwrap_or_default()
@@ -210,6 +212,7 @@ impl TaskRow {
             split_requested: r.try_get("split_requested")?,
             split_hint: r.try_get("split_hint")?,
             split_from: r.try_get("split_from")?,
+            student_tried: r.try_get("student_tried")?,
             started_at: r.try_get("started_at")?,
             finished_at: r.try_get("finished_at")?,
         })
@@ -243,6 +246,7 @@ impl TaskRow {
             changed_paths: self.changed_paths.clone(),
             split_requested: self.split_requested,
             split_from: self.split_from.unwrap_or(0),
+            student_tried: self.student_tried,
             started_at: self.started_at.map(timestamp),
             finished_at: self.finished_at.map(timestamp),
         }
@@ -742,6 +746,14 @@ pub async fn set_task_model(
         .bind(id)
         .bind(profile)
         .bind(model)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_student_tried(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {
+    sqlx::query("UPDATE tasks SET student_tried = true WHERE id = $1")
+        .bind(id)
         .execute(pool)
         .await?;
     Ok(())
