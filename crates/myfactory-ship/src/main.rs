@@ -93,7 +93,7 @@ async fn main() -> anyhow::Result<()> {
         ),
     }
 
-    let providers = myfactory_llm::with_subscription(providers)?;
+    let providers = myfactory_llm::with_local(myfactory_llm::with_subscription(providers)?)?;
 
     let identity = match env("AGE_PRIVATE_KEY_FILE") {
         Some(path) => {

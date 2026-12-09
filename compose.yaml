@@ -178,6 +178,10 @@ services:
       SANDBOX_MIN_DISK_GB: ${SANDBOX_MIN_DISK_GB:-10}
       SANDBOX_MAX_BUILDS: ${SANDBOX_MAX_BUILDS:-}
       HYGIENE_MINUTES: ${HYGIENE_MINUTES:-30}
+      # El Student (perfil local): mlx_lm.server en el host, fuera de Docker
+      # (Docker en macOS no ve la GPU). Vacío: no hay modelo local.
+      LOCAL_LLM_URL: ${LOCAL_LLM_URL:-}
+      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-default_model}
     secrets:
       - anthropic_api_key
     volumes:

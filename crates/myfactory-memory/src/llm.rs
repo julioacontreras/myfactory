@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::error::{Result, invalid};
 
 /// Secciones que un proyecto puede cambiar.
-const EDITABLE: [&str; 3] = ["profiles", "purposes", "limits"];
+const EDITABLE: [&str; 4] = ["profiles", "purposes", "limits", "distill"];
 
 /// Comprueba que los valores por defecto son coherentes (al arrancar).
 pub fn validate_defaults(defaults: &Value) -> anyhow::Result<()> {
@@ -74,6 +74,25 @@ pub fn validate_overrides(defaults: &Value, overrides: &Value) -> Result<()> {
             }
             if v.as_f64().is_some_and(|n| n < 0.0) {
                 return Err(invalid(format!("el límite {k} no puede ser negativo")));
+            }
+        }
+    }
+    // Los permisos de la destilación: solo las claves que existen, sí o no.
+    if let Some(distill) = over.get("distill") {
+        let distill = distill
+            .as_object()
+            .ok_or_else(|| invalid("distill debe ser un objeto"))?;
+        let known = defaults
+            .get("distill")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for (k, v) in distill {
+            if !known.contains_key(k) {
+                return Err(invalid(format!("ajuste de distill desconocido: {k}")));
+            }
+            if !v.is_boolean() {
+                return Err(invalid(format!("distill.{k} debe ser true o false")));
             }
         }
     }
@@ -198,10 +217,22 @@ mod tests {
             ),
             (json!({"limits": {"task_cost_usd": -1}}), "negativo"),
             (json!([1]), "objeto"),
+            (json!({"distill": {"otro": true}}), "distill desconocido"),
+            (json!({"distill": {"collect": 1}}), "true o false"),
         ] {
             let err = validate_overrides(&d, &over).unwrap_err().to_string();
             assert!(err.contains(why), "{over}: {err}");
         }
+    }
+
+    #[test]
+    fn distill_is_off_by_default_and_can_be_turned_on() {
+        let d = defaults();
+        assert_eq!(d["distill"]["collect"], false);
+        assert_eq!(d["distill"]["use_student"], false);
+        let over = json!({"distill": {"collect": true}});
+        validate_overrides(&d, &over).unwrap();
+        assert_eq!(effective(&d, &over)["distill"]["collect"], true);
     }
 
     #[test]

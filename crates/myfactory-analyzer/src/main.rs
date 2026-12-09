@@ -56,7 +56,7 @@ fn providers() -> anyhow::Result<myfactory_llm::Providers> {
         }
         providers = providers.with("claude", Arc::new(Claude::new(c)?));
     }
-    let providers = myfactory_llm::with_subscription(providers)?;
+    let providers = myfactory_llm::with_local(myfactory_llm::with_subscription(providers)?)?;
     // Sin clave de API se avisa siempre; lo que cambia es lo que supone:
     // con la suscripción de Claude Code las reglas se extraen igual.
     if !has_key {

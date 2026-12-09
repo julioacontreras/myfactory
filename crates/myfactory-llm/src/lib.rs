@@ -7,6 +7,7 @@
 
 pub mod claude;
 pub mod claude_code;
+pub mod openai_compat;
 pub mod pricing;
 pub mod scripted;
 pub mod settings;
@@ -39,6 +40,18 @@ pub fn with_subscription(mut providers: Providers) -> anyhow::Result<Providers> 
         }
     }
     Ok(providers)
+}
+
+/// Añade el modelo local (`local`) si está configurado
+/// ([`openai_compat::from_env`]).
+pub fn with_local(providers: Providers) -> anyhow::Result<Providers> {
+    Ok(match openai_compat::from_env()? {
+        Some(local) => {
+            tracing::info!("modelo local disponible (perfil local)");
+            providers.with("local", Arc::new(local))
+        }
+        None => providers,
+    })
 }
 
 /// Proveedores disponibles por nombre.

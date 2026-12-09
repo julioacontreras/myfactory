@@ -31,10 +31,28 @@ pub struct LlmSettings {
     pub profiles: BTreeMap<String, Profile>,
     pub purposes: BTreeMap<String, String>,
     pub limits: Limits,
+    /// Permisos de la destilación (apagados por defecto).
+    #[serde(default)]
+    pub distill: Distill,
 }
 
-/// Perfiles de menos a más capaz, para la subida de perfil.
-pub const PROFILE_ORDER: &[&str] = &["fast", "standard", "deep"];
+/// Permisos de un proyecto para los modelos propios.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct Distill {
+    /// Sus tareas integradas entran en el dataset.
+    #[serde(default)]
+    pub collect: bool,
+    /// El Student programa sus tareas `code_low`.
+    #[serde(default)]
+    pub use_student: bool,
+}
+
+/// Perfiles de menos a más capaz, para la subida de perfil. `local` es el
+/// Student: de él se sube a Claude.
+pub const PROFILE_ORDER: &[&str] = &["local", "fast", "standard", "deep"];
+
+/// Perfil del modelo local.
+pub const LOCAL_PROFILE: &str = "local";
 
 /// Modelo elegido para una llamada.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,6 +95,14 @@ impl LlmSettings {
         if !self.limits.allow_escalation {
             return None;
         }
+        // Del Student se sube al perfil que el propósito tiene sin él: el
+        // mismo modelo que programaría la tarea si no hubiera Student.
+        if current.profile == LOCAL_PROFILE
+            && let Some(normal) = self.purposes.get(&current.purpose)
+            && normal != LOCAL_PROFILE
+        {
+            return self.choose_profile(&current.purpose, normal).ok();
+        }
         let i = PROFILE_ORDER.iter().position(|p| *p == current.profile)?;
         let next = PROFILE_ORDER.get(i + 1)?;
         self.choose_profile(&current.purpose, next).ok()
@@ -114,5 +140,21 @@ mod tests {
         );
         assert!(s.escalate(&up).is_none());
         assert!(s.choose("otro").is_err());
+    }
+
+    #[test]
+    fn local_escalates_to_the_purpose_profile() {
+        let mut s = settings();
+        s.profiles.insert(
+            "local".into(),
+            Profile {
+                provider: "local".into(),
+                model: "student".into(),
+            },
+        );
+        let student = s.choose_profile("code_medium", "local").unwrap();
+        let up = s.escalate(&student).unwrap();
+        assert_eq!(up.profile, "standard");
+        assert!(!s.distill.use_student, "apagado por defecto");
     }
 }

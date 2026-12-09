@@ -8,6 +8,8 @@
 //! - `CLAUDE_SERVER_FALLBACKS=false`: desactiva el fallback del servidor ante
 //!   rechazos de los clasificadores.
 //! - `PRICING_FILE`: precios propios (por defecto, los incluidos).
+//! - `LOCAL_LLM_URL`, `LOCAL_LLM_MODEL`: modelo local compatible con OpenAI
+//!   (el perfil `local`, el Student).
 //! - `SANDBOX=docker`: usa myfactory-sandbox-proxy para build y tests; si no,
 //!   no se ejecutan (solo para desarrollo).
 //! - `SANDBOX_ROOT`, `SANDBOX_VOLUME`, `SANDBOX_EGRESS_NETWORK`,
@@ -94,7 +96,7 @@ async fn main() -> anyhow::Result<()> {
         providers = providers.with("claude", Arc::new(Claude::new(c)?));
     }
 
-    let providers = myfactory_llm::with_subscription(providers)?;
+    let providers = myfactory_llm::with_local(myfactory_llm::with_subscription(providers)?)?;
     // Sin clave de API se avisa siempre; lo que cambia es lo que supone:
     // con la suscripción de Claude Code el planificador y los agentes
     // trabajan igual.
