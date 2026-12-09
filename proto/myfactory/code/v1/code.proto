@@ -53,7 +53,8 @@ service CodeService {
   // contenedores de la validación no se tocan.
   rpc FreeMemory(FreeMemoryRequest) returns (FreeMemoryResponse);
   // Modelos propios: guarda como ejemplos en myfactory-distill las tareas
-  // ya integradas del proyecto (las que tocan solo un fichero de src/ops/),
+  // ya integradas del proyecto (las que tocan solo src/ops/ y sus tests: un
+  // ejemplo por operación),
   // en segundo plano. Necesita el permiso distill.collect del proyecto.
   rpc BackfillExamples(BackfillExamplesRequest) returns (BackfillExamplesResponse);
 }

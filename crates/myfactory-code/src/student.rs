@@ -65,17 +65,32 @@ pub fn single_op(module: &str, paths: &[String]) -> Option<String> {
     (ops.len() == 1).then(|| ops.into_iter().next().unwrap())
 }
 
-/// La operación de un commit que vale como ejemplo: toca un solo fichero de
-/// `src/ops/` del módulo (sin `mod.rs`) y, como mucho, también sus tests en
-/// `tests/`. La salida del ejemplo es solo el fichero de la operación.
-pub fn captured_op(module: &str, paths: &[String]) -> Option<String> {
+/// Las operaciones de un commit que valen como ejemplo: los ficheros de
+/// `src/ops/` del módulo (sin `mod.rs`) que toca, si todo lo demás que toca
+/// son tests del módulo (`tests/`). Cada operación da un ejemplo, con la
+/// misma tarea como contexto y solo su fichero como salida. Vacío si toca
+/// otra cosa.
+pub fn captured_ops(module: &str, paths: &[String]) -> Vec<String> {
     let tests = format!("{module}/tests/");
-    let ops: Vec<String> = paths
-        .iter()
-        .filter(|p| !p.starts_with(&tests))
-        .cloned()
-        .collect();
-    single_op(module, &ops)
+    let prefix = format!("{module}/src/ops/");
+    let mut ops = BTreeSet::new();
+    for p in paths.iter().filter(|p| !p.starts_with(&tests)) {
+        let Some(op) = p.strip_prefix(&prefix).and_then(|r| r.strip_suffix(".rs")) else {
+            return Vec::new();
+        };
+        if op.contains('/') || op == "mod" || op.is_empty() {
+            return Vec::new();
+        }
+        ops.insert(op.to_owned());
+    }
+    ops.into_iter().collect()
+}
+
+/// La única operación de un commit que vale como ejemplo (el Teacher
+/// programa una a una).
+pub fn captured_op(module: &str, paths: &[String]) -> Option<String> {
+    let ops = captured_ops(module, paths);
+    (ops.len() == 1).then(|| ops.into_iter().next().unwrap())
 }
 
 /// La tarea, tal como entra en el contexto.
@@ -488,65 +503,77 @@ pub fn skip_reason(kind: &str, module: &str, changed: &[String]) -> Option<Strin
     if !matches!(kind, "service" | "api") {
         return Some(format!("el módulo es {kind}: solo service y api"));
     }
-    if captured_op(module, changed).is_none() {
-        return Some("el commit no toca solo un fichero de src/ops/ (y sus tests)".into());
+    if captured_ops(module, changed).is_empty() {
+        return Some("el commit no toca solo ficheros de src/ops/ (y sus tests)".into());
     }
     None
 }
 
-/// Guarda una tarea integrada como ejemplo en myfactory-distill. Su
-/// entrada se arma sobre `main` justo antes del commit (`<commit>^`).
-/// Devuelve `None` si la tarea no vale como ejemplo.
-pub async fn capture(ctx: &Ctx, c: Capture) -> anyhow::Result<Option<dpb::Example>> {
+/// Guarda una tarea integrada como ejemplos en myfactory-distill: uno por
+/// operación que toca. Su entrada se arma sobre `main` justo antes del
+/// commit (`<commit>^`). Un fichero de `src/ops/` que no es una operación de
+/// las reglas (una función auxiliar) se salta. Vacío si la tarea no vale.
+pub async fn capture(ctx: &Ctx, c: Capture) -> anyhow::Result<Vec<dpb::Example>> {
     let Some(client) = ctx.distill.clone() else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     if let Some(why) = skip_reason(&c.kind, &c.module, &c.changed) {
         tracing::debug!(task = %c.task_id, why, "la tarea no es un ejemplo");
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let op = captured_op(&c.module, &c.changed).expect("comprobado");
-    let path = op_path(&c.module, &op);
-    let (_, files) = read_at(ctx, &c.project_id, &c.commit, std::slice::from_ref(&path)).await?;
-    let Some((_, output)) = files.into_iter().next() else {
-        return Ok(None);
-    };
-    let (input, base) = build_input(
-        ctx,
-        &c.project_id,
-        &format!("{}^", c.commit),
-        &c.module,
-        &c.kind,
-        &c.task,
-        &op,
-    )
-    .await?;
-    let mut checks = c.checks;
+    let mut checks = c.checks.clone();
     crate::tools::truncate_bytes(&mut checks, 4000);
-    let e = client
-        .clone()
-        .record_example(dpb::RecordExampleRequest {
-            project_id: c.project_id,
-            module: c.module,
-            module_kind: c.kind,
-            operation: op,
-            task_id: c.task_id,
-            base_commit: base,
-            commit: c.commit,
-            origin: c.origin,
-            system: SYSTEM.to_owned(),
-            input,
-            output,
-            model: c.model,
-            cycles: c.cycles,
-            checks,
-            review: c.review,
-            corrects_failure_ids: c.corrects,
-        })
+    let mut out = Vec::new();
+    for op in captured_ops(&c.module, &c.changed) {
+        let path = op_path(&c.module, &op);
+        let (_, files) =
+            read_at(ctx, &c.project_id, &c.commit, std::slice::from_ref(&path)).await?;
+        let Some((_, output)) = files.into_iter().next() else {
+            continue;
+        };
+        let (input, base) = match build_input(
+            ctx,
+            &c.project_id,
+            &format!("{}^", c.commit),
+            &c.module,
+            &c.kind,
+            &c.task,
+            &op,
+        )
         .await
-        .map_err(|s| anyhow::anyhow!("myfactory-distill: {}", s.message()))?
-        .into_inner();
-    Ok(Some(e))
+        {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::debug!(task = %c.task_id, op, error = %e, "la operación no es un ejemplo");
+                continue;
+            }
+        };
+        let e = client
+            .clone()
+            .record_example(dpb::RecordExampleRequest {
+                project_id: c.project_id.clone(),
+                module: c.module.clone(),
+                module_kind: c.kind.clone(),
+                operation: op,
+                task_id: c.task_id.clone(),
+                base_commit: base,
+                commit: c.commit.clone(),
+                origin: c.origin,
+                system: SYSTEM.to_owned(),
+                input,
+                output,
+                model: c.model.clone(),
+                cycles: c.cycles,
+                checks: checks.clone(),
+                review: c.review.clone(),
+                corrects_failure_ids: c.corrects.clone(),
+            })
+            .await
+            .map_err(|s| anyhow::anyhow!("myfactory-distill: {}", s.message()))?
+            .into_inner();
+        out.push(e);
+    }
+    Ok(out)
 }
 
 /// Guarda como ejemplos las tareas ya integradas de un proyecto. Cada una
@@ -579,9 +606,16 @@ pub async fn backfill(
             corrects: Vec::new(),
         };
         match capture(ctx, c).await {
-            Ok(Some(e)) if e.duplicate => dup += 1,
-            Ok(Some(_)) => new += 1,
-            Ok(None) => skipped += 1,
+            Ok(examples) if examples.is_empty() => skipped += 1,
+            Ok(examples) => {
+                for e in examples {
+                    if e.duplicate {
+                        dup += 1;
+                    } else {
+                        new += 1;
+                    }
+                }
+            }
             Err(e) => {
                 tracing::warn!(error = %e, task = %t.id, "backfill: no se pudo guardar el ejemplo");
                 skipped += 1;
@@ -629,6 +663,36 @@ mod tests {
             None
         );
         assert_eq!(single_op("pedidos", &[]), None);
+    }
+
+    #[test]
+    fn captured_ops_one_example_per_operation() {
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            captured_ops(
+                "pedidos",
+                &p(&[
+                    "pedidos/src/ops/b.rs",
+                    "pedidos/src/ops/a.rs",
+                    "pedidos/tests/a.rs"
+                ])
+            ),
+            ["a", "b"]
+        );
+        assert!(
+            captured_ops(
+                "pedidos",
+                &p(&["pedidos/src/ops/a.rs", "pedidos/Cargo.toml"])
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            captured_op(
+                "pedidos",
+                &p(&["pedidos/src/ops/a.rs", "pedidos/src/ops/b.rs"])
+            ),
+            None
+        );
     }
 
     #[test]

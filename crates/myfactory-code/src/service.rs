@@ -714,7 +714,7 @@ impl CodeService for Coder {
                     StepStatus::Succeeded,
                     format!(
                         "Ejemplos de las tareas ya integradas: {new} nuevos, {dup} ya estaban y \
-                         {skipped} tareas no valen (no tocan solo un fichero de src/ops/)"
+                         {skipped} tareas no valen (tocan algo más que src/ops/ y sus tests)"
                     ),
                 ),
             )
