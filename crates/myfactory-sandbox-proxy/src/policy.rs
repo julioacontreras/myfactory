@@ -116,7 +116,7 @@ impl Default for Policy {
             ],
             volume: "myfactory_workspaces".into(),
             egress_network: "myfactory_sandbox-egress".into(),
-            max_memory_bytes: 4 * 1024 * 1024 * 1024,
+            max_memory_bytes: 6 * 1024 * 1024 * 1024,
             max_nano_cpus: 2_000_000_000,
             max_pids: 512,
             max_seconds: 1200,

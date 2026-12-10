@@ -23,14 +23,14 @@ use tokio::net::UnixStream;
 
 pub mod resources;
 
-/// Memoria de cada contenedor del sandbox: `SANDBOX_MEMORY_MB` (4096 por
+/// Memoria de cada contenedor del sandbox: `SANDBOX_MEMORY_MB` (6144 por
 /// defecto, el máximo que deja myfactory-sandbox-proxy).
 pub fn memory_bytes_from_env() -> i64 {
     let mb: i64 = std::env::var("SANDBOX_MEMORY_MB")
         .ok()
         .and_then(|v| v.trim().parse().ok())
         .filter(|v| *v > 0)
-        .unwrap_or(4096);
+        .unwrap_or(6144);
     mb * 1024 * 1024
 }
 
