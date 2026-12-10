@@ -12,7 +12,7 @@ import { AnalysisTab } from "./components/analyze/AnalysisTab";
 import { CodeTab } from "./components/analyze/CodeTab";
 import { SourceTab } from "./components/analyze/SourceTab";
 import { Databases } from "./pages/Databases";
-import { Code, CodeGraphTab, CodeWorkspace } from "./pages/Code";
+import { Code, CodeWorkspace } from "./pages/Code";
 import { ModulePage, ModulesRedirect, PlanRedirect } from "./pages/ModulePlan";
 import { ModuleDetails } from "./pages/ModuleDetails";
 import { Models } from "./pages/Models";
@@ -45,8 +45,7 @@ const router = createBrowserRouter([
         path: "code",
         element: <Code />,
         children: [
-          { index: true, element: <CodeWorkspace /> },
-          { path: "graph", element: <CodeGraphTab /> },
+          { index: true, element: <Navigate to="modules" replace /> },
           { path: "modules", element: <Modules /> },
           { path: "modules/:moduleId", element: <ModulePage /> },
           { path: "modules/:moduleId/details", element: <ModuleDetails /> },
@@ -58,6 +57,7 @@ const router = createBrowserRouter([
               { path: "settings", element: <TicketSettings /> },
             ],
           },
+          { path: "workspace", element: <CodeWorkspace /> },
         ],
       },
       // Rutas antiguas: Modules ahora es una pestaña de Code y el plan vive dentro de cada módulo.

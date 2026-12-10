@@ -120,7 +120,7 @@ function Origin({ projectId, trace }: { projectId: string; trace: Trace[] }) {
       {trace.slice(0, 3).map((t, i) => (
         <Link
           key={`${t.file}:${t.line}:${i}`}
-          to={`/p/${projectId}/code?file=${encodeURIComponent(t.file)}`}
+          to={`/p/${projectId}/code/workspace?file=${encodeURIComponent(t.file)}`}
           className="mr-2 font-mono text-link hover:underline"
           title={t.fact ? `hecho ${t.fact}` : undefined}
         >
@@ -462,7 +462,7 @@ export function ModuleRulesCard({
           {missing.map((u) => (
             <li key={u.id}>
               <Link
-                to={`/p/${projectId}/code?file=${encodeURIComponent(u.file)}`}
+                to={`/p/${projectId}/code/workspace?file=${encodeURIComponent(u.file)}`}
                 className="text-link hover:underline"
               >
                 {u.file}:{u.line}

@@ -8,7 +8,7 @@ import { AnalysisReport } from "../AnalysisReport";
 import { Button, Card, ErrorText } from "../ui";
 
 export function AnalysisTab() {
-  const { project, latest, report, progress, running, analyze, importing, imports, error, tabUrl } =
+  const { latest, report, progress, running, analyze, importing, imports, error, tabUrl } =
     useOutletContext<AnalyzeContext>();
   const path = latest?.path ?? (imports.length === 1 ? `legacy/${imports[0]}` : "legacy");
 
@@ -79,7 +79,7 @@ export function AnalysisTab() {
         )}
       </Card>
 
-      {report && <AnalysisReport report={report} projectId={project.id} />}
+      {report && <AnalysisReport report={report} />}
     </div>
   );
 }

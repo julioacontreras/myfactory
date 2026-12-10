@@ -1,6 +1,5 @@
 // Informe de un análisis de myfactory-analyzer.
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router";
 
 import { formatBytes, formatDate, shortCommit } from "../lib/format";
 import { countByEcosystem, KIND_LABEL, STYLE_LABEL, type Report } from "../lib/report";
@@ -78,11 +77,9 @@ const fileRef = (file: string, line?: number) => (
 
 export function AnalysisReport({
   report,
-  projectId,
   onUsePlan,
 }: {
   report: Report;
-  projectId: string;
   /** Sin esto no se muestra el borrador de plan (los planes van por módulo). */
   onUsePlan?: (markdown: string) => Promise<void>;
 }) {
@@ -127,11 +124,6 @@ export function AnalysisReport({
         </div>
         <p className="mt-4 text-sm">
           <Tag tone="violet">{STYLE_LABEL[a.style] ?? a.style}</Tag> <span className="ml-1">{a.summary}</span>
-        </p>
-        <p className="mt-3 text-sm">
-          <Link to={`/p/${projectId}/code/graph`} className="text-link hover:underline">
-            Ver el grafo en Code →
-          </Link>
         </p>
       </Card>
 
