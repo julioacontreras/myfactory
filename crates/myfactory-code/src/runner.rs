@@ -933,7 +933,16 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     module_dir(ctx, &mut plan).await?;
     let settings = LlmSettings::from_json(&plan.llm_settings)?;
     let limits = settings.limits.clone();
-    let mut choice = settings.choose(&format!("code_{}", task.complexity))?;
+    let purpose = format!("code_{}", task.complexity);
+    // El perfil elegido a mano para esta tarea, si lo hay y sigue existiendo.
+    let pick = |profile: &str| match profile {
+        "" => settings.choose(&purpose),
+        p => settings
+            .choose_profile(&purpose, p)
+            .or_else(|_| settings.choose(&purpose)),
+    };
+    let mut applied_override = task.profile_override.clone();
+    let mut choice = pick(&applied_override)?;
     let review_choice = settings.choose("review")?;
     // Los ciclos elegidos al aprobarla o, si no, el límite del proyecto.
     let mut max_cycles = if task.max_cycles > 0 {
@@ -1044,6 +1053,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     // una versión activa. Si algo falla al prepararlo, sigue como siempre.
     let mut student_run: Option<student::Run> = None;
     if task.complexity == "low"
+        && task.profile_override.is_empty()
         && from_rules
         && settings.distill.use_student
         && ctx.providers.get("local").is_some()
@@ -1166,6 +1176,13 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             }
             if cycle > max_cycles {
                 break;
+            }
+            // Lo mismo con el perfil: si lo cambian, vale desde este ciclo.
+            let wanted = store::profile_override(&ctx.pool, task.id).await?;
+            if wanted != applied_override {
+                applied_override = wanted;
+                choice = pick(&applied_override)?;
+                store::set_task_model(&ctx.pool, task.id, &choice.profile, &choice.model).await?;
             }
             store::set_task_cycles(&ctx.pool, task.id, cycle as i32).await?;
             store::set_task_status(&ctx.pool, task.id, "running", "").await?;

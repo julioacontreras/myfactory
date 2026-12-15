@@ -147,6 +147,8 @@ pub struct TaskRow {
     pub split_from: Option<i32>,
     /// El Student programó algún ciclo.
     pub student_tried: bool,
+    /// Perfil elegido a mano para programarla (vacío = el de los ajustes).
+    pub profile_override: String,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
 }
@@ -155,7 +157,7 @@ const TASK_COLUMNS: &str = "id, plan_id, project_id, seq, title, description, fi
     complexity, depends_on, status, status_reason, cycles, profile, model, cost_micros, \
     extra_budget_micros, commit, changed_paths, cancel_requested, started_at, finished_at, \
     tokens_read, tokens_written, program_ms, checks_ms, review_ms, integrate_ms, max_cycles, \
-    split_requested, split_hint, split_from, student_tried";
+    split_requested, split_hint, split_from, student_tried, profile_override";
 
 fn strings(v: serde_json::Value) -> Vec<String> {
     serde_json::from_value(v).unwrap_or_default()
@@ -194,6 +196,7 @@ impl TaskRow {
             status_reason: r.try_get("status_reason")?,
             cycles: r.try_get("cycles")?,
             max_cycles: r.try_get("max_cycles")?,
+            profile_override: r.try_get("profile_override")?,
             profile: r.try_get("profile")?,
             model: r.try_get("model")?,
             cost_micros: r.try_get("cost_micros")?,
@@ -233,6 +236,7 @@ impl TaskRow {
             status_reason: self.status_reason.clone(),
             cycles: self.cycles,
             max_cycles: self.max_cycles,
+            profile_override: self.profile_override.clone(),
             profile: self.profile.clone(),
             model: self.model.clone(),
             cost_micros_usd: self.cost_micros,
@@ -946,6 +950,23 @@ pub async fn set_max_cycles(pool: &PgPool, id: Uuid, cycles: i32) -> sqlx::Resul
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// Perfil elegido a mano para programar una tarea (vacío = el de los ajustes).
+pub async fn set_profile_override(pool: &PgPool, id: Uuid, profile: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE tasks SET profile_override = $2 WHERE id = $1")
+        .bind(id)
+        .bind(profile)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn profile_override(pool: &PgPool, id: Uuid) -> sqlx::Result<String> {
+    sqlx::query_scalar("SELECT profile_override FROM tasks WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
 }
 
 /// Los ciclos elegidos para una tarea; `None` si usa el límite del proyecto.

@@ -14,6 +14,7 @@ import {
   canStop,
   canRetry,
   canSetCycles,
+  canSetProfile,
   canStart,
   canSplit,
   startBlockedBy,
@@ -100,6 +101,41 @@ function CyclesSelect({
   );
 }
 
+/** Modelo (perfil) con el que se programa una tarea. */
+function ProfileSelect({
+  value,
+  profiles,
+  onChange,
+  label,
+}: {
+  value: string;
+  profiles: { name: string; model: string }[];
+  onChange: (profile: string) => void;
+  label: string;
+}) {
+  // Si el perfil elegido ya no está en los ajustes, se sigue mostrando.
+  const all = value && !profiles.some((p) => p.name === value) ? [...profiles, { name: value, model: "" }] : profiles;
+  return (
+    <label className="flex items-center gap-1.5 text-xs text-muted" title="Modelo con el que se programa la tarea; si la tarea va en marcha, cuenta desde el ciclo siguiente">
+      Modelo
+      <select
+        className="rounded border border-line bg-surface px-1.5 py-1 text-sm text-fg"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label={label}
+      >
+        <option value="">Según ajustes</option>
+        {all.map((p) => (
+          <option key={p.name} value={p.name}>
+            {p.name}
+            {p.model ? ` · ${p.model}` : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function TaskRow({
   task,
   tasks,
@@ -114,12 +150,15 @@ function TaskRow({
   defaultCycles,
   cycles,
   onCycles,
+  profiles,
 }: {
   /** Ciclos si no se eligen (el límite del proyecto). */
   defaultCycles: number;
   /** Ciclos elegidos para esta tarea (al aprobar); undefined = los del proyecto. */
   cycles?: number;
   onCycles?: (n: number) => void;
+  /** Perfiles del proyecto entre los que elegir el modelo. */
+  profiles: { name: string; model: string }[];
   ticket?: Ticket;
   steps: Step[];
   now: number;
@@ -282,6 +321,14 @@ function TaskRow({
           <ErrorText error={error} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {canSetProfile(task) && profiles.length > 0 && (
+            <ProfileSelect
+              value={task.profile_override}
+              profiles={profiles}
+              onChange={(p) => act(() => api.setTaskProfile(task.id, p))}
+              label={`Modelo de la tarea ${task.seq}`}
+            />
+          )}
           {selectable && onCycles && (
             <CyclesSelect
               value={cycles ?? defaultCycles}
@@ -377,6 +424,22 @@ export function CodePlanPanel({
     planningProgress(plan, steps, previousPlanning, now) ?? (taskBar && { ...taskBar, label: barLabel(taskBar.label) });
   const timings = tasks.some((t) => t.finished_at) || plan.planning_seconds > 0 ? planTimings(plan) : null;
   const counts = tasks.reduce<Record<string, number>>((acc, t) => ({ ...acc, [t.status]: (acc[t.status] ?? 0) + 1 }), {});
+
+  // Perfiles del proyecto (sin el local, que es el Student) para elegir modelo.
+  const [profiles, setProfiles] = useState<{ name: string; model: string }[]>([]);
+  useEffect(() => {
+    api
+      .getLlmSettings(projectId)
+      .then((s) => {
+        const eff = s.effective as { profiles?: Record<string, { model?: string }> };
+        setProfiles(
+          Object.entries(eff.profiles ?? {})
+            .filter(([name]) => name !== "local")
+            .map(([name, p]) => ({ name, model: p.model ?? "" })),
+        );
+      })
+      .catch(() => setProfiles([]));
+  }, [projectId]);
 
   // Tickets de Jira (si el proyecto lo usa). Se recargan cuando cambia el plan.
   const [tickets, setTickets] = useState<Map<string, Ticket>>(new Map());
@@ -570,6 +633,7 @@ export function CodePlanPanel({
               defaultCycles={defaultCycles}
               cycles={cycles.get(t.seq)}
               onCycles={(n) => setCycles((m) => new Map(m).set(t.seq, n))}
+              profiles={profiles}
             />
           ))}
         </ol>

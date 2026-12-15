@@ -1103,6 +1103,7 @@ mod tests {
             split_hint: String::new(),
             split_from: None,
             student_tried: false,
+            profile_override: String::new(),
             started_at: None,
             finished_at: None,
         };

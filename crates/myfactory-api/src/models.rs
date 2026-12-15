@@ -864,6 +864,8 @@ pub struct CodeTask {
     pub cycles: i32,
     /// Ciclos que puede gastar (0 = el límite del proyecto).
     pub max_cycles: i32,
+    /// Perfil elegido a mano para programarla (vacío = el de los ajustes).
+    pub profile_override: String,
     /// Perfil con el que va (o terminó): `local` es el Student.
     pub profile: String,
     pub model: String,
@@ -930,6 +932,7 @@ impl From<myfactory_proto::code::v1::Task> for CodeTask {
             status_reason: t.status_reason,
             cycles: t.cycles,
             max_cycles: t.max_cycles,
+            profile_override: t.profile_override,
             profile: t.profile,
             model: t.model,
             student_tried: t.student_tried,
@@ -1035,6 +1038,12 @@ pub struct ApproveIn {
 pub struct CyclesIn {
     /// Ciclos de la tarea (de 1 a 20).
     pub max_cycles: i32,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ProfileIn {
+    /// Perfil con el que programarla (fast, standard, deep…); vacío = el de los ajustes.
+    pub profile: String,
 }
 
 #[derive(Deserialize, ToSchema, Default)]

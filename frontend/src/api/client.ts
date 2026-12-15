@@ -405,6 +405,9 @@ export const api = {
   /** Cambia los ciclos (1–20) de una tarea aprobada que no ha terminado. */
   setTaskCycles: (taskId: string, max_cycles: number) =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cycles`, { max_cycles }),
+  /** Cambia el modelo (perfil) con el que se programa una tarea; "" = el de los ajustes. */
+  setTaskProfile: (taskId: string, profile: string) =>
+    request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/profile`, { profile }),
   /** Salud de la fábrica: recursos del sandbox y tareas paradas por la máquina. */
   getFactoryHealth: () => request<FactoryHealth>("GET", "/api/code/health"),
   /** Para los contenedores de build del sandbox sin tarea en marcha. */

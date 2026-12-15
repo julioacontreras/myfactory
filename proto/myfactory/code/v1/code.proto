@@ -44,6 +44,10 @@ service CodeService {
   // Cambia los ciclos de una tarea aprobada que no ha terminado (en cola, en
   // marcha, bloqueada…). Si está en marcha, cuentan desde el ciclo siguiente.
   rpc SetTaskCycles(SetTaskCyclesRequest) returns (Task);
+  // Cambia el perfil (el modelo) con el que se programa una tarea que no ha
+  // terminado; vacío = el que toca por sus ajustes. Si está en marcha, cuenta
+  // desde el ciclo siguiente.
+  rpc SetTaskProfile(SetTaskProfileRequest) returns (Task);
   // Salud de la fábrica: disco y memoria del sandbox, builds en marcha,
   // tareas esperando recursos y bloqueadas por la máquina, y la última
   // limpieza.
@@ -114,6 +118,7 @@ message Task {
   bool split_requested = 27;              // se va a quebrar (o se está quebrando)
   int32 split_from = 28;                  // seq de la tarea de la que sale; 0 = ninguna
   bool student_tried = 29;                // el Student programó algún ciclo (modelos propios)
+  string profile_override = 30;           // perfil elegido a mano para programarla; vacío = el de los ajustes
 }
 
 message Plan {
@@ -182,6 +187,12 @@ message RetryTaskRequest {
 message SetTaskCyclesRequest {
   string task_id = 1;
   int32 max_cycles = 2;  // de 1 a 20
+  string requested_by = 3;
+}
+
+message SetTaskProfileRequest {
+  string task_id = 1;
+  string profile = 2;  // fast, standard, deep...; vacío = el de los ajustes
   string requested_by = 3;
 }
 

@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use myfactory_proto::code::v1::{
-    ApprovePlanRequest, CancelTaskRequest, CreatePlanRequest, FreeMemoryRequest,
-    FreeMemoryResponse, GetHealthRequest, GetPlanRequest, Health, ListPlansRequest,
-    ListPlansResponse, Plan, RetryTaskRequest, SetTaskCyclesRequest, Task, TaskStatus,
+    ApprovePlanRequest, BackfillExamplesRequest, BackfillExamplesResponse, CancelTaskRequest,
+    CreatePlanRequest, FreeMemoryRequest, FreeMemoryResponse, GetHealthRequest, GetPlanRequest,
+    Health, ListPlansRequest, ListPlansResponse, Plan, RetryTaskRequest, SetTaskCyclesRequest,
+    SetTaskProfileRequest, Task, TaskStatus,
     code_service_server::{CodeService, CodeServiceServer},
 };
 use myfactory_proto::memory::v1::{
@@ -137,6 +138,18 @@ impl CodeService for FakeCode {
     async fn set_task_cycles(
         &self,
         _: Request<SetTaskCyclesRequest>,
+    ) -> Result<Response<Task>, Status> {
+        Err(Status::unimplemented(""))
+    }
+    async fn backfill_examples(
+        &self,
+        _: Request<BackfillExamplesRequest>,
+    ) -> Result<Response<BackfillExamplesResponse>, Status> {
+        Err(Status::unimplemented(""))
+    }
+    async fn set_task_profile(
+        &self,
+        _: Request<SetTaskProfileRequest>,
     ) -> Result<Response<Task>, Status> {
         Err(Status::unimplemented(""))
     }

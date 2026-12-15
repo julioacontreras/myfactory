@@ -28,6 +28,8 @@ export const COMPLEXITY_LABEL: Record<string, string> = { low: "Baja", medium: "
 export const canRetry = (t: CodeTask) => ["blocked", "failed", "cancelled"].includes(t.status);
 /** Sus ciclos se cambian ya (las propuestas, al aprobar; las terminadas, no). */
 export const canSetCycles = (t: CodeTask) => !t.split_requested && !["proposed", "integrated", "split"].includes(t.status);
+/** Se puede elegir el modelo con el que se programa (hasta que termina). */
+export const canSetProfile = (t: CodeTask) => !t.split_requested && !["integrated", "split"].includes(t.status);
 export const canCancel = (t: CodeTask) => ["queued", "running", "verifying"].includes(t.status);
 
 /** Se puede quebrar en subtareas: no integrada, ni quebrada, ni quebrándose. */

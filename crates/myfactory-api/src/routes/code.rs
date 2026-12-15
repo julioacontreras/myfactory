@@ -9,7 +9,7 @@ use myfactory_proto::memory::v1 as mem;
 use crate::error::{ApiResult, ErrorBody};
 use crate::models::{
     ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn, CyclesIn, FactoryHealth,
-    FreedMemory, RetryIn, SplitIn,
+    FreedMemory, ProfileIn, RetryIn, SplitIn,
 };
 use crate::state::AppState;
 
@@ -295,6 +295,29 @@ pub async fn set_task_cycles(
         .set_task_cycles(code::SetTaskCyclesRequest {
             task_id,
             max_cycles: body.max_cycles,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(t.into()))
+}
+
+/// Cambia el modelo (perfil) con el que se programa una tarea que no ha
+/// terminado. Si está en marcha, cuenta desde el ciclo siguiente.
+#[utoipa::path(post, path = "/api/tasks/{task_id}/profile", tag = TAG,
+    request_body = ProfileIn,
+    responses((status = 200, body = CodeTask), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn set_task_profile(
+    State(s): State<AppState>,
+    Path(task_id): Path<String>,
+    Json(body): Json<ProfileIn>,
+) -> ApiResult<Json<CodeTask>> {
+    let t = s
+        .code
+        .clone()
+        .set_task_profile(code::SetTaskProfileRequest {
+            task_id,
+            profile: body.profile,
             requested_by: USER.into(),
         })
         .await?

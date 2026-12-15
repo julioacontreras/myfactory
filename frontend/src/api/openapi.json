@@ -6249,6 +6249,64 @@
         }
       }
     },
+    "/api/tasks/{task_id}/profile": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Cambia el modelo (perfil) con el que se programa una tarea que no ha\nterminado. Si está en marcha, cuenta desde el ciclo siguiente.",
+        "operationId": "set_task_profile",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tasks/{task_id}/retry": {
       "post": {
         "tags": [
@@ -6848,6 +6906,7 @@
           "status_reason",
           "cycles",
           "max_cycles",
+          "profile_override",
           "profile",
           "model",
           "student_tried",
@@ -6938,6 +6997,10 @@
           "profile": {
             "type": "string",
             "description": "Perfil con el que va (o terminó): `local` es el Student."
+          },
+          "profile_override": {
+            "type": "string",
+            "description": "Perfil elegido a mano para programarla (vacío = el de los ajustes)."
           },
           "program_seconds": {
             "type": "number",
@@ -9511,6 +9574,18 @@
           "status": {
             "type": "string",
             "description": "none (nunca se ha compilado), building, ready o failed."
+          }
+        }
+      },
+      "ProfileIn": {
+        "type": "object",
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "type": "string",
+            "description": "Perfil con el que programarla (fast, standard, deep…); vacío = el de los ajustes."
           }
         }
       },

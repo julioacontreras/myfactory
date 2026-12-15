@@ -3,12 +3,13 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use myfactory_llm::settings::{LOCAL_PROFILE, LlmSettings};
 use myfactory_proto::code::v1::{
     ApprovePlanRequest, BackfillExamplesRequest, BackfillExamplesResponse, CancelTaskRequest,
     CreatePlanRequest, FreeMemoryRequest, FreeMemoryResponse, GetHealthRequest, GetPlanRequest,
     Health, ListPlansRequest, ListPlansResponse, PausePlanRequest, Plan, ResumePlanRequest,
-    RetryTaskRequest, SetTaskCyclesRequest, SplitTaskRequest, StartTaskRequest, StopPlanRequest,
-    Task, code_service_server::CodeService,
+    RetryTaskRequest, SetTaskCyclesRequest, SetTaskProfileRequest, SplitTaskRequest,
+    StartTaskRequest, StopPlanRequest, Task, code_service_server::CodeService,
 };
 use myfactory_proto::memory::v1::{
     GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest, ListFilesRequest, ModuleKind,
@@ -649,6 +650,57 @@ impl CodeService for Coder {
                 "Tarea {}: {} ciclos, por {}",
                 task.seq,
                 req.max_cycles,
+                who(&req.requested_by)
+            ),
+        )
+        .await;
+        Ok(Response::new(self.task(id).await?.to_proto()))
+    }
+
+    async fn set_task_profile(
+        &self,
+        request: Request<SetTaskProfileRequest>,
+    ) -> Result<Response<Task>, Status> {
+        let req = request.into_inner();
+        let id = uuid(&req.task_id, "task_id")?;
+        let task = self.task(id).await?;
+        if matches!(task.status.as_str(), "integrated" | "split") {
+            return Err(Status::failed_precondition(
+                "la tarea ya terminó: su modelo no se puede cambiar",
+            ));
+        }
+        let profile = req.profile.trim();
+        if !profile.is_empty() {
+            // Tiene que ser un perfil de los ajustes del proyecto, y no el
+            // local: el Student solo entra por sus propias condiciones.
+            let plan = store::get_plan(&self.ctx.pool, task.plan_id)
+                .await
+                .map_err(db)?
+                .ok_or_else(|| Status::not_found("el plan de la tarea no existe"))?;
+            let settings = LlmSettings::from_json(&plan.llm_settings)
+                .map_err(|e| Status::internal(e.to_string()))?;
+            if profile == LOCAL_PROFILE || !settings.profiles.contains_key(profile) {
+                return Err(Status::invalid_argument(format!(
+                    "perfil no válido: {profile}"
+                )));
+            }
+        }
+        store::set_profile_override(&self.ctx.pool, id, profile)
+            .await
+            .map_err(db)?;
+        self.step(
+            &task.project_id.to_string(),
+            &task.id.to_string(),
+            "task.profile",
+            StepStatus::Progress,
+            format!(
+                "Tarea {}: {}, por {}",
+                task.seq,
+                if profile.is_empty() {
+                    "perfil según los ajustes".to_owned()
+                } else {
+                    format!("perfil {profile}")
+                },
                 who(&req.requested_by)
             ),
         )

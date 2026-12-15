@@ -1980,6 +1980,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/{task_id}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cambia el modelo (perfil) con el que se programa una tarea que no ha
+         *     terminado. Si está en marcha, cuenta desde el ciclo siguiente.
+         */
+        post: operations["set_task_profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/{task_id}/retry": {
         parameters: {
             query?: never;
@@ -2233,6 +2253,8 @@ export interface components {
             plan_id: string;
             /** @description Perfil con el que va (o terminó): `local` es el Student. */
             profile: string;
+            /** @description Perfil elegido a mano para programarla (vacío = el de los ajustes). */
+            profile_override: string;
             /**
              * Format: double
              * @description Tiempo de cada etapa, sumando todos los ciclos: el programador
@@ -3168,6 +3190,10 @@ export interface components {
             started_at?: string | null;
             /** @description none (nunca se ha compilado), building, ready o failed. */
             status: string;
+        };
+        ProfileIn: {
+            /** @description Perfil con el que programarla (fast, standard, deep…); vacío = el de los ajustes. */
+            profile: string;
         };
         Project: {
             /** Format: date-time */
@@ -7809,6 +7835,47 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CyclesIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeTask"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_task_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileIn"];
             };
         };
         responses: {
