@@ -78,7 +78,7 @@ function ProjectCard({ projectId }: { projectId: string }) {
   if (!settings) return <Card title="Este proyecto">{error ?? "Cargando…"}</Card>;
   const current = distillSettings(settings.effective);
 
-  const toggle = async (key: "collect" | "use_student", value: boolean) => {
+  const toggle = async (key: "collect" | "use_student" | "supervise", value: boolean) => {
     setError(null);
     setNote(null);
     const overrides = { ...(settings.overrides as Record<string, unknown>) };
@@ -133,6 +133,22 @@ function ProjectCard({ projectId }: { projectId: string }) {
             <span className="block text-muted">
               Solo si hay una versión activa y el modelo local está arrancado (<code>LOCAL_LLM_URL</code>). Si el
               revisor lo rechaza dos veces, sube a Claude. La revisión del diff sigue en Claude.
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-3 pl-7">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={current.supervise}
+            disabled={!current.use_student}
+            onChange={(e) => toggle("supervise", e.target.checked)}
+          />
+          <span>
+            <span className="font-medium">Revisar al Student antes de integrar</span>
+            <span className="block text-muted">
+              Lo que el verificador le aprueba espera en el plan («Espera tu revisión») con su diff. Si lo apruebas, se
+              integra; si lo rechazas, la programa Claude y verás las dos versiones.
             </span>
           </span>
         </label>

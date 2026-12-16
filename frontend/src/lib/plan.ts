@@ -12,6 +12,7 @@ export const TASK_STATUS: Record<string, { label: string; style: string }> = {
   cancelled: { label: "Cancelada", style: "bg-elevated text-muted" },
   skipped: { label: "Omitida", style: "bg-elevated text-muted" },
   split: { label: "Quebrada", style: "bg-elevated text-muted" },
+  awaiting_review: { label: "Espera tu revisión", style: "bg-warn/15 text-warn" },
 };
 
 export const PLAN_STATUS: Record<string, { label: string; style: string }> = {

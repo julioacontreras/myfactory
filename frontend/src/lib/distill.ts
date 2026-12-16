@@ -113,9 +113,11 @@ export const EXAMPLE_STATUS_LABEL: Record<string, string> = {
 };
 
 /** Ajustes de distill del proyecto (apagados si no están). */
-export function distillSettings(effective: unknown): { collect: boolean; use_student: boolean } {
-  const d = (effective as { distill?: { collect?: boolean; use_student?: boolean } } | null)?.distill;
-  return { collect: d?.collect === true, use_student: d?.use_student === true };
+export function distillSettings(effective: unknown): { collect: boolean; use_student: boolean; supervise: boolean } {
+  const d = (effective as { distill?: { collect?: boolean; use_student?: boolean; supervise?: boolean } } | null)
+    ?.distill;
+  // Supervisado salvo que se apague.
+  return { collect: d?.collect === true, use_student: d?.use_student === true, supervise: d?.supervise !== false };
 }
 
 /** Lo mínimo de una tarea para repartirla entre el Teacher y el Student. */

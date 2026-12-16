@@ -437,6 +437,9 @@ export const api = {
     request<BackfillStarted>("POST", `${p(projectId)}/distill/backfill`),
   cancelTask: (taskId: string) =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/cancel`),
+  /** Decide sobre el trabajo del Student de una tarea que espera revisión. */
+  reviewStudentTask: (taskId: string, approve: boolean, note = "") =>
+    request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/student-review`, { approve, note }),
   /** Quiebra una tarea en subtareas; `hint` dice cómo (opcional). */
   splitTask: (taskId: string, hint = "") =>
     request<CodeTask>("POST", `/api/tasks/${enc(taskId)}/split`, { hint }),

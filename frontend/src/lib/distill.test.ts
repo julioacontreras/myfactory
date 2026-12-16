@@ -34,8 +34,13 @@ describe("distill", () => {
   });
 
   it("lee los permisos del proyecto, apagados por defecto", () => {
-    expect(distillSettings({})).toEqual({ collect: false, use_student: false });
-    expect(distillSettings({ distill: { collect: true } })).toEqual({ collect: true, use_student: false });
+    expect(distillSettings({})).toEqual({ collect: false, use_student: false, supervise: true });
+    expect(distillSettings({ distill: { collect: true } })).toEqual({
+      collect: true,
+      use_student: false,
+      supervise: true,
+    });
+    expect(distillSettings({ distill: { supervise: false } }).supervise).toBe(false);
   });
 
   it("ordena la evolución y salta las versiones sin benchmark", () => {

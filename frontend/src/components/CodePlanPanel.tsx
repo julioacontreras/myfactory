@@ -29,6 +29,7 @@ import {
 import { FactoryHealth } from "./FactoryHealth";
 import { ModelSharePanel } from "./ModelSharePanel";
 import { ProgressBar, useNow } from "./ProgressBar";
+import { StudentReviewPanel } from "./StudentReviewPanel";
 import { TimingsTable } from "./Timings";
 import { Button, ErrorText, inputClass } from "./ui";
 
@@ -282,6 +283,7 @@ function TaskRow({
               {task.status_reason}
             </p>
           )}
+          <StudentReviewPanel task={task} onChanged={onChanged} />
           {open && (
             <div className="mt-2 space-y-2 rounded-lg border border-line bg-bg/40 p-3 text-sm">
               {task.description && <p className="whitespace-pre-wrap text-fg/90">{task.description}</p>}
