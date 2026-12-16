@@ -107,6 +107,23 @@ impl LlmSettings {
         let next = PROFILE_ORDER.get(i + 1)?;
         self.choose_profile(&current.purpose, next).ok()
     }
+
+    /// Toma del proyecto, tal como está ahora, lo del Student: sus permisos
+    /// (`distill`) y el perfil `local`. El resto de la copia del plan no se
+    /// toca: las tareas no cambian de modelo de Claude a mitad. Sin esto, un
+    /// plan anterior al Student no lo usaría nunca.
+    pub fn with_student_of(mut self, current: &LlmSettings) -> Self {
+        self.distill = current.distill.clone();
+        match current.profiles.get(LOCAL_PROFILE) {
+            Some(p) => {
+                self.profiles.insert(LOCAL_PROFILE.to_owned(), p.clone());
+            }
+            None => {
+                self.profiles.remove(LOCAL_PROFILE);
+            }
+        }
+        self
+    }
 }
 
 #[cfg(test)]
@@ -156,5 +173,37 @@ mod tests {
         let up = s.escalate(&student).unwrap();
         assert_eq!(up.profile, "standard");
         assert!(!s.distill.use_student, "apagado por defecto");
+    }
+
+    #[test]
+    fn a_plan_takes_the_student_of_the_current_project() {
+        // La copia de un plan anterior al Student: sin perfil local ni distill.
+        let plan = settings();
+        let mut current = settings();
+        current.profiles.insert(
+            "local".into(),
+            Profile {
+                provider: "local".into(),
+                model: "student".into(),
+            },
+        );
+        current.distill.use_student = true;
+        current.profiles.get_mut("standard").unwrap().model = "otro".into();
+
+        let s = plan.clone().with_student_of(&current);
+        assert!(s.distill.use_student);
+        assert_eq!(
+            s.choose_profile("code_low", "local").unwrap().provider,
+            "local"
+        );
+        assert_eq!(
+            s.profiles["standard"].model, "claude-sonnet-5-5",
+            "los modelos de Claude siguen los del plan"
+        );
+
+        // Si el proyecto lo apaga, el plan también.
+        let off = s.with_student_of(&plan);
+        assert!(!off.distill.use_student);
+        assert!(off.choose_profile("code_low", "local").is_err());
     }
 }

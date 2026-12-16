@@ -17,8 +17,9 @@ use futures_util::FutureExt;
 use myfactory_llm::Message;
 use myfactory_llm::settings::{LOCAL_PROFILE, LlmSettings};
 use myfactory_proto::memory::v1::{
-    AcquireWorktreeRequest, GetModuleRequest, IntegrateRequest, ListFilesRequest, ReadFilesRequest,
-    ReleaseWorktreeRequest, WorktreeMode, integrate_response::Result as IntegrateResult,
+    AcquireWorktreeRequest, GetLlmSettingsRequest, GetModuleRequest, IntegrateRequest,
+    ListFilesRequest, ReadFilesRequest, ReleaseWorktreeRequest, WorktreeMode,
+    integrate_response::Result as IntegrateResult,
 };
 use myfactory_proto::tracking::v1::StepStatus;
 use tokio::task::JoinSet;
@@ -923,6 +924,30 @@ enum Outcome {
     Stopped,
 }
 
+/// Los ajustes de IA del proyecto tal como están ahora. `None` si
+/// myfactory-memory no contesta: entonces vale la copia del plan.
+async fn current_settings(ctx: &Ctx, project: &str) -> Option<LlmSettings> {
+    let r = ctx
+        .memory
+        .projects
+        .clone()
+        .get_llm_settings(GetLlmSettingsRequest {
+            project_id: project.to_owned(),
+        })
+        .await;
+    let effective = match r {
+        Ok(r) => r.into_inner().effective,
+        Err(e) => {
+            tracing::warn!(error = %e.message(), "sin los ajustes actuales del proyecto: vale la copia del plan");
+            return None;
+        }
+    };
+    let json = myfactory_rpc::json::struct_to_json(effective.as_ref()?);
+    LlmSettings::from_json(&json)
+        .inspect_err(|e| tracing::warn!(error = %e, "ajustes actuales del proyecto ilegibles"))
+        .ok()
+}
+
 async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     let (project, job) = (task.project_id.to_string(), task.id.to_string());
     let plan = store::get_plan(&ctx.pool, task.plan_id)
@@ -932,6 +957,11 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     let mut plan = plan;
     module_dir(ctx, &mut plan).await?;
     let settings = LlmSettings::from_json(&plan.llm_settings)?;
+    // El Student se decide con el proyecto de ahora, no con la copia del plan.
+    let settings = match current_settings(ctx, &project).await {
+        Some(current) => settings.with_student_of(&current),
+        None => settings,
+    };
     let limits = settings.limits.clone();
     let purpose = format!("code_{}", task.complexity);
     // El perfil elegido a mano para esta tarea, si lo hay y sigue existiendo.
