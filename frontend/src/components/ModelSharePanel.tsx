@@ -38,12 +38,17 @@ export function ModelSharePanel({ tasks, projectId }: { tasks: CodeTask[]; proje
           <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-ok" />
           Student <strong className="tabular-nums">{pct(s.student, s.total)} %</strong>
         </span>
+        {s.escalated > 0 && (
+          <span title="Las empezó el Student, no pasó el verificador y las terminó Claude">
+            <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-warn" />
+            Claude tras fallar el Student <strong className="tabular-nums">{pct(s.escalated, s.total)} %</strong>
+            <span className="text-muted"> ({s.escalated})</span>
+          </span>
+        )}
         <span>
           <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-violet" />
-          Teacher (Claude) <strong className="tabular-nums">{pct(teacherAll, s.total)} %</strong>
-          {s.escalated > 0 && (
-            <span className="text-muted"> · {s.escalated} tras fallar el Student</span>
-          )}
+          Teacher (Claude) <strong className="tabular-nums">{pct(s.teacher, s.total)} %</strong>
+          {s.escalated > 0 && <span className="text-muted"> · {pct(teacherAll, s.total)} % con las anteriores</span>}
         </span>
         {s.integrated > 0 && (
           <span className="text-muted">

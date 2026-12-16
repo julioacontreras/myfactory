@@ -24,9 +24,12 @@ describe("ModelSharePanel", () => {
         />
       </MemoryRouter>,
     );
-    // Student 2 de 4; Claude 2 de 4 (una tras fallar el Student).
-    expect(screen.getAllByText("50 %", { selector: "strong" })).toHaveLength(2);
-    expect(screen.getByText(/1 tras fallar el Student/)).toBeTruthy();
+    // Student 2 de 4; Claude tras fallar el Student 1; Claude solo 1. Un
+    // punto de leyenda por color de la barra.
+    expect(screen.getAllByText("50 %", { selector: "strong" })).toHaveLength(1);
+    expect(screen.getAllByText("25 %", { selector: "strong" })).toHaveLength(2);
+    expect(screen.getByText(/Claude tras fallar el Student/)).toBeTruthy();
+    expect(screen.getByText(/50 % con las anteriores/)).toBeTruthy();
     expect(screen.getByText(/Integradas por el Student: 2 de 3/)).toBeTruthy();
     expect(screen.getByText("student · 2")).toBeTruthy();
     expect(screen.getByText("claude-sonnet-5-5 · 2")).toBeTruthy();

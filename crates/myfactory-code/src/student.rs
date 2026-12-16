@@ -21,7 +21,7 @@ use std::sync::LazyLock;
 use myfactory_llm::settings::Choice;
 use myfactory_llm::{Message, Request};
 use myfactory_proto::distill::v1::{self as dpb, Origin};
-use myfactory_proto::memory::v1::ReadFilesRequest;
+use myfactory_proto::memory::v1::{ListFilesRequest, ReadFilesRequest};
 use regex::Regex;
 use serde_json::Value;
 
@@ -43,6 +43,8 @@ bloques ```.";
 const MAX_TYPES_CHARS: usize = 30_000;
 /// Caracteres de las reglas y decisiones en la entrada.
 const MAX_RULES_CHARS: usize = 30_000;
+/// Máximo de las firmas del código de apoyo (src/support/ y state.rs).
+const MAX_SUPPORT_CHARS: usize = 16_000;
 
 /// Ruta del fichero de una operación.
 pub fn op_path(module: &str, op: &str) -> String {
@@ -299,6 +301,37 @@ pub async fn build_input(
         }
     }
 
+    // Firmas del código de apoyo del módulo.
+    let mut support_paths = vec![format!("{module}/src/state.rs")];
+    match ctx
+        .memory
+        .workspace
+        .clone()
+        .list_files(ListFilesRequest {
+            project_id: project.to_owned(),
+            commit: base_commit.to_owned(),
+            prefix: format!("{module}/src/support"),
+            recursive: true,
+        })
+        .await
+    {
+        Ok(r) => support_paths.extend(
+            r.into_inner()
+                .entries
+                .into_iter()
+                .filter(|e| !e.is_dir && e.path.ends_with(".rs"))
+                .map(|e| e.path),
+        ),
+        Err(s) if s.code() == tonic::Code::NotFound => {}
+        Err(s) => tracing::warn!(error = %s.message(), "no se pudo listar src/support/"),
+    }
+    let (_, support_files) = read_at(ctx, project, base_commit, &support_paths).await?;
+    let support = support_api(
+        &support_files,
+        &task_words(op, &task.title),
+        MAX_SUPPORT_CHARS,
+    );
+
     let mut input = format!(
         "# Tarea\n{}\n\n{}\n",
         task.title.trim(),
@@ -321,6 +354,12 @@ pub async fn build_input(
             types.trim_end()
         ));
     }
+    if !support.is_empty() {
+        input.push_str(&format!(
+            "\n# Código de apoyo del módulo (solo firmas; se usa con `crate::support::<fichero>::…` o `crate::state::…`)\n```rust\n{}\n```\n",
+            support.trim_end()
+        ));
+    }
     let base = if resolved.is_empty() {
         base_commit.to_owned()
     } else {
@@ -329,16 +368,155 @@ pub async fn build_input(
     Ok((input, base))
 }
 
-/// El fichero de la respuesta del Student: sin bloque ``` alrededor.
+/// El fichero de la respuesta del Student. Si trae bloques ```, el más
+/// largo (aunque haya texto antes o después); si abre uno y no lo cierra,
+/// lo que sigue a la apertura. Ninguna línea ``` llega al fichero.
 pub fn file_from_answer(text: &str) -> String {
-    let t = text.trim();
-    if let Some(rest) = t.strip_prefix("```") {
-        let body = rest.split_once('\n').map(|(_, b)| b).unwrap_or("");
-        let body = body.trim_end();
-        let body = body.strip_suffix("```").unwrap_or(body);
-        return format!("{}\n", body.trim_end());
+    let lines: Vec<&str> = text.lines().collect();
+    let fences: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.trim_start().starts_with("```"))
+        .map(|(i, _)| i)
+        .collect();
+    let body: &[&str] = match fences.as_slice() {
+        [] => &lines,
+        [open] => &lines[open + 1..],
+        _ => fences
+            .chunks(2)
+            .filter(|c| c.len() == 2)
+            .map(|c| &lines[c[0] + 1..c[1]])
+            .max_by_key(|b| b.len())
+            .unwrap_or(&[]),
+    };
+    format!("{}\n", body.join("\n").trim_matches('\n').trim_end())
+}
+
+/// Las firmas públicas de un fichero de Rust, sin los cuerpos: los
+/// `pub struct/enum/type/trait` de primer nivel enteros y las `pub fn`
+/// (también las de los `impl`) con sus comentarios y `{ … }` por cuerpo.
+pub fn public_api(src: &str) -> String {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut out = String::new();
+    for (_, item) in rust_items(src) {
+        out.push_str(&item);
+        out.push_str("\n\n");
     }
-    format!("{t}\n")
+    let mut current_impl: Option<&str> = None;
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if line.starts_with("impl") {
+            current_impl = Some(line.trim_end_matches('{').trim());
+        } else if !line.starts_with(' ') && !line.is_empty() && !line.starts_with("//") {
+            current_impl = None;
+        }
+        let t = line.trim_start();
+        let is_fn = ["pub fn ", "pub async fn ", "pub const fn "]
+            .iter()
+            .any(|p| t.starts_with(p));
+        if !is_fn {
+            i += 1;
+            continue;
+        }
+        let mut docs = Vec::new();
+        let mut j = i;
+        while j > 0 && lines[j - 1].trim_start().starts_with("///") {
+            j -= 1;
+            docs.push(lines[j].trim_start());
+        }
+        docs.reverse();
+        let mut sig = Vec::new();
+        let mut k = i;
+        while k < lines.len() {
+            let l = lines[k].trim();
+            if let Some((before, _)) = l.split_once('{') {
+                sig.push(format!("{} {{ … }}", before.trim_end()));
+                break;
+            }
+            sig.push(l.to_owned());
+            if l.ends_with(';') {
+                break;
+            }
+            k += 1;
+        }
+        if line.starts_with(' ')
+            && let Some(header) = current_impl
+        {
+            out.push_str(&format!("// {header}\n"));
+        }
+        for d in docs {
+            out.push_str(d);
+            out.push('\n');
+        }
+        out.push_str(&sig.join("\n"));
+        out.push_str("\n\n");
+        i = k + 1;
+    }
+    out
+}
+
+/// Cuánto tiene que ver un fichero con la tarea: las palabras de la
+/// operación y del título en su nombre (pesan más) y en sus firmas.
+fn relevance(path: &str, api: &str, words: &[String]) -> usize {
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    let api = api.to_lowercase();
+    words
+        .iter()
+        .map(|w| {
+            usize::from(name.contains(w.as_str())) * 10 + api.matches(w.as_str()).count().min(5)
+        })
+        .sum()
+}
+
+/// Las firmas del código de apoyo del módulo (`src/state.rs` y
+/// `src/support/`), de lo más a lo menos relacionado con la tarea y
+/// recortadas a `max`: lo que Claude busca con sus herramientas y el
+/// Student, sin ellas, no vería.
+pub fn support_api(files: &[(String, String)], words: &[String], max: usize) -> String {
+    let mut ranked: Vec<(usize, &str, String)> = files
+        .iter()
+        .filter(|(p, _)| !p.ends_with("/mod.rs"))
+        .map(|(p, src)| {
+            let api = public_api(src);
+            let score = if p.ends_with("/state.rs") {
+                usize::MAX
+            } else {
+                relevance(p, &api, words)
+            };
+            (score, p.as_str(), api)
+        })
+        .filter(|(_, _, api)| !api.trim().is_empty())
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    let mut out = String::new();
+    for (_, path, api) in ranked {
+        let block = format!("// {path}\n{}\n", api.trim_end());
+        if out.len() + block.len() > max {
+            out.push_str("// [recortado: hay más en src/support/]\n");
+            break;
+        }
+        out.push_str(&block);
+        out.push('\n');
+    }
+    out
+}
+
+/// Las palabras de la tarea con las que se ordena el código de apoyo.
+fn task_words(op: &str, title: &str) -> Vec<String> {
+    let mut words: BTreeSet<String> = op
+        .split('_')
+        .chain(title.split(|c: char| !c.is_alphanumeric()))
+        .map(str::to_lowercase)
+        .filter(|w| w.len() >= 4)
+        .collect();
+    // Los plurales casan también con el singular (payments → payment).
+    for w in words.clone() {
+        if let Some(s) = w.strip_suffix('s') {
+            words.insert(s.to_owned());
+        }
+    }
+    words.into_iter().collect()
 }
 
 /// Pide el fichero al Student. `previous` es su respuesta anterior y lo que
@@ -763,6 +941,82 @@ pub type Money = i64;
     fn strips_code_fences() {
         assert_eq!(file_from_answer("```rust\nfn a() {}\n```"), "fn a() {}\n");
         assert_eq!(file_from_answer("fn a() {}"), "fn a() {}\n");
+        // Con texto antes y después.
+        assert_eq!(
+            file_from_answer("Aquí está:\n```rust\nfn a() {}\n```\nListo."),
+            "fn a() {}\n"
+        );
+        // Abierto y sin cerrar: nada de ``` en el fichero.
+        assert_eq!(file_from_answer("```rust\nfn a() {}\n"), "fn a() {}\n");
+        // Varios bloques: el más largo.
+        assert_eq!(
+            file_from_answer("```\nx\n```\ntexto\n```rust\nfn a() {}\nfn b() {}\n```"),
+            "fn a() {}\nfn b() {}\n"
+        );
+        // Los ``` de un comentario de documentación no cuentan.
+        let doc = "/// ```\n/// let x = 1;\n/// ```\nfn a() {}";
+        assert_eq!(file_from_answer(doc), format!("{doc}\n"));
+    }
+
+    #[test]
+    fn public_api_keeps_signatures_without_bodies() {
+        let src = "use x::Y;\n\n/// Ajustes.\npub struct Settings {\n    pub limit: i64,\n}\n\nfn private() {}\n\n/// Registra el pago.\npub async fn register(\n    state: &AppState,\n    p: Payment,\n) -> Result<(), OpError> {\n    todo!()\n}\n\nimpl Settings {\n    pub fn from_env() -> Self {\n        Self { limit: 1 }\n    }\n    fn hidden(&self) {}\n}\n";
+        let api = public_api(src);
+        assert!(
+            api.contains("/// Ajustes.\npub struct Settings {\n    pub limit: i64,\n}"),
+            "{api}"
+        );
+        assert!(
+            api.contains("/// Registra el pago.\npub async fn register(\nstate: &AppState,\np: Payment,\n) -> Result<(), OpError> { … }"),
+            "{api}"
+        );
+        assert!(
+            api.contains("// impl Settings\npub fn from_env() -> Self { … }"),
+            "{api}"
+        );
+        assert!(
+            !api.contains("private") && !api.contains("hidden") && !api.contains("todo!"),
+            "{api}"
+        );
+    }
+
+    #[test]
+    fn support_api_puts_the_related_files_first() {
+        let files = vec![
+            (
+                "m/src/support/mod.rs".to_owned(),
+                "pub mod payments;".to_owned(),
+            ),
+            (
+                "m/src/support/pdf.rs".to_owned(),
+                "pub fn render() {}\n".to_owned(),
+            ),
+            (
+                "m/src/support/payments.rs".to_owned(),
+                "pub fn check_idempotency() {}\n".to_owned(),
+            ),
+            (
+                "m/src/state.rs".to_owned(),
+                "pub struct AppState {\n    pub db: Db,\n}\n".to_owned(),
+            ),
+        ];
+        let words = task_words(
+            "mark_imported_invoice_paid",
+            "MarkImportedInvoicePaid: register_imported_payment",
+        );
+        assert!(words.contains(&"payment".to_owned()), "{words:?}");
+        let api = support_api(&files, &words, 10_000);
+        let pos = |s: &str| api.find(s).unwrap_or_else(|| panic!("falta {s}: {api}"));
+        assert!(pos("m/src/state.rs") < pos("m/src/support/payments.rs"));
+        assert!(pos("m/src/support/payments.rs") < pos("m/src/support/pdf.rs"));
+        assert!(!api.contains("mod.rs"));
+        // Con poco sitio, se queda lo más relacionado.
+        let small = support_api(&files, &words, 150);
+        assert!(
+            small.contains("payments.rs") && !small.contains("pdf.rs"),
+            "{small}"
+        );
+        assert!(small.contains("[recortado"), "{small}");
     }
 
     #[test]
