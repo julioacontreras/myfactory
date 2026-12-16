@@ -230,6 +230,10 @@ mod tests {
         let d = defaults();
         assert_eq!(d["distill"]["collect"], false);
         assert_eq!(d["distill"]["use_student"], false);
+        assert_eq!(
+            d["distill"]["supervise"], true,
+            "el Student empieza supervisado"
+        );
         let over = json!({"distill": {"collect": true}});
         validate_overrides(&d, &over).unwrap();
         assert_eq!(effective(&d, &over)["distill"]["collect"], true);

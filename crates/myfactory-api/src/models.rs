@@ -858,7 +858,8 @@ pub struct CodeTask {
     pub complexity: String,
     pub depends_on: Vec<i32>,
     /// proposed, queued, running, verifying, integrated, blocked, failed,
-    /// cancelled, skipped o split (quebrada: la sustituyen sus subtareas).
+    /// cancelled, skipped, split (quebrada: la sustituyen sus subtareas) o
+    /// awaiting_review (el Student pasó el verificador: espera a una persona).
     pub status: String,
     pub status_reason: String,
     pub cycles: i32,
@@ -872,6 +873,8 @@ pub struct CodeTask {
     /// El Student programó algún ciclo; si `profile` no es `local`, la
     /// terminó Claude tras subir de perfil.
     pub student_tried: bool,
+    /// El trabajo del Student en modo supervisado, si lo hubo.
+    pub student_review: Option<StudentReview>,
     pub cost_usd: f64,
     /// Tokens que leyó el modelo: entrada + caché (leída y escrita).
     pub tokens_read: i64,
@@ -907,6 +910,7 @@ impl From<myfactory_proto::code::v1::Task> for CodeTask {
             S::Cancelled => "cancelled",
             S::Skipped => "skipped",
             S::Split => "split",
+            S::AwaitingReview => "awaiting_review",
             S::Unspecified => "unknown",
         };
         Self {
@@ -936,12 +940,38 @@ impl From<myfactory_proto::code::v1::Task> for CodeTask {
             profile: t.profile,
             model: t.model,
             student_tried: t.student_tried,
+            student_review: t.student_review.map(|r| StudentReview {
+                path: r.path,
+                diff: r.diff,
+                review: r.review,
+                version: r.version,
+                decision: r.decision,
+                note: r.note,
+                decided_by: r.decided_by,
+            }),
             commit: t.commit,
             changed_paths: t.changed_paths,
             split_requested: t.split_requested,
             split_from: (t.split_from > 0).then_some(t.split_from),
         }
     }
+}
+
+/// El trabajo del Student que esperó (o espera) a una persona.
+#[derive(Serialize, ToSchema)]
+pub struct StudentReview {
+    /// El fichero que escribió.
+    pub path: String,
+    /// Su diff sobre main.
+    pub diff: String,
+    /// El veredicto del revisor.
+    pub review: String,
+    /// Versión del Student (m0001…).
+    pub version: String,
+    /// Vacío mientras espera; approved o rejected.
+    pub decision: String,
+    pub note: String,
+    pub decided_by: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1051,6 +1081,15 @@ pub struct RetryIn {
     /// Ciclos del reintento (de 1 a 20). Sin él, los que ya tenía.
     #[serde(default)]
     pub max_cycles: Option<i32>,
+}
+
+/// La decisión sobre el trabajo del Student.
+#[derive(Deserialize, ToSchema)]
+pub struct StudentReviewIn {
+    pub approve: bool,
+    /// Por qué; al rechazar se lo lee Claude.
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Deserialize, ToSchema, Default)]

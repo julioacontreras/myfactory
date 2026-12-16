@@ -149,6 +149,8 @@ pub struct TaskRow {
     pub student_tried: bool,
     /// Perfil elegido a mano para programarla (vacío = el de los ajustes).
     pub profile_override: String,
+    /// El trabajo del Student en modo supervisado, si lo hubo.
+    pub student_review: Option<StudentReviewRow>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
 }
@@ -157,7 +159,7 @@ const TASK_COLUMNS: &str = "id, plan_id, project_id, seq, title, description, fi
     complexity, depends_on, status, status_reason, cycles, profile, model, cost_micros, \
     extra_budget_micros, commit, changed_paths, cancel_requested, started_at, finished_at, \
     tokens_read, tokens_written, program_ms, checks_ms, review_ms, integrate_ms, max_cycles, \
-    split_requested, split_hint, split_from, student_tried, profile_override";
+    split_requested, split_hint, split_from, student_tried, profile_override, student_review";
 
 fn strings(v: serde_json::Value) -> Vec<String> {
     serde_json::from_value(v).unwrap_or_default()
@@ -175,6 +177,7 @@ pub fn task_status(s: &str) -> TaskStatus {
         "cancelled" => TaskStatus::Cancelled,
         "skipped" => TaskStatus::Skipped,
         "split" => TaskStatus::Split,
+        "awaiting_review" => TaskStatus::AwaitingReview,
         _ => TaskStatus::Unspecified,
     }
 }
@@ -216,6 +219,9 @@ impl TaskRow {
             split_hint: r.try_get("split_hint")?,
             split_from: r.try_get("split_from")?,
             student_tried: r.try_get("student_tried")?,
+            student_review: r
+                .try_get::<Option<serde_json::Value>, _>("student_review")?
+                .and_then(|v| serde_json::from_value(v).ok()),
             started_at: r.try_get("started_at")?,
             finished_at: r.try_get("finished_at")?,
         })
@@ -251,10 +257,111 @@ impl TaskRow {
             split_requested: self.split_requested,
             split_from: self.split_from.unwrap_or(0),
             student_tried: self.student_tried,
+            student_review: self.student_review.as_ref().map(StudentReviewRow::to_proto),
             started_at: self.started_at.map(timestamp),
             finished_at: self.finished_at.map(timestamp),
         }
     }
+}
+
+/// El trabajo del Student en modo supervisado (columna `student_review`).
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct StudentReviewRow {
+    /// El fichero que escribió y su contenido completo: aprobar es escribirlo
+    /// sobre main, comprobar e integrar, sin IA.
+    pub path: String,
+    pub content: String,
+    pub diff: String,
+    /// El veredicto del revisor.
+    pub review: String,
+    pub version: String,
+    /// Vacío mientras espera; `approved` o `rejected`.
+    #[serde(default)]
+    pub decision: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub decided_by: String,
+}
+
+impl StudentReviewRow {
+    pub fn to_proto(&self) -> myfactory_proto::code::v1::StudentReview {
+        myfactory_proto::code::v1::StudentReview {
+            path: self.path.clone(),
+            diff: self.diff.clone(),
+            review: self.review.clone(),
+            version: self.version.clone(),
+            decision: self.decision.clone(),
+            note: self.note.clone(),
+            decided_by: self.decided_by.clone(),
+        }
+    }
+
+    pub fn approved(&self) -> bool {
+        self.decision == "approved"
+    }
+}
+
+/// El Student pasó el verificador en modo supervisado: la tarea espera a una
+/// persona con su trabajo guardado.
+pub async fn await_review(pool: &PgPool, id: Uuid, review: &StudentReviewRow) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tasks SET status = 'awaiting_review', \
+         status_reason = 'El Student pasó el verificador: espera tu revisión', \
+         student_review = $2 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(serde_json::to_value(review).unwrap_or_default())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// La persona decide sobre el trabajo del Student: la tarea vuelve a la cola
+/// con la decisión guardada. `false` si no estaba esperando revisión.
+pub async fn decide_student(
+    pool: &PgPool,
+    id: Uuid,
+    approve: bool,
+    note: &str,
+    by: &str,
+) -> sqlx::Result<bool> {
+    let (decision, reason) = if approve {
+        (
+            "approved",
+            "Student aprobado: se comprueba sobre main y se integra",
+        )
+    } else {
+        ("rejected", "Student rechazado: la programa Claude")
+    };
+    let r = sqlx::query(
+        "UPDATE tasks SET status = 'queued', status_reason = $5, queued_at = now(), \
+         student_review = student_review || jsonb_build_object('decision', $2::text, \
+                                                                'note', $3::text, 'decided_by', $4::text) \
+         WHERE id = $1 AND status = 'awaiting_review' AND student_review IS NOT NULL",
+    )
+    .bind(id)
+    .bind(decision)
+    .bind(note)
+    .bind(by)
+    .bind(reason)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// Lo aprobado del Student ya no pasa sobre el main de ahora: se olvida la
+/// aprobación y la tarea sigue como rechazada (la programa Claude).
+pub async fn student_stale(pool: &PgPool, id: Uuid, why: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE tasks SET student_review = student_review || \
+         jsonb_build_object('decision', 'rejected', 'note', $2::text) WHERE id = $1",
+    )
+    .bind(id)
+    .bind(why)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Tiempo de cada etapa de una tarea, sumando sus ciclos (milisegundos).
@@ -1213,7 +1320,8 @@ pub async fn finish_plans(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
     sqlx::query_scalar(
         "UPDATE plans p SET status = 'done', updated_at = now() WHERE status IN ('running', 'paused') \
          AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.plan_id = p.id \
-                         AND (t.status IN ('queued', 'running', 'verifying') OR t.split_requested)) \
+                         AND (t.status IN ('queued', 'running', 'verifying', 'awaiting_review') \
+                              OR t.split_requested)) \
          RETURNING id",
     )
     .fetch_all(pool)

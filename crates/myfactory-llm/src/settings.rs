@@ -37,7 +37,7 @@ pub struct LlmSettings {
 }
 
 /// Permisos de un proyecto para los modelos propios.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Distill {
     /// Sus tareas integradas entran en el dataset.
     #[serde(default)]
@@ -45,6 +45,24 @@ pub struct Distill {
     /// El Student programa sus tareas `code_low`.
     #[serde(default)]
     pub use_student: bool,
+    /// Lo que el verificador aprueba al Student espera a que una persona lo
+    /// mire antes de integrarse. Encendido si no se dice.
+    #[serde(default = "yes")]
+    pub supervise: bool,
+}
+
+impl Default for Distill {
+    fn default() -> Self {
+        Self {
+            collect: false,
+            use_student: false,
+            supervise: true,
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Perfiles de menos a más capaz, para la subida de perfil. `local` es el

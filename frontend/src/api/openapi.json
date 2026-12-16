@@ -6483,6 +6483,64 @@
         }
       }
     },
+    "/api/tasks/{task_id}/student-review": {
+      "post": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Decide sobre el trabajo del Student de una tarea que espera revisión\n(modo supervisado). Aprobar: se comprueba sobre main y se integra sin IA.\nRechazar: la programa Claude, que lee la nota.",
+        "operationId": "review_student_task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentReviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeTask"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/validations/{validation_id}": {
       "get": {
         "tags": [
@@ -7037,10 +7095,21 @@
           },
           "status": {
             "type": "string",
-            "description": "proposed, queued, running, verifying, integrated, blocked, failed,\ncancelled, skipped o split (quebrada: la sustituyen sus subtareas)."
+            "description": "proposed, queued, running, verifying, integrated, blocked, failed,\ncancelled, skipped, split (quebrada: la sustituyen sus subtareas) o\nawaiting_review (el Student pasó el verificador: espera a una persona)."
           },
           "status_reason": {
             "type": "string"
+          },
+          "student_review": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StudentReview",
+                "description": "El trabajo del Student en modo supervisado, si lo hubo."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "student_tried": {
             "type": "boolean",
@@ -10344,6 +10413,63 @@
             "items": {
               "$ref": "#/components/schemas/Step"
             }
+          }
+        }
+      },
+      "StudentReview": {
+        "type": "object",
+        "description": "El trabajo del Student que esperó (o espera) a una persona.",
+        "required": [
+          "path",
+          "diff",
+          "review",
+          "version",
+          "decision",
+          "note",
+          "decided_by"
+        ],
+        "properties": {
+          "decided_by": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string",
+            "description": "Vacío mientras espera; approved o rejected."
+          },
+          "diff": {
+            "type": "string",
+            "description": "Su diff sobre main."
+          },
+          "note": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "El fichero que escribió."
+          },
+          "review": {
+            "type": "string",
+            "description": "El veredicto del revisor."
+          },
+          "version": {
+            "type": "string",
+            "description": "Versión del Student (m0001…)."
+          }
+        }
+      },
+      "StudentReviewIn": {
+        "type": "object",
+        "description": "La decisión sobre el trabajo del Student.",
+        "required": [
+          "approve"
+        ],
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string",
+            "description": "Por qué; al rechazar se lo lee Claude."
           }
         }
       },

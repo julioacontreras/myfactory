@@ -174,6 +174,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(code::retry_task))
         .routes(routes!(code::set_task_cycles))
         .routes(routes!(code::set_task_profile))
+        .routes(routes!(code::review_student_task))
         .routes(routes!(code::cancel_task))
         .routes(routes!(code::split_task))
         .routes(routes!(ship::start_ship, ship::list_ships))

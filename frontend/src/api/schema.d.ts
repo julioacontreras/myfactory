@@ -2061,6 +2061,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/{task_id}/student-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide sobre el trabajo del Student de una tarea que espera revisión
+         *     (modo supervisado). Aprobar: se comprueba sobre main y se integra sin IA.
+         *     Rechazar: la programa Claude, que lee la nota.
+         */
+        post: operations["review_student_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/validations/{validation_id}": {
         parameters: {
             query?: never;
@@ -2279,10 +2300,12 @@ export interface components {
             started_at?: string | null;
             /**
              * @description proposed, queued, running, verifying, integrated, blocked, failed,
-             *     cancelled, skipped o split (quebrada: la sustituyen sus subtareas).
+             *     cancelled, skipped, split (quebrada: la sustituyen sus subtareas) o
+             *     awaiting_review (el Student pasó el verificador: espera a una persona).
              */
             status: string;
             status_reason: string;
+            student_review?: components["schemas"]["StudentReview"] | null;
             /**
              * @description El Student programó algún ciclo; si `profile` no es `local`, la
              *     terminó Claude tras subir de perfil.
@@ -3456,6 +3479,27 @@ export interface components {
             /** Format: int64 */
             next_before_id?: number | null;
             steps: components["schemas"]["Step"][];
+        };
+        /** @description El trabajo del Student que esperó (o espera) a una persona. */
+        StudentReview: {
+            decided_by: string;
+            /** @description Vacío mientras espera; approved o rejected. */
+            decision: string;
+            /** @description Su diff sobre main. */
+            diff: string;
+            note: string;
+            /** @description El fichero que escribió. */
+            path: string;
+            /** @description El veredicto del revisor. */
+            review: string;
+            /** @description Versión del Student (m0001…). */
+            version: string;
+        };
+        /** @description La decisión sobre el trabajo del Student. */
+        StudentReviewIn: {
+            approve: boolean;
+            /** @description Por qué; al rechazar se lo lee Claude. */
+            note?: string;
         };
         /** @description Propuesta de tablas para un módulo. */
         TableLinks: {
@@ -7997,6 +8041,47 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeTask"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    review_student_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudentReviewIn"];
+            };
+        };
         responses: {
             200: {
                 headers: {

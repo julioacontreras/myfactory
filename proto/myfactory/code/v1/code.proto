@@ -48,6 +48,10 @@ service CodeService {
   // terminado; vacío = el que toca por sus ajustes. Si está en marcha, cuenta
   // desde el ciclo siguiente.
   rpc SetTaskProfile(SetTaskProfileRequest) returns (Task);
+  // Decide sobre el trabajo del Student de una tarea en awaiting_review.
+  // Aprobar: vuelve a la cola, se comprueba sobre main y se integra sin IA.
+  // Rechazar: vuelve a la cola y la programa Claude.
+  rpc ReviewStudentTask(ReviewStudentTaskRequest) returns (Task);
   // Salud de la fábrica: disco y memoria del sandbox, builds en marcha,
   // tareas esperando recursos y bloqueadas por la máquina, y la última
   // limpieza.
@@ -85,6 +89,18 @@ enum TaskStatus {
   TASK_STATUS_CANCELLED = 8;
   TASK_STATUS_SKIPPED = 9;      // no aprobada
   TASK_STATUS_SPLIT = 10;       // quebrada: la sustituyen sus subtareas
+  TASK_STATUS_AWAITING_REVIEW = 11; // el Student pasó el verificador: espera a una persona
+}
+
+// El trabajo del Student en modo supervisado (distill.supervise).
+message StudentReview {
+  string path = 1;                        // el fichero que escribió
+  string diff = 2;                        // su diff sobre main
+  string review = 3;                      // el veredicto del revisor
+  string version = 4;                     // versión del Student (m0001…)
+  string decision = 5;                    // vacío = espera; approved o rejected
+  string note = 6;                        // lo que dijo la persona al decidir
+  string decided_by = 7;
 }
 
 message Task {
@@ -119,6 +135,7 @@ message Task {
   int32 split_from = 28;                  // seq de la tarea de la que sale; 0 = ninguna
   bool student_tried = 29;                // el Student programó algún ciclo (modelos propios)
   string profile_override = 30;           // perfil elegido a mano para programarla; vacío = el de los ajustes
+  StudentReview student_review = 31;      // el trabajo del Student en modo supervisado, si lo hubo
 }
 
 message Plan {
@@ -194,6 +211,13 @@ message SetTaskProfileRequest {
   string task_id = 1;
   string profile = 2;  // fast, standard, deep...; vacío = el de los ajustes
   string requested_by = 3;
+}
+
+message ReviewStudentTaskRequest {
+  string task_id = 1;
+  bool approve = 2;
+  string note = 3;     // por qué, sobre todo al rechazar: se lo lee Claude
+  string requested_by = 4;
 }
 
 message CancelTaskRequest {

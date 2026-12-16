@@ -9,7 +9,7 @@ use myfactory_proto::memory::v1 as mem;
 use crate::error::{ApiResult, ErrorBody};
 use crate::models::{
     ApproveIn, CodePlan, CodePlanList, CodeTask, CreatePlanIn, CyclesIn, FactoryHealth,
-    FreedMemory, ProfileIn, RetryIn, SplitIn,
+    FreedMemory, ProfileIn, RetryIn, SplitIn, StudentReviewIn,
 };
 use crate::state::AppState;
 
@@ -295,6 +295,31 @@ pub async fn set_task_cycles(
         .set_task_cycles(code::SetTaskCyclesRequest {
             task_id,
             max_cycles: body.max_cycles,
+            requested_by: USER.into(),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(t.into()))
+}
+
+/// Decide sobre el trabajo del Student de una tarea que espera revisión
+/// (modo supervisado). Aprobar: se comprueba sobre main y se integra sin IA.
+/// Rechazar: la programa Claude, que lee la nota.
+#[utoipa::path(post, path = "/api/tasks/{task_id}/student-review", tag = TAG,
+    request_body = StudentReviewIn,
+    responses((status = 200, body = CodeTask), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
+pub async fn review_student_task(
+    State(s): State<AppState>,
+    Path(task_id): Path<String>,
+    Json(body): Json<StudentReviewIn>,
+) -> ApiResult<Json<CodeTask>> {
+    let t = s
+        .code
+        .clone()
+        .review_student_task(code::ReviewStudentTaskRequest {
+            task_id,
+            approve: body.approve,
+            note: body.note,
             requested_by: USER.into(),
         })
         .await?

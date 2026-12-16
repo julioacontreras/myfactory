@@ -42,6 +42,7 @@
   },
   "distill": {
     "collect": false,
-    "use_student": false
+    "use_student": false,
+    "supervise": true
   }
 }

@@ -9,6 +9,9 @@
 //!   Los intentos van a `failures` y la solución de Claude entra como
 //!   `teacher_correction`.
 //! - El `backfill` vuelve a armar los mismos ejemplos (ya estaban).
+//! - Supervisado: lo que el verificador aprueba al Student espera a una
+//!   persona. Aprobado, se integra sin IA; rechazado, lo programa Claude
+//!   leyendo el motivo.
 //!
 //! Necesita `TEST_DATABASE_URL`.
 
@@ -24,7 +27,7 @@ use myfactory_llm::scripted::{self, Scripted};
 use myfactory_llm::{Block, Role};
 use myfactory_proto::code::v1::{
     ApprovePlanRequest, BackfillExamplesRequest, CreatePlanRequest, GetPlanRequest, PlanStatus,
-    TaskStatus, code_service_client::CodeServiceClient,
+    ReviewStudentTaskRequest, Task, TaskStatus, code_service_client::CodeServiceClient,
 };
 use myfactory_proto::distill::v1::{
     ClaimJobRequest, CreateModelVersionRequest, ExampleStatus, FinishJobRequest,
@@ -197,16 +200,25 @@ async fn activate_a_version(d: &mut DistillServiceClient<Channel>) {
     .unwrap();
 }
 
-#[tokio::test]
-async fn student_programs_low_tasks_and_escalates_to_claude() {
-    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
-        return;
-    };
+/// Lo que monta [`setup`]: los tres servicios reales y un proyecto con el
+/// módulo `pedidos` y sus reglas aprobadas.
+struct Env {
+    _dir: tempfile::TempDir,
+    code: CodeServiceClient<Channel>,
+    code_ctx: Arc<myfactory_code::Ctx>,
+    distill: DistillServiceClient<Channel>,
+    claude: Arc<Scripted>,
+    local: Arc<Scripted>,
+    tracker: Arc<MemoryTracker>,
+    project_id: String,
+    module_id: String,
+}
+
+async fn setup(url: &str, supervise: bool) -> Env {
     let dir = tempfile::tempdir().unwrap();
 
     // myfactory-memory real.
-    let mem_pool = pool(&url, "memory_test").await;
+    let mem_pool = pool(url, "memory_test").await;
     myfactory_memory::MIGRATOR.run(&mem_pool).await.unwrap();
     let mem_ctx = Arc::new(myfactory_memory::Ctx {
         pool: mem_pool,
@@ -221,7 +233,7 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
     let mem = myfactory_rpc::uds::channel(&mem_socket).unwrap();
 
     // myfactory-distill real.
-    let distill_pool = pool(&url, "distill_test").await;
+    let distill_pool = pool(url, "distill_test").await;
     myfactory_distill::MIGRATOR
         .run(&distill_pool)
         .await
@@ -248,7 +260,7 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
     let claude = Arc::new(Scripted::new());
     let local = Arc::new(Scripted::new());
     let tracker = Arc::new(MemoryTracker::default());
-    let code_pool = pool(&url, "code_test").await;
+    let code_pool = pool(url, "code_test").await;
     myfactory_code::MIGRATOR.run(&code_pool).await.unwrap();
     let ctx = Arc::new(myfactory_code::Ctx {
         pool: code_pool,
@@ -273,7 +285,7 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
     let code_ctx = ctx.clone();
     tokio::spawn(async move { myfactory_code::serve(ctx, &s, std::future::pending()).await });
     wait_for(&socket).await;
-    let mut code = CodeServiceClient::new(myfactory_rpc::uds::channel(&socket).unwrap());
+    let code = CodeServiceClient::new(myfactory_rpc::uds::channel(&socket).unwrap());
 
     // Proyecto con un módulo `service` y sus reglas aprobadas.
     let p = ProjectServiceClient::new(mem.clone())
@@ -341,16 +353,47 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
         .await
         .unwrap();
 
-    // Permisos: sus tareas entrenan y el Student programa.
+    // Permisos: sus tareas entrenan, el Student programa y, si se pide, sus
+    // aprobados esperan a una persona.
     ProjectServiceClient::new(mem.clone())
         .update_llm_settings(UpdateLlmSettingsRequest {
             project_id: p.id.clone(),
             overrides: myfactory_rpc::json::json_to_struct(
-                &json!({"distill": {"collect": true, "use_student": true}}),
+                &json!({"distill": {"collect": true, "use_student": true, "supervise": supervise}}),
             ),
         })
         .await
         .unwrap();
+    Env {
+        _dir: dir,
+        code,
+        code_ctx,
+        distill,
+        claude,
+        local,
+        tracker,
+        project_id: p.id,
+        module_id: module.id,
+    }
+}
+
+#[tokio::test]
+async fn student_programs_low_tasks_and_escalates_to_claude() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        return;
+    };
+    let Env {
+        _dir,
+        mut code,
+        code_ctx,
+        mut distill,
+        claude,
+        local,
+        tracker,
+        project_id,
+        module_id,
+    } = setup(&url, false).await;
 
     // --- Guion ---------------------------------------------------------------
     claude.push(scripted::text(
@@ -407,9 +450,9 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
     // --- Flujo ---------------------------------------------------------------
     let plan = code
         .create_plan(CreatePlanRequest {
-            project_id: p.id.clone(),
+            project_id: project_id.clone(),
             requested_by: "test".into(),
-            module_id: module.id.clone(),
+            module_id: module_id.clone(),
             request: String::new(),
         })
         .await
@@ -506,7 +549,7 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
     for _ in 0..100 {
         examples = distill
             .list_examples(ListExamplesRequest {
-                project_id: p.id.clone(),
+                project_id: project_id.clone(),
                 with_text: true,
                 ..Default::default()
             })
@@ -532,7 +575,7 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
     assert!(confirm.output.contains("ConfirmOrder de Claude"));
     let failures = distill
         .list_failures(ListFailuresRequest {
-            project_id: p.id.clone(),
+            project_id: project_id.clone(),
             limit: 10,
         })
         .await
@@ -547,7 +590,7 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
     // salida en su fichero y las comprobaciones del sandbox.
     let case = |output: &str| myfactory_code::evaluate::Case {
         example_id: confirm.id.clone(),
-        project_id: p.id.clone(),
+        project_id: project_id.clone(),
         module: "pedidos".into(),
         operation: "confirm_order".into(),
         base_commit: confirm.base_commit.clone(),
@@ -575,7 +618,7 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
     // El backfill arma los mismos ejemplos: ya estaban.
     let r = code
         .backfill_examples(BackfillExamplesRequest {
-            project_id: p.id.clone(),
+            project_id: project_id.clone(),
         })
         .await
         .unwrap()
@@ -596,4 +639,211 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(summary.contains("0 nuevos, 2 ya estaban"), "{summary}");
+}
+
+/// Espera a que la tarea `seq` del plan cumpla `done`.
+async fn wait_task(
+    code: &mut CodeServiceClient<Channel>,
+    plan_id: &str,
+    seq: i32,
+    done: fn(&Task) -> bool,
+) -> Task {
+    let mut last = None;
+    for _ in 0..400 {
+        let p = code
+            .get_plan(GetPlanRequest {
+                plan_id: plan_id.into(),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        if let Some(t) = p.tasks.into_iter().find(|t| t.seq == seq) {
+            if done(&t) {
+                return t;
+            }
+            last = Some(t);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("la tarea {seq} no llegó: {last:#?}");
+}
+
+#[tokio::test]
+async fn supervised_student_waits_for_a_person() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        return;
+    };
+    let Env {
+        _dir,
+        mut code,
+        claude,
+        local,
+        tracker,
+        project_id,
+        module_id,
+        ..
+    } = setup(&url, true).await;
+
+    // La segunda depende de la primera: el guion va en orden.
+    claude.push(scripted::text(
+        OPUS,
+        &json!({"tasks": [
+            {"title": "Operación GetOrder",
+             "description": "Implementa GetOrder.",
+             "files": ["pedidos/src/ops/get_order.rs"],
+             "acceptance_criteria": ["cargo test pasa"],
+             "complexity": "low", "depends_on": []},
+            {"title": "Operación ConfirmOrder",
+             "description": "Implementa ConfirmOrder con R-002.",
+             "files": ["pedidos/src/ops/confirm_order.rs"],
+             "acceptance_criteria": ["cargo test pasa"],
+             "complexity": "low", "depends_on": [1]}
+        ]})
+        .to_string(),
+        50_000,
+    ));
+    local.push(scripted::text(
+        "student",
+        "// GetOrder del Student\npub async fn handle() {}",
+        0,
+    ));
+    claude.push(verdict(true, "Correcto"));
+    local.push(scripted::text(
+        "student",
+        "// ConfirmOrder del Student con r_002\npub async fn handle() {}",
+        0,
+    ));
+    claude.push(verdict(true, "Correcto"));
+    // Rechazada la del Student, Claude la programa.
+    claude.push(scripted::tool_calls(
+        SONNET,
+        &[(
+            "c",
+            "write_file",
+            json!({"path": "pedidos/src/ops/confirm_order.rs",
+                   "content": "// ConfirmOrder de Claude con r_002\npub async fn handle() {}\n"}),
+        )],
+        1_000,
+    ));
+    claude.push(scripted::text(SONNET, "ConfirmOrder hecha.", 1_000));
+    claude.push(verdict(true, "Correcto"));
+
+    let plan = code
+        .create_plan(CreatePlanRequest {
+            project_id: project_id.clone(),
+            requested_by: "test".into(),
+            module_id: module_id.clone(),
+            request: String::new(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    for _ in 0..400 {
+        let p = code
+            .get_plan(GetPlanRequest {
+                plan_id: plan.id.clone(),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        if p.status() != PlanStatus::Planning {
+            assert_eq!(p.status(), PlanStatus::Proposed, "{}", p.error);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    code.approve_plan(ApprovePlanRequest {
+        plan_id: plan.id.clone(),
+        approved_seqs: vec![],
+        approved_by: "test".into(),
+        max_cycles: Default::default(),
+    })
+    .await
+    .unwrap();
+
+    // 1. El Student pasa el verificador: espera, con su trabajo a la vista.
+    let t1 = wait_task(&mut code, &plan.id, 1, |t| {
+        t.status() == TaskStatus::AwaitingReview
+    })
+    .await;
+    let sr = t1.student_review.clone().unwrap();
+    assert_eq!(sr.path, "pedidos/src/ops/get_order.rs");
+    assert!(sr.diff.contains("GetOrder del Student"), "{}", sr.diff);
+    assert_eq!(sr.review, "Correcto");
+    assert_eq!(sr.decision, "");
+    assert!(t1.commit.is_empty(), "no se integró");
+
+    // Aprobada: se integra sin llamar a ningún modelo.
+    code.review_student_task(ReviewStudentTaskRequest {
+        task_id: t1.id.clone(),
+        approve: true,
+        note: String::new(),
+        requested_by: "ana".into(),
+    })
+    .await
+    .unwrap();
+    let t1 = wait_task(&mut code, &plan.id, 1, |t| {
+        t.status() == TaskStatus::Integrated
+    })
+    .await;
+    assert!(!t1.commit.is_empty());
+    assert_eq!(t1.profile, "local");
+    assert_eq!(t1.student_review.unwrap().decision, "approved");
+
+    // 2. La segunda también espera; rechazada, la programa Claude.
+    let t2 = wait_task(&mut code, &plan.id, 2, |t| {
+        t.status() == TaskStatus::AwaitingReview
+    })
+    .await;
+    // Una decisión sobre una tarea que no espera revisión se rechaza.
+    let err = code
+        .review_student_task(ReviewStudentTaskRequest {
+            task_id: t1.id.clone(),
+            approve: true,
+            note: String::new(),
+            requested_by: "ana".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+    code.review_student_task(ReviewStudentTaskRequest {
+        task_id: t2.id.clone(),
+        approve: false,
+        note: "No comprueba que el pedido exista".into(),
+        requested_by: "ana".into(),
+    })
+    .await
+    .unwrap();
+    let t2 = wait_task(&mut code, &plan.id, 2, |t| {
+        t.status() == TaskStatus::Integrated
+    })
+    .await;
+    assert_eq!(t2.profile, "standard", "la terminó Claude");
+    let sr = t2.student_review.unwrap();
+    assert_eq!(sr.decision, "rejected");
+    assert!(
+        sr.diff.contains("ConfirmOrder del Student"),
+        "el intento sigue guardado"
+    );
+    assert_eq!(claude.remaining(), 0, "se usó todo el guion de Claude");
+    assert_eq!(local.remaining(), 0, "el Student no repitió");
+    // Claude leyó el motivo del rechazo.
+    let seen = format!("{:?}", claude.requests.lock().unwrap());
+    assert!(seen.contains("No comprueba que el pedido exista"));
+
+    let actions: Vec<String> = tracker
+        .steps
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.action.clone())
+        .collect();
+    for a in [
+        "task.awaiting_review",
+        "task.student_review",
+        "task.student_apply",
+    ] {
+        assert!(actions.iter().any(|x| x == a), "falta {a}: {actions:?}");
+    }
 }

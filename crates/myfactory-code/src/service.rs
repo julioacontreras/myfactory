@@ -8,8 +8,8 @@ use myfactory_proto::code::v1::{
     ApprovePlanRequest, BackfillExamplesRequest, BackfillExamplesResponse, CancelTaskRequest,
     CreatePlanRequest, FreeMemoryRequest, FreeMemoryResponse, GetHealthRequest, GetPlanRequest,
     Health, ListPlansRequest, ListPlansResponse, PausePlanRequest, Plan, ResumePlanRequest,
-    RetryTaskRequest, SetTaskCyclesRequest, SetTaskProfileRequest, SplitTaskRequest,
-    StartTaskRequest, StopPlanRequest, Task, code_service_server::CodeService,
+    RetryTaskRequest, ReviewStudentTaskRequest, SetTaskCyclesRequest, SetTaskProfileRequest,
+    SplitTaskRequest, StartTaskRequest, StopPlanRequest, Task, code_service_server::CodeService,
 };
 use myfactory_proto::memory::v1::{
     GetLlmSettingsRequest, GetModuleRequest, GetProjectRequest, ListFilesRequest, ModuleKind,
@@ -703,6 +703,44 @@ impl CodeService for Coder {
                 },
                 who(&req.requested_by)
             ),
+        )
+        .await;
+        Ok(Response::new(self.task(id).await?.to_proto()))
+    }
+
+    async fn review_student_task(
+        &self,
+        request: Request<ReviewStudentTaskRequest>,
+    ) -> Result<Response<Task>, Status> {
+        let req = request.into_inner();
+        let id = uuid(&req.task_id, "task_id")?;
+        let task = self.task(id).await?;
+        let note = req.note.trim();
+        let by = who(&req.requested_by);
+        if !store::decide_student(&self.ctx.pool, id, req.approve, note, &by)
+            .await
+            .map_err(db)?
+        {
+            return Err(Status::failed_precondition(format!(
+                "la tarea {} no espera revisión del Student (está {})",
+                task.seq, task.status
+            )));
+        }
+        let what = if req.approve {
+            "aprobó el trabajo del Student: se comprueba sobre main y se integra"
+        } else {
+            "rechazó el trabajo del Student: la programa Claude"
+        };
+        self.step(
+            &task.project_id.to_string(),
+            &task.id.to_string(),
+            "task.student_review",
+            StepStatus::Progress,
+            if note.is_empty() {
+                format!("Tarea {}: {by} {what}", task.seq)
+            } else {
+                format!("Tarea {}: {by} {what}. Motivo: {note}", task.seq)
+            },
         )
         .await;
         Ok(Response::new(self.task(id).await?.to_proto()))

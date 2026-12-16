@@ -1084,6 +1084,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     let mut student_run: Option<student::Run> = None;
     if task.complexity == "low"
         && task.profile_override.is_empty()
+        && task.student_review.is_none()
         && from_rules
         && settings.distill.use_student
         && ctx.providers.get("local").is_some()
@@ -1195,6 +1196,37 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             agents::push_user_text(&mut conversation, note.clone());
             brief.push_str("\n\n");
             brief.push_str(&note);
+        }
+        // Modo supervisado: la persona ya decidió sobre el trabajo del Student.
+        if let Some(sr) = task.student_review.as_ref() {
+            if sr.approved() {
+                if let Some(r) =
+                    apply_student(ctx, &task, &plan, &settings, &purpose, &wt.id, &mut tools_ctx, &rule_ids, sr)
+                        .await?
+                {
+                    return Ok(r);
+                }
+                // Ya no pasa sobre main: Claude parte de ese fichero.
+                agents::push_user_text(
+                    &mut conversation,
+                    format!(
+                        "El fichero {} lo escribió el Student y una persona lo aprobó, pero ya no \
+                         pasa las comprobaciones sobre el main de ahora. Está escrito en el \
+                         worktree: corrígelo.",
+                        sr.path
+                    ),
+                );
+            } else if sr.decision == "rejected" && !sr.note.trim().is_empty() {
+                agents::push_user_text(
+                    &mut conversation,
+                    format!(
+                        "Una persona rechazó la versión del Student de esta tarea ({}). Su \
+                         motivo: {}",
+                        sr.path,
+                        sr.note.trim()
+                    ),
+                );
+            }
         }
         let mut cycle = 0u32;
         loop {
@@ -1454,6 +1486,40 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                         }
                         Err(e) => return Err(e.into()),
                     };
+                    if review.approved
+                        && choice.profile == LOCAL_PROFILE
+                        && settings.distill.supervise
+                        && let Some(run) = &student_run
+                    {
+                        let content = std::fs::read_to_string(
+                            tools_ctx.workspace.root().join(&run.path),
+                        )
+                        .unwrap_or_default();
+                        let sr = store::StudentReviewRow {
+                            path: run.path.clone(),
+                            content,
+                            diff: diff.clone(),
+                            review: review.summary.clone(),
+                            version: run.version.clone(),
+                            ..Default::default()
+                        };
+                        store::await_review(&ctx.pool, task.id, &sr).await?;
+                        record(
+                            ctx,
+                            &project,
+                            &job,
+                            "task.awaiting_review",
+                            StepStatus::Progress,
+                            format!(
+                                "El Student ({}) pasó el verificador en el ciclo {cycle}: \
+                                 espera tu revisión antes de integrarse. Revisor: {}",
+                                run.version, review.summary
+                            ),
+                            "",
+                        )
+                        .await;
+                        return Ok(Outcome::Stopped);
+                    }
                     if review.approved {
                         let stage = std::time::Instant::now();
                         let r = integrate(ctx, &task, &wt.id, &summary, &changed).await;
@@ -1588,6 +1654,108 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         Err(e) => tracing::error!(error = %e, "no se pudo devolver la tarea a pendiente"),
     }
     outcome.map(|_| ())
+}
+
+/// Escribe sobre main el trabajo del Student que una persona aprobó, lo
+/// comprueba y lo integra, sin IA. `None` si ya no pasa: se marca como
+/// rechazado y la tarea sigue con Claude.
+#[allow(clippy::too_many_arguments)]
+async fn apply_student(
+    ctx: &Arc<Ctx>,
+    task: &TaskRow,
+    plan: &PlanRow,
+    settings: &LlmSettings,
+    purpose: &str,
+    worktree_id: &str,
+    tools_ctx: &mut ToolCtx,
+    rule_ids: &[String],
+    sr: &store::StudentReviewRow,
+) -> anyhow::Result<Option<Outcome>> {
+    let (project, job) = (task.project_id.to_string(), task.id.to_string());
+    record(
+        ctx,
+        &project,
+        &job,
+        "task.student_apply",
+        StepStatus::Progress,
+        format!(
+            "Aprobado por {}: se escribe el trabajo del Student ({}) sobre main y se comprueba",
+            if sr.decided_by.is_empty() {
+                "una persona"
+            } else {
+                &sr.decided_by
+            },
+            sr.path
+        ),
+        "",
+    )
+    .await;
+    if let Err(e) = tools_ctx.workspace.write(&sr.path, &sr.content) {
+        anyhow::bail!("no se pudo escribir {}: {e:?}", sr.path);
+    }
+    store::set_task_status(&ctx.pool, task.id, "verifying", "").await?;
+    let stage = std::time::Instant::now();
+    let checks = tools_ctx.checks().await;
+    stage_time(ctx, task.id, store::Stage::Checks, stage).await;
+    if checks.out_of_disk() {
+        return back_to_queue(ctx, task, &checks.note).await.map(Some);
+    }
+    if checks.infra_error {
+        return block(ctx, task, &checks.note).await.map(Some);
+    }
+    let untested = rules::missing(tools_ctx.workspace.root(), &plan.module_name, rule_ids);
+    if checks.passed && untested.is_empty() {
+        let local = settings.choose_profile(purpose, LOCAL_PROFILE).ok();
+        if let Some(local) = &local {
+            store::set_task_model(&ctx.pool, task.id, &local.profile, &local.model).await?;
+        }
+        let changed = tools_ctx.workspace.changed();
+        let summary = format!(
+            "Programado por el Student ({}) y aprobado en revisión.",
+            sr.version
+        );
+        let stage = std::time::Instant::now();
+        let r = integrate(ctx, task, worktree_id, &summary, &changed).await;
+        stage_time(ctx, task.id, store::Stage::Integrate, stage).await;
+        if matches!(r, Ok(Outcome::Integrated))
+            && settings.distill.collect
+            && let Some(local) = &local
+        {
+            spawn_capture(
+                ctx,
+                task,
+                plan,
+                local,
+                task.cycles.max(1) as u32,
+                checks.render(),
+                sr.review.clone(),
+                Vec::new(),
+            );
+        }
+        return r.map(Some);
+    }
+    let why = if checks.passed {
+        format!("faltan tests de {}", untested.join(", "))
+    } else {
+        format!("fallan las comprobaciones: {}", checks.failures())
+    };
+    store::student_stale(
+        &ctx.pool,
+        task.id,
+        &format!("aprobado, pero sobre main {why}"),
+    )
+    .await?;
+    record(
+        ctx,
+        &project,
+        &job,
+        "task.student_stale",
+        StepStatus::Progress,
+        format!("Lo aprobado del Student ya no pasa sobre main ({why}): la programa Claude"),
+        "",
+    )
+    .await;
+    Ok(None)
 }
 
 /// Guarda la tarea integrada como ejemplo para los modelos propios, en

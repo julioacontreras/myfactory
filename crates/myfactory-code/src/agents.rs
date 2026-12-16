@@ -1104,6 +1104,7 @@ mod tests {
             split_from: None,
             student_tried: false,
             profile_override: String::new(),
+            student_review: None,
             started_at: None,
             finished_at: None,
         };
