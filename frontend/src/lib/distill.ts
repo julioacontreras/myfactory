@@ -34,6 +34,44 @@ export function benchmarkText(metrics: unknown): string {
   return `${b.passed} de ${b.cases} pasan (${pct} %) · ${b.compiled} compilan · ${secs} s por caso`;
 }
 
+/** Un punto del gráfico de evolución: una versión con benchmark. */
+export type EvolutionPoint = {
+  version: string;
+  trained: boolean;
+  active: boolean;
+  cases: number;
+  passed: number;
+  compiled: number;
+  /** Porcentajes sobre los casos del benchmark (0–100). */
+  passedPct: number;
+  compiledPct: number;
+};
+
+/** Las versiones con benchmark, de la más antigua a la más nueva. Las que
+ * no llegaron a evaluarse (fallidas, en curso) no tienen punto. */
+export function evolutionOf(
+  versions: { version: string; status: string; trained: boolean; metrics: unknown }[],
+): EvolutionPoint[] {
+  return versions
+    .flatMap((v) => {
+      const b = benchmarkOf(v.metrics);
+      if (!b || b.cases === 0) return [];
+      return [
+        {
+          version: v.version,
+          trained: v.trained,
+          active: v.status === "active",
+          cases: b.cases,
+          passed: b.passed,
+          compiled: b.compiled,
+          passedPct: (b.passed / b.cases) * 100,
+          compiledPct: (b.compiled / b.cases) * 100,
+        },
+      ];
+    })
+    .sort((a, b) => a.version.localeCompare(b.version));
+}
+
 /** Pérdida de entrenamiento y validación, si las hay. */
 export function lossText(metrics: unknown): string {
   const t = (metrics as { train?: { train_loss?: number; valid_loss?: number } } | null)?.train;

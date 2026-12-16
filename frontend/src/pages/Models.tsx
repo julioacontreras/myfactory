@@ -13,6 +13,7 @@ import {
   type DistillVersion,
   type LlmSettings,
 } from "../api/client";
+import { EvolutionChart } from "../components/EvolutionChart";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass, PageHeader } from "../components/ui";
 import { formatDate, shortCommit } from "../lib/format";
@@ -24,6 +25,7 @@ import {
   canActivate,
   countOf,
   distillSettings,
+  evolutionOf,
   lossText,
 } from "../lib/distill";
 
@@ -421,6 +423,14 @@ export function Models() {
                 actívala cuando la evaluación diga que sirve.
               </p>
             )}
+          </Card>
+
+          <Card title="Evolución">
+            <EvolutionChart points={evolutionOf(data.versions)} />
+            <p className="mt-2 text-xs text-muted">
+              Pasan: build, tests y test por regla en el sandbox. Los números de cada versión están en la tabla de
+              versiones.
+            </p>
           </Card>
 
           <Card

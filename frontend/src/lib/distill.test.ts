@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { benchmarkText, canActivate, countOf, distillSettings, lossText, modelShare, pct } from "./distill";
+import {
+  benchmarkText,
+  canActivate,
+  countOf,
+  distillSettings,
+  evolutionOf,
+  lossText,
+  modelShare,
+  pct,
+} from "./distill";
 
 describe("distill", () => {
   it("resume el benchmark", () => {
@@ -27,6 +36,19 @@ describe("distill", () => {
   it("lee los permisos del proyecto, apagados por defecto", () => {
     expect(distillSettings({})).toEqual({ collect: false, use_student: false });
     expect(distillSettings({ distill: { collect: true } })).toEqual({ collect: true, use_student: false });
+  });
+
+  it("ordena la evolución y salta las versiones sin benchmark", () => {
+    const bench = (passed: number, compiled: number) => ({ benchmark: { cases: 20, passed, compiled } });
+    const points = evolutionOf([
+      { version: "m0003", status: "evaluated", trained: true, metrics: bench(5, 10) },
+      { version: "m0002", status: "failed", trained: true, metrics: {} },
+      { version: "m0001", status: "active", trained: false, metrics: bench(10, 15) },
+      { version: "m0004", status: "evaluated", trained: true, metrics: { benchmark: { cases: 0 } } },
+    ]);
+    expect(points.map((p) => p.version)).toEqual(["m0001", "m0003"]);
+    expect(points[0]).toMatchObject({ active: true, trained: false, passedPct: 50, compiledPct: 75 });
+    expect(points[1]).toMatchObject({ active: false, passedPct: 25 });
   });
 });
 
