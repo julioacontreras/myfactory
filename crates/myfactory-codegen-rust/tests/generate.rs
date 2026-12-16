@@ -556,6 +556,30 @@ fn cargo_test(module: &str, files: &[File], extra_test: Option<&str>) {
     println!("{text}");
 }
 
+/// Los errores de negocio que cita el comentario de un paso están en ámbito
+/// y se ve cómo devolverlos: si no, quien lo rellena (el Student) escribe
+/// `BusinessError::X` sin importarlo y no compila.
+#[test]
+fn hook_errors_are_in_scope() {
+    let files = generate("shop-extra", &extra_rules()).unwrap_or_else(|e| panic!("{e}"));
+    let hook = files
+        .iter()
+        .find(|f| f.path == "shop-extra/src/ops/register_customer.rs")
+        .expect("el stub del paso call");
+    assert!(
+        hook.content
+            .contains("Puede terminar con: `return Err(BusinessError::EmailTaken.into())`."),
+        "{}",
+        hook.content
+    );
+    assert!(
+        hook.content
+            .contains("#[allow(unused_imports)]\nuse crate::generated::errors::BusinessError;\n"),
+        "{}",
+        hook.content
+    );
+}
+
 #[test]
 fn compiles_and_tests_pass() {
     if std::env::var("TEST_CARGO_BUILD").is_err() {

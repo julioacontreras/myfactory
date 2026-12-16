@@ -1151,7 +1151,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     // Intentos del Student rechazados (los corrige quien programe después).
     let mut student_failures: Vec<String> = Vec::new();
     let mut conversation = vec![Message::user_text(brief.clone())];
-    let deadline = tokio::time::Instant::now() + timeout;
+    let mut deadline = tokio::time::Instant::now() + timeout;
     let mut rejections = 0u32;
     // Por qué volvió al programador la última vez (para el motivo del bloqueo).
     let mut last_problem = String::new();
@@ -1593,10 +1593,11 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                     "",
                 )
                 .await;
-                // Los ciclos del Student no cuentan para quien sube: Claude
-                // empieza con todos los suyos.
+                // Los ciclos y el tiempo del Student no cuentan para quien
+                // sube: Claude empieza con todos los suyos.
                 if choice.profile == LOCAL_PROFILE {
                     max_cycles += cycle;
+                    deadline = tokio::time::Instant::now() + timeout;
                 }
                 choice = up;
                 store::set_task_model(&ctx.pool, task.id, &choice.profile, &choice.model).await?;
