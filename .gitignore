@@ -61,3 +61,4 @@ docs/
 
 # Modelos propios: datasets y adaptadores (MODELS_DIR)
 /models/
+.venv-trainer/
