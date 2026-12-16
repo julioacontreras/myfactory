@@ -55,7 +55,10 @@ function TicketLink({ ticket }: { ticket?: Ticket }) {
   }
   if (ticket.state === "deleted") {
     return (
-      <span title="Se borró en Jira" className="rounded bg-elevated px-1.5 py-0.5 font-mono text-xs text-muted line-through">
+      <span
+        title="Se borró en Jira"
+        className="rounded bg-elevated px-1.5 py-0.5 font-mono text-xs text-muted line-through"
+      >
         {ticket.issue_key}
       </span>
     );
@@ -82,7 +85,10 @@ function CyclesSelect({
   // Hasta 10 en la lista; si ya tenía más (el servicio admite 20), también.
   const max = Math.max(10, value);
   return (
-    <label className="flex items-center gap-1.5 text-xs text-muted" title="Ciclos programador → verificador que puede gastar antes de bloquearse">
+    <label
+      className="flex items-center gap-1.5 text-xs text-muted"
+      title="Ciclos programador → verificador que puede gastar antes de bloquearse"
+    >
       Ciclos
       <select
         className="rounded border border-line bg-surface px-1.5 py-1 text-sm text-fg"
@@ -116,7 +122,10 @@ function ProfileSelect({
   // Si el perfil elegido ya no está en los ajustes, se sigue mostrando.
   const all = value && !profiles.some((p) => p.name === value) ? [...profiles, { name: value, model: "" }] : profiles;
   return (
-    <label className="flex items-center gap-1.5 text-xs text-muted" title="Modelo con el que se programa la tarea; si la tarea va en marcha, cuenta desde el ciclo siguiente">
+    <label
+      className="flex items-center gap-1.5 text-xs text-muted"
+      title="Modelo con el que se programa la tarea; si la tarea va en marcha, cuenta desde el ciclo siguiente"
+    >
       Modelo
       <select
         className="rounded border border-line bg-surface px-1.5 py-1 text-sm text-fg"
@@ -191,19 +200,20 @@ function TaskRow({
   };
   return (
     <li className={`py-3 ${task.split_from != null ? "pl-6" : ""} ${task.status === "split" ? "opacity-60" : ""}`}>
-      <div className="flex items-start gap-3">
-        {selectable && (
-          <input
-            type="checkbox"
-            className="mt-1 accent-primary"
-            checked={selected}
-            onChange={onToggle}
-            aria-label={`Aprobar la tarea ${task.seq}`}
-          />
-        )}
-        <span className="mt-0.5 w-6 shrink-0 text-right font-mono text-xs text-muted">{task.seq}</span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col gap-2">
+        {/* 2 · título */}
+        <div className="flex items-start gap-3">
+          {selectable && (
+            <input
+              type="checkbox"
+              className="mt-1 accent-primary"
+              checked={selected}
+              onChange={onToggle}
+              aria-label={`Aprobar la tarea ${task.seq}`}
+            />
+          )}
+          <span className="mt-0.5 w-6 shrink-0 text-right font-mono text-xs text-muted">{task.seq}</span>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <button onClick={() => setOpen(!open)} className="text-left font-medium hover:underline">
               {task.title}
             </button>
@@ -214,12 +224,21 @@ function TaskRow({
                 {inProgress ? "Parando para quebrarla…" : "Quebrando…"}
               </span>
             )}
+          </div>
+        </div>
+        {/* 3 · información de la tarea */}
+        <div className={`min-w-0 space-y-0.5 ${selectable ? "pl-16" : "pl-9"}`}>
+          <div className="flex flex-wrap items-center gap-2">
             <TicketLink ticket={ticket} />
-            <span className="text-xs text-muted">Complejidad {COMPLEXITY_LABEL[task.complexity] ?? task.complexity}</span>
+            <span className="text-xs text-muted">
+              Complejidad {COMPLEXITY_LABEL[task.complexity] ?? task.complexity}
+            </span>
             {task.depends_on.length > 0 && (
               <span className="text-xs text-muted">· depende de {task.depends_on.join(", ")}</span>
             )}
-            {task.split_from != null && <span className="text-xs text-muted">· sale de la tarea {task.split_from}</span>}
+            {task.split_from != null && (
+              <span className="text-xs text-muted">· sale de la tarea {task.split_from}</span>
+            )}
           </div>
           <p className="mt-0.5 text-xs text-muted">
             {task.model && `${task.model} · `}
@@ -231,14 +250,22 @@ function TaskRow({
                 commit <span className="font-mono">{shortCommit(task.commit)}</span> ·{" "}
               </>
             )}
-            {task.finished_at ? formatDate(task.finished_at) : task.started_at ? `desde ${formatDate(task.started_at)}` : ""}
+            {task.finished_at
+              ? formatDate(task.finished_at)
+              : task.started_at
+                ? `desde ${formatDate(task.started_at)}`
+                : ""}
             {spent !== null && ` · ${task.finished_at ? "tardó" : "lleva"} ${formatSpan(spent)}`}
           </p>
           {stage && (
             <p className="mt-1 flex items-center gap-2 text-sm text-violet">
               <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-violet" />
               {stage.label}
-              {stage.since && <span className="text-xs text-muted">· {formatSpan(Math.max(0, (now - Date.parse(stage.since)) / 1000))}</span>}
+              {stage.since && (
+                <span className="text-xs text-muted">
+                  · {formatSpan(Math.max(0, (now - Date.parse(stage.since)) / 1000))}
+                </span>
+              )}
             </p>
           )}
           {stages.length > 0 && (
@@ -249,7 +276,9 @@ function TaskRow({
           )}
           {waiting.length > 0 && <p className="mt-1 text-xs text-muted">Espera a la tarea {waiting.join(", ")}.</p>}
           {task.status_reason && (
-            <p className={`mt-1 text-sm ${task.status === "blocked" ? "text-warn" : task.status === "failed" ? "text-danger" : "text-muted"}`}>
+            <p
+              className={`mt-1 text-sm ${task.status === "blocked" ? "text-warn" : task.status === "failed" ? "text-danger" : "text-muted"}`}
+            >
               {task.status_reason}
             </p>
           )}
@@ -320,7 +349,8 @@ function TaskRow({
           )}
           <ErrorText error={error} />
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        {/* ajustes (abajo) */}
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {canSetProfile(task) && profiles.length > 0 && (
             <ProfileSelect
               value={task.profile_override}
@@ -423,7 +453,10 @@ export function CodePlanPanel({
   const progress =
     planningProgress(plan, steps, previousPlanning, now) ?? (taskBar && { ...taskBar, label: barLabel(taskBar.label) });
   const timings = tasks.some((t) => t.finished_at) || plan.planning_seconds > 0 ? planTimings(plan) : null;
-  const counts = tasks.reduce<Record<string, number>>((acc, t) => ({ ...acc, [t.status]: (acc[t.status] ?? 0) + 1 }), {});
+  const counts = tasks.reduce<Record<string, number>>(
+    (acc, t) => ({ ...acc, [t.status]: (acc[t.status] ?? 0) + 1 }),
+    {},
+  );
 
   // Perfiles del proyecto (sin el local, que es el Student) para elegir modelo.
   const [profiles, setProfiles] = useState<{ name: string; model: string }[]>([]);
@@ -431,7 +464,9 @@ export function CodePlanPanel({
     api
       .getLlmSettings(projectId)
       .then((s) => {
-        const eff = s.effective as { profiles?: Record<string, { model?: string }> };
+        const eff = s.effective as {
+          profiles?: Record<string, { model?: string }>;
+        };
         setProfiles(
           Object.entries(eff.profiles ?? {})
             .filter(([name]) => name !== "local")
@@ -497,9 +532,7 @@ export function CodePlanPanel({
     setError(null);
     try {
       // Solo los ciclos que cambian respecto al proyecto, de las aprobadas.
-      const chosen = Object.fromEntries(
-        [...cycles].filter(([seq, n]) => selected.has(seq) && n !== defaultCycles),
-      );
+      const chosen = Object.fromEntries([...cycles].filter(([seq, n]) => selected.has(seq) && n !== defaultCycles));
       await api.approveCodePlan(plan.id, [...selected], chosen);
       onChanged();
     } catch (e) {
