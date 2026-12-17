@@ -48,8 +48,10 @@ Lo deja instalado como servicio de macOS: arranca con la sesión y toma las task
 Qué hace al terminar una task depende de cómo se arranque:
 
 - Sin más: un commit en la rama `jira/<CLAVE>` de cada repositorio cambiado (si se bloquea, un commit WIP). No sale nada del equipo.
-- `--push`: si terminó bien, pone los commits al día con `origin/develop` y los sube a `develop`. Si alguno choca, no se sube ninguno y la task queda en Blocked.
+- `--push`: si terminó bien, pone los commits al día con `origin/develop` y los sube a `develop`. Si alguno choca, no se sube ninguno y la task queda en Blocked. Antes de empezar comprueba que llega al remoto: si no (token caducado o sin permisos), la task pasa a Blocked sin que Claude Code trabaje.
 - `--deploy` (incluye `--push`): además despliega en dev cada repositorio que tenga `.github/workflows/deploy-develop.yml`, con `gh`: lanza el workflow (o sigue el que sale solo con el push) y espera a que termine, 30 minutos como mucho. Si el despliegue falla, la task queda en Blocked aunque el código ya esté en `develop`.
+
+Si Claude Code terminó bien y solo falló la subida o el despliegue, el trabajo no se pierde: el commit queda en la rama `jira/<CLAVE>` y el botón de la tarjeta pasa a «Reintentar subida». Al pulsarlo, el runner retoma esa rama y solo la sube y la despliega, sin volver a lanzar Claude Code. En el resto de bloqueos, «Reintentar» empieza de cero.
 
 Para subir y desplegar usa el `GITHUB_TOKEN` del proyecto (Ticket → Settings → GitHub); si el proyecto no lo tiene, `--github-https` hace que los remotos `git@github.com:` vayan por HTTPS con la cuenta de `gh` del equipo (el servicio no ve el agente de SSH de tu terminal, y sin una de las dos cosas el push falla con «Permission denied (publickey)»). `--base` cambia `develop` por otra rama (y el workflow, por `deploy-<rama>.yml`). `--allow` limita las carpetas en las que puede trabajar (por defecto, `$HOME`). El resultado, con lo que se subió y se desplegó, sale en la task y en el aviso de Telegram. El botón «Logs» de cada tarjeta enseña en directo lo que va haciendo: lo que dice Claude Code, las órdenes que ejecuta, los archivos que toca, y el commit, el push y el despliegue. Si el runner deja de dar señales 15 minutos, la task pasa a Blocked; desde el tablero se vuelve a poner en To do.
 
