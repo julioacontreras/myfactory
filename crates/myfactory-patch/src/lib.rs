@@ -155,8 +155,19 @@ fn find_fn<'f>(file: &'f File, name: &str) -> Option<&'f ItemFn> {
     fns(file).find(|f| f.sig.ident == name)
 }
 
+/// Lo que deja una función sin implementar: `OpError::NotImplemented` (las
+/// de un flujo y las de una api) o `Status::unimplemented` (las de un
+/// `service` sin flujo).
+const STUB_MARKS: [&str; 2] = ["NotImplemented", "unimplemented"];
+
 fn is_stub(f: &ItemFn) -> bool {
-    idents(&f.block).contains("NotImplemented")
+    let body = idents(&f.block);
+    STUB_MARKS.iter().any(|m| body.contains(*m))
+}
+
+/// Cuántas marcas de función sin implementar hay en un texto.
+pub fn stub_marks(text: &str) -> usize {
+    STUB_MARKS.iter().map(|m| text.matches(m).count()).sum()
 }
 
 fn is_test_mod(item: &Item) -> bool {
@@ -504,6 +515,57 @@ pub fn same_items(a: &str, b: &str) -> Result<(), String> {
     Ok(())
 }
 
+// --- Cuándo programa el Patch Student --------------------------------------
+
+/// ¿Aparece `name` como palabra entera (no dentro de otro identificador)?
+fn names(text: &str, name: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(name).any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + name.len()..].chars().next();
+        !before.is_some_and(ident) && !after.is_some_and(ident)
+    })
+}
+
+/// ¿Piden los criterios de aceptación tests nuevos? «`cargo test` pasa» no
+/// cuenta: eso lo cumple cualquier cambio que no rompa nada.
+pub fn asks_for_tests(task: &str) -> bool {
+    let Some((_, acceptance)) = task.split_once("Criterios de aceptación:") else {
+        return false;
+    };
+    acceptance
+        .lines()
+        .map(|l| l.trim().to_lowercase())
+        .filter(|l| l.starts_with('-'))
+        .any(|l| l.contains("test") && !l.contains("cargo test"))
+}
+
+/// La función que rellena el Patch Student en esta tarea, o por qué la
+/// tarea no es para él. `input` es la entrada de `build_input` (se mira su
+/// `# Tarea`) y `current` el fichero tal como está.
+pub fn eligible(input: &str, current: &str) -> Result<String, String> {
+    let task = sections(input)
+        .into_iter()
+        .find(|(h, _)| h.starts_with("Tarea"))
+        .map(|(h, b)| format!("{h}\n{b}"))
+        .unwrap_or_default();
+    if asks_for_tests(&task) {
+        return Err("los criterios de aceptación piden tests y el Student no los escribe".into());
+    }
+    let named: Vec<String> = stubs(current)?
+        .into_iter()
+        .filter(|f| names(&task, f))
+        .collect();
+    match named.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err("la tarea no nombra ninguna función pendiente del fichero".into()),
+        many => Err(format!(
+            "la tarea nombra varias funciones pendientes ({}): el Student rellena una",
+            many.join(", ")
+        )),
+    }
+}
+
 // --- La entrada -------------------------------------------------------------
 
 /// Las secciones `# …` de una entrada de `build_input`, en orden.
@@ -768,6 +830,14 @@ mod tests {
 "#;
 
     #[test]
+    fn a_service_stub_is_a_stub_too() {
+        let s = "pub async fn handle(state: &AppState, request: Req) -> Result<Resp, Status> {\n    let _ = (state, request);\n    Err(Status::unimplemented(\"GetOrder todavía no está implementada\"))\n}\n";
+        assert_eq!(stubs(s).unwrap(), ["handle"]);
+        assert_eq!(stub_marks(s), 1);
+        assert_eq!(stub_marks("Err(OpError::NotImplemented(x))"), 1);
+    }
+
+    #[test]
     fn finds_stubs_and_targets() {
         assert_eq!(stubs(STUB).unwrap(), ["check", "total"]);
         assert_eq!(targets(STUB, TEACHER).unwrap(), ["check", "total"]);
@@ -839,6 +909,29 @@ mod tests {
         assert!(err("pub struct X;\nfn total() {}").contains("sobra: pub struct X;"));
         assert!(err("fn total() { todo!() }").contains("sin implementar"));
         assert!(err("fn total() { Err(OpError::NotImplemented(x)) }").contains("sin implementar"));
+    }
+
+    #[test]
+    fn eligible_tasks_name_one_stub_and_ask_for_no_tests() {
+        let input = |task: &str| format!("# Tarea\n{task}\n\n# Fichero\nx\n");
+        let ok = input(
+            "Implementa `total`.\n\nCriterios de aceptación:\n- total suma\n- `cargo test` pasa",
+        );
+        assert_eq!(eligible(&ok, STUB).unwrap(), "total");
+        let tests = input(
+            "Implementa `total`.\n\nCriterios de aceptación:\n- Un test r_001_... comprueba la suma",
+        );
+        assert!(eligible(&tests, STUB).unwrap_err().contains("piden tests"));
+        let both = input("Implementa `check` y `total`.");
+        assert!(eligible(&both, STUB).unwrap_err().contains("check, total"));
+        assert!(
+            eligible(&input("Implementa `totals`."), STUB)
+                .unwrap_err()
+                .contains("no nombra")
+        );
+        assert!(!asks_for_tests(
+            "Criterios de aceptación:\n- cargo build y cargo test pasan"
+        ));
     }
 
     #[test]

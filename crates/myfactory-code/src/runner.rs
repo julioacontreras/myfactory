@@ -439,6 +439,9 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             .clone()
             .unwrap_or(serde_json::Value::Null);
         let choice = settings.choose("plan")?;
+        // Con el Student, la implementación y los tests van en tareas
+        // distintas (docs/patch-student.md).
+        let student = settings.distill.use_student;
         let mut caller = Caller {
             ctx: ctx.clone(),
             project_id: plan.project_id,
@@ -449,12 +452,12 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
         };
         let (system, prompt) = if change {
             (
-                agents::CHANGE_SYSTEM,
+                agents::CHANGE_SYSTEM.to_owned(),
                 agents::change_prompt(&plan.module_name, &plan.request, &files, &rules_context),
             )
         } else {
             (
-                agents::PLANNER_SYSTEM,
+                agents::planner_system(student),
                 agents::planner_prompt(
                     &plan.module_name,
                     &plan.plan_markdown,
@@ -485,7 +488,7 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             "",
         )
         .await;
-        let tasks = agents::plan(&mut caller, &choice, system, prompt, |_| Ok(())).await?;
+        let tasks = agents::plan(&mut caller, &choice, &system, prompt, |_| Ok(())).await?;
         agents::check_module_files(&tasks, &plan.module_name)
             .map_err(|e| CallError::Other(anyhow::anyhow!(e)))?;
         let tasks = match repair {
@@ -1080,7 +1083,10 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     };
     // El Student (perfil local): solo tareas bajas de un módulo con reglas
     // que tocan un único fichero de src/ops/, con el permiso del proyecto y
-    // una versión activa. Si algo falla al prepararlo, sigue como siempre.
+    // una versión activa. Si la versión es Patch Student (`fn`), además la
+    // tarea tiene que nombrar una sola función pendiente y no pedir tests
+    // (docs/patch-student.md). Si algo falla al prepararlo, sigue como
+    // siempre.
     let mut student_run: Option<student::Run> = None;
     if task.complexity == "low"
         && task.profile_override.is_empty()
@@ -1090,14 +1096,15 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         && ctx.providers.get("local").is_some()
         && let Some(op) = student::single_op(&plan.module_name, &task.files)
         && let Ok(local) = settings.choose_profile(&choice.purpose, LOCAL_PROFILE)
-        && let Some((version_id, version)) = student::active_version(ctx).await
+        && let Some(active) = student::active_version(ctx).await
     {
         let text = student::TaskText {
             title: task.title.clone(),
             description: task.description.clone(),
             acceptance: task.acceptance.clone(),
         };
-        match student::build_input(
+        let path = student::op_path(&plan.module_name, &op);
+        let built = student::build_input(
             ctx,
             &project,
             &wt.base_commit,
@@ -1106,47 +1113,77 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             &text,
             &op,
         )
-        .await
-        {
-            Ok((input, base)) => {
-                let path = student::op_path(&plan.module_name, &op);
-                record(
-                    ctx,
-                    &project,
-                    &job,
-                    "task.student",
-                    StepStatus::Progress,
-                    format!(
-                        "Programa el Student (versión {version}, {}): {path}",
-                        local.model
-                    ),
-                    "",
-                )
-                .await;
-                choice = local;
-                if let Err(e) =
-                    store::set_task_model(&ctx.pool, task.id, &choice.profile, &choice.model).await
-                {
-                    tracing::warn!(error = %e, "no se pudo guardar el modelo de la tarea");
-                }
-                if let Err(e) = store::set_student_tried(&ctx.pool, task.id).await {
-                    tracing::warn!(error = %e, "no se pudo marcar la tarea del Student");
-                }
-                student_run = Some(student::Run {
-                    op,
-                    path,
-                    model_version_id: version_id,
-                    version,
-                    input,
-                    base,
-                    last_output: String::new(),
-                    rejection: None,
-                    give_up: None,
-                });
-            }
+        .await;
+        // Patch Student: la función que rellena, su entrada y el fichero de
+        // partida. Las tareas que no son para él van con Claude.
+        let picked = match built {
             Err(e) => {
                 tracing::warn!(error = %e, task = %task.id, "no se pudo armar el contexto del Student");
+                None
             }
+            Ok((input, base)) if active.format == "fn" => {
+                let current = std::fs::read_to_string(tools_ctx.workspace.root().join(&path))
+                    .unwrap_or_default();
+                match student::pick_fn(&input, &current) {
+                    Ok((target, fn_input)) => Some((fn_input, base, target, current)),
+                    Err(why) => {
+                        record(
+                            ctx,
+                            &project,
+                            &job,
+                            "task.student_skip",
+                            StepStatus::Progress,
+                            format!("No la programa el Student: {why}"),
+                            "",
+                        )
+                        .await;
+                        None
+                    }
+                }
+            }
+            Ok((input, base)) => Some((input, base, String::new(), String::new())),
+        };
+        if let Some((input, base, target, current)) = picked {
+            let what = if target.is_empty() {
+                path.clone()
+            } else {
+                format!("`{target}` en {path}")
+            };
+            record(
+                ctx,
+                &project,
+                &job,
+                "task.student",
+                StepStatus::Progress,
+                format!(
+                    "Programa el Student (versión {}, {}): {what}",
+                    active.version, local.model
+                ),
+                "",
+            )
+            .await;
+            choice = local;
+            if let Err(e) =
+                store::set_task_model(&ctx.pool, task.id, &choice.profile, &choice.model).await
+            {
+                tracing::warn!(error = %e, "no se pudo guardar el modelo de la tarea");
+            }
+            if let Err(e) = store::set_student_tried(&ctx.pool, task.id).await {
+                tracing::warn!(error = %e, "no se pudo marcar la tarea del Student");
+            }
+            student_run = Some(student::Run {
+                op,
+                path,
+                model_version_id: active.id,
+                version: active.version,
+                input,
+                base,
+                last_output: String::new(),
+                rejection: None,
+                give_up: None,
+                target,
+                current,
+            });
         }
     }
     // Intentos del Student rechazados (los corrige quien programe después).

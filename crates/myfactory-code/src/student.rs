@@ -541,16 +541,27 @@ pub struct Answer {
     pub cut: bool,
 }
 
-/// Pide el fichero al Student. `previous` es su respuesta anterior y lo que
-/// se le contesta (los errores del build o el motivo del rechazo).
+/// Tope de tokens de la respuesta del Patch Student: una función.
+const FN_ANSWER_TOKENS: u32 = 1_500;
+
+/// Pide el código al Student: el fichero entero o, con `fn_mode` (Patch
+/// Student, docs/patch-student.md), la función. `previous` es su respuesta
+/// anterior y lo que se le contesta (los errores del build o el motivo del
+/// rechazo).
 pub async fn ask(
     caller: &mut Caller,
     choice: &Choice,
+    fn_mode: bool,
     input: &str,
     previous: Option<(&str, &str)>,
 ) -> Result<Answer, CallError> {
-    let mut req = Request::new(choice.model.clone(), SYSTEM);
-    req.max_tokens = MAX_ANSWER_TOKENS;
+    let system = if fn_mode {
+        myfactory_patch::SYSTEM_FN
+    } else {
+        SYSTEM
+    };
+    let mut req = Request::new(choice.model.clone(), system);
+    req.max_tokens = answer_tokens(fn_mode);
     req.repetition_penalty = Some(REPETITION_PENALTY);
     req.messages.push(Message::user_text(input));
     if let Some((answer, reply)) = previous {
@@ -559,15 +570,50 @@ pub async fn ask(
             role: myfactory_llm::Role::Assistant,
             content: vec![myfactory_llm::Block::Text(answer.to_owned())],
         });
-        req.messages.push(Message::user_text(format!(
-            "{reply}\n\nCorrígelo y responde otra vez con el fichero completo."
-        )));
+        let again = if fn_mode {
+            "Corrígelo y responde otra vez solo con la función (con sus `use` y auxiliares)."
+        } else {
+            "Corrígelo y responde otra vez con el fichero completo."
+        };
+        req.messages
+            .push(Message::user_text(format!("{reply}\n\n{again}")));
     }
     let r = caller.call(choice, req).await?;
+    let text = r.text();
     Ok(Answer {
-        file: file_from_answer(&r.text()),
+        file: if fn_mode {
+            myfactory_patch::answer_text(&text)
+        } else {
+            file_from_answer(&text)
+        },
         cut: r.stop_reason == myfactory_llm::StopReason::MaxTokens,
     })
+}
+
+fn answer_tokens(fn_mode: bool) -> u32 {
+    if fn_mode {
+        FN_ANSWER_TOKENS
+    } else {
+        MAX_ANSWER_TOKENS
+    }
+}
+
+/// Qué se le dice al runner cuando la respuesta del Patch Student no es una
+/// función que se pueda meter en el fichero.
+pub fn invalid_message(why: &str) -> String {
+    format!(
+        "La respuesta del Student no es una función que se pueda meter en el fichero ({why}): \
+         no se compila"
+    )
+}
+
+/// La función que rellena el Patch Student en esta tarea y su entrada, o
+/// por qué la tarea no es para él. `input` es la de [`build_input`] y
+/// `current` el fichero tal como está en el worktree.
+pub fn pick_fn(input: &str, current: &str) -> Result<(String, String), String> {
+    let target = myfactory_patch::eligible(input, current)?;
+    let fn_input = myfactory_patch::fn_input(input, current, &target)?;
+    Ok((target, fn_input))
 }
 
 /// Qué se le dice al runner cuando la respuesta del Student se cortó.
@@ -595,6 +641,9 @@ pub enum GiveUp {
     Cut,
     /// Al corregir devolvió el mismo fichero.
     Repeated,
+    /// Patch Student: dos respuestas que no son una función que se pueda
+    /// meter en el fichero.
+    Invalid,
 }
 
 impl GiveUp {
@@ -603,6 +652,7 @@ impl GiveUp {
         match self {
             GiveUp::Cut => "task.student_cut",
             GiveUp::Repeated => "task.student_repeated",
+            GiveUp::Invalid => "task.student_invalid",
         }
     }
 }
@@ -625,10 +675,25 @@ pub struct Run {
     /// Su última respuesta llegó al tope de tokens o repitió la anterior:
     /// no merece compilarse y la tarea pasa a Claude.
     pub give_up: Option<GiveUp>,
+    /// Patch Student: la función que rellena (vacío: el fichero entero).
+    pub target: String,
+    /// Patch Student: el fichero tal como estaba al empezar. Cada respuesta
+    /// se mete en él, no en la anterior.
+    pub current: String,
 }
 
-/// La versión activa del Student (id y nombre), si hay.
-pub async fn active_version(ctx: &Ctx) -> Option<(String, String)> {
+/// La versión activa del Student.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Active {
+    pub id: String,
+    pub version: String,
+    /// `file` o `fn`: el formato del dataset con el que aprendió, y por eso
+    /// cómo se le pide el código.
+    pub format: String,
+}
+
+/// La versión activa del Student, si hay.
+pub async fn active_version(ctx: &Ctx) -> Option<Active> {
     let client = ctx.distill.clone()?;
     match client
         .clone()
@@ -638,7 +703,11 @@ pub async fn active_version(ctx: &Ctx) -> Option<(String, String)> {
         Ok(r) => {
             let r = r.into_inner();
             let v = r.version.filter(|_| r.active)?;
-            Some((v.id, v.version))
+            Some(Active {
+                id: v.id,
+                version: v.version,
+                format: v.dataset_format,
+            })
         }
         Err(e) => {
             tracing::warn!(error = %e.message(), "myfactory-distill no responde: sin Student");
@@ -657,12 +726,15 @@ pub async fn program(
     run: &mut Run,
 ) -> Result<crate::agents::Attempt, CallError> {
     use crate::agents::Attempt;
+    if !run.target.is_empty() {
+        return program_fn(caller, choice, tools_ctx, run).await;
+    }
     let rejection = run.rejection.take();
     let previous = rejection
         .as_deref()
         .filter(|_| !run.last_output.is_empty())
         .map(|r| (run.last_output.as_str(), r));
-    let first = ask(caller, choice, &run.input, previous).await?;
+    let first = ask(caller, choice, false, &run.input, previous).await?;
     if previous.is_some_and(|(before, _)| repeats(&first.file, before)) {
         run.give_up = Some(GiveUp::Repeated);
         return Ok(Attempt::Done(REPEATED_MESSAGE.to_owned()));
@@ -683,7 +755,14 @@ pub async fn program(
         let mut errors = checks.render();
         crate::tools::truncate_bytes(&mut errors, 12_000);
         let reply = format!("El fichero no compila:\n\n{errors}");
-        let second = ask(caller, choice, &run.input, Some((&first.file, &reply))).await?;
+        let second = ask(
+            caller,
+            choice,
+            false,
+            &run.input,
+            Some((&first.file, &reply)),
+        )
+        .await?;
         if repeats(&second.file, &first.file) {
             run.give_up = Some(GiveUp::Repeated);
             return Ok(Attempt::Done(REPEATED_MESSAGE.to_owned()));
@@ -704,6 +783,129 @@ pub async fn program(
         "El Student ({}, versión {}) escribió {}",
         choice.model, run.version, run.path
     )))
+}
+
+/// Una respuesta del Patch Student que se deja: cortada, repetida o que no
+/// es una función.
+fn give_up(run: &mut Run, why: GiveUp, message: String) -> crate::agents::Attempt {
+    run.give_up = Some(why);
+    crate::agents::Attempt::Done(message)
+}
+
+/// Pide la función otra vez con `reply`. `None` si la respuesta se deja (y
+/// entonces `run.give_up` dice por qué).
+async fn ask_again(
+    caller: &mut Caller,
+    choice: &Choice,
+    run: &mut Run,
+    before: &str,
+    reply: &str,
+) -> Result<Result<Answer, crate::agents::Attempt>, CallError> {
+    let again = ask(caller, choice, true, &run.input, Some((before, reply))).await?;
+    if repeats(&again.file, before) {
+        return Ok(Err(give_up(run, GiveUp::Repeated, REPEATED_MESSAGE.into())));
+    }
+    run.last_output = again.file.clone();
+    if again.cut {
+        return Ok(Err(give_up(
+            run,
+            GiveUp::Cut,
+            cut_message(FN_ANSWER_TOKENS),
+        )));
+    }
+    Ok(Ok(again))
+}
+
+/// Un ciclo del Patch Student (docs/patch-student.md): pide la función, la
+/// valida (si no vale, una vez más sin compilar), la mete en el fichero y,
+/// si no compila, le devuelve los errores una vez. Como mucho tres
+/// llamadas al modelo y un build aquí; después siguen las comprobaciones de
+/// siempre.
+async fn program_fn(
+    caller: &mut Caller,
+    choice: &Choice,
+    tools_ctx: &mut crate::agents::ToolCtx,
+    run: &mut Run,
+) -> Result<crate::agents::Attempt, CallError> {
+    use crate::agents::Attempt;
+    let rejection = run.rejection.take();
+    let previous = rejection
+        .as_deref()
+        .filter(|_| !run.last_output.is_empty())
+        .map(|r| (run.last_output.clone(), r.to_owned()));
+    let first = ask(
+        caller,
+        choice,
+        true,
+        &run.input,
+        previous.as_ref().map(|(a, r)| (a.as_str(), r.as_str())),
+    )
+    .await?;
+    if previous
+        .as_ref()
+        .is_some_and(|(before, _)| repeats(&first.file, before))
+    {
+        return Ok(give_up(run, GiveUp::Repeated, REPEATED_MESSAGE.into()));
+    }
+    run.last_output = first.file.clone();
+    if first.cut {
+        return Ok(give_up(run, GiveUp::Cut, cut_message(FN_ANSWER_TOKENS)));
+    }
+
+    // La puerta gratis: que sea una función que se pueda meter.
+    let mut answer = first;
+    let mut frag = myfactory_patch::validate(&answer.file, &run.current, &run.target);
+    if let Err(why) = &frag {
+        let reply = format!("La respuesta no vale: {why}.");
+        answer = match ask_again(caller, choice, run, &answer.file, &reply).await? {
+            Ok(a) => a,
+            Err(stop) => return Ok(stop),
+        };
+        frag = myfactory_patch::validate(&answer.file, &run.current, &run.target);
+    }
+    let frag = match frag {
+        Ok(f) => f,
+        Err(why) => return Ok(give_up(run, GiveUp::Invalid, invalid_message(&why))),
+    };
+    if let Err(e) = write_fn(tools_ctx, run, &frag) {
+        return Ok(Attempt::Blocked(e));
+    }
+
+    let checks = tools_ctx.checks().await;
+    if !checks.passed && !checks.infra_error && !checks.out_of_disk() {
+        let mut errors = checks.render();
+        crate::tools::truncate_bytes(&mut errors, 12_000);
+        let reply = format!("Con tu función, el fichero no compila:\n\n{errors}");
+        let again = match ask_again(caller, choice, run, &answer.file, &reply).await? {
+            Ok(a) => a,
+            Err(stop) => return Ok(stop),
+        };
+        let frag = match myfactory_patch::validate(&again.file, &run.current, &run.target) {
+            Ok(f) => f,
+            Err(why) => return Ok(give_up(run, GiveUp::Invalid, invalid_message(&why))),
+        };
+        if let Err(e) = write_fn(tools_ctx, run, &frag) {
+            return Ok(Attempt::Blocked(e));
+        }
+    }
+    Ok(Attempt::Done(format!(
+        "El Student ({}, versión {}) escribió `{}` en {}",
+        choice.model, run.version, run.target, run.path
+    )))
+}
+
+/// Mete la función en el fichero de partida y lo escribe.
+fn write_fn(
+    tools_ctx: &mut crate::agents::ToolCtx,
+    run: &Run,
+    frag: &myfactory_patch::Fragment,
+) -> Result<(), String> {
+    let file = myfactory_patch::apply(&run.current, frag)?;
+    tools_ctx
+        .workspace
+        .write(&run.path, &file)
+        .map(|_| ())
+        .map_err(|e| format!("el Student no pudo escribir {}: {e}", run.path))
 }
 
 /// Guarda un intento rechazado del Student. Devuelve su id.

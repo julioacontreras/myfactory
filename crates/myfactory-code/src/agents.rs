@@ -64,6 +64,33 @@ tienen tests.
 - rules/, proto/ y src/generated/ del módulo no se tocan: no las pongas en `files`.
 - legacy/ solo sirve para entender un caso: no se copia ni se traduce línea a línea.";
 
+/// Lo que se añade al planificador si el proyecto usa el Student
+/// (`distill.use_student`; docs/patch-student.md): el Student solo rellena una
+/// función que sigue con `NotImplemented` y no escribe tests, así que la
+/// implementación y los tests van en tareas distintas.
+pub const STUDENT_PLANNING: &str = "Este proyecto usa el Student: un modelo local pequeño que \
+programa tareas `low` que rellenan una sola función de `src/ops/<op>.rs` cuya firma ya está \
+generada, sin escribir tests. Para que haga esa parte del trabajo:
+- Para cada operación con pasos `call`, una tarea `low` por función: «Implementa \
+`nombre_de_la_funcion` en <fichero>». Nombra solo esa función (entre comillas invertidas), \
+cita sus reglas y decisiones y dice qué tiene que hacer. Sus criterios de aceptación no piden \
+tests: dicen lo que hace la función y que `cargo build` y `cargo test` pasan.
+- Los tests de esas funciones (los r_001_..., d_001_... y los demás que pedirías) van en una \
+tarea aparte, `medium`, que depende de las de implementación y pone esos tests en sus \
+criterios. Puede agrupar los tests de una operación.
+- Las funciones de un mismo fichero tocan el mismo fichero: encadénalas con `depends_on`.
+- Lo demás (operaciones sin flujo, cambios en varios ficheros) se planifica como siempre.";
+
+/// El sistema del planificador del plan de un módulo, con el apartado del
+/// Student si el proyecto lo usa.
+pub fn planner_system(student: bool) -> String {
+    if student {
+        format!("{PLANNER_SYSTEM}\n\n{STUDENT_PLANNING}")
+    } else {
+        PLANNER_SYSTEM.to_owned()
+    }
+}
+
 /// Planificador de un cambio pedido con un prompt sobre un módulo que ya
 /// tiene código.
 pub const CHANGE_SYSTEM: &str = "Eres el planificador de una fábrica de software. Una persona \
@@ -1071,6 +1098,14 @@ pub async fn review_unchanged(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_student_section_only_with_the_student() {
+        assert_eq!(planner_system(false), PLANNER_SYSTEM);
+        let on = planner_system(true);
+        assert!(on.starts_with(PLANNER_SYSTEM));
+        assert!(on.contains("una tarea `low` por función"));
+    }
 
     #[test]
     fn split_prompt_lleva_la_tarea_el_motivo_y_la_indicacion() {

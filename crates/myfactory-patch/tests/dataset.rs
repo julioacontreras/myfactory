@@ -26,6 +26,8 @@ fn real_examples_round_trip() {
     let (mut examples, mut targets, mut derived, mut no_stub) = (0, 0, 0, 0);
     let (mut in_before, mut in_after) = (0usize, 0usize);
     let mut biggest = 0usize;
+    let mut eligible = 0usize;
+    let mut not_eligible: std::collections::BTreeMap<String, usize> = Default::default();
     let mut by_section: std::collections::BTreeMap<String, usize> = Default::default();
     let mut errors: Vec<String> = Vec::new();
     for line in &lines {
@@ -37,6 +39,14 @@ fn real_examples_round_trip() {
             no_stub += 1;
             continue;
         };
+        match myfactory_patch::eligible(input, &stub) {
+            Ok(_) => eligible += 1,
+            Err(why) => {
+                *not_eligible
+                    .entry(why.split(" (").next().unwrap_or("").to_owned())
+                    .or_default() += 1
+            }
+        }
         let ts = match myfactory_patch::targets(&stub, teacher) {
             Ok(t) => t,
             Err(e) => {
@@ -78,6 +88,10 @@ fn real_examples_round_trip() {
         in_before / derived.max(1),
         in_after / derived.max(1)
     );
+    eprintln!("elegibles para el Patch Student: {eligible} de {examples}");
+    for (why, n) in &not_eligible {
+        eprintln!("  no: {why}: {n}");
+    }
     for (h, n) in &by_section {
         eprintln!("  {h:30} {:>6} de media", n / derived.max(1));
     }

@@ -78,7 +78,7 @@ pub fn compiled(report: &CheckReport) -> bool {
 /// `NotImplemented` que la del Teacher compila y pasa los tests (el stub ya
 /// lo hacía), pero no hace la tarea: no cuenta como aprobada.
 pub fn implemented(output: &str, teacher: &str) -> bool {
-    let left = |s: &str| s.matches("NotImplemented").count();
+    let left = myfactory_patch::stub_marks;
     !output.trim().is_empty() && left(output) <= left(teacher)
 }
 
@@ -342,6 +342,9 @@ mod tests {
         assert!(implemented(teacher, teacher));
         assert!(implemented("fn a() { Ok(()) }\nfn b() { Ok(()) }", teacher));
         assert!(!implemented("  ", teacher));
+        // El stub de un `service` sin flujo.
+        let service = "fn handle() { Err(Status::unimplemented(\"x\")) }";
+        assert!(!implemented(service, "fn handle() { Ok(()) }"));
     }
 
     #[test]

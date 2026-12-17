@@ -150,8 +150,9 @@ async fn integrate(channel: Channel, project: &str, files: &[(String, String)]) 
     }
 }
 
-/// Una versión activa del Student en myfactory-distill.
-async fn activate_a_version(d: &mut DistillServiceClient<Channel>) {
+/// Una versión activa del Student en myfactory-distill, con un dataset de
+/// `format` (`file` o `fn`).
+async fn activate_a_version(d: &mut DistillServiceClient<Channel>, format: &str) {
     d.record_example(RecordExampleRequest {
         project_id: uuid::Uuid::now_v7().to_string(),
         module: "otro".into(),
@@ -163,9 +164,12 @@ async fn activate_a_version(d: &mut DistillServiceClient<Channel>) {
     })
     .await
     .unwrap();
-    d.freeze_dataset(FreezeDatasetRequest::default())
-        .await
-        .unwrap();
+    d.freeze_dataset(FreezeDatasetRequest {
+        format: format.into(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
     let m = d
         .create_model_version(CreateModelVersionRequest {
             train: false,
@@ -215,6 +219,10 @@ struct Env {
 }
 
 async fn setup(url: &str, supervise: bool) -> Env {
+    setup_format(url, supervise, "file").await
+}
+
+async fn setup_format(url: &str, supervise: bool, format: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
 
     // myfactory-memory real.
@@ -254,7 +262,7 @@ async fn setup(url: &str, supervise: bool) -> Env {
     wait_for(&distill_socket).await;
     let distill_channel = myfactory_rpc::uds::channel(&distill_socket).unwrap();
     let mut distill = DistillServiceClient::new(distill_channel.clone());
-    activate_a_version(&mut distill).await;
+    activate_a_version(&mut distill, format).await;
 
     // myfactory-code: Claude y el Student guionizados.
     let claude = Arc::new(Scripted::new());
@@ -1081,4 +1089,183 @@ async fn a_repeated_answer_goes_to_claude_without_compiling() {
     for a in ["task.student_repeated", "task.escalate"] {
         assert!(actions.iter().any(|x| x == a), "falta {a}: {actions:?}");
     }
+}
+
+/// La respuesta del planificador con `tasks`: va primero en la cola de
+/// Claude.
+fn plan_text(tasks: serde_json::Value) -> myfactory_llm::Response {
+    scripted::text(OPUS, &json!({ "tasks": tasks }).to_string(), 50_000)
+}
+
+/// Crea el plan (su respuesta ya está en la cola de Claude), lo aprueba y
+/// espera a que la primera tarea se integre.
+async fn run_one_task(
+    code: &mut CodeServiceClient<Channel>,
+    project_id: &str,
+    module_id: &str,
+) -> myfactory_proto::code::v1::Task {
+    let plan = code
+        .create_plan(CreatePlanRequest {
+            project_id: project_id.into(),
+            requested_by: "test".into(),
+            module_id: module_id.into(),
+            request: String::new(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    for _ in 0..400 {
+        let p = code
+            .get_plan(GetPlanRequest {
+                plan_id: plan.id.clone(),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        if p.status() != PlanStatus::Planning {
+            assert_eq!(p.status(), PlanStatus::Proposed, "{}", p.error);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    code.approve_plan(ApprovePlanRequest {
+        plan_id: plan.id.clone(),
+        approved_seqs: vec![],
+        approved_by: "test".into(),
+        max_cycles: Default::default(),
+    })
+    .await
+    .unwrap();
+    wait_task(code, &plan.id, 1, |t| {
+        matches!(
+            t.status(),
+            TaskStatus::Integrated | TaskStatus::Failed | TaskStatus::Blocked
+        )
+    })
+    .await
+}
+
+fn actions(tracker: &MemoryTracker) -> Vec<(String, String)> {
+    tracker
+        .steps
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| (s.action.clone(), s.message.clone()))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_patch_student_fills_one_function() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        return;
+    };
+    let Env {
+        _dir,
+        mut code,
+        claude,
+        local,
+        tracker,
+        project_id,
+        module_id,
+        ..
+    } = setup_format(&url, false, "fn").await;
+    claude.push(plan_text(
+        json!([{"title": "Implementa `handle` de GetOrder",
+                "description": "En pedidos/src/ops/get_order.rs, implementa `handle`.",
+                "files": ["pedidos/src/ops/get_order.rs"],
+                "acceptance_criteria": ["Devuelve el pedido", "`cargo test` pasa"],
+                "complexity": "low", "depends_on": []}]),
+    ));
+
+    // Primero responde algo que no es una función (se le contesta sin
+    // compilar); después, la función.
+    local.push(scripted::text("student", "pub struct Pedido;", 0));
+    local.push(scripted::text(
+        "student",
+        "```rust\npub async fn handle() {\n    // del Student\n    Ok(GetOrderResponse::default())\n}\n```",
+        0,
+    ));
+    claude.push(verdict(true, "Correcto"));
+    let t = run_one_task(&mut code, &project_id, &module_id).await;
+    assert_eq!(
+        t.status(),
+        TaskStatus::Integrated,
+        "{t:#?}\n{:#?}",
+        actions(&tracker)
+    );
+    assert_eq!(t.profile, "local", "la integró el Student");
+    assert_eq!(local.remaining(), 0);
+    let asked = local.requests.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[0].system, myfactory_patch::SYSTEM_FN);
+    assert_eq!(asked[0].max_tokens, 1_500);
+    let input = format!("{:?}", asked[0].messages);
+    assert!(input.contains("# Función a implementar"), "{input}");
+    let retry = format!("{:?}", asked[1].messages);
+    assert!(
+        retry.contains("solo se admiten líneas `use` y funciones"),
+        "{retry}"
+    );
+    assert_eq!(claude.remaining(), 0, "Claude solo revisó");
+    let steps = actions(&tracker);
+    assert!(
+        steps
+            .iter()
+            .any(|(a, m)| a == "task.student" && m.contains("`handle`")),
+        "{steps:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_that_asks_for_tests_is_not_for_the_patch_student() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        return;
+    };
+    let Env {
+        _dir,
+        mut code,
+        claude,
+        local,
+        tracker,
+        project_id,
+        module_id,
+        ..
+    } = setup_format(&url, false, "fn").await;
+    claude.push(plan_text(
+        json!([{"title": "Implementa `handle` de GetOrder",
+                "description": "En pedidos/src/ops/get_order.rs, implementa `handle`.",
+                "files": ["pedidos/src/ops/get_order.rs"],
+                "acceptance_criteria": ["Un test comprueba que lee el pedido", "`cargo test` pasa"],
+                "complexity": "low", "depends_on": []}]),
+    ));
+
+    claude.push(scripted::tool_calls(
+        SONNET,
+        &[(
+            "c",
+            "write_file",
+            json!({"path": "pedidos/src/ops/get_order.rs",
+                   "content": "// GetOrder de Claude\npub async fn handle() {}\n#[test]\nfn lee() {}\n"}),
+        )],
+        1_000,
+    ));
+    claude.push(scripted::text(SONNET, "GetOrder hecha.", 1_000));
+    claude.push(verdict(true, "Correcto"));
+    let t = run_one_task(&mut code, &project_id, &module_id).await;
+    assert_eq!(t.status(), TaskStatus::Integrated, "{t:#?}");
+    assert_eq!(t.profile, "standard", "la hizo Claude");
+    assert!(
+        local.requests.lock().unwrap().is_empty(),
+        "no se llamó al Student"
+    );
+    let steps = actions(&tracker);
+    assert!(
+        steps
+            .iter()
+            .any(|(a, m)| a == "task.student_skip" && m.contains("piden tests")),
+        "{steps:?}"
+    );
 }
