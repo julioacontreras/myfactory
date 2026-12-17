@@ -186,6 +186,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(ship::rollback_deploy))
         .routes(routes!(tickets::list_tickets))
         .routes(routes!(tickets::check_jira))
+        .routes(routes!(tickets::test_telegram))
         .routes(routes!(board::get_board, board::set_board_settings))
         .routes(routes!(board::sync_board))
         .routes(routes!(board::requeue_task))

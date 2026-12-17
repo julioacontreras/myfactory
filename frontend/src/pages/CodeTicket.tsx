@@ -1,5 +1,5 @@
 // Pestaña Ticket de Code: pedir cambios con un prompt sobre el código que ya
-// tiene un módulo, el tablero de tasks que llegan de Jira, y configurar Jira. Cada cambio es un plan de
+// tiene un módulo, el tablero de tasks que llegan de Jira, y configurar Jira y Telegram. Cada cambio es un plan de
 // myfactory-code: el planificador propone las tareas, se aprueban y, si el
 // proyecto usa Jira, myfactory-ticket crea un ticket por tarea.
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
@@ -8,6 +8,7 @@ import { Link, NavLink, Outlet, useOutletContext } from "react-router";
 import { api, type Board, type BoardTask, type CodePlan, type Module, type TicketList, type Value } from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
 import { JIRA_VALUES, JiraCard } from "../components/JiraCard";
+import { TelegramCard } from "../components/TelegramCard";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass } from "../components/ui";
 import { useSteps } from "../hooks/useSteps";
@@ -322,6 +323,7 @@ export function TicketSettings() {
       </Card>
       <JiraCard projectId={project.id} values={values} />
       <ResolveInCard projectId={project.id} />
+      <TelegramCard projectId={project.id} values={values} onSaved={load} />
     </div>
   );
 }

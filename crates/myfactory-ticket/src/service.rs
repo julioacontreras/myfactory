@@ -6,7 +6,7 @@ use myfactory_proto::ticket::v1::{
     Board, BoardSettings, BoardTask, BoardTaskRequest, CheckJiraRequest, CheckJiraResponse,
     ClaimExternalTaskRequest, ClaimExternalTaskResponse, FinishBoardTaskRequest, GetBoardRequest,
     ListTicketsRequest, ListTicketsResponse, SetBoardSettingsRequest, SyncBoardNowRequest,
-    ticket_service_server::TicketService,
+    TestTelegramRequest, TestTelegramResponse, ticket_service_server::TicketService,
 };
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
@@ -137,6 +137,38 @@ impl TicketService for Tickets {
                     ok: false,
                     message: e,
                 },
+            },
+        };
+        Ok(Response::new(answer))
+    }
+
+    async fn test_telegram(
+        &self,
+        request: Request<TestTelegramRequest>,
+    ) -> Result<Response<TestTelegramResponse>, Status> {
+        let project_id = uuid(&request.get_ref().project_id, "project_id")?;
+        let fail = |message: String| TestTelegramResponse { ok: false, message };
+        let answer = match worker::telegram_config(&self.ctx, project_id).await {
+            Ok(None) => fail(format!(
+                "El proyecto no tiene los valores {} y {}",
+                crate::telegram::BOT_TOKEN,
+                crate::telegram::CHAT_ID
+            )),
+            Err(e) => fail(e),
+            Ok(Some(cfg)) => match self
+                .ctx
+                .telegram
+                .send(
+                    &cfg,
+                    "🔔 MyFactory: prueba de conexión. Aquí llegarán las tasks resueltas y bloqueadas.",
+                )
+                .await
+            {
+                Ok(()) => TestTelegramResponse {
+                    ok: true,
+                    message: format!("Mensaje de prueba enviado al grupo {}", cfg.chat_id),
+                },
+                Err(e) => fail(e),
             },
         };
         Ok(Response::new(answer))

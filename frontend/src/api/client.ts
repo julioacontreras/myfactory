@@ -487,6 +487,8 @@ export const api = {
     request<TicketList>("GET", `${p(id)}/tickets${qs({ plan_id: planId })}`),
   checkJira: (id: string) =>
     request<JiraCheck>("POST", `${p(id)}/tickets/check`),
+  testTelegram: (id: string) =>
+    request<JiraCheck>("POST", `${p(id)}/tickets/telegram/test`),
   getBoard: (id: string) => request<Board>("GET", `${p(id)}/board`),
   setBoardSettings: (id: string, settings: { resolve_in: string; external_path: string }) =>
     request<Board>("PUT", `${p(id)}/board`, settings),

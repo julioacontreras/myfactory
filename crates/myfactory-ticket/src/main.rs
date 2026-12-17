@@ -4,7 +4,7 @@
 //! - `DATABASE_URL`: conexión con el rol `myfactory_ticket`.
 //! - `SOCKET_DIR`: carpeta de los sockets (por defecto `/run/myfactory`).
 //! - `AGE_PRIVATE_KEY_FILE` (secreto de Docker): clave privada age, para
-//!   descifrar el token de Jira de cada proyecto.
+//!   descifrar el token de Jira y el de Telegram de cada proyecto.
 //!
 //! Subcomandos:
 //! - `healthcheck`: comprueba que el servicio responde (Docker Compose).
@@ -69,6 +69,7 @@ async fn main() -> anyhow::Result<()> {
         tracking: TrackingServiceClient::new(tracking.clone()),
         tracker: Arc::new(myfactory_ticket::tracker::GrpcTracker::new(tracking)),
         jira: Arc::new(myfactory_ticket::jira::HttpJira::new()?),
+        telegram: Arc::new(myfactory_ticket::telegram::HttpTelegram::new()?),
         identity,
         wake: tokio::sync::Notify::new(),
         board_wake: tokio::sync::Notify::new(),

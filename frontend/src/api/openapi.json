@@ -6183,6 +6183,36 @@
         }
       }
     },
+    "/api/projects/{project_id}/tickets/telegram/test": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Envía un mensaje de prueba al grupo de Telegram del proyecto (valores\nTELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID).",
+        "operationId": "test_telegram",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JiraCheck"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/validations": {
       "get": {
         "tags": [

@@ -196,6 +196,7 @@ async fn start_with(tune: impl FnOnce(&mut myfactory_api::Config)) -> Option<Env
             myfactory_rpc::uds::channel(&trk_socket).unwrap(),
         )),
         jira: Arc::new(myfactory_ticket::jira::HttpJira::new().unwrap()),
+        telegram: Arc::new(myfactory_ticket::telegram::HttpTelegram::new().unwrap()),
         identity: None,
         wake: tokio::sync::Notify::new(),
         board_wake: tokio::sync::Notify::new(),

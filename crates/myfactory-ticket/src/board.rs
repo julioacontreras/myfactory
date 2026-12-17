@@ -852,8 +852,32 @@ pub async fn finish(
         )
     };
     record(ctx, t, &format!("board.{column}"), status, message).await;
+    notify(
+        ctx,
+        t,
+        column,
+        if column == "done" { result } else { error },
+    )
+    .await;
     ctx.board_wake.notify_one();
     Ok(())
+}
+
+/// Avisa al grupo de Telegram del proyecto, si tiene uno. Un fallo solo se
+/// apunta en el log.
+async fn notify(ctx: &Ctx, t: &TaskRow, column: &str, detail: &str) {
+    let cfg = match worker::telegram_config(ctx, t.project_id).await {
+        Ok(Some(cfg)) => cfg,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::warn!(task = %t.issue_key, error = %e, "Telegram mal configurado");
+            return;
+        }
+    };
+    let text = crate::telegram::message(&t.issue_key, &t.summary, &t.url, column, detail);
+    if let Err(e) = ctx.telegram.send(&cfg, &text).await {
+        tracing::warn!(task = %t.issue_key, error = %e, "no se pudo avisar por Telegram");
+    }
 }
 
 async fn record(ctx: &Ctx, t: &TaskRow, action: &str, status: StepStatus, message: String) {

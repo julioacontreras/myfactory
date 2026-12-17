@@ -28,6 +28,8 @@ Fase 14 terminada: `myfactory-validation` prueba los módulos `api` (REST) y `se
 
 En Settings → Valores del proyecto: `JIRA_URL` (`https://<empresa>.atlassian.net`), `JIRA_EMAIL`, `JIRA_API_TOKEN` (marcado como secreto; se crea en id.atlassian.com → Seguridad → API tokens) y `JIRA_PROJECT_KEY`. El botón «Probar conexión» de Settings comprueba las credenciales y el proyecto. Instalaciones existentes: ejecuta `scripts/setup.sh` (añade `TICKET_DB_PASSWORD`) y crea el rol con `docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh`.
 
+Avisos por Telegram (Code → Ticket → Settings → Telegram): cuando una task del tablero se resuelve o se bloquea, se avisa en un grupo de Telegram con el issue y el motivo. Valores del proyecto: `TELEGRAM_BOT_TOKEN` (secreto; se crea con @BotFather → `/newbot`) y `TELEGRAM_CHAT_ID` (id del grupo, negativo: añade el bot al grupo, escribe un mensaje y míralo en `https://api.telegram.org/bot<token>/getUpdates`). El botón «Enviar mensaje de prueba» lo comprueba. Sin estos valores no se envía nada, y un aviso que falla solo queda en el log.
+
 ### Tablero de tasks (Code → Ticket → Tasks)
 
 Al revés que los tickets: pones la etiqueta `to-do` a un issue del proyecto de Jira y cada 10 minutos (o con «Leer Jira ahora») MyFactory lo apunta en «To do» y le quita la etiqueta. Desde ahí la task vive en MyFactory: en Jira no se comenta ni se mueve nada más. Las tasks se resuelven de una en una por proyecto (To do → Doing → Done, o Blocked con el motivo). «Resolve in» decide cómo:

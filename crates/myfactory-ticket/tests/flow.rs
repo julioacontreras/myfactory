@@ -22,7 +22,7 @@ use myfactory_proto::memory::v1::{
 use myfactory_proto::ticket::v1::{
     BoardSettings, BoardTaskRequest, CheckJiraRequest, ClaimExternalTaskRequest,
     FinishBoardTaskRequest, GetBoardRequest, ListTicketsRequest, SetBoardSettingsRequest,
-    SyncBoardNowRequest, ticket_service_client::TicketServiceClient,
+    SyncBoardNowRequest, TestTelegramRequest, ticket_service_client::TicketServiceClient,
 };
 use myfactory_proto::tracking::v1::{
     ListStepsRequest, RecordStepRequest, StepStatus, tracking_service_client::TrackingServiceClient,
@@ -39,6 +39,25 @@ enum Call {
     Move(String, String),
     Comment(String, String),
     RemoveLabel(String, String),
+}
+
+/// Telegram falso: guarda los mensajes enviados.
+#[derive(Default)]
+struct FakeTelegram {
+    sent: Mutex<Vec<String>>,
+}
+
+#[tonic::async_trait]
+impl myfactory_ticket::telegram::Telegram for FakeTelegram {
+    async fn send(
+        &self,
+        cfg: &myfactory_ticket::telegram::Config,
+        text: &str,
+    ) -> Result<(), String> {
+        assert_eq!(cfg.chat_id, "-1001234567890");
+        self.sent.lock().unwrap().push(text.to_owned());
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -345,6 +364,7 @@ struct Env {
     ticket_pool: sqlx::PgPool,
     mem_pool: sqlx::PgPool,
     jira: Arc<FakeJira>,
+    telegram: Arc<FakeTelegram>,
     code: Arc<FakeCode>,
 }
 
@@ -409,6 +429,8 @@ async fn setup(url: &str, jira: FakeJira, plan: impl FnOnce(&str) -> Plan) -> En
         ("JIRA_EMAIL", "dev@empresa.com", false),
         ("JIRA_API_TOKEN", "token", true),
         ("JIRA_PROJECT_KEY", "TIENDA", false),
+        ("TELEGRAM_BOT_TOKEN", "123456:token", true),
+        ("TELEGRAM_CHAT_ID", "-1001234567890", false),
     ] {
         values
             .set_value(SetValueRequest {
@@ -446,6 +468,7 @@ async fn setup(url: &str, jira: FakeJira, plan: impl FnOnce(&str) -> Plan) -> En
     wait_for(&code_socket).await;
 
     let jira = Arc::new(jira);
+    let telegram = Arc::new(FakeTelegram::default());
     let ticket_pool = pool(url, "ticket_test").await;
     myfactory_ticket::MIGRATOR.run(&ticket_pool).await.unwrap();
     let ctx = Arc::new(myfactory_ticket::Ctx {
@@ -466,6 +489,7 @@ async fn setup(url: &str, jira: FakeJira, plan: impl FnOnce(&str) -> Plan) -> En
             trk_channel.clone(),
         )),
         jira: jira.clone(),
+        telegram: telegram.clone(),
         identity: Some(identity),
         wake: tokio::sync::Notify::new(),
         board_wake: tokio::sync::Notify::new(),
@@ -486,6 +510,7 @@ async fn setup(url: &str, jira: FakeJira, plan: impl FnOnce(&str) -> Plan) -> En
         ticket_pool,
         mem_pool,
         jira,
+        telegram,
         code,
     }
 }
@@ -673,6 +698,15 @@ async fn tickets_follow_the_tasks() {
         .unwrap()
         .into_inner();
     assert!(check.ok, "{}", check.message);
+
+    let tg = tickets
+        .test_telegram(TestTelegramRequest {
+            project_id: p_id.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(tg.ok, "{}", tg.message);
 
     // Un proyecto sin Jira: sus acciones se descartan sin llamar a Jira.
     let other = ProjectServiceClient::new(mem_channel)
@@ -1001,6 +1035,12 @@ async fn board_takes_jira_tasks_one_at_a_time() {
         "{:?}",
         env.columns().await
     );
+    // Cada task resuelta se avisa en el grupo de Telegram.
+    let sent = env.telegram.sent.lock().unwrap().clone();
+    assert!(
+        sent.iter().any(|m| m.starts_with("✅ TIENDA-50 resuelta")),
+        "{sent:?}"
+    );
     let created = env.code.created.lock().unwrap().clone();
     assert_eq!(created.len(), 2, "un plan por task");
     assert!(created[0].request.starts_with("TIENDA-50: Arreglar suma"));
@@ -1091,6 +1131,15 @@ async fn board_takes_jira_tasks_one_at_a_time() {
     assert!(
         env.board_until(|c| c.get("TIENDA-53").map(String::as_str) == Some("blocked"))
             .await
+    );
+    assert!(
+        env.telegram
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|m| m.starts_with("⛔ TIENDA-53 bloqueada")),
+        "las bloqueadas también se avisan"
     );
     // Reintentar y descartar.
     env.tickets

@@ -271,6 +271,36 @@ pub async fn config(ctx: &Ctx, project_id: Uuid) -> Result<Option<Config>, JiraE
 
 /// Valores JIRA_* en claro. El token debe ser secreto.
 async fn jira_values(ctx: &Ctx, project_id: Uuid) -> Result<BTreeMap<String, String>, JiraError> {
+    project_values(ctx, project_id, "JIRA_", jira::TOKEN, "el token de Jira").await
+}
+
+/// Configuración de Telegram del proyecto (`None` si no la tiene).
+pub async fn telegram_config(
+    ctx: &Ctx,
+    project_id: Uuid,
+) -> Result<Option<crate::telegram::Config>, String> {
+    use crate::telegram;
+    let values = project_values(
+        ctx,
+        project_id,
+        "TELEGRAM_",
+        telegram::BOT_TOKEN,
+        "el token de Telegram",
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    telegram::config(&values)
+}
+
+/// Valores del proyecto que empiezan por `prefix`, en claro. `secret_name`
+/// debe guardarse como secreto.
+async fn project_values(
+    ctx: &Ctx,
+    project_id: Uuid,
+    prefix: &str,
+    secret_name: &str,
+    what: &str,
+) -> Result<BTreeMap<String, String>, JiraError> {
     let project = project_id.to_string();
     let list = ctx
         .memory
@@ -288,19 +318,17 @@ async fn jira_values(ctx: &Ctx, project_id: Uuid) -> Result<BTreeMap<String, Str
         .into_inner()
         .values;
     let mut out = BTreeMap::new();
-    for v in list.into_iter().filter(|v| v.name.starts_with("JIRA_")) {
-        if v.name == jira::TOKEN && !v.is_secret {
+    for v in list.into_iter().filter(|v| v.name.starts_with(prefix)) {
+        if v.name == secret_name && !v.is_secret {
             return Err(JiraError::Permanent(format!(
-                "{} debe guardarse como secreto (Settings → Valores)",
-                jira::TOKEN
+                "{secret_name} debe guardarse como secreto (Settings → Valores)"
             )));
         }
         let value = if v.is_secret {
             let identity = ctx.identity.as_ref().ok_or_else(|| {
-                JiraError::Permanent(
-                    "myfactory-ticket no tiene la clave privada age (AGE_PRIVATE_KEY_FILE): no puede descifrar el token de Jira"
-                        .into(),
-                )
+                JiraError::Permanent(format!(
+                    "myfactory-ticket no tiene la clave privada age (AGE_PRIVATE_KEY_FILE): no puede descifrar {what}"
+                ))
             })?;
             let sealed = ctx
                 .memory

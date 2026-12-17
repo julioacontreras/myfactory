@@ -26,6 +26,7 @@ pub mod listener;
 pub mod service;
 pub mod store;
 pub mod sync;
+pub mod telegram;
 pub mod tracker;
 pub mod worker;
 
@@ -94,6 +95,8 @@ pub struct Ctx {
     /// Registro de los pasos propios.
     pub tracker: Arc<dyn tracker::Tracker>,
     pub jira: Arc<dyn jira::Jira>,
+    /// Avisos de Messenger (Telegram) cuando una task termina o se bloquea.
+    pub telegram: Arc<dyn telegram::Telegram>,
     /// Clave privada age: descifra el token de Jira.
     pub identity: Option<age::x25519::Identity>,
     /// Despierta al trabajador cuando hay acciones nuevas.

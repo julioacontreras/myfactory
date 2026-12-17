@@ -58,3 +58,23 @@ pub async fn check_jira(
         message: r.message,
     }))
 }
+
+/// Envía un mensaje de prueba al grupo de Telegram del proyecto (valores
+/// TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID).
+#[utoipa::path(post, path = "/api/projects/{project_id}/tickets/telegram/test", tag = TAG,
+    responses((status = 200, body = JiraCheck)))]
+pub async fn test_telegram(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+) -> ApiResult<Json<JiraCheck>> {
+    let r = s
+        .tickets
+        .clone()
+        .test_telegram(tk::TestTelegramRequest { project_id })
+        .await?
+        .into_inner();
+    Ok(Json(JiraCheck {
+        ok: r.ok,
+        message: r.message,
+    }))
+}

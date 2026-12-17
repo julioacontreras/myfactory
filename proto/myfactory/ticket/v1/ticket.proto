@@ -19,6 +19,10 @@ service TicketService {
   // Comprueba los valores JIRA_* del proyecto contra Jira (credenciales y
   // proyecto), sin cambiar nada.
   rpc CheckJira(CheckJiraRequest) returns (CheckJiraResponse);
+  // Envía un mensaje de prueba al grupo de Telegram del proyecto (valores
+  // TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID). Con ellos, cada task del tablero
+  // que termina (done) o se bloquea se avisa en ese grupo.
+  rpc TestTelegram(TestTelegramRequest) returns (TestTelegramResponse);
 
   // Tablero de tasks: issues de Jira con la etiqueta «to-do» que MyFactory
   // recoge cada 10 minutos (quitándoles la etiqueta, lo único que se toca
@@ -72,6 +76,15 @@ message CheckJiraRequest {
 message CheckJiraResponse {
   bool ok = 1;
   string message = 2;                     // con quién se conectó, o el problema
+}
+
+message TestTelegramRequest {
+  string project_id = 1;
+}
+
+message TestTelegramResponse {
+  bool ok = 1;
+  string message = 2;                     // a qué grupo se envió, o el problema
 }
 
 message BoardTask {

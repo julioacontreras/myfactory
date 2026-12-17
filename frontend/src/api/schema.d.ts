@@ -1976,6 +1976,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/tickets/telegram/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Envía un mensaje de prueba al grupo de Telegram del proyecto (valores
+         *     TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID).
+         */
+        post: operations["test_telegram"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/validations": {
         parameters: {
             query?: never;
@@ -8060,6 +8080,27 @@ export interface operations {
         };
     };
     check_jira: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JiraCheck"];
+                };
+            };
+        };
+    };
+    test_telegram: {
         parameters: {
             query?: never;
             header?: never;
