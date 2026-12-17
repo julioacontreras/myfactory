@@ -184,6 +184,9 @@ fn messages_json(m: &Message) -> Vec<Value> {
     out
 }
 
+/// Tokens hacia atrás en los que mira la penalización por repetición.
+const REPETITION_CONTEXT: u32 = 64;
+
 /// Cuerpo JSON de la petición.
 pub fn request_body(r: &Request, model: &str) -> Value {
     let mut messages = Vec::new();
@@ -197,9 +200,13 @@ pub fn request_body(r: &Request, model: &str) -> Value {
         "model": model,
         "messages": messages,
         "max_tokens": r.max_tokens,
-        "temperature": 0.0,
+        "temperature": r.temperature.unwrap_or(0.0),
         "stream": false,
     });
+    if let Some(p) = r.repetition_penalty {
+        body["repetition_penalty"] = json!(p);
+        body["repetition_context_size"] = json!(REPETITION_CONTEXT);
+    }
     if !r.tools.is_empty() {
         body["tools"] = r
             .tools
@@ -325,6 +332,24 @@ mod tests {
         );
         assert_eq!(r.usage.input_tokens, 10);
         assert_eq!(r.usage.cost_micros_usd, 0);
+    }
+
+    #[test]
+    fn repetition_penalty_only_when_asked() {
+        let mut r = Request::new("student", "sys");
+        assert!(request_body(&r, "m").get("repetition_penalty").is_none());
+        r.repetition_penalty = Some(1.05);
+        let b = request_body(&r, "m");
+        assert!((b["repetition_penalty"].as_f64().unwrap() - 1.05).abs() < 1e-6);
+        assert_eq!(b["repetition_context_size"], 64);
+    }
+
+    #[test]
+    fn temperature_is_zero_unless_asked() {
+        let mut r = Request::new("student", "sys");
+        assert_eq!(request_body(&r, "m")["temperature"], 0.0);
+        r.temperature = Some(0.5);
+        assert!((request_body(&r, "m")["temperature"].as_f64().unwrap() - 0.5).abs() < 1e-6);
     }
 
     #[tokio::test]

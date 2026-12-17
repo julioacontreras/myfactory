@@ -93,6 +93,11 @@ pub struct Request {
     pub effort: Option<Effort>,
     /// Si se da, la respuesta es un JSON que cumple este esquema.
     pub json_schema: Option<Value>,
+    /// Penalización por repetición (solo servidores locales tipo mlx; los
+    /// demás proveedores la ignoran).
+    pub repetition_penalty: Option<f32>,
+    /// Temperatura (solo servidores locales tipo mlx; sin ella, 0).
+    pub temperature: Option<f32>,
 }
 
 impl Request {
@@ -105,6 +110,8 @@ impl Request {
             max_tokens: 16_000,
             effort: None,
             json_schema: None,
+            repetition_penalty: None,
+            temperature: None,
         }
     }
 }

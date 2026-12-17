@@ -1141,6 +1141,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                     base,
                     last_output: String::new(),
                     rejection: None,
+                    give_up: None,
                 });
             }
             Err(e) => {
@@ -1300,9 +1301,35 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                 Err(e) => return Err(e.into()),
             };
 
+            // Una respuesta del Student cortada por el tope de tokens, o que
+            // repite la que ya falló, no se compila (perdería minutos de
+            // build): pasa a Claude ya.
+            let give_up = student_run
+                .as_mut()
+                .filter(|_| choice.profile == LOCAL_PROFILE)
+                .and_then(|r| r.give_up.take());
+            let cut = give_up.is_some();
+            if let Some(why) = give_up {
+                last_problem = summary.clone();
+                record(
+                    ctx,
+                    &project,
+                    &job,
+                    why.action(),
+                    StepStatus::Progress,
+                    summary.clone(),
+                    "",
+                )
+                .await;
+                // El rechazo que viene abajo deja el número par: sube ya.
+                rejections |= 1;
+            }
+
             // Verificación: comprobaciones fijas y revisión del diff.
             let changed = tools_ctx.workspace.changed();
-            let feedback = if changed.is_empty() {
+            let feedback = if cut {
+                summary.clone()
+            } else if changed.is_empty() {
                 // Sin cambios el árbol es el de la base, y sus comprobaciones
                 // ya se pasaron. Si además el revisor ve cumplidos los
                 // criterios en los ficheros tal como están, la tarea ya

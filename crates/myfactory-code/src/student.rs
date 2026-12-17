@@ -519,6 +519,28 @@ fn task_words(op: &str, title: &str) -> Vec<String> {
     words.into_iter().collect()
 }
 
+/// Tope de tokens de la respuesta: sobra para un fichero de `src/ops/` (el
+/// 90 % de los ejemplos ocupa menos de 6.000 caracteres). Un modelo pequeño
+/// que entra en bucle llega a él repitiendo código.
+const MAX_ANSWER_TOKENS: u32 = 4_000;
+
+/// Penalización por repetición: suave, porque el código repite tokens por
+/// naturaleza, pero frena los bucles.
+const REPETITION_PENALTY: f32 = 1.05;
+
+/// Temperatura al corregir. La primera respuesta es greedy; al corregir, con
+/// temperatura 0 el Student devolvía a menudo el mismo fichero e ignoraba los
+/// errores que se le pasaban.
+const RETRY_TEMPERATURE: f32 = 0.5;
+
+/// La respuesta del Student.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    pub file: String,
+    /// Llegó al tope de tokens: el fichero está cortado.
+    pub cut: bool,
+}
+
 /// Pide el fichero al Student. `previous` es su respuesta anterior y lo que
 /// se le contesta (los errores del build o el motivo del rechazo).
 pub async fn ask(
@@ -526,11 +548,13 @@ pub async fn ask(
     choice: &Choice,
     input: &str,
     previous: Option<(&str, &str)>,
-) -> Result<String, CallError> {
+) -> Result<Answer, CallError> {
     let mut req = Request::new(choice.model.clone(), SYSTEM);
-    req.max_tokens = 8_000;
+    req.max_tokens = MAX_ANSWER_TOKENS;
+    req.repetition_penalty = Some(REPETITION_PENALTY);
     req.messages.push(Message::user_text(input));
     if let Some((answer, reply)) = previous {
+        req.temperature = Some(RETRY_TEMPERATURE);
         req.messages.push(Message {
             role: myfactory_llm::Role::Assistant,
             content: vec![myfactory_llm::Block::Text(answer.to_owned())],
@@ -540,7 +564,47 @@ pub async fn ask(
         )));
     }
     let r = caller.call(choice, req).await?;
-    Ok(file_from_answer(&r.text()))
+    Ok(Answer {
+        file: file_from_answer(&r.text()),
+        cut: r.stop_reason == myfactory_llm::StopReason::MaxTokens,
+    })
+}
+
+/// Qué se le dice al runner cuando la respuesta del Student se cortó.
+pub fn cut_message(tokens: u32) -> String {
+    format!(
+        "La respuesta del Student llegó al tope de {tokens} tokens sin terminar el fichero \
+         (suele ser un bucle que repite código): no se compila"
+    )
+}
+
+/// Qué se le dice al runner cuando el Student, al corregir, devolvió el
+/// mismo fichero que ya había fallado.
+pub const REPEATED_MESSAGE: &str = "El Student devolvió el mismo fichero que ya había fallado, \
+sin tener en cuenta los errores: no se compila otra vez";
+
+/// Si `answer` repite `previous` (sin contar espacios al principio y al final).
+pub fn repeats(answer: &str, previous: &str) -> bool {
+    answer.trim() == previous.trim()
+}
+
+/// Por qué se deja al Student y la tarea pasa a Claude sin compilar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GiveUp {
+    /// La respuesta llegó al tope de tokens.
+    Cut,
+    /// Al corregir devolvió el mismo fichero.
+    Repeated,
+}
+
+impl GiveUp {
+    /// La acción que se registra en el seguimiento de la tarea.
+    pub fn action(self) -> &'static str {
+        match self {
+            GiveUp::Cut => "task.student_cut",
+            GiveUp::Repeated => "task.student_repeated",
+        }
+    }
 }
 
 /// Una tarea que programa el Student.
@@ -558,6 +622,9 @@ pub struct Run {
     /// Por qué el verificador rechazó el último (se le dice en el ciclo
     /// siguiente).
     pub rejection: Option<String>,
+    /// Su última respuesta llegó al tope de tokens o repitió la anterior:
+    /// no merece compilarse y la tarea pasa a Claude.
+    pub give_up: Option<GiveUp>,
 }
 
 /// La versión activa del Student (id y nombre), si hay.
@@ -596,26 +663,42 @@ pub async fn program(
         .filter(|_| !run.last_output.is_empty())
         .map(|r| (run.last_output.as_str(), r));
     let first = ask(caller, choice, &run.input, previous).await?;
-    if let Err(e) = tools_ctx.workspace.write(&run.path, &first) {
+    if previous.is_some_and(|(before, _)| repeats(&first.file, before)) {
+        run.give_up = Some(GiveUp::Repeated);
+        return Ok(Attempt::Done(REPEATED_MESSAGE.to_owned()));
+    }
+    if let Err(e) = tools_ctx.workspace.write(&run.path, &first.file) {
         return Ok(Attempt::Blocked(format!(
             "el Student no pudo escribir {}: {e}",
             run.path
         )));
     }
-    run.last_output = first.clone();
+    run.last_output = first.file.clone();
+    if first.cut {
+        run.give_up = Some(GiveUp::Cut);
+        return Ok(Attempt::Done(cut_message(MAX_ANSWER_TOKENS)));
+    }
     let checks = tools_ctx.checks().await;
     if !checks.passed && !checks.infra_error && !checks.out_of_disk() {
         let mut errors = checks.render();
         crate::tools::truncate_bytes(&mut errors, 12_000);
         let reply = format!("El fichero no compila:\n\n{errors}");
-        let second = ask(caller, choice, &run.input, Some((&first, &reply))).await?;
-        if let Err(e) = tools_ctx.workspace.write(&run.path, &second) {
+        let second = ask(caller, choice, &run.input, Some((&first.file, &reply))).await?;
+        if repeats(&second.file, &first.file) {
+            run.give_up = Some(GiveUp::Repeated);
+            return Ok(Attempt::Done(REPEATED_MESSAGE.to_owned()));
+        }
+        if let Err(e) = tools_ctx.workspace.write(&run.path, &second.file) {
             return Ok(Attempt::Blocked(format!(
                 "el Student no pudo escribir {}: {e}",
                 run.path
             )));
         }
-        run.last_output = second;
+        run.last_output = second.file;
+        if second.cut {
+            run.give_up = Some(GiveUp::Cut);
+            return Ok(Attempt::Done(cut_message(MAX_ANSWER_TOKENS)));
+        }
     }
     Ok(Attempt::Done(format!(
         "El Student ({}, versión {}) escribió {}",

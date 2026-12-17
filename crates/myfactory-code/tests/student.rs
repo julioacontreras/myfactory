@@ -847,3 +847,228 @@ async fn supervised_student_waits_for_a_person() {
         assert!(actions.iter().any(|x| x == a), "falta {a}: {actions:?}");
     }
 }
+
+#[tokio::test]
+async fn a_cut_answer_goes_to_claude_without_compiling() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        return;
+    };
+    let Env {
+        _dir,
+        mut code,
+        claude,
+        local,
+        tracker,
+        project_id,
+        module_id,
+        ..
+    } = setup(&url, false).await;
+
+    claude.push(scripted::text(
+        OPUS,
+        &json!({"tasks": [
+            {"title": "Operación GetOrder",
+             "description": "Implementa GetOrder.",
+             "files": ["pedidos/src/ops/get_order.rs"],
+             "acceptance_criteria": ["cargo test pasa"],
+             "complexity": "low", "depends_on": []}
+        ]})
+        .to_string(),
+        50_000,
+    ));
+    // El Student entra en bucle y llega al tope de tokens.
+    local.push(scripted::response(
+        "student",
+        myfactory_llm::StopReason::MaxTokens,
+        vec![myfactory_llm::Block::Text(
+            "```rust\npub async fn handle() {\n    let x = 1;\n    let x = 1;\n".into(),
+        )],
+        0,
+    ));
+    claude.push(scripted::tool_calls(
+        SONNET,
+        &[(
+            "c",
+            "write_file",
+            json!({"path": "pedidos/src/ops/get_order.rs",
+                   "content": "// GetOrder de Claude\npub async fn handle() {}\n"}),
+        )],
+        1_000,
+    ));
+    claude.push(scripted::text(SONNET, "GetOrder hecha.", 1_000));
+    claude.push(verdict(true, "Correcto"));
+
+    let plan = code
+        .create_plan(CreatePlanRequest {
+            project_id: project_id.clone(),
+            requested_by: "test".into(),
+            module_id: module_id.clone(),
+            request: String::new(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    for _ in 0..400 {
+        let p = code
+            .get_plan(GetPlanRequest {
+                plan_id: plan.id.clone(),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        if p.status() != PlanStatus::Planning {
+            assert_eq!(p.status(), PlanStatus::Proposed, "{}", p.error);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    code.approve_plan(ApprovePlanRequest {
+        plan_id: plan.id.clone(),
+        approved_seqs: vec![],
+        approved_by: "test".into(),
+        max_cycles: Default::default(),
+    })
+    .await
+    .unwrap();
+
+    let t = wait_task(&mut code, &plan.id, 1, |t| {
+        t.status() == TaskStatus::Integrated
+    })
+    .await;
+    assert_eq!(t.profile, "standard", "la terminó Claude");
+    // Una sola llamada al Student: ni segunda petición con errores de build
+    // ni segundo ciclo.
+    assert_eq!(local.remaining(), 0);
+    let asked = local.requests.lock().unwrap();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].max_tokens, 4_000);
+    assert_eq!(asked[0].repetition_penalty, Some(1.05));
+    drop(asked);
+    assert_eq!(claude.remaining(), 0, "se usó todo el guion de Claude");
+    // Claude sabe por qué le llega.
+    let seen = format!("{:?}", claude.requests.lock().unwrap());
+    assert!(seen.contains("tope de 4000 tokens"), "{seen}");
+
+    let actions: Vec<String> = tracker
+        .steps
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.action.clone())
+        .collect();
+    for a in ["task.student_cut", "task.escalate"] {
+        assert!(actions.iter().any(|x| x == a), "falta {a}: {actions:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_repeated_answer_goes_to_claude_without_compiling() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        return;
+    };
+    let Env {
+        _dir,
+        mut code,
+        claude,
+        local,
+        tracker,
+        project_id,
+        module_id,
+        ..
+    } = setup(&url, false).await;
+
+    claude.push(scripted::text(
+        OPUS,
+        &json!({"tasks": [
+            {"title": "Operación GetOrder",
+             "description": "Implementa GetOrder.",
+             "files": ["pedidos/src/ops/get_order.rs"],
+             "acceptance_criteria": ["cargo test pasa"],
+             "complexity": "low", "depends_on": []}
+        ]})
+        .to_string(),
+        50_000,
+    ));
+    // El Student no compila y, con los errores, devuelve el mismo fichero.
+    local.push(scripted::text("student", "```rust\nNO_COMPILA\n```", 0));
+    local.push(scripted::text("student", "NO_COMPILA\n", 0));
+    claude.push(scripted::tool_calls(
+        SONNET,
+        &[(
+            "c",
+            "write_file",
+            json!({"path": "pedidos/src/ops/get_order.rs",
+                   "content": "// GetOrder de Claude\npub async fn handle() {}\n"}),
+        )],
+        1_000,
+    ));
+    claude.push(scripted::text(SONNET, "GetOrder hecha.", 1_000));
+    claude.push(verdict(true, "Correcto"));
+
+    let plan = code
+        .create_plan(CreatePlanRequest {
+            project_id: project_id.clone(),
+            requested_by: "test".into(),
+            module_id: module_id.clone(),
+            request: String::new(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    for _ in 0..400 {
+        let p = code
+            .get_plan(GetPlanRequest {
+                plan_id: plan.id.clone(),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        if p.status() != PlanStatus::Planning {
+            assert_eq!(p.status(), PlanStatus::Proposed, "{}", p.error);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    code.approve_plan(ApprovePlanRequest {
+        plan_id: plan.id.clone(),
+        approved_seqs: vec![],
+        approved_by: "test".into(),
+        max_cycles: Default::default(),
+    })
+    .await
+    .unwrap();
+
+    let t = wait_task(&mut code, &plan.id, 1, |t| {
+        t.status() == TaskStatus::Integrated
+    })
+    .await;
+    assert_eq!(t.profile, "standard", "la terminó Claude");
+    // Dos llamadas al Student: la primera greedy, la corrección con
+    // temperatura. Ni tercera petición ni segundo ciclo.
+    assert_eq!(local.remaining(), 0);
+    let asked = local.requests.lock().unwrap();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[0].temperature, None);
+    assert_eq!(asked[1].temperature, Some(0.5));
+    drop(asked);
+    assert_eq!(claude.remaining(), 0, "se usó todo el guion de Claude");
+    // Claude sabe por qué le llega.
+    let seen = format!("{:?}", claude.requests.lock().unwrap());
+    assert!(
+        seen.contains("el mismo fichero que ya había fallado"),
+        "{seen}"
+    );
+
+    let actions: Vec<String> = tracker
+        .steps
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.action.clone())
+        .collect();
+    for a in ["task.student_repeated", "task.escalate"] {
+        assert!(actions.iter().any(|x| x == a), "falta {a}: {actions:?}");
+    }
+}
