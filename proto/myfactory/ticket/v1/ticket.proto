@@ -21,8 +21,8 @@ service TicketService {
   rpc CheckJira(CheckJiraRequest) returns (CheckJiraResponse);
 
   // Tablero de tasks: issues de Jira con la etiqueta «to-do» que MyFactory
-  // recoge cada 10 minutos (quitándoles la etiqueta) y resuelve de una en
-  // una, dentro de MyFactory (internal: un plan de myfactory-code) o en un
+  // recoge cada 10 minutos (quitándoles la etiqueta, lo único que se toca
+  // en Jira) y resuelve de una en una, dentro de MyFactory (internal: un plan de myfactory-code) o en un
   // repositorio del host (external: myfactory-runner con Claude Code).
   rpc GetBoard(GetBoardRequest) returns (Board);
   // Guarda «Resolve in» y activa el tablero del proyecto.

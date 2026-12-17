@@ -30,7 +30,7 @@ En Settings → Valores del proyecto: `JIRA_URL` (`https://<empresa>.atlassian.n
 
 ### Tablero de tasks (Code → Ticket → Tasks)
 
-Al revés que los tickets: pones la etiqueta `to-do` a un issue del proyecto de Jira y cada 10 minutos (o con «Leer Jira ahora») MyFactory lo apunta en «To do» y le quita la etiqueta. Las tasks se resuelven de una en una por proyecto (To do → Doing → Done, o Blocked con el motivo); cada cambio se comenta en el issue y mueve su tarjeta. «Resolve in» decide cómo:
+Al revés que los tickets: pones la etiqueta `to-do` a un issue del proyecto de Jira y cada 10 minutos (o con «Leer Jira ahora») MyFactory lo apunta en «To do» y le quita la etiqueta. Desde ahí la task vive en MyFactory: en Jira no se comenta ni se mueve nada más. Las tasks se resuelven de una en una por proyecto (To do → Doing → Done, o Blocked con el motivo). «Resolve in» decide cómo:
 
 - **internal**: un plan de `myfactory-code` sobre el módulo cuyo nombre sea una etiqueta del issue (o el único módulo con reglas aprobadas), que se aprueba solo.
 - **external**: Claude Code en un repositorio de tu equipo (ruta absoluta), con el runner del host. Necesita el árbol limpio; deja un commit en la rama `jira/<CLAVE>` (si se bloquea, un commit WIP) y vuelve a la rama de partida. Nunca hace push. Usa la suscripción de Claude Code (sin `ANTHROPIC_API_KEY`).

@@ -232,7 +232,7 @@ export function TicketChanges() {
   );
 }
 
-/** Subpestaña Settings: los valores JIRA_* del proyecto y la prueba de conexión. */
+/** Subpestaña Settings: los valores JIRA_* del proyecto, la prueba de conexión y «Resolve in». */
 export function TicketSettings() {
   const { project } = useOutletContext<ProjectContext>();
   const [values, setValues] = useState<Value[]>([]);
@@ -321,7 +321,146 @@ export function TicketSettings() {
         <ErrorText error={error} />
       </Card>
       <JiraCard projectId={project.id} values={values} />
+      <ResolveInCard projectId={project.id} />
     </div>
+  );
+}
+
+/** Dónde se resuelven las tasks del tablero; guardarlo por primera vez lo activa. */
+function ResolveInCard({ projectId }: { projectId: string }) {
+  const [board, setBoard] = useState<Board | null>(null);
+  const [resolveIn, setResolveIn] = useState("internal");
+  const [path, setPath] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const apply = useCallback((b: Board) => {
+    setBoard(b);
+    setResolveIn(b.settings.resolve_in || "internal");
+    setPath(b.settings.external_path ?? "");
+  }, []);
+
+  useEffect(() => {
+    api
+      .getBoard(projectId)
+      .then(apply)
+      .catch((e: Error) => setError(e.message));
+  }, [projectId, apply]);
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setSaved(false);
+    setBusy("save");
+    setError(null);
+    try {
+      apply(
+        await api.setBoardSettings(projectId, {
+          resolve_in: resolveIn,
+          external_path: path.trim(),
+        }),
+      );
+      setSaved(true);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const enabled = board?.settings.enabled ?? false;
+  const changed =
+    !board ||
+    resolveIn !== board.settings.resolve_in ||
+    (resolveIn === "external" && path.trim() !== (board.settings.external_path ?? ""));
+
+  return (
+    <Card title="Resolve in">
+      <form onSubmit={save} className="space-y-3">
+        <fieldset className="space-y-2 text-sm">
+          <legend className="sr-only">Dónde se resuelven las tasks</legend>
+          <label className="flex items-start gap-2">
+            <input
+              type="radio"
+              name="resolve_in"
+              value="internal"
+              checked={resolveIn === "internal"}
+              onChange={() => setResolveIn("internal")}
+              className="mt-1"
+            />
+            <span>
+              <span className="font-medium">Internal</span>
+              <span className="block text-xs text-muted">
+                Un plan de myfactory-code sobre el módulo cuyo nombre sea una
+                etiqueta del issue (o el único módulo con reglas aprobadas).
+                Se aprueba solo.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2">
+            <input
+              type="radio"
+              name="resolve_in"
+              value="external"
+              checked={resolveIn === "external"}
+              onChange={() => setResolveIn("external")}
+              className="mt-1"
+            />
+            <span>
+              <span className="font-medium">External</span>
+              <span className="block text-xs text-muted">
+                Claude Code en una carpeta de tu equipo, con{" "}
+                <code>myfactory-runner</code>. Deja un commit en la rama{" "}
+                <code>jira/CLAVE</code>, sin push.
+              </span>
+            </span>
+          </label>
+        </fieldset>
+        {resolveIn === "external" && (
+          <label className="block text-sm">
+            <span className="mb-1 block text-muted">
+              Ruta absoluta del repositorio
+            </span>
+            <input
+              className={`${inputClass} font-mono`}
+              value={path}
+              onChange={(e) => setPath(e.target.value)}
+              placeholder="/Users/tu-usuario/proyectos/mi-repo"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </label>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="submit"
+            disabled={
+              busy !== null ||
+              (enabled && !changed) ||
+              (resolveIn === "external" && !path.trim())
+            }
+          >
+            {busy === "save"
+              ? "Guardando…"
+              : enabled
+                ? "Guardar"
+                : "Activar tablero"}
+          </Button>
+          {saved && <span className="text-xs text-ok">Guardado.</span>}
+        </div>
+        {resolveIn === "external" && (
+          <p className="rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-muted">
+            Las tasks external las ejecuta el runner en tu equipo. Arráncalo
+            con{" "}
+            <code>
+              cargo run -p myfactory-runner -- --api {window.location.origin}{" "}
+              --allow {path.trim() || "/ruta"}
+            </code>
+          </p>
+        )}
+      </form>
+      <ErrorText error={error} />
+    </Card>
   );
 }
 
@@ -336,34 +475,19 @@ const COLUMNS: { id: string; label: string; tone: string }[] = [
 export function TicketTasks() {
   const { project } = useOutletContext<ProjectContext>();
   const [board, setBoard] = useState<Board | null>(null);
-  const [resolveIn, setResolveIn] = useState("internal");
-  const [path, setPath] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const apply = useCallback((b: Board, withSettings: boolean) => {
-    setBoard(b);
-    if (withSettings) {
-      setResolveIn(b.settings.resolve_in || "internal");
-      setPath(b.settings.external_path ?? "");
-    }
-  }, []);
-
   useEffect(() => {
-    let first = true;
     const load = () =>
       api
         .getBoard(project.id)
-        .then((b) => {
-          apply(b, first);
-          first = false;
-        })
+        .then(setBoard)
         .catch((e: Error) => setError(e.message));
     load();
     const timer = setInterval(load, 10_000);
     return () => clearInterval(timer);
-  }, [project.id, apply]);
+  }, [project.id]);
 
   const run = async (what: string, fn: () => Promise<void>) => {
     setBusy(what);
@@ -377,126 +501,20 @@ export function TicketTasks() {
     }
   };
 
-  const save = (e: FormEvent) => {
-    e.preventDefault();
-    setSaved(false);
-    return run("save", async () => {
-      apply(
-        await api.setBoardSettings(project.id, {
-          resolve_in: resolveIn,
-          external_path: path.trim(),
-        }),
-        true,
-      );
-      setSaved(true);
-    });
-  };
-  const sync = () =>
-    run("sync", async () => apply(await api.syncBoard(project.id), false));
+  const sync = () => run("sync", async () => setBoard(await api.syncBoard(project.id)));
   const act = (t: BoardTask, kind: "requeue" | "discard") =>
     run(`${kind}-${t.id}`, async () => {
       if (kind === "requeue") await api.requeueBoardTask(project.id, t.id);
       else await api.discardBoardTask(project.id, t.id);
-      apply(await api.getBoard(project.id), false);
+      setBoard(await api.getBoard(project.id));
     });
 
   const enabled = board?.settings.enabled ?? false;
-  const changed =
-    !board ||
-    resolveIn !== board.settings.resolve_in ||
-    (resolveIn === "external" && path.trim() !== (board.settings.external_path ?? ""));
   const byColumn = (c: string) =>
     (board?.tasks ?? []).filter((t) => t.column === c);
 
   return (
     <div className="space-y-6">
-      <Card title="Resolve in">
-        <form onSubmit={save} className="space-y-3">
-          <fieldset className="space-y-2 text-sm">
-            <legend className="sr-only">Dónde se resuelven las tasks</legend>
-            <label className="flex items-start gap-2">
-              <input
-                type="radio"
-                name="resolve_in"
-                value="internal"
-                checked={resolveIn === "internal"}
-                onChange={() => setResolveIn("internal")}
-                className="mt-1"
-              />
-              <span>
-                <span className="font-medium">Internal</span>
-                <span className="block text-xs text-muted">
-                  Un plan de myfactory-code sobre el módulo cuyo nombre sea una
-                  etiqueta del issue (o el único módulo con reglas aprobadas).
-                  Se aprueba solo.
-                </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-2">
-              <input
-                type="radio"
-                name="resolve_in"
-                value="external"
-                checked={resolveIn === "external"}
-                onChange={() => setResolveIn("external")}
-                className="mt-1"
-              />
-              <span>
-                <span className="font-medium">External</span>
-                <span className="block text-xs text-muted">
-                  Claude Code en una carpeta de tu equipo, con{" "}
-                  <code>myfactory-runner</code>. Deja un commit en la rama{" "}
-                  <code>jira/CLAVE</code>, sin push.
-                </span>
-              </span>
-            </label>
-          </fieldset>
-          {resolveIn === "external" && (
-            <label className="block text-sm">
-              <span className="mb-1 block text-muted">
-                Ruta absoluta del repositorio
-              </span>
-              <input
-                className={`${inputClass} font-mono`}
-                value={path}
-                onChange={(e) => setPath(e.target.value)}
-                placeholder="/Users/tu-usuario/proyectos/mi-repo"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
-          )}
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="submit"
-              disabled={
-                busy !== null ||
-                (enabled && !changed) ||
-                (resolveIn === "external" && !path.trim())
-              }
-            >
-              {busy === "save"
-                ? "Guardando…"
-                : enabled
-                  ? "Guardar"
-                  : "Activar tablero"}
-            </Button>
-            {saved && <span className="text-xs text-ok">Guardado.</span>}
-          </div>
-          {resolveIn === "external" && (
-            <p className="rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-muted">
-              Las tasks external las ejecuta el runner en tu equipo. Arráncalo
-              con{" "}
-              <code>
-                cargo run -p myfactory-runner -- --api {window.location.origin}{" "}
-                --allow {path.trim() || "/ruta"}
-              </code>
-            </p>
-          )}
-        </form>
-        <ErrorText error={error} />
-      </Card>
-
       <Card
         title="Tasks"
         actions={
@@ -536,7 +554,14 @@ export function TicketTasks() {
         )}
         {!enabled ? (
           <p className="text-sm text-muted">
-            Elige «Resolve in» y activa el tablero. Cada 10 minutos se leen los
+            Elige «Resolve in» y activa el tablero en{" "}
+            <Link
+              to={`/p/${project.id}/code/ticket/settings`}
+              className="text-link hover:underline"
+            >
+              Settings
+            </Link>
+            . Cada 10 minutos se leen los
             issues de Jira con la etiqueta <code>to-do</code>: se apuntan aquí,
             se les quita la etiqueta y se resuelven de uno en uno.
           </p>
@@ -574,6 +599,7 @@ export function TicketTasks() {
             })}
           </div>
         )}
+        <ErrorText error={error} />
       </Card>
     </div>
   );

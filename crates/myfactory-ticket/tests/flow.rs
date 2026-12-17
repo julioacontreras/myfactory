@@ -966,13 +966,6 @@ async fn board_takes_jira_tasks_one_at_a_time() {
         env.jira.calls.lock().unwrap()
     );
     assert_eq!(env.board().await.tasks.len(), 2);
-    {
-        let calls = env.jira.calls.lock().unwrap();
-        assert!(calls.contains(&Call::Move("TIENDA-50".into(), "indeterminate".into())));
-        assert!(calls.iter().any(
-            |c| matches!(c, Call::Comment(k, t) if k == "TIENDA-50" && t.contains("bloqueada"))
-        ));
-    }
 
     // Con un módulo «web» con las reglas aprobadas, al volver a To do se
     // resuelven con un plan que se aprueba solo.
@@ -1012,13 +1005,6 @@ async fn board_takes_jira_tasks_one_at_a_time() {
     assert_eq!(created.len(), 2, "un plan por task");
     assert!(created[0].request.starts_with("TIENDA-50: Arreglar suma"));
     assert_eq!(created[0].module_id, module.id);
-    assert!(
-        env.jira
-            .calls
-            .lock()
-            .unwrap()
-            .contains(&Call::Move("TIENDA-50".into(), "done".into()))
-    );
 
     // El plan.approved de un plan del tablero no crea tickets nuevos.
     env.tracking
@@ -1091,9 +1077,6 @@ async fn board_takes_jira_tasks_one_at_a_time() {
         .unwrap()
         .into_inner();
     assert_eq!(done.column, "done");
-    assert!(env.jira.calls.lock().unwrap().iter().any(
-        |c| matches!(c, Call::Comment(k, t) if k == "TIENDA-52" && t.contains("jira/TIENDA-52"))
-    ));
 
     // La siguiente; el runner deja de dar señales y se bloquea.
     let second = claim().await.task.unwrap();
@@ -1125,6 +1108,14 @@ async fn board_takes_jira_tasks_one_at_a_time() {
         .await
         .unwrap();
     assert!(!env.columns().await.contains_key("TIENDA-53"));
+
+    // En Jira solo se quitaron etiquetas: ni comentarios ni cambios de estado.
+    let calls = env.jira.calls.lock().unwrap();
+    assert!(
+        calls.iter().all(|c| matches!(c, Call::RemoveLabel(..))),
+        "{calls:?}"
+    );
+    assert_eq!(calls.len(), 4, "una etiqueta por issue: {calls:?}");
 }
 
 trait BoardExt {

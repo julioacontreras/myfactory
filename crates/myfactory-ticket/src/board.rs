@@ -12,7 +12,8 @@
 //!     aprueba solo. La task termina con el plan.
 //!   - external: la toma myfactory-runner en el host (`ClaimExternalTask`) y
 //!     avisa con `FinishBoardTask`. Si deja de dar señales, se bloquea.
-//! - Cada cambio de columna se comenta en el issue y mueve su tarjeta.
+//! - De Jira solo se lee el issue y se le quita la etiqueta: no se comenta
+//!   ni se mueve. Desde que entra en el tablero, la task vive en MyFactory.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,8 +27,7 @@ use myfactory_proto::tracking::v1::StepStatus;
 use sqlx::{PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
 
-use crate::jira::{self, Config, JiraError};
-use crate::listener::{DONE, IN_PROGRESS};
+use crate::jira::{self, JiraError};
 use crate::{Ctx, tracker, worker};
 
 /// Etiqueta de Jira de los issues que hay que recoger.
@@ -692,20 +692,14 @@ pub async fn tick(ctx: &Ctx) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// Avisa a Jira y a Tracking de que la task empezó.
+/// Apunta en Tracking que la task empezó. A Jira no se le dice nada: desde
+/// que entra en el tablero, la task vive en MyFactory.
 pub async fn started(ctx: &Ctx, t: &TaskRow) {
     let how = if t.resolve_in == EXTERNAL {
         format!("con Claude Code en {}", t.external_path)
     } else {
         "con un plan de myfactory-code".to_owned()
     };
-    tell_jira(
-        ctx,
-        t,
-        &format!("MyFactory: empieza a resolver esta task {how}."),
-        Some(IN_PROGRESS),
-    )
-    .await;
     record(
         ctx,
         t,
@@ -836,7 +830,7 @@ async fn follow_plan(ctx: &Ctx, t: &TaskRow) -> sqlx::Result<()> {
     }
 }
 
-/// Cierra la task en curso y lo cuenta en Jira y en Tracking.
+/// Cierra la task en curso y lo apunta en Tracking (Jira no se toca).
 pub async fn finish(
     ctx: &Ctx,
     t: &TaskRow,
@@ -849,64 +843,17 @@ pub async fn finish(
     if !close(&ctx.pool, t.id, column, result, error, branch, commit).await? {
         return Ok(());
     }
-    let (text, category, status) = if column == "done" {
-        let mut s = String::from("MyFactory: task resuelta.");
-        if !branch.is_empty() {
-            s.push_str(&format!("\n\nRama: {branch}"));
-            if !commit.is_empty() {
-                s.push_str(&format!(" (commit {})", &commit[..commit.len().min(12)]));
-            }
-        }
-        if !result.is_empty() {
-            s.push_str(&format!("\n\n{result}"));
-        }
-        (s, Some(DONE), StepStatus::Succeeded)
+    let (status, message) = if column == "done" {
+        (StepStatus::Succeeded, format!("{} resuelta", t.issue_key))
     } else {
-        let mut s = format!("MyFactory: la task está bloqueada.\n\n{error}");
-        if !result.is_empty() {
-            s.push_str(&format!("\n\n{result}"));
-        }
-        s.push_str(
-            "\n\nCuando esté resuelto, ponla otra vez en To do desde MyFactory (Ticket → Tasks).",
-        );
-        (s, None, StepStatus::Failed)
-    };
-    tell_jira(ctx, t, &text, category).await;
-    let message = if column == "done" {
-        format!("{} resuelta", t.issue_key)
-    } else {
-        format!("{} bloqueada: {error}", t.issue_key)
+        (
+            StepStatus::Failed,
+            format!("{} bloqueada: {error}", t.issue_key),
+        )
     };
     record(ctx, t, &format!("board.{column}"), status, message).await;
     ctx.board_wake.notify_one();
     Ok(())
-}
-
-/// Comenta el issue y, si se da, mueve su tarjeta. Si falla, lo apunta en la
-/// task sin pararla.
-async fn tell_jira(ctx: &Ctx, t: &TaskRow, text: &str, category: Option<&str>) {
-    let result: Result<(), JiraError> = async {
-        let Some(cfg): Option<Config> = worker::config(ctx, t.project_id).await? else {
-            return Ok(());
-        };
-        ctx.jira.comment(&cfg, &t.issue_key, text).await?;
-        if let Some(c) = category {
-            ctx.jira.move_to(&cfg, &t.issue_key, c).await?;
-        }
-        Ok(())
-    }
-    .await;
-    if let Err(e) = result {
-        tracing::warn!(issue = %t.issue_key, error = %e, "no se pudo avisar a Jira");
-        let _ = sqlx::query(
-            "UPDATE board_tasks SET error = CASE WHEN error = '' THEN $2 ELSE error || ' · ' || $2 END \
-             WHERE id = $1",
-        )
-        .bind(t.id)
-        .bind(format!("Jira: {e}"))
-        .execute(&ctx.pool)
-        .await;
-    }
 }
 
 async fn record(ctx: &Ctx, t: &TaskRow, action: &str, status: StepStatus, message: String) {
