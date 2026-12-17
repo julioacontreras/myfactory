@@ -175,6 +175,12 @@ struct Task {
     #[serde(default)]
     description: String,
     external_path: String,
+    /// De un intento anterior: rama con el trabajo ya hecho.
+    #[serde(default)]
+    branch: String,
+    /// Solo falta subir (y desplegar) lo que hay en `branch`.
+    #[serde(default)]
+    ship_pending: bool,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +198,9 @@ struct Finish {
     result: String,
     branch: String,
     commit: String,
+    /// Bloqueada, pero el trabajo está hecho y en `branch`: solo falló la
+    /// subida. «Reintentar» no vuelve a lanzar Claude Code.
+    ship_pending: bool,
 }
 
 impl Finish {
@@ -263,6 +272,7 @@ impl Api {
                 "result": f.result,
                 "branch": f.branch,
                 "commit": f.commit,
+                "ship_pending": f.ship_pending,
             }),
         )
         .await
@@ -392,44 +402,75 @@ async fn work(args: &Args, task: &Task, log: &Log) -> Finish {
             args.base
         ));
     }
-    let branch = match free_branch(&repos, &task.issue_key).await {
-        Ok(b) => b,
-        Err(e) => return Finish::blocked(format!("{e:#}")),
-    };
-    let dir = args.work.join(branch.replace('/', "-"));
-    let _ = std::fs::remove_dir_all(&dir);
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return Finish::blocked(format!("no se pudo crear {}: {e}", dir.display()));
+    // Sin acceso al remoto no se podrá subir: mejor saberlo antes de trabajar.
+    if args.push
+        && let Err(e) = check_remote(&repos, &args.base).await
+    {
+        return Finish::blocked(format!(
+            "No hay acceso al remoto para subir los cambios, así que la task no se empieza: {e:#}. \
+             Revisa el token en Ticket → Settings → GitHub («Probar conexión») y vuelve a ponerla en To do"
+        ));
     }
-
-    log.line(if github_token().is_some() {
+    let token_line = if github_token().is_some() {
         "GitHub: con el token del proyecto (Ticket → Settings)"
     } else if args.github_https {
         "GitHub: con la cuenta de gh de este equipo"
     } else {
         "GitHub: con la configuración de git de este equipo"
-    });
-    log.line(format!(
-        "Claude Code empieza en {} (rama {branch}, {} repositorios disponibles)",
-        dir.display(),
-        repos.len()
-    ));
-    let (mut status, summary) =
-        match run_claude(args, &root, &dir, &prompt(task, &repos, &dir, &branch), log).await {
-            Ok(r) => r,
-            Err(e) => ("blocked", format!("Claude Code falló: {e:#}")),
-        };
-    log.line(format!("Claude Code terminó: {status}\n{}", summary.trim()));
+    };
+    log.line(token_line);
 
-    let mut changes = match collect(&repos, &dir, task, status, &summary, log).await {
-        Ok(c) => c,
-        Err(e) => {
-            return Finish::blocked(format!(
-                "{summary}\n\nNo se pudo hacer el commit: {e:#}. Los cambios siguen en {}",
-                dir.display()
-            ));
+    // Si un intento anterior terminó bien y solo falló la subida, se retoma
+    // su rama: Claude Code no vuelve a trabajar.
+    let mut resumed = Vec::new();
+    let mut dir = PathBuf::new();
+    if task.ship_pending && !task.branch.is_empty() && args.push {
+        dir = args.work.join(task.branch.replace('/', "-"));
+        let _ = std::fs::remove_dir_all(&dir);
+        resumed = resume(&repos, &dir, &task.branch, log).await;
+    }
+    let (mut status, summary, mut changes) = if !resumed.is_empty() {
+        (
+            "done",
+            format!(
+                "Se retoma la rama {} de un intento anterior: el trabajo ya estaba hecho y solo faltaba subirlo.",
+                task.branch
+            ),
+            resumed,
+        )
+    } else {
+        let branch = match free_branch(&repos, &task.issue_key).await {
+            Ok(b) => b,
+            Err(e) => return Finish::blocked(format!("{e:#}")),
+        };
+        dir = args.work.join(branch.replace('/', "-"));
+        let _ = std::fs::remove_dir_all(&dir);
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            return Finish::blocked(format!("no se pudo crear {}: {e}", dir.display()));
+        }
+        log.line(format!(
+            "Claude Code empieza en {} (rama {branch}, {} repositorios disponibles)",
+            dir.display(),
+            repos.len()
+        ));
+        let (status, summary) =
+            match run_claude(args, &root, &dir, &prompt(task, &repos, &dir, &branch), log).await {
+                Ok(r) => r,
+                Err(e) => ("blocked", format!("Claude Code falló: {e:#}")),
+            };
+        log.line(format!("Claude Code terminó: {status}\n{}", summary.trim()));
+        match collect(&repos, &dir, task, status, &summary, log).await {
+            Ok(c) => (status, summary, c),
+            Err(e) => {
+                return Finish::blocked(format!(
+                    "{summary}\n\nNo se pudo hacer el commit: {e:#}. Los cambios siguen en {}",
+                    dir.display()
+                ));
+            }
         }
     };
+    // Claude Code terminó bien: si algo falla desde aquí, es la subida.
+    let finished = status == "done";
 
     let mut lines = Vec::new();
     if changes.is_empty() {
@@ -469,6 +510,7 @@ async fn work(args: &Args, task: &Task, log: &Log) -> Finish {
 
     let pushed = changes.iter().any(|c| c.pushed);
     Finish {
+        ship_pending: finished && status == "blocked" && changes.iter().any(|c| !c.pushed),
         status,
         result: [summary.trim(), lines.join("\n").trim()]
             .into_iter()
@@ -581,6 +623,23 @@ async fn find_repos(root: &Path, base: &str) -> Vec<Repo> {
     repos
 }
 
+/// Se puede leer `<base>` del remoto de alguno de los repositorios (se
+/// prueban unos pocos: comparten credenciales). Devuelve el último fallo.
+async fn check_remote(repos: &[Repo], base: &str) -> anyhow::Result<()> {
+    let mut last = None;
+    for repo in repos
+        .iter()
+        .filter(|r| r.start.starts_with("origin/"))
+        .take(3)
+    {
+        match git(&repo.path, &["ls-remote", "--heads", "origin", base]).await {
+            Ok(_) => return Ok(()),
+            Err(e) => last = Some(e.context(repo.name.clone())),
+        }
+    }
+    last.map_or(Ok(()), Err)
+}
+
 /// Nombre de rama válido para git a partir de la clave del issue.
 fn branch_name(key: &str) -> String {
     let k: String = key
@@ -685,6 +744,53 @@ async fn collect(
         });
     }
     Ok(changes)
+}
+
+/// Abre como worktree la rama que dejó un intento anterior en cada
+/// repositorio que la tenga con commits por subir.
+async fn resume(repos: &[Repo], dir: &Path, branch: &str, log: &Log) -> Vec<Change> {
+    let mut changes = Vec::new();
+    for repo in repos {
+        let ahead = git(
+            &repo.path,
+            &["rev-list", "--count", &format!("{}..{branch}", repo.start)],
+        )
+        .await;
+        if !matches!(ahead.as_deref(), Ok(n) if n != "0") {
+            continue;
+        }
+        let wt = dir.join(&repo.name);
+        if let Err(e) = git(
+            &repo.path,
+            &["worktree", "add", &wt.to_string_lossy(), branch],
+        )
+        .await
+        {
+            log.line(format!(
+                "{}: no se puede retomar la rama {branch}: {e:#}",
+                repo.name
+            ));
+            continue;
+        }
+        let Ok(sha) = git(&wt, &["rev-parse", "HEAD"]).await else {
+            continue;
+        };
+        log.line(format!(
+            "{}: se retoma el commit {} de la rama {branch}",
+            repo.name,
+            short(&sha)
+        ));
+        changes.push(Change {
+            name: repo.name.clone(),
+            repo: repo.path.clone(),
+            wt,
+            branch: branch.to_owned(),
+            sha,
+            pushed: false,
+            note: String::new(),
+        });
+    }
+    changes
 }
 
 /// Pone los commits al día con `origin/<base>`.
@@ -1477,6 +1583,8 @@ mod tests {
                 summary: "Cambiar a".into(),
                 description: String::new(),
                 external_path: root.to_str().unwrap().into(),
+                branch: String::new(),
+                ship_pending: false,
             };
             Self {
                 _tmp: tmp,
@@ -1647,6 +1755,73 @@ mod tests {
         assert_eq!(f.branch, "jira/TIENDA-7");
         assert_eq!(sh(&origin, &["show", "develop:a.txt"]).await, "choca");
         assert_eq!(sh(&w.app(), &["show", "jira/TIENDA-7:a.txt"]).await, "task");
+        w.untouched().await;
+    }
+
+    #[tokio::test]
+    async fn no_remote_access_blocks_before_working() {
+        let mut w = World::new("done").await;
+        w.args.push = true;
+        for name in ["app", "web"] {
+            sh(
+                &w.root.join(name),
+                &["remote", "set-url", "origin", "/no/existe.git"],
+            )
+            .await;
+        }
+        let f = work(&w.args, &w.task, &nolog()).await;
+        assert_eq!(f.status, "blocked");
+        assert!(f.result.contains("no se empieza"), "{}", f.result);
+        // Claude Code no llegó a trabajar: ni rama ni worktree.
+        assert!(
+            git(&w.app(), &["rev-parse", "jira/TIENDA-7"])
+                .await
+                .is_err()
+        );
+        w.untouched().await;
+    }
+
+    /// El push falla (remoto de solo lectura): la task queda con la subida
+    /// pendiente y el reintento sube el mismo commit sin lanzar Claude Code.
+    #[tokio::test]
+    async fn retry_only_ships_what_was_done() {
+        let mut w = World::new("done").await;
+        w.args.push = true;
+        let origin = w.root.parent().unwrap().join("app.git");
+        let hook = origin.join("hooks/pre-receive");
+        std::fs::write(&hook, "#!/bin/sh\necho cerrado >&2\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let f = work(&w.args, &w.task, &nolog()).await;
+        assert_eq!(f.status, "blocked", "{}", f.result);
+        assert!(f.ship_pending, "Claude Code terminó: solo falta subir");
+        assert_eq!(f.branch, "jira/TIENDA-7");
+        assert!(f.result.contains("no se pudo hacer push"), "{}", f.result);
+        w.untouched().await;
+
+        // Reintento: Claude Code no puede ni arrancar, y aun así se sube.
+        std::fs::remove_file(&hook).unwrap();
+        w.args.claude = "/no/existe/claude".into();
+        w.task.branch = f.branch.clone();
+        w.task.ship_pending = true;
+        let again = work(&w.args, &w.task, &nolog()).await;
+        assert_eq!(again.status, "done", "{}", again.result);
+        assert!(!again.ship_pending);
+        assert!(
+            again.result.contains("Se retoma la rama jira/TIENDA-7"),
+            "{}",
+            again.result
+        );
+        assert_eq!(again.commit, f.commit, "el mismo commit");
+        assert_eq!(sh(&origin, &["rev-parse", "develop"]).await, f.commit);
+        assert!(
+            git(&w.app(), &["rev-parse", "jira/TIENDA-7"])
+                .await
+                .is_err()
+        );
         w.untouched().await;
     }
 

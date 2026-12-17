@@ -924,6 +924,7 @@ impl From<myfactory_proto::code::v1::Task> for CodeTask {
             integrate_seconds: t.integrate_ms as f64 / 1000.0,
             started_at: ts(t.started_at),
             finished_at: ts(t.finished_at),
+            ship_pending: t.ship_pending,
             id: t.id,
             plan_id: t.plan_id,
             seq: t.seq,
@@ -1387,6 +1388,9 @@ pub struct BoardTask {
     pub created_at: Option<DateTime<Utc>>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
+    /// External: el trabajo está hecho y en `branch`; «Reintentar» solo lo
+    /// sube y lo despliega.
+    pub ship_pending: bool,
 }
 
 impl From<myfactory_proto::ticket::v1::BoardTask> for BoardTask {
@@ -1476,6 +1480,10 @@ pub struct FinishBoardTask {
     pub branch: String,
     #[serde(default)]
     pub commit: String,
+    /// Con blocked: Claude Code terminó bien y el commit está en `branch`;
+    /// solo falló el push o el despliegue.
+    #[serde(default)]
+    pub ship_pending: bool,
 }
 
 /// Una línea del log de una task.

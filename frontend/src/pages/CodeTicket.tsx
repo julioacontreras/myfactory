@@ -701,7 +701,7 @@ function TaskCard({
               onClick={onRequeue}
               disabled={busy !== null}
             >
-              Reintentar
+              {t.ship_pending ? "Reintentar subida" : "Reintentar"}
             </Button>
           )}
           <Button

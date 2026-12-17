@@ -113,6 +113,7 @@ message BoardTask {
   google.protobuf.Timestamp created_at = 16;
   google.protobuf.Timestamp started_at = 17;
   google.protobuf.Timestamp finished_at = 18;
+  bool ship_pending = 19;                 // external: hecha y con commit en `branch`; falta subirla
 }
 
 message BoardSettings {
@@ -185,4 +186,5 @@ message FinishBoardTaskRequest {
   string result = 3;
   string branch = 4;
   string commit = 5;
+  bool ship_pending = 6;                  // blocked, pero solo falló el push o el despliegue
 }

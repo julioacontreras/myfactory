@@ -383,6 +383,11 @@ impl TicketService for Tickets {
         let result = clip(req.result.trim(), 4000);
         let branch = clip(req.branch.trim(), 200);
         let commit = clip(req.commit.trim(), 64);
+        // Antes de cerrarla: al cerrarse ya puede reintentarse.
+        let ship_pending = req.status == "blocked" && req.ship_pending && !branch.is_empty();
+        board::set_ship_pending(&self.ctx.pool, t.id, ship_pending)
+            .await
+            .map_err(db)?;
         match req.status.as_str() {
             "done" => board::finish(&self.ctx, &t, "done", &result, "", &branch, &commit).await,
             "blocked" => {

@@ -210,6 +210,7 @@ pub async fn finish_task(
             result: body.result,
             branch: body.branch,
             commit: body.commit,
+            ship_pending: body.ship_pending,
         })
         .await?
         .into_inner();

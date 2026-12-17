@@ -70,11 +70,13 @@ pub struct TaskRow {
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
+    /// External: el trabajo está en `branch`; solo falta subirlo.
+    pub ship_pending: bool,
 }
 
 const TASK_COLUMNS: &str = "id, project_id, issue_key, url, summary, description, labels, \
      board_column, resolve_in, external_path, plan_id, branch, commit_sha, result, error, \
-     created_at, started_at, finished_at";
+     created_at, started_at, finished_at, ship_pending";
 
 fn ts(t: DateTime<Utc>) -> prost_types::Timestamp {
     prost_types::Timestamp {
@@ -104,6 +106,7 @@ impl TaskRow {
             created_at: r.try_get("created_at")?,
             started_at: r.try_get("started_at")?,
             finished_at: r.try_get("finished_at")?,
+            ship_pending: r.try_get("ship_pending")?,
         })
     }
 
@@ -127,6 +130,7 @@ impl TaskRow {
             created_at: Some(ts(self.created_at)),
             started_at: self.started_at.map(ts),
             finished_at: self.finished_at.map(ts),
+            ship_pending: self.ship_pending,
         }
     }
 }
@@ -402,14 +406,27 @@ async fn close(
 /// Una task bloqueada vuelve a «To do».
 pub async fn requeue(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
     let r = sqlx::query(
+        // Con la subida pendiente se conserva la rama: el runner la retoma.
         "UPDATE board_tasks SET board_column = 'todo', plan_id = NULL, started_at = NULL, \
-         finished_at = NULL, heartbeat_at = NULL, error = '', result = '', branch = '', \
-         commit_sha = '' WHERE id = $1 AND board_column = 'blocked'",
+         finished_at = NULL, heartbeat_at = NULL, error = '', result = '', \
+         branch = CASE WHEN ship_pending THEN branch ELSE '' END, \
+         commit_sha = CASE WHEN ship_pending THEN commit_sha ELSE '' END \
+         WHERE id = $1 AND board_column = 'blocked'",
     )
     .bind(id)
     .execute(pool)
     .await?;
     Ok(r.rows_affected() == 1)
+}
+
+/// Apunta si a la task solo le falta subir lo que ya está en su rama.
+pub async fn set_ship_pending(pool: &PgPool, id: Uuid, pending: bool) -> sqlx::Result<()> {
+    sqlx::query("UPDATE board_tasks SET ship_pending = $2 WHERE id = $1")
+        .bind(id)
+        .bind(pending)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// Quita del tablero una task que no está en curso.

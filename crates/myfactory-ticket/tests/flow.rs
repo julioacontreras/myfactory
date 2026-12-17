@@ -1143,6 +1143,7 @@ async fn board_takes_jira_tasks_one_at_a_time() {
             result: "Hecho".into(),
             branch: "jira/TIENDA-52".into(),
             commit: "0123456789abcdef".into(),
+            ship_pending: false,
         })
         .await
         .unwrap()
@@ -1176,14 +1177,51 @@ async fn board_takes_jira_tasks_one_at_a_time() {
             .any(|m| m.starts_with("⛔ TIENDA-53 bloqueada")),
         "las bloqueadas también se avisan"
     );
-    // Reintentar y descartar.
-    env.tickets
-        .clone()
-        .requeue_board_task(BoardTaskRequest {
-            task_id: second.id.clone(),
-        })
-        .await
-        .unwrap();
+    // Reintentar: empieza de cero, sin rama.
+    let requeue = || {
+        let (tickets, task_id) = (env.tickets.clone(), second.id.clone());
+        async move {
+            tickets
+                .clone()
+                .requeue_board_task(BoardTaskRequest { task_id })
+                .await
+                .unwrap();
+        }
+    };
+    requeue().await;
+    let again = claim().await.task.unwrap();
+    assert_eq!(again.issue_key, "TIENDA-53");
+    assert!(again.branch.is_empty() && !again.ship_pending);
+    // El runner la termina, pero no puede subirla: al reintentar conserva la
+    // rama, para que solo se repita la subida.
+    let finish = |status: &str, ship_pending: bool| {
+        let (tickets, task_id, status) =
+            (env.tickets.clone(), second.id.clone(), status.to_owned());
+        async move {
+            tickets
+                .clone()
+                .finish_board_task(FinishBoardTaskRequest {
+                    task_id,
+                    status,
+                    result: "Hecho; el push falló".into(),
+                    branch: "jira/TIENDA-53".into(),
+                    commit: "abc".into(),
+                    ship_pending,
+                })
+                .await
+                .unwrap()
+                .into_inner()
+        }
+    };
+    assert!(finish("blocked", true).await.ship_pending);
+    requeue().await;
+    let resumed = claim().await.task.unwrap();
+    assert_eq!(resumed.branch, "jira/TIENDA-53");
+    assert!(resumed.ship_pending);
+    // Esta vez sube: ya no queda nada pendiente.
+    let shipped = finish("done", true).await;
+    assert_eq!(shipped.column, "done");
+    assert!(!shipped.ship_pending);
     env.tickets
         .clone()
         .discard_board_task(BoardTaskRequest {
