@@ -4,6 +4,8 @@
 /** Resumen del benchmark de una versión (lo que guarda `metrics.benchmark`). */
 export type Benchmark = {
   cases: number;
+  /** Casos que no dejan el `NotImplemented`. `null` en evaluaciones anteriores. */
+  implemented: number | null;
   compiled: number;
   tests_passed: number;
   rules_tested: number;
@@ -16,6 +18,7 @@ export function benchmarkOf(metrics: unknown): Benchmark | null {
   if (!b || typeof b.cases !== "number") return null;
   return {
     cases: b.cases,
+    implemented: typeof b.implemented === "number" ? b.implemented : null,
     compiled: b.compiled ?? 0,
     tests_passed: b.tests_passed ?? 0,
     rules_tested: b.rules_tested ?? 0,
@@ -24,14 +27,15 @@ export function benchmarkOf(metrics: unknown): Benchmark | null {
   };
 }
 
-/** «12 de 20 pasan (60 %) · 18 compilan · 1,2 s por caso». */
+/** «12 de 20 pasan (60 %) · 14 implementan · 18 compilan · 1,2 s por caso». */
 export function benchmarkText(metrics: unknown): string {
   const b = benchmarkOf(metrics);
   if (!b) return "";
   if (b.cases === 0) return "sin casos de benchmark";
   const pct = Math.round((b.passed / b.cases) * 100);
   const secs = (b.latency_ms_avg / 1000).toFixed(1).replace(".", ",");
-  return `${b.passed} de ${b.cases} pasan (${pct} %) · ${b.compiled} compilan · ${secs} s por caso`;
+  const impl = b.implemented === null ? "" : ` · ${b.implemented} implementan`;
+  return `${b.passed} de ${b.cases} pasan (${pct} %)${impl} · ${b.compiled} compilan · ${secs} s por caso`;
 }
 
 /** Un punto del gráfico de evolución: una versión con benchmark. */

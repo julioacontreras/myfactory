@@ -614,6 +614,15 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
         (&json!(true), &json!(true), &json!(true)),
         "{good}"
     );
+    assert_eq!(good["implemented"], true, "{good}");
+    // Dejar el stub compila, pero no es implementar.
+    let lazy = myfactory_code::evaluate::check_case(
+        &code_ctx,
+        "m0001",
+        &case("pub async fn handle() -> Result<(), OpError> {\n    Err(OpError::NotImplemented(String::new()))\n}\n"),
+    )
+    .await;
+    assert_eq!(lazy["implemented"], false, "{lazy}");
 
     // El backfill arma los mismos ejemplos: ya estaban.
     let r = code

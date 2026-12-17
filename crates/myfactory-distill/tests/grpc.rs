@@ -283,7 +283,7 @@ async fn capture_dataset_train_evaluate_and_activate() {
         id: eval.id,
         ok: true,
         error: String::new(),
-        result: json!({"cases": [{"example_id": bench_id, "compiled": true,
+        result: json!({"cases": [{"example_id": bench_id, "implemented": true, "compiled": true,
             "tests_passed": true, "rules_tested": true}]})
         .to_string(),
     })
@@ -453,7 +453,7 @@ async fn learning_round_trains_and_promotes_alone() {
         ok: true,
         error: String::new(),
         result: json!({"cases": bench_ids.iter().map(|id| json!({"example_id": id,
-            "compiled": true, "tests_passed": true, "rules_tested": true})).collect::<Vec<_>>()})
+            "implemented": true, "compiled": true, "tests_passed": true, "rules_tested": true})).collect::<Vec<_>>()})
         .to_string(),
     })
     .await

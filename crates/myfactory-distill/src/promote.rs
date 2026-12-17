@@ -1,8 +1,9 @@
 //! Métricas del benchmark y cuándo una versión mejora a otra.
 //!
-//! La evaluación no usa IA: cada caso compila o no, pasa sus tests o no y
-//! tiene o no el test de cada regla que cita (myfactory-code lo comprueba en
-//! el sandbox). Una versión solo mejora a otra si, en los casos que las dos
+//! La evaluación no usa IA: cada caso implementa o no lo que el Teacher
+//! implementó (no deja el `NotImplemented`), compila o no, pasa sus tests o
+//! no y tiene o no el test de cada regla que cita (myfactory-code lo
+//! comprueba en el sandbox). Una versión solo mejora a otra si, en los casos que las dos
 //! evaluaron, pasa más tests (o los mismos y compila más). Que baje la
 //! pérdida de entrenamiento no cuenta.
 
@@ -15,6 +16,10 @@ use serde_json::{Value, json};
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Case {
     pub example_id: String,
+    /// No deja el `NotImplemented` que el Teacher quitó. Sin él, el stub
+    /// tal cual compila y pasa los tests sin hacer nada.
+    #[serde(default)]
+    pub implemented: bool,
     #[serde(default)]
     pub compiled: bool,
     #[serde(default)]
@@ -28,9 +33,10 @@ pub struct Case {
 }
 
 impl Case {
-    /// Pasa del todo: compila, sus tests pasan y cada regla tiene su test.
+    /// Pasa del todo: implementa la tarea, compila, sus tests pasan y cada
+    /// regla tiene su test.
     pub fn passed(&self) -> bool {
-        self.compiled && self.tests_passed && self.rules_tested
+        self.implemented && self.compiled && self.tests_passed && self.rules_tested
     }
 }
 
@@ -46,6 +52,7 @@ pub fn summary(cases: &[Case]) -> Value {
         .unwrap_or(0);
     json!({
         "cases": n,
+        "implemented": count(|c| c.implemented),
         "compiled": count(|c| c.compiled),
         "tests_passed": count(|c| c.compiled && c.tests_passed),
         "rules_tested": count(|c| c.rules_tested),
@@ -92,6 +99,7 @@ mod tests {
     fn case(id: &str, compiled: bool, passed: bool) -> Case {
         Case {
             example_id: id.into(),
+            implemented: true,
             compiled,
             tests_passed: passed,
             rules_tested: passed,
@@ -124,5 +132,16 @@ mod tests {
             (s["passed"].as_u64(), s["compiled"].as_u64()),
             (Some(1), Some(2))
         );
+    }
+
+    #[test]
+    fn a_stub_that_passes_does_not_count() {
+        let mut stub = case("a", true, true);
+        stub.implemented = false;
+        assert!(!stub.passed());
+        let real = metrics(&[case("a", true, true)]);
+        let lazy = metrics(&[stub]);
+        assert!(improves(&real, Some(&lazy)));
+        assert!(!improves(&lazy, None));
     }
 }

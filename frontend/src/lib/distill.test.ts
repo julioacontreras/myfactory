@@ -15,6 +15,8 @@ describe("distill", () => {
   it("resume el benchmark", () => {
     const m = { benchmark: { cases: 20, compiled: 18, tests_passed: 13, rules_tested: 12, passed: 12, latency_ms_avg: 1234 } };
     expect(benchmarkText(m)).toBe("12 de 20 pasan (60 %) · 18 compilan · 1,2 s por caso");
+    const withImpl = { benchmark: { ...m.benchmark, implemented: 14 } };
+    expect(benchmarkText(withImpl)).toBe("12 de 20 pasan (60 %) · 14 implementan · 18 compilan · 1,2 s por caso");
     expect(benchmarkText({ benchmark: { cases: 0 } })).toBe("sin casos de benchmark");
     expect(benchmarkText({})).toBe("");
     expect(benchmarkText(null)).toBe("");

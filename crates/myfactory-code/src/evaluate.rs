@@ -51,6 +51,14 @@ pub fn compiled(report: &CheckReport) -> bool {
     }
 }
 
+/// ¿Implementa lo que el Teacher implementó? Una salida que deja más
+/// `NotImplemented` que la del Teacher compila y pasa los tests (el stub ya
+/// lo hacía), pero no hace la tarea: no cuenta como aprobada.
+pub fn implemented(output: &str, teacher: &str) -> bool {
+    let left = |s: &str| s.matches("NotImplemented").count();
+    !output.trim().is_empty() && left(output) <= left(teacher)
+}
+
 /// Los ids de reglas que cita la tarea: los de su sección `# Tarea` (lo que
 /// el runner exige que tenga test).
 pub fn cited_ids(input: &str) -> Vec<String> {
@@ -63,23 +71,28 @@ pub async fn check_case(ctx: &Arc<Ctx>, version: &str, case: &Case) -> Value {
     let job = format!("eval-{version}-{}", case.example_id);
     let mut out = json!({
         "example_id": case.example_id,
+        "implemented": false,
         "compiled": false,
         "tests_passed": false,
         "rules_tested": false,
         "latency_ms": case.latency_ms,
         "error": "",
     });
-    let input = match ctx.distill.clone() {
+    let (input, teacher) = match ctx.distill.clone() {
         Some(d) => d
             .clone()
             .get_example(GetExampleRequest {
                 id: case.example_id.clone(),
             })
             .await
-            .map(|e| e.into_inner().input)
+            .map(|e| {
+                let e = e.into_inner();
+                (e.input, e.output)
+            })
             .unwrap_or_default(),
-        None => String::new(),
+        None => Default::default(),
     };
+    out["implemented"] = json!(implemented(&case.output, &teacher));
     let wt = match ctx
         .memory
         .workspace
@@ -251,6 +264,16 @@ mod tests {
         assert!(compiled(&r(vec![("build", true), ("test", false)])));
         assert!(!compiled(&r(vec![("build", false)])));
         assert!(compiled(&r(vec![("test", true)])));
+    }
+
+    #[test]
+    fn leaving_the_stub_is_not_implementing() {
+        let stub = "fn a() { Err(OpError::NotImplemented(x)) }\nfn b() { Err(OpError::NotImplemented(y)) }";
+        let teacher = "fn a() { Ok(()) }\nfn b() { Err(OpError::NotImplemented(y)) }";
+        assert!(!implemented(stub, teacher), "deja el stub de a");
+        assert!(implemented(teacher, teacher));
+        assert!(implemented("fn a() { Ok(()) }\nfn b() { Ok(()) }", teacher));
+        assert!(!implemented("  ", teacher));
     }
 
     #[test]
