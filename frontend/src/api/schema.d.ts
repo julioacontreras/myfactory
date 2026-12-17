@@ -2440,6 +2440,11 @@ export interface components {
             resolve_in: string;
             /** @description Resumen al terminar. */
             result: string;
+            /**
+             * @description External: el trabajo está hecho y en `branch`; «Reintentar» solo lo
+             *     sube y lo despliega.
+             */
+            ship_pending: boolean;
             /** Format: date-time */
             started_at?: string | null;
             summary: string;
@@ -2982,6 +2987,11 @@ export interface components {
             branch?: string;
             commit?: string;
             result?: string;
+            /**
+             * @description Con blocked: Claude Code terminó bien y el commit está en `branch`;
+             *     solo falló el push o el despliegue.
+             */
+            ship_pending?: boolean;
             /** @description done o blocked. */
             status: string;
         };

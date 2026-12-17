@@ -7410,7 +7410,8 @@
           "branch",
           "commit",
           "result",
-          "error"
+          "error",
+          "ship_pending"
         ],
         "properties": {
           "branch": {
@@ -7477,6 +7478,10 @@
           "result": {
             "type": "string",
             "description": "Resumen al terminar."
+          },
+          "ship_pending": {
+            "type": "boolean",
+            "description": "External: el trabajo está hecho y en `branch`; «Reintentar» solo lo\nsube y lo despliega."
           },
           "started_at": {
             "type": [
@@ -9026,6 +9031,10 @@
           },
           "result": {
             "type": "string"
+          },
+          "ship_pending": {
+            "type": "boolean",
+            "description": "Con blocked: Claude Code terminó bien y el commit está en `branch`;\nsolo falló el push o el despliegue."
           },
           "status": {
             "type": "string",
