@@ -2206,6 +2206,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "myfactory-patch"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "myfactory-proto"
 version = "0.1.0"
 dependencies = [

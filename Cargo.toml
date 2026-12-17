@@ -21,6 +21,7 @@ members = [
     "crates/myfactory-dbschema",
     "crates/myfactory-readme",
     "crates/myfactory-distill",
+    "crates/myfactory-patch",
 ]
 
 [workspace.package]
@@ -39,6 +40,7 @@ myfactory-ir = { path = "crates/myfactory-ir" }
 myfactory-codegen-rust = { path = "crates/myfactory-codegen-rust" }
 myfactory-dbschema = { path = "crates/myfactory-dbschema" }
 myfactory-readme = { path = "crates/myfactory-readme" }
+myfactory-patch = { path = "crates/myfactory-patch" }
 prettyplease = "0.2"
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing"] }
 
