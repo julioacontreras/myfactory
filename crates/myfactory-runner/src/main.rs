@@ -18,7 +18,7 @@
 //! Uso:
 //!
 //! ```text
-//! myfactory-runner [--api http://localhost:8080] [--allow /ruta]... [--every 30]
+//! myfactory-runner [--api http://localhost:8080] [--allow /ruta]... [--every 10]
 //!                  [--timeout-min 45] [--max-turns 80] [--once]
 //! ```
 //!
@@ -48,7 +48,7 @@ fn parse_args(raw: &[String], home: Option<PathBuf>) -> anyhow::Result<Args> {
     let mut a = Args {
         api: "http://localhost:8080".into(),
         allow: Vec::new(),
-        every: Duration::from_secs(30),
+        every: Duration::from_secs(10),
         timeout: Duration::from_secs(45 * 60),
         max_turns: 80,
         once: false,
@@ -540,6 +540,7 @@ mod tests {
     fn args() {
         let a = parse_args(&[], Some("/home/yo".into())).unwrap();
         assert_eq!(a.api, "http://localhost:8080");
+        assert_eq!(a.every, Duration::from_secs(10), "como el tablero internal");
         assert_eq!(a.allow, [PathBuf::from("/home/yo")]);
         let a = parse_args(
             &s(&[
