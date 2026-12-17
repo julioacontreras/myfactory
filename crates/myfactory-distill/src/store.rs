@@ -81,6 +81,8 @@ pub struct DatasetRow {
     pub hash: String,
     pub projects: Vec<Uuid>,
     pub created_at: DateTime<Utc>,
+    /// `file` (el fichero entero) o `fn` (una función por ejemplo).
+    pub format: String,
 }
 
 impl DatasetRow {
@@ -95,6 +97,7 @@ pub struct ModelRow {
     pub seq: i32,
     pub dataset_id: Uuid,
     pub dataset_seq: i32,
+    pub dataset_format: String,
     pub base_model: String,
     pub trained: bool,
     pub hyperparams: Value,
@@ -137,7 +140,8 @@ const EXAMPLE_COLS_SHORT: &str = "id, project_id, module, module_kind, operation
     base_commit, commit, origin, status, status_reason, split, '' AS system, '' AS input, \
     '' AS output, model, cycles, checks, review, content_hash, created_at";
 
-const MODEL_COLS: &str = "m.id, m.seq, m.dataset_id, d.seq AS dataset_seq, m.base_model, \
+const MODEL_COLS: &str = "m.id, m.seq, m.dataset_id, d.seq AS dataset_seq, \
+    d.format AS dataset_format, m.base_model, \
     m.trained, m.hyperparams, m.seed, m.adapter_path, m.mlx_version, m.status, m.error, m.metrics, \
     m.created_at, m.activated_at";
 
@@ -376,6 +380,7 @@ impl Store {
     pub async fn freeze_dataset(
         &self,
         requested_by: &str,
+        format: &str,
     ) -> sqlx::Result<(DatasetRow, Vec<ExampleRow>)> {
         let mut tx = self.pool.begin().await?;
         // Un dataset a la vez: el número de versión es consecutivo.
@@ -400,8 +405,9 @@ impl Store {
             .await?;
         let row: DatasetRow = sqlx::query_as(
             "INSERT INTO datasets (id, seq, example_ids, train, valid, benchmark, hash, projects, \
-             requested_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-             RETURNING id, seq, example_ids, train, valid, benchmark, hash, projects, created_at",
+             requested_by, format) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+             RETURNING id, seq, example_ids, train, valid, benchmark, hash, projects, created_at, \
+             format",
         )
         .bind(Uuid::now_v7())
         .bind(seq)
@@ -412,16 +418,36 @@ impl Store {
         .bind(&hash)
         .bind(&projects)
         .bind(requested_by)
+        .bind(format)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok((row, examples))
     }
 
+    /// Cuántos ejemplos de cada reparto escribió el dataset (con `fn`, uno
+    /// por función: no coinciden con los ejemplos de origen).
+    pub async fn set_dataset_counts(
+        &self,
+        id: Uuid,
+        train: i32,
+        valid: i32,
+        benchmark: i32,
+    ) -> sqlx::Result<()> {
+        sqlx::query("UPDATE datasets SET train = $2, valid = $3, benchmark = $4 WHERE id = $1")
+            .bind(id)
+            .bind(train)
+            .bind(valid)
+            .bind(benchmark)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub async fn get_dataset(&self, id: Option<Uuid>) -> sqlx::Result<Option<DatasetRow>> {
         sqlx::query_as(
-            "SELECT id, seq, example_ids, train, valid, benchmark, hash, projects, created_at \
-             FROM datasets WHERE ($1::uuid IS NULL OR id = $1) ORDER BY seq DESC LIMIT 1",
+            "SELECT id, seq, example_ids, train, valid, benchmark, hash, projects, created_at, \
+             format FROM datasets WHERE ($1::uuid IS NULL OR id = $1) ORDER BY seq DESC LIMIT 1",
         )
         .bind(id)
         .fetch_optional(&self.pool)
@@ -430,8 +456,8 @@ impl Store {
 
     pub async fn list_datasets(&self, limit: i64) -> sqlx::Result<Vec<DatasetRow>> {
         sqlx::query_as(
-            "SELECT id, seq, example_ids, train, valid, benchmark, hash, projects, created_at \
-             FROM datasets ORDER BY seq DESC LIMIT $1",
+            "SELECT id, seq, example_ids, train, valid, benchmark, hash, projects, created_at, \
+             format FROM datasets ORDER BY seq DESC LIMIT $1",
         )
         .bind(limit)
         .fetch_all(&self.pool)

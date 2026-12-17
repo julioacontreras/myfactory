@@ -202,7 +202,9 @@ def generate_benchmark(base: str, adapter: Path | None, benchmark: Path) -> list
             case["messages"], add_generation_prompt=True, tokenize=False
         )
         start = time.monotonic()
-        text = generate(model, tokenizer, prompt=prompt, max_tokens=MAX_TOKENS, verbose=False)
+        # Con un dataset `fn` (Patch Student) cada caso trae su tope: una función.
+        limit = int(case.get("max_tokens") or MAX_TOKENS)
+        text = generate(model, tokenizer, prompt=prompt, max_tokens=limit, verbose=False)
         out.append(
             {
                 "example_id": case["example_id"],

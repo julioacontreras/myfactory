@@ -169,6 +169,7 @@ fn dataset_pb(d: DatasetRow) -> pb::Dataset {
         projects: d.projects.iter().map(Uuid::to_string).collect(),
         path: format!("datasets/{}", d.version()),
         created_at: Some(ts(d.created_at)),
+        format: d.format,
     }
 }
 
@@ -183,6 +184,7 @@ pub fn model_pb(m: ModelRow) -> pb::ModelVersion {
         version: m.version(),
         dataset_id: m.dataset_id.to_string(),
         dataset_version: format!("d{:04}", m.dataset_seq),
+        dataset_format: m.dataset_format,
         base_model: m.base_model,
         trained: m.trained,
         hyperparams: m.hyperparams.to_string(),
@@ -284,17 +286,18 @@ impl Distill {
         let outputs = result["benchmark"].as_array().cloned().unwrap_or_default();
         let mut cases = Vec::new();
         for o in outputs {
-            let Some(id) = o["example_id"]
-                .as_str()
-                .and_then(|i| Uuid::parse_str(i).ok())
-            else {
+            // Con `fn`, el caso es `<example_id>#<función>`.
+            let case_id = o["example_id"].as_str().unwrap_or("");
+            let (example, target) = case_id.split_once('#').unwrap_or((case_id, ""));
+            let Ok(id) = Uuid::parse_str(example) else {
                 continue;
             };
             let Some(e) = store.get_example(id).await.map_err(db)? else {
                 continue;
             };
             cases.push(json!({
-                "example_id": e.id,
+                "example_id": case_id,
+                "target": target,
                 "project_id": e.project_id,
                 "module": e.module,
                 "module_kind": e.module_kind,
@@ -594,7 +597,7 @@ impl DistillService for Distill {
         request: Request<pb::FreezeDatasetRequest>,
     ) -> Result<Response<pb::Dataset>, Status> {
         let r = request.into_inner();
-        let d = crate::freeze(&self.ctx, &r.requested_by).await?;
+        let d = crate::freeze(&self.ctx, &r.requested_by, &r.format).await?;
         Ok(Response::new(dataset_pb(d)))
     }
 

@@ -177,6 +177,8 @@ pub struct DistillDataset {
     pub projects: Vec<String>,
     pub path: String,
     pub created_at: Option<String>,
+    /// `file` o `fn`.
+    pub format: String,
 }
 
 impl From<pb::Dataset> for DistillDataset {
@@ -191,6 +193,7 @@ impl From<pb::Dataset> for DistillDataset {
             projects: d.projects,
             path: d.path,
             created_at: ts(d.created_at),
+            format: d.format,
         }
     }
 }
@@ -201,6 +204,8 @@ pub struct DistillVersion {
     pub version: String,
     pub dataset_id: String,
     pub dataset_version: String,
+    /// `file` o `fn`: cómo se le pide el código.
+    pub dataset_format: String,
     pub base_model: String,
     /// false: el modelo base sin entrenar (el Checker).
     pub trained: bool,
@@ -240,6 +245,7 @@ impl From<pb::ModelVersion> for DistillVersion {
             version: m.version,
             dataset_id: m.dataset_id,
             dataset_version: m.dataset_version,
+            dataset_format: m.dataset_format,
             base_model: m.base_model,
             trained: m.trained,
             hyperparams: json_or_empty(&m.hyperparams),
@@ -474,6 +480,9 @@ pub async fn list_failures(
 pub struct FreezeDataset {
     #[serde(default)]
     pub requested_by: String,
+    /// `file` (vacío) o `fn`: una función por ejemplo (Patch Student).
+    #[serde(default)]
+    pub format: String,
 }
 
 /// Congela los ejemplos aprobados en un dataset nuevo.
@@ -488,6 +497,7 @@ pub async fn freeze_dataset(
         .clone()
         .freeze_dataset(pb::FreezeDatasetRequest {
             requested_by: b.requested_by,
+            format: b.format,
         })
         .await?
         .into_inner();

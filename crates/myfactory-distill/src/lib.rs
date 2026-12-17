@@ -97,31 +97,63 @@ pub struct Ctx {
     pub tracking: Option<TrackingServiceClient<Channel>>,
 }
 
-/// Congela los ejemplos aprobados en un dataset y escribe sus ficheros.
-pub async fn freeze(ctx: &Ctx, requested_by: &str) -> Result<DatasetRow, Status> {
-    let (d, examples) = ctx.store.freeze_dataset(requested_by).await.map_err(|e| {
-        tracing::error!(error = %e, "no se pudo congelar el dataset");
-        Status::internal("error de base de datos")
-    })?;
-    write_dataset(&ctx.config.models_dir, &d, &examples)?;
+/// Formatos de dataset: el fichero entero o una función por ejemplo
+/// (docs/patch-student.md).
+pub const FORMATS: [&str; 2] = ["file", "fn"];
+
+/// Congela los ejemplos aprobados en un dataset de `format` (vacío =
+/// `file`) y escribe sus ficheros.
+pub async fn freeze(ctx: &Ctx, requested_by: &str, format: &str) -> Result<DatasetRow, Status> {
+    let format = if format.is_empty() { "file" } else { format };
+    if !FORMATS.contains(&format) {
+        return Err(Status::invalid_argument(format!(
+            "formato de dataset desconocido: {format} (file o fn)"
+        )));
+    }
+    let (mut d, examples) = ctx
+        .store
+        .freeze_dataset(requested_by, format)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "no se pudo congelar el dataset");
+            Status::internal("error de base de datos")
+        })?;
+    let w = write_dataset(&ctx.config.models_dir, &d, &examples)?;
+    (d.train, d.valid, d.benchmark) = (w.train, w.valid, w.benchmark);
+    ctx.store
+        .set_dataset_counts(d.id, w.train, w.valid, w.benchmark)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "no se pudo guardar el tamaño del dataset");
+            Status::internal("error de base de datos")
+        })?;
     tracker::record(
         ctx,
         "distill.dataset",
         true,
         format!(
-            "Dataset {}: {} de entrenamiento, {} de validación y {} de benchmark",
+            "Dataset {} ({format}): {} de entrenamiento, {} de validación y {} de benchmark{}",
             d.version(),
             d.train,
             d.valid,
-            d.benchmark
+            d.benchmark,
+            if w.skipped > 0 {
+                format!("; {} ejemplos sin función que derivar", w.skipped)
+            } else {
+                String::new()
+            }
         ),
     )
     .await;
     Ok(d)
 }
 
-fn write_dataset(dir: &Path, d: &DatasetRow, examples: &[store::ExampleRow]) -> Result<(), Status> {
-    dataset::write(dir, d, examples).map(|_| ()).map_err(|e| {
+fn write_dataset(
+    dir: &Path,
+    d: &DatasetRow,
+    examples: &[store::ExampleRow],
+) -> Result<dataset::Written, Status> {
+    dataset::write(dir, d, examples).map_err(|e| {
         tracing::error!(error = %e, dir = %dir.display(), "no se pudo escribir el dataset");
         Status::internal(format!("no se pudo escribir el dataset en MODELS_DIR: {e}"))
     })
@@ -241,7 +273,12 @@ pub async fn learning_round(ctx: &Ctx) -> anyhow::Result<()> {
     if new < ctx.config.min_new_examples {
         return Ok(());
     }
-    let d = freeze(ctx, "aprendizaje continuo").await?;
+    // El formato de la versión activa: si ya es Patch Student, sigue.
+    let format = s
+        .active_model()
+        .await?
+        .map_or_else(|| "file".to_owned(), |m| m.dataset_format);
+    let d = freeze(ctx, "aprendizaje continuo", &format).await?;
     if d.train == 0 {
         return Ok(());
     }

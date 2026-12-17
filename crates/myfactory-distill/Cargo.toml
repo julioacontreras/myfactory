@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 myfactory-proto.workspace = true
 myfactory-rpc.workspace = true
+myfactory-patch.workspace = true
 tonic.workspace = true
 tonic-health.workspace = true
 prost-types.workspace = true

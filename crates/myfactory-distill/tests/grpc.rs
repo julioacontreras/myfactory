@@ -200,6 +200,7 @@ async fn capture_dataset_train_evaluate_and_activate() {
     // Dataset congelado y escrito.
     let d = c
         .freeze_dataset(FreezeDatasetRequest {
+            format: String::new(),
             requested_by: "prueba".into(),
         })
         .await

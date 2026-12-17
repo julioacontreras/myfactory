@@ -2052,6 +2052,7 @@ dependencies = [
  "myfactory-ir",
  "myfactory-llm",
  "myfactory-memory",
+ "myfactory-patch",
  "myfactory-proto",
  "myfactory-readme",
  "myfactory-rpc",
@@ -2113,6 +2114,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "myfactory-patch",
  "myfactory-proto",
  "myfactory-rpc",
  "prost-types",

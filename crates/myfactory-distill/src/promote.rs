@@ -74,20 +74,29 @@ fn by_case(metrics: &Value) -> BTreeMap<String, Case> {
 }
 
 /// ¿Mejora `new` a `current` (las métricas de dos versiones)? Sin versión
-/// actual, mejora si pasa algún caso.
+/// actual, mejora si pasa algún caso. Sin casos en común (un dataset `fn`
+/// frente a uno `file`: sus casos son `<id>#<función>`), compara la
+/// proporción de aprobados.
 pub fn improves(new: &Value, current: Option<&Value>) -> bool {
     let n = by_case(new);
     let Some(current) = current else {
         return n.values().any(Case::passed);
     };
     let c = by_case(current);
-    let (mut np, mut cp, mut nc, mut cc) = (0, 0, 0, 0);
+    let (mut np, mut cp, mut nc, mut cc, mut common) = (0, 0, 0, 0, 0);
     for (id, case) in &n {
         let Some(old) = c.get(id) else { continue };
+        common += 1;
         np += case.passed() as u32;
         cp += old.passed() as u32;
         nc += case.compiled as u32;
         cc += old.compiled as u32;
+    }
+    if common == 0 {
+        let rate = |m: &BTreeMap<String, Case>| {
+            m.values().filter(|c| c.passed()).count() as f64 / m.len().max(1) as f64
+        };
+        return rate(&n) > rate(&c);
     }
     np > cp || (np == cp && nc > cc)
 }
@@ -132,6 +141,24 @@ mod tests {
             (s["passed"].as_u64(), s["compiled"].as_u64()),
             (Some(1), Some(2))
         );
+    }
+
+    #[test]
+    fn without_common_cases_compares_the_rate() {
+        let file = metrics(&[
+            case("a", true, true),
+            case("b", true, false),
+            case("c", false, false),
+        ]);
+        let fn_better = metrics(&[case("a#f", true, true), case("a#g", true, false)]);
+        let fn_worse = metrics(&[
+            case("a#f", true, true),
+            case("a#g", true, false),
+            case("b#h", false, false),
+            case("b#i", false, false),
+        ]);
+        assert!(improves(&fn_better, Some(&file)), "1 de 2 frente a 1 de 3");
+        assert!(!improves(&fn_worse, Some(&file)), "1 de 4 frente a 1 de 3");
     }
 
     #[test]

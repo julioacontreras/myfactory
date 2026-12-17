@@ -33,6 +33,29 @@ pub struct Case {
     pub output: String,
     #[serde(default)]
     pub latency_ms: u64,
+    /// Con un dataset `fn`, la función que rellena (y `example_id` es
+    /// `<id>#<función>`).
+    #[serde(default)]
+    pub target: String,
+}
+
+/// El fichero que se comprueba. Con `fn`, la salida se valida y se mete en
+/// el fichero actual (el del Teacher con la función en su stub); si no se
+/// puede, el caso no implementa y no se compila. Con `file`, la salida es
+/// el fichero.
+pub fn case_file(case: &Case, input: &str, teacher: &str) -> Result<String, String> {
+    if case.target.is_empty() {
+        return if implemented(&case.output, teacher) {
+            Ok(case.output.clone())
+        } else {
+            Err("deja la función sin implementar".into())
+        };
+    }
+    let stub =
+        myfactory_patch::stub_from_input(input).ok_or("el ejemplo no trae la firma generada")?;
+    let d = myfactory_patch::derive(&stub, teacher, &case.target)?;
+    let frag = myfactory_patch::validate(&case.output, &d.current, &case.target)?;
+    myfactory_patch::apply(&d.current, &frag)
 }
 
 /// ¿Compiló? Si no hay un paso de build aparte, cuenta el resultado entero.
@@ -78,11 +101,15 @@ pub async fn check_case(ctx: &Arc<Ctx>, version: &str, case: &Case) -> Value {
         "latency_ms": case.latency_ms,
         "error": "",
     });
+    let example_id = case
+        .example_id
+        .split_once('#')
+        .map_or(case.example_id.as_str(), |(id, _)| id);
     let (input, teacher) = match ctx.distill.clone() {
         Some(d) => d
             .clone()
             .get_example(GetExampleRequest {
-                id: case.example_id.clone(),
+                id: example_id.to_owned(),
             })
             .await
             .map(|e| {
@@ -92,7 +119,15 @@ pub async fn check_case(ctx: &Arc<Ctx>, version: &str, case: &Case) -> Value {
             .unwrap_or_default(),
         None => Default::default(),
     };
-    out["implemented"] = json!(implemented(&case.output, &teacher));
+    // Lo que no implementa no se compila: el stub ya compilaba.
+    let file = match case_file(case, &input, &teacher) {
+        Ok(f) => f,
+        Err(e) => {
+            out["error"] = json!(e);
+            return out;
+        }
+    };
+    out["implemented"] = json!(true);
     let wt = match ctx
         .memory
         .workspace
@@ -116,7 +151,7 @@ pub async fn check_case(ctx: &Arc<Ctx>, version: &str, case: &Case) -> Value {
     let path = student::op_path(&case.module, &case.operation);
     let root = std::path::PathBuf::from(&wt.path);
     let written = std::fs::create_dir_all(root.join(&path).parent().unwrap_or(&root))
-        .and_then(|_| std::fs::write(root.join(&path), &case.output));
+        .and_then(|_| std::fs::write(root.join(&path), &file));
     if let Err(e) = written {
         out["error"] = json!(format!("no se pudo escribir {path}: {e}"));
     } else {
@@ -264,6 +299,39 @@ mod tests {
         assert!(compiled(&r(vec![("build", true), ("test", false)])));
         assert!(!compiled(&r(vec![("build", false)])));
         assert!(compiled(&r(vec![("test", true)])));
+    }
+
+    #[test]
+    fn fn_cases_are_validated_and_applied() {
+        let stub = "use crate::generated::errors::OpError;\n\n/// Doc.\npub async fn total(x: u8) -> Result<(), OpError> {\n    let _ = x;\n    Err(OpError::NotImplemented(String::new()))\n}\n";
+        let teacher = "use crate::generated::errors::OpError;\n\n/// Doc.\npub async fn total(x: u8) -> Result<(), OpError> {\n    let _ = x;\n    Ok(())\n}\n";
+        let input = format!("# Tarea\nt\n\n# Firma generada\n```rust\n{stub}```\n");
+        let case = |output: &str| Case {
+            example_id: "e#total".into(),
+            target: "total".into(),
+            output: output.into(),
+            ..Default::default()
+        };
+        let ok = case_file(
+            &case("```rust\npub async fn total() { Ok(()) }\n```"),
+            &input,
+            teacher,
+        )
+        .unwrap();
+        assert!(
+            ok.contains("/// Doc.\npub async fn total(x: u8) -> Result<(), OpError> { Ok(()) }"),
+            "{ok}"
+        );
+        let lazy = case_file(&case("pub async fn total() { todo!() }"), &input, teacher);
+        assert!(lazy.unwrap_err().contains("sin implementar"));
+        let file = Case {
+            output: stub.into(),
+            ..Default::default()
+        };
+        assert!(
+            case_file(&file, &input, teacher).is_err(),
+            "el stub tal cual no implementa"
+        );
     }
 
     #[test]

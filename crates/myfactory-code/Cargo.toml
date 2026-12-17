@@ -23,6 +23,7 @@ myfactory-rules.workspace = true
 myfactory-readme.workspace = true
 myfactory-codegen-rust.workspace = true
 myfactory-ir.workspace = true
+myfactory-patch.workspace = true
 myfactory-sandbox-proxy = { path = "../myfactory-sandbox-proxy" }
 myfactory-sandbox = { path = "../myfactory-sandbox" }
 tonic.workspace = true

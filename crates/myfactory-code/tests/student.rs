@@ -596,6 +596,7 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
         base_commit: confirm.base_commit.clone(),
         output: output.into(),
         latency_ms: 0,
+        target: String::new(),
     };
     let bad = myfactory_code::evaluate::check_case(&code_ctx, "m0001", &case("NO_COMPILA")).await;
     assert_eq!(bad["compiled"], false, "{bad}");
