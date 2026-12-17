@@ -3,26 +3,46 @@
 //!
 //! Los servicios de MyFactory corren en Docker y no ven las carpetas del
 //! host; este programa sí. Cada `--every` segundos pide a la API la
-//! siguiente task y, si hay una:
+//! siguiente task (que pasa a «Doing») y, si hay una:
 //!
-//! 1. Comprueba que la carpeta está dentro de `--allow`, es un repositorio
-//!    git y no tiene cambios sin guardar.
-//! 2. Crea la rama `jira/<CLAVE>` desde la rama actual.
-//! 3. Lanza `claude -p` en la carpeta, con herramientas para leer, editar y
-//!    ejecutar órdenes, con la suscripción (sin `ANTHROPIC_API_KEY`).
-//!    Mientras trabaja, avisa a la API cada minuto.
-//! 4. Hace commit de los cambios en la rama (si se bloquea, como WIP, para no
-//!    perderlos) y vuelve a la rama de partida. Nunca hace push.
-//! 5. Cuenta a la API cómo terminó: done o blocked.
+//! 1. Comprueba que la carpeta está dentro de `--allow`. Vale un repositorio
+//!    git o una carpeta con varios dentro. Trae `--base` (develop) de cada
+//!    remoto.
+//! 2. Lanza `claude -p` en una carpeta vacía de `--work`, con herramientas
+//!    para leer, editar y ejecutar órdenes, con la suscripción (sin
+//!    `ANTHROPIC_API_KEY`). Claude Code abre ahí, como worktree en la rama
+//!    `jira/<CLAVE>` desde `origin/<base>`, cada repositorio que necesita:
+//!    las carpetas originales, con su rama y su trabajo a medias, no se tocan.
+//! 3. Hace commit en cada worktree con cambios (si se bloquea, como WIP, para
+//!    no perderlos).
+//! 4. Con `--push`, si terminó bien: pone los commits al día con
+//!    `origin/<base>` y los sube a esa rama. Con un conflicto no sube ninguno.
+//! 5. Con `--deploy` (incluye `--push`): si el repositorio tiene el workflow
+//!    `deploy-<base>.yml`, lo lanza con `gh` (o espera al que sale solo con
+//!    el push) hasta que termina.
+//! 6. Cuenta a la API cómo terminó: done, o blocked con el motivo (también si
+//!    falla el push o el despliegue). La API avisa por Telegram.
+//!
+//! Mientras trabaja, avisa a la API cada minuto.
 //!
 //! Uso:
 //!
 //! ```text
 //! myfactory-runner [--api http://localhost:8080] [--allow /ruta]... [--every 10]
-//!                  [--timeout-min 45] [--max-turns 80] [--once]
+//!                  [--base develop] [--push] [--deploy] [--deploy-timeout-min 30]
+//!                  [--work ~/.myfactory-runner/work] [--timeout-min 90]
+//!                  [--max-turns 200] [--github-https] [--once]
 //! ```
 //!
-//! `CLAUDE_CODE_BIN` cambia el binario de Claude Code.
+//! GitHub: si el proyecto tiene el valor `GITHUB_TOKEN` (Ticket → Settings →
+//! GitHub), el push y los workflows van con ese token. Si no, con lo que
+//! tenga este equipo.
+//!
+//! `--github-https`: sin token del proyecto, los remotos `git@github.com:` se leen y se suben por
+//! HTTPS con la cuenta de `gh` (`gh auth setup-git`), sin clave SSH. Hace
+//! falta cuando el runner corre como servicio y no ve el agente de SSH.
+//!
+//! `CLAUDE_CODE_BIN` y `GH_BIN` cambian los binarios de Claude Code y de `gh`.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -31,7 +51,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 #[derive(Debug, Clone)]
 struct Args {
@@ -42,6 +62,35 @@ struct Args {
     max_turns: u32,
     once: bool,
     claude: PathBuf,
+    gh: PathBuf,
+    /// Rama de la que salen los cambios y a la que se suben.
+    base: String,
+    push: bool,
+    deploy: bool,
+    deploy_timeout: Duration,
+    deploy_poll: Duration,
+    /// Carpeta de los worktrees de la task en curso.
+    work: PathBuf,
+    /// Los remotos `git@github.com:` van por HTTPS, con la cuenta de `gh`.
+    github_https: bool,
+}
+
+/// Token de GitHub de la task en curso, para `git()` y `gh()`.
+static GITHUB_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn github_token() -> Option<String> {
+    GITHUB_TOKEN.lock().ok().and_then(|t| t.clone())
+}
+
+/// `--github-https`, para `git()`.
+static GITHUB_HTTPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn env_bin(var: &str, default: &str) -> PathBuf {
+    std::env::var(var)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| default.into())
+        .into()
 }
 
 fn parse_args(raw: &[String], home: Option<PathBuf>) -> anyhow::Result<Args> {
@@ -49,15 +98,20 @@ fn parse_args(raw: &[String], home: Option<PathBuf>) -> anyhow::Result<Args> {
         api: "http://localhost:8080".into(),
         allow: Vec::new(),
         every: Duration::from_secs(10),
-        timeout: Duration::from_secs(45 * 60),
-        max_turns: 80,
+        timeout: Duration::from_secs(90 * 60),
+        max_turns: 200,
         once: false,
-        claude: std::env::var("CLAUDE_CODE_BIN")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| "claude".into())
-            .into(),
+        claude: env_bin("CLAUDE_CODE_BIN", "claude"),
+        gh: env_bin("GH_BIN", "gh"),
+        base: "develop".into(),
+        push: false,
+        deploy: false,
+        deploy_timeout: Duration::from_secs(30 * 60),
+        deploy_poll: Duration::from_secs(15),
+        work: PathBuf::new(),
+        github_https: false,
     };
+    let mut work = None;
     let mut it = raw.iter();
     while let Some(flag) = it.next() {
         let mut value = || {
@@ -75,15 +129,33 @@ fn parse_args(raw: &[String], home: Option<PathBuf>) -> anyhow::Result<Args> {
             }
             "--max-turns" => a.max_turns = value()?.parse().context("--max-turns")?,
             "--once" => a.once = true,
+            "--base" => a.base = value()?,
+            "--push" => a.push = true,
+            "--deploy" => {
+                a.push = true;
+                a.deploy = true;
+            }
+            "--deploy-timeout-min" => {
+                a.deploy_timeout = Duration::from_secs(
+                    60 * value()?.parse::<u64>().context("--deploy-timeout-min")?,
+                )
+            }
+            "--work" => work = Some(PathBuf::from(value()?)),
+            "--github-https" => a.github_https = true,
             "-h" | "--help" => {
                 println!(
-                    "myfactory-runner [--api URL] [--allow RUTA]... [--every SEG] [--timeout-min MIN] [--max-turns N] [--once]"
+                    "myfactory-runner [--api URL] [--allow RUTA]... [--every SEG] [--base RAMA] [--push] [--deploy] [--deploy-timeout-min MIN] [--work RUTA] [--github-https] [--timeout-min MIN] [--max-turns N] [--once]"
                 );
                 std::process::exit(0);
             }
             other => bail!("argumento desconocido: {other}"),
         }
     }
+    a.work = match (work, &home) {
+        (Some(w), _) => w,
+        (None, Some(h)) => h.join(".myfactory-runner/work"),
+        (None, None) => bail!("sin $HOME: indica la carpeta de trabajo con --work"),
+    };
     if a.allow.is_empty() {
         a.allow
             .push(home.context("sin $HOME: indica las carpetas permitidas con --allow")?);
@@ -108,6 +180,9 @@ struct Task {
 #[derive(Deserialize)]
 struct Claim {
     task: Option<Task>,
+    /// Token de GitHub del proyecto (Ticket → Settings → GitHub).
+    #[serde(default)]
+    github_token: Option<String>,
 }
 
 /// Cómo terminó una task.
@@ -151,7 +226,7 @@ impl Api {
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
-    async fn claim(&self) -> anyhow::Result<Option<Task>> {
+    async fn claim(&self) -> anyhow::Result<Option<Claim>> {
         let runner = format!(
             "myfactory-runner@{}",
             std::env::var("HOST")
@@ -161,13 +236,23 @@ impl Api {
         let v = self
             .post("/api/board/claim", json!({ "runner": runner }))
             .await?;
-        Ok(serde_json::from_value::<Claim>(v)?.task)
+        let claim = serde_json::from_value::<Claim>(v)?;
+        Ok(claim.task.is_some().then_some(claim))
     }
 
     async fn heartbeat(&self, id: &str) -> anyhow::Result<()> {
         self.post(&format!("/api/board/tasks/{id}/heartbeat"), json!({}))
             .await
             .map(|_| ())
+    }
+
+    async fn log(&self, id: &str, lines: &[String]) -> anyhow::Result<()> {
+        self.post(
+            &format!("/api/board/tasks/{id}/log"),
+            json!({ "lines": lines }),
+        )
+        .await
+        .map(|_| ())
     }
 
     async fn finish(&self, id: &str, f: &Finish) -> anyhow::Result<()> {
@@ -194,16 +279,21 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let args = parse_args(&raw, std::env::var_os("HOME").map(PathBuf::from))?;
+    GITHUB_HTTPS.store(args.github_https, std::sync::atomic::Ordering::Relaxed);
     let api = Api {
         base: args.api.clone(),
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(60))
             .build()?,
     };
-    tracing::info!(api = %args.api, allow = ?args.allow, "myfactory-runner esperando tasks");
+    tracing::info!(api = %args.api, allow = ?args.allow, base = %args.base, push = args.push, deploy = args.deploy, "myfactory-runner esperando tasks");
     loop {
         match api.claim().await {
-            Ok(Some(task)) => {
+            Ok(Some(claim)) => {
+                let Some(task) = claim.task else { continue };
+                if let Ok(mut t) = GITHUB_TOKEN.lock() {
+                    *t = claim.github_token.filter(|t| !t.trim().is_empty());
+                }
                 tracing::info!(issue = %task.issue_key, path = %task.external_path, "task tomada");
                 let f = resolve(&api, &args, &task).await;
                 tracing::info!(issue = %task.issue_key, status = f.status, "task terminada");
@@ -229,29 +319,36 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-/// Resuelve la task y dice cómo terminó. Nunca falla: un error es un bloqueo.
-async fn resolve(api: &Api, args: &Args, task: &Task) -> Finish {
-    let repo = match check_repo(&task.external_path, &args.allow).await {
-        Ok(r) => r,
-        Err(e) => return Finish::blocked(format!("{e:#}")),
-    };
-    let base = match git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]).await {
-        Ok(b) if b != "HEAD" => b,
-        Ok(_) => return Finish::blocked("el repositorio no está en una rama (HEAD separado)"),
-        Err(e) => return Finish::blocked(format!("{e:#}")),
-    };
-    let branch = match new_branch(&repo, &task.issue_key).await {
-        Ok(b) => b,
-        Err(e) => return Finish::blocked(format!("{e:#}")),
-    };
+/// Lo que va pasando con la task: sale en el log del runner y, por la API,
+/// en el botón «Logs» de su tarjeta.
+#[derive(Clone)]
+struct Log(tokio::sync::mpsc::UnboundedSender<String>);
 
-    let work = run_claude(args, &repo, task);
+impl Log {
+    fn line(&self, text: impl Into<String>) {
+        let text = text.into();
+        tracing::info!("{text}");
+        let _ = self.0.send(text);
+    }
+}
+
+/// Resuelve la task y dice cómo terminó. Nunca falla: un error es un bloqueo.
+/// Mientras trabaja (también en el push y el despliegue), avisa a la API cada
+/// minuto y le manda el log cada segundo.
+async fn resolve(api: &Api, args: &Args, task: &Task) -> Finish {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let log = Log(tx);
+    let work = work(args, task, &log);
     tokio::pin!(work);
     let mut beat = tokio::time::interval(Duration::from_secs(60));
     beat.tick().await;
-    let outcome = loop {
+    let mut flush = tokio::time::interval(Duration::from_secs(1));
+    let mut pending: Vec<String> = Vec::new();
+    let finish = loop {
         tokio::select! {
-            o = &mut work => break o,
+            f = &mut work => break f,
+            Some(l) = rx.recv() => pending.push(l),
+            _ = flush.tick() => send_log(api, &task.id, &mut pending).await,
             _ = beat.tick() => {
                 if let Err(e) = api.heartbeat(&task.id).await {
                     tracing::warn!(error = %e, "no se pudo avisar de que sigue en curso");
@@ -259,36 +356,143 @@ async fn resolve(api: &Api, args: &Args, task: &Task) -> Finish {
             }
         }
     };
-    let (status, summary) = match outcome {
-        Ok((s, text)) => (s, text),
-        Err(e) => ("blocked", format!("Claude Code falló: {e:#}")),
-    };
-
-    let mut f = Finish {
-        status,
-        result: summary.clone(),
-        branch: branch.clone(),
-        commit: String::new(),
-    };
-    match commit_and_return(&repo, &base, &branch, task, status, &summary).await {
-        Ok(Some(sha)) => f.commit = sha,
-        Ok(None) => {
-            f.branch.clear();
-            if status == "done" {
-                f.result = format!("{summary}\n\n(sin cambios en el código)");
-            }
-        }
-        Err(e) => {
-            f.status = "blocked";
-            f.result = format!("{summary}\n\nNo se pudo hacer el commit: {e:#}");
-        }
+    while let Ok(l) = rx.try_recv() {
+        pending.push(l);
     }
-    f
+    send_log(api, &task.id, &mut pending).await;
+    finish
 }
 
-/// La carpeta existe, está dentro de las permitidas, es un repositorio git
-/// y no tiene cambios sin guardar. Devuelve la raíz del repositorio.
-async fn check_repo(path: &str, allow: &[PathBuf]) -> anyhow::Result<PathBuf> {
+/// Manda a la API las líneas pendientes. Si falla, se quedan para la próxima
+/// (hasta un tope: el log no debe parar la task).
+async fn send_log(api: &Api, id: &str, pending: &mut Vec<String>) {
+    while !pending.is_empty() {
+        let n = pending.len().min(200);
+        if let Err(e) = api.log(id, &pending[..n]).await {
+            tracing::debug!(error = %e, "no se pudo mandar el log");
+            if pending.len() > 5000 {
+                pending.drain(..pending.len() - 5000);
+            }
+            return;
+        }
+        pending.drain(..n);
+    }
+}
+
+async fn work(args: &Args, task: &Task, log: &Log) -> Finish {
+    let root = match check_root(&task.external_path, &args.allow) {
+        Ok(r) => r,
+        Err(e) => return Finish::blocked(format!("{e:#}")),
+    };
+    let repos = find_repos(&root, &args.base).await;
+    if repos.is_empty() {
+        return Finish::blocked(format!(
+            "en {} no hay ningún repositorio git con la rama {}",
+            root.display(),
+            args.base
+        ));
+    }
+    let branch = match free_branch(&repos, &task.issue_key).await {
+        Ok(b) => b,
+        Err(e) => return Finish::blocked(format!("{e:#}")),
+    };
+    let dir = args.work.join(branch.replace('/', "-"));
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return Finish::blocked(format!("no se pudo crear {}: {e}", dir.display()));
+    }
+
+    log.line(if github_token().is_some() {
+        "GitHub: con el token del proyecto (Ticket → Settings)"
+    } else if args.github_https {
+        "GitHub: con la cuenta de gh de este equipo"
+    } else {
+        "GitHub: con la configuración de git de este equipo"
+    });
+    log.line(format!(
+        "Claude Code empieza en {} (rama {branch}, {} repositorios disponibles)",
+        dir.display(),
+        repos.len()
+    ));
+    let (mut status, summary) =
+        match run_claude(args, &root, &dir, &prompt(task, &repos, &dir, &branch), log).await {
+            Ok(r) => r,
+            Err(e) => ("blocked", format!("Claude Code falló: {e:#}")),
+        };
+    log.line(format!("Claude Code terminó: {status}\n{}", summary.trim()));
+
+    let mut changes = match collect(&repos, &dir, task, status, &summary, log).await {
+        Ok(c) => c,
+        Err(e) => {
+            return Finish::blocked(format!(
+                "{summary}\n\nNo se pudo hacer el commit: {e:#}. Los cambios siguen en {}",
+                dir.display()
+            ));
+        }
+    };
+
+    let mut lines = Vec::new();
+    if changes.is_empty() {
+        if status == "done" {
+            lines.push("(sin cambios en el código)".to_owned());
+        }
+    } else if status == "done" && args.push {
+        if !ship(args, &mut changes, log).await {
+            status = "blocked";
+        }
+        lines.extend(changes.iter().map(|c| c.note.clone()));
+    } else {
+        lines.extend(changes.iter().map(|c| {
+            format!(
+                "{}: commit {} en la rama {} (sin push)",
+                c.name,
+                short(&c.sha),
+                c.branch
+            )
+        }));
+    }
+
+    for l in &lines {
+        log.line(l.clone());
+    }
+    // Los worktrees se quitan; la rama solo si ya está en el remoto.
+    for c in &changes {
+        let wt = c.wt.to_string_lossy();
+        if let Err(e) = git(&c.repo, &["worktree", "remove", "--force", &wt]).await {
+            tracing::warn!(repo = %c.name, error = %e, "no se pudo quitar el worktree");
+        }
+        if c.pushed {
+            let _ = git(&c.repo, &["branch", "-D", &c.branch]).await;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let pushed = changes.iter().any(|c| c.pushed);
+    Finish {
+        status,
+        result: [summary.trim(), lines.join("\n").trim()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        branch: match changes.first() {
+            None => String::new(),
+            Some(_) if pushed => args.base.clone(),
+            Some(c) => c.branch.clone(),
+        },
+        commit: match changes.as_slice() {
+            [c] => c.sha.clone(),
+            _ => String::new(),
+        },
+    }
+}
+
+fn short(sha: &str) -> &str {
+    &sha[..sha.len().min(10)]
+}
+
+/// La carpeta existe y está dentro de las permitidas.
+fn check_root(path: &str, allow: &[PathBuf]) -> anyhow::Result<PathBuf> {
     let p = Path::new(path);
     if !p.is_absolute() {
         bail!("{path} no es una ruta absoluta");
@@ -307,15 +511,6 @@ async fn check_repo(path: &str, allow: &[PathBuf]) -> anyhow::Result<PathBuf> {
                 .join(", ")
         );
     }
-    let top = git(&real, &["rev-parse", "--show-toplevel"])
-        .await
-        .with_context(|| format!("{} no es un repositorio git", real.display()))?;
-    let dirty = git(&real, &["status", "--porcelain"]).await?;
-    if !dirty.is_empty() {
-        bail!(
-            "{top} tiene cambios sin guardar: haz commit o guárdalos (git stash) y vuelve a ponerla en To do"
-        );
-    }
     Ok(real)
 }
 
@@ -324,6 +519,66 @@ fn allowed(real: &Path, allow: &[PathBuf]) -> bool {
         let a = a.canonicalize().unwrap_or_else(|_| a.clone());
         real.starts_with(a)
     })
+}
+
+/// Repositorio en el que la task puede trabajar.
+#[derive(Debug, Clone)]
+struct Repo {
+    name: String,
+    path: PathBuf,
+    /// De dónde sale su worktree: `origin/<base>` o, sin remoto, `<base>`.
+    start: String,
+}
+
+/// La carpeta, si es un repositorio, o los repositorios que tiene dentro.
+/// Trae `<base>` del remoto de cada uno; los que no tienen esa rama no cuentan.
+async fn find_repos(root: &Path, base: &str) -> Vec<Repo> {
+    let mut paths = Vec::new();
+    if root.join(".git").exists() {
+        paths.push(root.to_owned());
+    } else if let Ok(rd) = std::fs::read_dir(root) {
+        // `.git` como carpeta: los worktrees de otras tasks no cuentan.
+        paths.extend(
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.join(".git").is_dir()),
+        );
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for path in paths {
+        let base = base.to_owned();
+        set.spawn(async move {
+            if let Err(e) = git(&path, &["fetch", "-q", "origin", &base]).await {
+                tracing::debug!(repo = %path.display(), error = %e, "sin fetch");
+            }
+            let has = |r: String| {
+                let path = path.clone();
+                async move {
+                    git(&path, &["rev-parse", "--verify", "--quiet", &r])
+                        .await
+                        .is_ok()
+                }
+            };
+            let start = if has(format!("refs/remotes/origin/{base}")).await {
+                format!("origin/{base}")
+            } else if has(format!("refs/heads/{base}")).await {
+                base.clone()
+            } else {
+                return None;
+            };
+            Some(Repo {
+                name: path.file_name()?.to_string_lossy().into_owned(),
+                path,
+                start,
+            })
+        });
+    }
+    let mut repos = Vec::new();
+    while let Some(r) = set.join_next().await {
+        repos.extend(r.ok().flatten());
+    }
+    repos.sort_by(|a, b| a.name.cmp(&b.name));
+    repos
 }
 
 /// Nombre de rama válido para git a partir de la clave del issue.
@@ -335,79 +590,456 @@ fn branch_name(key: &str) -> String {
     format!("jira/{k}")
 }
 
-/// Crea y cambia a `jira/<CLAVE>` (con sufijo si ya existe).
-async fn new_branch(repo: &Path, key: &str) -> anyhow::Result<String> {
+/// `jira/<CLAVE>` (con sufijo si algún repositorio ya la tiene).
+async fn free_branch(repos: &[Repo], key: &str) -> anyhow::Result<String> {
     let base = branch_name(key);
-    for n in 0..50 {
+    'names: for n in 0..50 {
         let name = if n == 0 {
             base.clone()
         } else {
             format!("{base}-{}", n + 1)
         };
-        let exists = git(
-            repo,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{name}"),
-            ],
-        )
-        .await
-        .is_ok();
-        if !exists {
-            git(repo, &["switch", "-c", &name]).await?;
-            return Ok(name);
+        let r = format!("refs/heads/{name}");
+        for repo in repos {
+            if git(&repo.path, &["rev-parse", "--verify", "--quiet", &r])
+                .await
+                .is_ok()
+            {
+                continue 'names;
+            }
         }
+        return Ok(name);
     }
     bail!("ya hay demasiadas ramas {base}-N")
 }
 
-/// Commit de los cambios en la rama y vuelta a la de partida. Sin cambios,
-/// borra la rama y devuelve `None`.
-async fn commit_and_return(
-    repo: &Path,
-    base: &str,
-    branch: &str,
+/// Cambios de la task en un repositorio, ya en un commit de su worktree.
+#[derive(Debug)]
+struct Change {
+    name: String,
+    repo: PathBuf,
+    wt: PathBuf,
+    branch: String,
+    sha: String,
+    pushed: bool,
+    /// Qué pasó con el push y el despliegue, para el resultado.
+    note: String,
+}
+
+/// Recorre los worktrees que abrió Claude Code: hace commit de lo que quede
+/// sin guardar (si se bloqueó, como WIP, para no perderlo) y quita los que no
+/// cambiaron nada.
+async fn collect(
+    repos: &[Repo],
+    dir: &Path,
     task: &Task,
     status: &str,
     summary: &str,
-) -> anyhow::Result<Option<String>> {
-    let dirty = git(repo, &["status", "--porcelain"]).await?;
-    // Commits que haya hecho el propio Claude Code.
-    let ahead = git(repo, &["rev-list", "--count", &format!("{base}..HEAD")])
-        .await?
-        .parse::<u32>()
-        .unwrap_or(0);
-    if !dirty.is_empty() {
-        git(repo, &["add", "-A"]).await?;
-        let title: String = task.summary.chars().take(70).collect();
-        let prefix = if status == "done" { "" } else { "WIP " };
-        let msg = format!(
-            "{prefix}{}: {title}\n\n{}\n\n{}",
-            task.issue_key,
-            summary.trim(),
-            task.url
-        );
-        git(repo, &["commit", "-q", "-m", msg.trim()]).await?;
+    log: &Log,
+) -> anyhow::Result<Vec<Change>> {
+    let mut changes = Vec::new();
+    for repo in repos {
+        let wt = dir.join(&repo.name);
+        if !wt.join(".git").exists() {
+            continue;
+        }
+        let branch = git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
+        if branch == "HEAD" {
+            bail!("{}: el worktree no está en una rama", repo.name);
+        }
+        if !git(&wt, &["status", "--porcelain"]).await?.is_empty() {
+            git(&wt, &["add", "-A"]).await?;
+            let title: String = task.summary.chars().take(70).collect();
+            let prefix = if status == "done" { "" } else { "WIP " };
+            let msg = format!(
+                "{prefix}{}: {title}\n\n{}\n\n{}",
+                task.issue_key,
+                summary.trim(),
+                task.url
+            );
+            git(&wt, &["commit", "-q", "-m", msg.trim()]).await?;
+        }
+        let ahead = git(
+            &wt,
+            &["rev-list", "--count", &format!("{}..HEAD", repo.start)],
+        )
+        .await?;
+        if ahead == "0" {
+            git(
+                &repo.path,
+                &["worktree", "remove", "--force", &wt.to_string_lossy()],
+            )
+            .await?;
+            let _ = git(&repo.path, &["branch", "-D", &branch]).await;
+            continue;
+        }
+        log.line(format!("{}: commit en la rama {branch}", repo.name));
+        changes.push(Change {
+            name: repo.name.clone(),
+            repo: repo.path.clone(),
+            sha: git(&wt, &["rev-parse", "HEAD"]).await?,
+            wt,
+            branch,
+            pushed: false,
+            note: String::new(),
+        });
     }
-    let sha = if !dirty.is_empty() || ahead > 0 {
-        Some(git(repo, &["rev-parse", "HEAD"]).await?)
+    Ok(changes)
+}
+
+/// Pone los commits al día con `origin/<base>`.
+async fn rebase(c: &mut Change, base: &str) -> anyhow::Result<()> {
+    git(&c.wt, &["fetch", "-q", "origin", base]).await?;
+    if let Err(e) = git(&c.wt, &["rebase", &format!("origin/{base}")]).await {
+        let _ = git(&c.wt, &["rebase", "--abort"]).await;
+        bail!("conflicto con {base}: {e:#}");
+    }
+    c.sha = git(&c.wt, &["rev-parse", "HEAD"]).await?;
+    Ok(())
+}
+
+/// Push a `<base>` de todos los cambios y, con `--deploy`, su despliegue.
+/// Devuelve si todo salió bien; cada cambio se queda con su nota.
+async fn ship(args: &Args, changes: &mut [Change], log: &Log) -> bool {
+    let base = &args.base;
+    // Primero se ponen todos al día: con un conflicto no se sube ninguno.
+    let mut conflict = false;
+    for c in changes.iter_mut() {
+        log.line(format!("{}: al día con origin/{base}", c.name));
+        if let Err(e) = rebase(c, base).await {
+            c.note = format!("{}: {e:#}", c.name);
+            conflict = true;
+        }
+    }
+    if conflict {
+        for c in changes.iter_mut().filter(|c| c.note.is_empty()) {
+            c.note = format!("{}: sin push (otro repositorio no pudo subirse)", c.name);
+        }
+        for c in changes.iter_mut() {
+            c.note
+                .push_str(&format!(". El commit queda en la rama {}", c.branch));
+        }
+        return false;
+    }
+
+    // Antes del push, para reconocer después la ejecución que le toca.
+    let mut deploys = Vec::new();
+    for c in changes.iter() {
+        deploys.push(if args.deploy {
+            Deploy::plan(args, c).await
+        } else {
+            None
+        });
+    }
+
+    let mut ok = true;
+    let target = format!("HEAD:refs/heads/{base}");
+    for c in changes.iter_mut() {
+        if !ok {
+            c.note = format!(
+                "{}: sin push (falló otro repositorio). El commit queda en la rama {}",
+                c.name, c.branch
+            );
+            continue;
+        }
+        log.line(format!("{}: push a {base}", c.name));
+        let mut last = None;
+        for _ in 0..3 {
+            match git(&c.wt, &["push", "-q", "origin", &target]).await {
+                Ok(_) => {
+                    c.pushed = true;
+                    break;
+                }
+                // Alguien subió antes: al día otra vez y se reintenta.
+                Err(e) => {
+                    last = Some(e);
+                    if let Err(e) = rebase(c, base).await {
+                        last = Some(e);
+                        break;
+                    }
+                }
+            }
+        }
+        if c.pushed {
+            c.note = format!("{}: {} en {base}", c.name, short(&c.sha));
+        } else {
+            ok = false;
+            c.note = format!(
+                "{}: no se pudo hacer push a {base}: {:#}. El commit queda en la rama {}",
+                c.name,
+                last.unwrap_or_else(|| anyhow::anyhow!("sin detalle")),
+                c.branch
+            );
+        }
+    }
+    if !args.deploy {
+        return ok;
+    }
+
+    for (c, d) in changes.iter_mut().zip(deploys.iter_mut()) {
+        if !c.pushed {
+            continue;
+        }
+        let Some(dep) = d else {
+            c.note.push_str(" · sin workflow de despliegue");
+            continue;
+        };
+        log.line(if dep.auto {
+            format!("{}: el despliegue sale solo con el push", c.name)
+        } else {
+            format!("{}: lanzo el despliegue ({})", c.name, dep.workflow)
+        });
+        if let Err(e) = dep.launch(args).await {
+            c.note
+                .push_str(&format!(" · no se pudo lanzar el despliegue: {e:#}"));
+            ok = false;
+            *d = None;
+        }
+    }
+    let deadline = tokio::time::Instant::now() + args.deploy_timeout;
+    for (c, d) in changes.iter_mut().zip(&deploys) {
+        let Some(dep) = d.as_ref().filter(|_| c.pushed) else {
+            continue;
+        };
+        log.line(format!("{}: esperando al despliegue en dev…", c.name));
+        match dep.wait(args, &c.sha, deadline).await {
+            Ok(run) if run.conclusion == "success" => c.note.push_str(" · desplegado en dev"),
+            Ok(run) => {
+                ok = false;
+                let what = if run.conclusion.is_empty() {
+                    format!(
+                        "el despliegue no terminó en {} minutos",
+                        args.deploy_timeout.as_secs() / 60
+                    )
+                } else {
+                    format!("el despliegue falló ({})", run.conclusion)
+                };
+                c.note.push_str(&format!(" · {what} {}", run.url));
+            }
+            Err(e) => {
+                ok = false;
+                c.note
+                    .push_str(&format!(" · no se pudo seguir el despliegue: {e:#}"));
+            }
+        }
+    }
+    ok
+}
+
+/// `Dueño/repo` de GitHub a partir de la URL del remoto.
+fn github_slug(url: &str) -> Option<String> {
+    let rest = url.trim().split("github.com").nth(1)?;
+    let slug = rest
+        .trim_start_matches([':', '/'])
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    (slug.split('/').filter(|p| !p.is_empty()).count() == 2).then(|| slug.to_owned())
+}
+
+/// El workflow se lanza solo con un push a la rama (si no, es de botón).
+fn runs_on_push(workflow: &str) -> bool {
+    workflow.lines().any(|l| {
+        let l = l.split('#').next().unwrap_or("").trim();
+        l == "push:" || l == "on: push" || l.starts_with("on: [push")
+    })
+}
+
+/// Ejecución de un workflow en GitHub Actions.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Run {
+    database_id: u64,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    conclusion: String,
+    #[serde(default)]
+    head_sha: String,
+    #[serde(default)]
+    event: String,
+    #[serde(default)]
+    url: String,
+}
+
+/// La ejecución del despliegue de este push: posterior a `after` y, si el
+/// workflow se lanza con el push, de ese commit; si es de botón, la primera
+/// que se lanzó a mano.
+fn pick_run<'a>(runs: &'a [Run], after: u64, sha: &str, auto: bool) -> Option<&'a Run> {
+    let mut new = runs.iter().filter(|r| r.database_id > after);
+    if auto {
+        new.find(|r| r.head_sha == sha)
     } else {
-        None
-    };
-    git(repo, &["switch", base]).await?;
-    if sha.is_none() {
-        git(repo, &["branch", "-D", branch]).await?;
+        new.filter(|r| r.event == "workflow_dispatch")
+            .min_by_key(|r| r.database_id)
     }
-    Ok(sha)
+}
+
+/// Despliegue de un repositorio con su workflow `deploy-<base>.yml`.
+struct Deploy {
+    slug: String,
+    workflow: String,
+    auto: bool,
+    /// Última ejecución que había antes del push.
+    after: u64,
+}
+
+impl Deploy {
+    /// `None` si el repositorio no tiene el workflow o no está en GitHub.
+    async fn plan(args: &Args, c: &Change) -> Option<Self> {
+        let workflow = format!("deploy-{}.yml", args.base);
+        let text = std::fs::read_to_string(c.wt.join(".github/workflows").join(&workflow)).ok()?;
+        let slug = github_slug(
+            &git(&c.wt, &["config", "--get", "remote.origin.url"])
+                .await
+                .ok()?,
+        )?;
+        let mut d = Self {
+            slug,
+            workflow,
+            auto: runs_on_push(&text),
+            after: 0,
+        };
+        d.after = d
+            .runs(args, 1)
+            .await
+            .ok()
+            .and_then(|r| r.first().map(|r| r.database_id))
+            .unwrap_or(0);
+        Some(d)
+    }
+
+    async fn runs(&self, args: &Args, limit: u32) -> anyhow::Result<Vec<Run>> {
+        let out = gh(
+            args,
+            &[
+                "run",
+                "list",
+                "-R",
+                &self.slug,
+                "--workflow",
+                &self.workflow,
+                "--limit",
+                &limit.to_string(),
+                "--json",
+                "databaseId,status,conclusion,headSha,event,url",
+            ],
+        )
+        .await?;
+        Ok(serde_json::from_str(&out)?)
+    }
+
+    /// Los workflows de botón se lanzan aquí; los otros ya salieron con el push.
+    async fn launch(&self, args: &Args) -> anyhow::Result<()> {
+        if self.auto {
+            return Ok(());
+        }
+        gh(
+            args,
+            &[
+                "workflow",
+                "run",
+                &self.workflow,
+                "-R",
+                &self.slug,
+                "--ref",
+                &args.base,
+            ],
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Espera a que termine. Si se acaba el plazo, devuelve la ejecución sin
+    /// `conclusion`.
+    async fn wait(
+        &self,
+        args: &Args,
+        sha: &str,
+        deadline: tokio::time::Instant,
+    ) -> anyhow::Result<Run> {
+        let mut seen = Run::default();
+        let mut errors = 0;
+        loop {
+            match self.runs(args, 20).await {
+                Ok(runs) => {
+                    errors = 0;
+                    if let Some(r) = pick_run(&runs, self.after, sha, self.auto) {
+                        if r.status == "completed" {
+                            return Ok(r.clone());
+                        }
+                        seen = Run {
+                            conclusion: String::new(),
+                            ..r.clone()
+                        };
+                    }
+                }
+                Err(e) => {
+                    errors += 1;
+                    if errors >= 5 {
+                        return Err(e);
+                    }
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Ok(seen);
+            }
+            tokio::time::sleep(args.deploy_poll).await;
+        }
+    }
+}
+
+async fn gh(args: &Args, a: &[&str]) -> anyhow::Result<String> {
+    let mut cmd = tokio::process::Command::new(&args.gh);
+    if let Some(token) = github_token() {
+        cmd.env("GH_TOKEN", token);
+    }
+    let out = cmd
+        .args(a)
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .with_context(|| format!("no se pudo ejecutar {}", args.gh.display()))?;
+    if !out.status.success() {
+        bail!(
+            "gh {} falló: {}",
+            a.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 async fn git(repo: &Path, args: &[&str]) -> anyhow::Result<String> {
-    let out = tokio::process::Command::new("git")
+    let mut cmd = tokio::process::Command::new("git");
+    let token = github_token();
+    if token.is_some() || GITHUB_HTTPS.load(std::sync::atomic::Ordering::Relaxed) {
+        // Los remotos de GitHub por SSH van por HTTPS.
+        let mut config = vec![
+            ("url.https://github.com/.insteadOf", "git@github.com:"),
+            ("url.https://github.com/.insteadOf", "ssh://git@github.com/"),
+        ];
+        if let Some(token) = &token {
+            // Solo vale el token del proyecto: ni el llavero ni `gh`.
+            config.push(("credential.helper", ""));
+            config.push((
+                "credential.helper",
+                "!f() { echo username=x-access-token; echo \"password=$MF_GITHUB_TOKEN\"; }; f",
+            ));
+            cmd.env("MF_GITHUB_TOKEN", token);
+        }
+        cmd.env("GIT_CONFIG_COUNT", config.len().to_string());
+        for (i, (k, v)) in config.iter().enumerate() {
+            cmd.env(format!("GIT_CONFIG_KEY_{i}"), k)
+                .env(format!("GIT_CONFIG_VALUE_{i}"), v);
+        }
+    }
+    let out = cmd
         .arg("-C")
         .arg(repo)
         .args(args)
+        // Sin credenciales, falla en vez de quedarse preguntando.
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .output()
         .await
@@ -435,39 +1067,62 @@ fn result_schema() -> Value {
     })
 }
 
-fn prompt(task: &Task) -> String {
+fn prompt(task: &Task, repos: &[Repo], dir: &Path, branch: &str) -> String {
     let mut p = format!(
-        "Resuelve esta task de Jira en este repositorio.\n\n# {}: {}\n",
+        "Resuelve esta task de Jira.\n\n# {}: {}\n",
         task.issue_key,
         task.summary.trim()
     );
     if !task.description.trim().is_empty() {
         p.push_str(&format!("\n{}\n", task.description.trim()));
     }
+    p.push_str(&format!(
+        "\n# Dónde trabajar\n\
+         Estás en {dir}, una carpeta vacía para esta task. Cada repositorio que tengas que \
+         leer o cambiar se abre aquí como worktree de git, en la rama `{branch}`, con su orden:\n\n",
+        dir = dir.display()
+    ));
+    for r in repos {
+        p.push_str(&format!(
+            "- {}: `git -C \"{}\" worktree add -b {branch} \"{}\" {}`\n",
+            r.name,
+            r.path.display(),
+            dir.join(&r.name).display(),
+            r.start
+        ));
+    }
     p.push_str(
-        "\n# Cómo trabajar\n\
-         - Lee el código antes de cambiarlo y sigue las convenciones del repositorio (CLAUDE.md, README).\n\
-         - Haz el cambio completo, con sus tests si el repositorio los tiene, y ejecútalos.\n\
-         - No hagas commit ni push, ni cambies de rama: de eso se encarga quien te lanza.\n\
-         - Si falta información para hacerlo bien, o algo te lo impide, no adivines: termina con status \"blocked\" y explica qué falta.\n\
+        "\nAbre solo los que necesites y trabaja solo dentro de esos worktrees. Las carpetas \
+         originales de los repositorios pueden estar en otra rama y con trabajo a medias de \
+         otra persona: no las modifiques ni te fíes de su contenido.\n\
+         \n# Cómo trabajar\n\
+         - Lee el código antes de cambiarlo y sigue las convenciones de cada repositorio (CLAUDE.md, README).\n\
+         - Haz el cambio completo, con sus tests si el repositorio los tiene, y ejecútalos (instala las dependencias en el worktree si hace falta). Comprueba también que compila.\n\
+         - No hagas commit ni push, ni cambies de rama: de eso se encarga quien te lanza. Con status \"done\", tus cambios se suben y se despliegan sin que nadie los revise antes.\n\
+         - Si falta información para hacerlo bien, algo te lo impide o los tests no pasan, no adivines: termina con status \"blocked\" y explica qué falta.\n\
          - Al terminar, status \"done\" y un resumen breve de lo que cambiaste y cómo lo comprobaste.\n",
     );
     p
 }
 
-/// Lanza Claude Code en el repositorio. Devuelve (done|blocked, resumen).
+/// Lanza Claude Code en la carpeta de la task y va apuntando en el log lo
+/// que hace. Devuelve (done|blocked, resumen).
 async fn run_claude(
     args: &Args,
-    repo: &Path,
-    task: &Task,
+    root: &Path,
+    dir: &Path,
+    prompt: &str,
+    log: &Log,
 ) -> anyhow::Result<(&'static str, String)> {
     let mut cmd = tokio::process::Command::new(&args.claude);
-    cmd.current_dir(repo)
-        .args(["-p", "--output-format", "json"])
+    cmd.current_dir(dir)
+        .args(["-p", "--output-format", "stream-json", "--verbose"])
         .args(["--max-turns", &args.max_turns.to_string()])
         .args(["--allowedTools", "Read,Edit,Write,Glob,Grep,Bash"])
         .args(["--permission-mode", "acceptEdits"])
         .args(["--no-session-persistence"])
+        .arg("--add-dir")
+        .arg(root)
         .arg("--json-schema")
         .arg(result_schema().to_string())
         // Con una clave de API en el entorno, `claude -p` cobraría por tokens.
@@ -484,15 +1139,93 @@ async fn run_claude(
         )
     })?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(prompt(task).as_bytes()).await?;
+        stdin.write_all(prompt.as_bytes()).await?;
     }
-    let out = tokio::time::timeout(args.timeout, child.wait_with_output())
+    let stdout = child.stdout.take().context("sin salida de Claude Code")?;
+    let mut stderr = child.stderr.take().context("sin salida de Claude Code")?;
+    let errors = tokio::spawn(async move {
+        let mut s = String::new();
+        let _ = stderr.read_to_string(&mut s).await;
+        s
+    });
+    let prefix = format!("{}/", dir.display());
+    let read = async {
+        // Un evento JSON por línea; el último es el resultado.
+        let mut lines = BufReader::new(stdout).lines();
+        let (mut result, mut other) = (None, String::new());
+        while let Some(l) = lines.next_line().await? {
+            match serde_json::from_str::<Value>(&l) {
+                Ok(v) if v["type"] == "result" || v.get("is_error").is_some() => result = Some(l),
+                Ok(v) => {
+                    for d in describe(&v, &prefix) {
+                        log.line(d);
+                    }
+                }
+                Err(_) if other.len() < 4000 => {
+                    other.push_str(&l);
+                    other.push('\n');
+                }
+                Err(_) => {}
+            }
+        }
+        child.wait().await?;
+        anyhow::Ok(result.unwrap_or(other))
+    };
+    let out = tokio::time::timeout(args.timeout, read)
         .await
         .map_err(|_| anyhow::anyhow!("no terminó en {} minutos", args.timeout.as_secs() / 60))??;
-    parse_output(
-        &String::from_utf8_lossy(&out.stdout),
-        &String::from_utf8_lossy(&out.stderr),
-    )
+    parse_output(&out, &errors.await.unwrap_or_default())
+}
+
+/// Lo que cuenta en el log un evento de `claude -p --output-format
+/// stream-json`: lo que dice Claude Code, las herramientas que usa y las que
+/// le fallan. `prefix` (la carpeta de la task) se quita de las rutas.
+fn describe(event: &Value, prefix: &str) -> Vec<String> {
+    let clip = |s: &str, n: usize| {
+        let s = s.trim().replace(prefix, "");
+        if s.chars().count() > n {
+            s.chars().take(n).collect::<String>() + "…"
+        } else {
+            s
+        }
+    };
+    let content = event["message"]["content"].as_array();
+    let mut out = Vec::new();
+    for c in content.into_iter().flatten() {
+        match (event["type"].as_str(), c["type"].as_str()) {
+            (Some("assistant"), Some("text")) => {
+                out.push(clip(c["text"].as_str().unwrap_or(""), 1500))
+            }
+            (Some("assistant"), Some("tool_use")) => {
+                let name = c["name"].as_str().unwrap_or("");
+                let input = |k: &str| c["input"][k].as_str().unwrap_or("");
+                out.push(match name {
+                    "StructuredOutput" | "" => continue,
+                    "Bash" => format!("$ {}", clip(input("command"), 500)),
+                    "Read" | "Edit" | "Write" | "NotebookEdit" => {
+                        format!("{name} {}", clip(input("file_path"), 300))
+                    }
+                    "Glob" | "Grep" => format!("{name} {}", clip(input("pattern"), 300)),
+                    _ => name.to_owned(),
+                });
+            }
+            (Some("user"), Some("tool_result")) if c["is_error"] == true => {
+                let text = match &c["content"] {
+                    Value::String(s) => s.clone(),
+                    Value::Array(a) => a
+                        .iter()
+                        .filter_map(|p| p["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    _ => String::new(),
+                };
+                out.push(format!("✗ {}", clip(&text, 500)));
+            }
+            _ => {}
+        }
+    }
+    out.retain(|l| !l.trim().is_empty());
+    out
 }
 
 /// Lee la salida JSON de `claude -p`.
@@ -542,6 +1275,9 @@ mod tests {
         assert_eq!(a.api, "http://localhost:8080");
         assert_eq!(a.every, Duration::from_secs(10), "como el tablero internal");
         assert_eq!(a.allow, [PathBuf::from("/home/yo")]);
+        assert_eq!(a.work, PathBuf::from("/home/yo/.myfactory-runner/work"));
+        assert_eq!(a.base, "develop");
+        assert!(!a.push && !a.deploy, "sin pedirlo, nada sale del equipo");
         let a = parse_args(
             &s(&[
                 "--api",
@@ -550,6 +1286,11 @@ mod tests {
                 "/a",
                 "--allow",
                 "/b",
+                "--work",
+                "/w",
+                "--base",
+                "main",
+                "--deploy",
                 "--once",
             ]),
             None,
@@ -557,6 +1298,8 @@ mod tests {
         .unwrap();
         assert_eq!(a.api, "http://x:1");
         assert_eq!(a.allow.len(), 2);
+        assert_eq!(a.base, "main");
+        assert!(a.push && a.deploy, "--deploy incluye el push");
         assert!(a.once);
         assert!(parse_args(&s(&["--nada"]), None).is_err());
         assert!(parse_args(&[], None).is_err());
@@ -580,87 +1323,422 @@ mod tests {
         assert!(parse_output(r#"{"is_error":false,"result":"x"}"#, "").is_err());
     }
 
-    async fn sh(dir: &Path, args: &[&str]) {
-        git(dir, args).await.unwrap();
+    #[test]
+    fn deploys() {
+        assert_eq!(
+            github_slug("git@github.com:Org/app.git").as_deref(),
+            Some("Org/app")
+        );
+        assert_eq!(
+            github_slug("https://github.com/Org/app").as_deref(),
+            Some("Org/app")
+        );
+        assert_eq!(github_slug("/tmp/origin.git"), None);
+        assert!(runs_on_push(
+            "on:\n  push:\n    branches: [develop]\n  workflow_dispatch:\n"
+        ));
+        assert!(!runs_on_push(
+            "# antes: push: a develop\non:\n  workflow_dispatch:\n"
+        ));
+
+        let run = |id, sha: &str, event: &str| Run {
+            database_id: id,
+            head_sha: sha.into(),
+            event: event.into(),
+            ..Default::default()
+        };
+        let runs = [
+            run(9, "otro", "workflow_dispatch"),
+            run(8, "mio", "push"),
+            run(7, "mio", "workflow_dispatch"),
+            run(5, "mio", "push"),
+        ];
+        // Con push: la de mi commit, y solo si es posterior.
+        assert_eq!(pick_run(&runs, 5, "mio", true).unwrap().database_id, 8);
+        assert!(pick_run(&runs, 8, "mio", true).is_none());
+        // De botón: la primera lanzada a mano después.
+        assert_eq!(pick_run(&runs, 5, "mio", false).unwrap().database_id, 7);
+        assert!(pick_run(&runs, 9, "mio", false).is_none());
+        let parsed: Vec<Run> = serde_json::from_str(
+            r#"[{"conclusion":"success","databaseId":50128657200,"event":"push","headSha":"407e","status":"completed","url":"https://x/runs/1"}]"#,
+        )
+        .unwrap();
+        assert_eq!(parsed[0].database_id, 50128657200);
+        assert_eq!(parsed[0].conclusion, "success");
+    }
+
+    /// Log que no escucha nadie.
+    fn nolog() -> Log {
+        Log(tokio::sync::mpsc::unbounded_channel().0)
+    }
+
+    #[test]
+    fn events() {
+        let d = |j: &str| describe(&serde_json::from_str(j).unwrap(), "/w/jira-X/");
+        assert_eq!(
+            d(
+                r#"{"type":"assistant","message":{"content":[{"type":"text","text":" Miro el código. "},{"type":"tool_use","name":"Bash","input":{"command":"cd /w/jira-X/app && bun test"}},{"type":"tool_use","name":"Edit","input":{"file_path":"/w/jira-X/app/src/a.ts"}},{"type":"tool_use","name":"Grep","input":{"pattern":"cita"}},{"type":"tool_use","name":"StructuredOutput","input":{}}]}}"#
+            ),
+            [
+                "Miro el código.",
+                "$ cd app && bun test",
+                "Edit app/src/a.ts",
+                "Grep cita"
+            ]
+        );
+        // De los resultados, solo los que fallan.
+        assert!(d(r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok","is_error":false}]}}"#).is_empty());
+        assert_eq!(
+            d(
+                r#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"exit 1"}],"is_error":true}]}}"#
+            ),
+            ["✗ exit 1"]
+        );
+        assert!(d(r#"{"type":"system","subtype":"init"}"#).is_empty());
+    }
+
+    async fn sh(dir: &Path, args: &[&str]) -> String {
+        git(dir, args).await.unwrap()
+    }
+
+    /// Una carpeta con dos repositorios (`app` y `web`) clonados de remotos
+    /// locales, en `develop`, y un Claude Code falso que abre el worktree de
+    /// `app` con la orden del prompt y cambia un archivo.
+    struct World {
+        _tmp: tempfile::TempDir,
+        root: PathBuf,
+        args: Args,
+        task: Task,
+    }
+
+    impl World {
+        async fn new(status: &str) -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let top = tmp.path().canonicalize().unwrap();
+            let root = top.join("repos");
+            for name in ["app", "web"] {
+                let origin = top.join(format!("{name}.git"));
+                std::fs::create_dir_all(&origin).unwrap();
+                sh(&origin, &["init", "-q", "--bare", "-b", "develop"]).await;
+                let repo = root.join(name);
+                std::fs::create_dir_all(&repo).unwrap();
+                sh(&repo, &["init", "-q", "-b", "develop"]).await;
+                sh(&repo, &["config", "user.email", "t@t"]).await;
+                sh(&repo, &["config", "user.name", "t"]).await;
+                sh(
+                    &repo,
+                    &["remote", "add", "origin", origin.to_str().unwrap()],
+                )
+                .await;
+                std::fs::write(repo.join("a.txt"), "1\n").unwrap();
+                std::fs::write(repo.join("b.txt"), "1\n").unwrap();
+                sh(&repo, &["add", "-A"]).await;
+                sh(&repo, &["commit", "-q", "-m", "init"]).await;
+                sh(&repo, &["push", "-q", "origin", "develop"]).await;
+            }
+            // Trabajo a medias de otra persona, en otra rama: no se toca.
+            let app = root.join("app");
+            sh(&app, &["switch", "-q", "-c", "otra"]).await;
+            std::fs::write(app.join("a.txt"), "a medias\n").unwrap();
+
+            let claude = top.join("claude.sh");
+            std::fs::write(
+                &claude,
+                format!(
+                    "#!/bin/sh\nset -e\ncat > prompt.txt\n\
+                     cmd=$(grep -- '- app: ' prompt.txt | sed 's/^[^`]*`//; s/`$//')\n\
+                     eval \"$cmd\" >/dev/null 2>&1\n\
+                     echo task > app/a.txt\nrm prompt.txt\n\
+                     echo '{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"Cambio a.txt\"}}]}}}}'\n\
+                     echo '{{\"is_error\":false,\"structured_output\":{{\"status\":\"{status}\",\"summary\":\"Cambié a\"}}}}'\n"
+                ),
+            )
+            .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let mut args = parse_args(
+                &s(&[
+                    "--allow",
+                    root.to_str().unwrap(),
+                    "--work",
+                    top.join("work").to_str().unwrap(),
+                ]),
+                None,
+            )
+            .unwrap();
+            args.claude = claude;
+            let task = Task {
+                id: "t".into(),
+                issue_key: "TIENDA-7".into(),
+                url: "https://x/browse/TIENDA-7".into(),
+                summary: "Cambiar a".into(),
+                description: String::new(),
+                external_path: root.to_str().unwrap().into(),
+            };
+            Self {
+                _tmp: tmp,
+                root,
+                args,
+                task,
+            }
+        }
+
+        fn app(&self) -> PathBuf {
+            self.root.join("app")
+        }
+
+        /// La carpeta original sigue en su rama y con su trabajo a medias.
+        async fn untouched(&self) {
+            assert_eq!(
+                sh(&self.app(), &["rev-parse", "--abbrev-ref", "HEAD"]).await,
+                "otra"
+            );
+            assert_eq!(
+                std::fs::read_to_string(self.app().join("a.txt")).unwrap(),
+                "a medias\n"
+            );
+            assert_eq!(
+                sh(&self.app(), &["worktree", "list"]).await.lines().count(),
+                1,
+                "no queda ningún worktree"
+            );
+            assert!(
+                std::fs::read_dir(&self.args.work)
+                    .map(|d| d.count() == 0)
+                    .unwrap_or(true),
+                "no queda nada en la carpeta de trabajo"
+            );
+        }
+    }
+
+    #[test]
+    fn roots() {
+        assert!(check_root("relativa", &[PathBuf::from("/")]).is_err());
+        assert!(check_root("/no/existe/de/verdad", &[PathBuf::from("/")]).is_err());
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().to_str().unwrap();
+        assert!(check_root(p, &[PathBuf::from("/nada")]).is_err());
+        assert!(check_root(p, &[tmp.path().to_owned()]).is_ok());
     }
 
     #[tokio::test]
-    async fn repo_checks_and_commit() {
-        let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path().canonicalize().unwrap();
-        sh(&repo, &["init", "-q", "-b", "main"]).await;
-        sh(&repo, &["config", "user.email", "t@t"]).await;
-        sh(&repo, &["config", "user.name", "t"]).await;
-        std::fs::write(repo.join("a.txt"), "1").unwrap();
-        sh(&repo, &["add", "-A"]).await;
-        sh(&repo, &["commit", "-q", "-m", "init"]).await;
-        let path = repo.to_str().unwrap();
-
-        // Fuera de las permitidas, no.
-        assert!(check_repo(path, &[PathBuf::from("/nada")]).await.is_err());
-        assert!(check_repo("relativa", std::slice::from_ref(&repo)).await.is_err());
-        let allow = [repo.clone()];
-        assert_eq!(check_repo(path, &allow).await.unwrap(), repo);
-        // Con cambios sin guardar, no.
-        std::fs::write(repo.join("a.txt"), "2").unwrap();
-        assert!(
-            check_repo(path, &allow)
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("sin guardar")
-        );
-        sh(&repo, &["checkout", "--", "a.txt"]).await;
-
-        let task = Task {
-            id: "t".into(),
-            issue_key: "TIENDA-7".into(),
-            url: "https://x/browse/TIENDA-7".into(),
-            summary: "Cambiar a".into(),
-            description: String::new(),
-            external_path: path.into(),
-        };
-        // Sin cambios: se borra la rama.
-        let b = new_branch(&repo, "TIENDA-7").await.unwrap();
-        assert_eq!(b, "jira/TIENDA-7");
+    async fn commit_stays_local_without_push() {
+        let w = World::new("done").await;
+        let f = work(&w.args, &w.task, &nolog()).await;
+        assert_eq!(f.status, "done", "{}", f.result);
+        assert_eq!(f.branch, "jira/TIENDA-7");
+        assert!(f.result.contains("app: commit"), "{}", f.result);
+        assert!(f.result.contains("(sin push)"), "{}", f.result);
         assert_eq!(
-            commit_and_return(&repo, "main", &b, &task, "done", "nada")
-                .await
-                .unwrap(),
-            None
+            sh(&w.app(), &["rev-parse", "jira/TIENDA-7"]).await,
+            f.commit
         );
-        assert_eq!(
-            git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"])
-                .await
-                .unwrap(),
-            "main"
-        );
-        // Con cambios: commit en la rama y vuelta a main, que no cambia.
-        let b = new_branch(&repo, "TIENDA-7").await.unwrap();
-        std::fs::write(repo.join("a.txt"), "3").unwrap();
-        let sha = commit_and_return(&repo, "main", &b, &task, "done", "Cambié a")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"])
-                .await
-                .unwrap(),
-            "main"
-        );
-        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "1");
-        assert_eq!(
-            git(&repo, &["rev-parse", "jira/TIENDA-7"]).await.unwrap(),
-            sha
-        );
-        let msg = git(&repo, &["log", "-1", "--format=%B", "jira/TIENDA-7"])
-            .await
-            .unwrap();
+        let msg = sh(&w.app(), &["log", "-1", "--format=%B", "jira/TIENDA-7"]).await;
         assert!(msg.starts_with("TIENDA-7: Cambiar a"), "{msg}");
-        // La rama ya existe: la siguiente lleva sufijo.
+        // El remoto no cambia.
+        sh(&w.app(), &["fetch", "-q", "origin"]).await;
         assert_eq!(
-            new_branch(&repo, "TIENDA-7").await.unwrap(),
-            "jira/TIENDA-7-2"
+            sh(&w.app(), &["rev-list", "--count", "origin/develop"]).await,
+            "1"
         );
+        // `web` no se abrió: ni rama ni cambios.
+        assert!(
+            git(&w.root.join("web"), &["rev-parse", "jira/TIENDA-7"])
+                .await
+                .is_err()
+        );
+        w.untouched().await;
+        // La rama ya existe: la siguiente vez lleva sufijo.
+        let f = work(&w.args, &w.task, &nolog()).await;
+        assert_eq!(f.branch, "jira/TIENDA-7-2");
+    }
+
+    #[tokio::test]
+    async fn push_rebases_onto_base() {
+        let mut w = World::new("done").await;
+        w.args.push = true;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        // Mientras tanto, alguien sube otro cambio a develop (otro archivo).
+        let other = w.root.parent().unwrap().join("otro");
+        let origin = w.root.parent().unwrap().join("app.git");
+        sh(
+            w.root.parent().unwrap(),
+            &[
+                "clone",
+                "-q",
+                origin.to_str().unwrap(),
+                other.to_str().unwrap(),
+            ],
+        )
+        .await;
+        sh(&other, &["config", "user.email", "o@o"]).await;
+        sh(&other, &["config", "user.name", "o"]).await;
+        std::fs::write(other.join("b.txt"), "2\n").unwrap();
+        sh(&other, &["commit", "-q", "-am", "otro"]).await;
+        // El runner ya había leído develop antes de este push.
+        let repos = find_repos(&w.root, "develop").await;
+        assert_eq!(repos.len(), 2);
+        assert_eq!(repos[0].start, "origin/develop");
+        sh(&other, &["push", "-q", "origin", "develop"]).await;
+
+        let f = work(&w.args, &w.task, &Log(tx)).await;
+        assert_eq!(f.status, "done", "{}", f.result);
+        // El log cuenta lo que dijo Claude Code y lo que hizo el runner.
+        let mut log = Vec::new();
+        while let Ok(l) = rx.try_recv() {
+            log.push(l);
+        }
+        let has = |what: &str| log.iter().any(|l| l.contains(what));
+        assert!(has("Claude Code empieza"), "{log:?}");
+        assert!(has("Cambio a.txt"), "{log:?}");
+        assert!(has("Claude Code terminó: done"), "{log:?}");
+        assert!(has("app: push a develop"), "{log:?}");
+        assert_eq!(f.branch, "develop");
+        assert!(f.result.contains("en develop"), "{}", f.result);
+        assert_eq!(sh(&origin, &["rev-parse", "develop"]).await, f.commit);
+        assert_eq!(sh(&origin, &["rev-list", "--count", "develop"]).await, "3");
+        assert_eq!(sh(&origin, &["show", "develop:a.txt"]).await, "task");
+        assert_eq!(sh(&origin, &["show", "develop:b.txt"]).await, "2");
+        // Ya está en el remoto: la rama local no hace falta.
+        assert!(
+            git(&w.app(), &["rev-parse", "jira/TIENDA-7"])
+                .await
+                .is_err()
+        );
+        w.untouched().await;
+    }
+
+    #[tokio::test]
+    async fn conflict_blocks_without_push() {
+        let mut w = World::new("done").await;
+        w.args.push = true;
+        let origin = w.root.parent().unwrap().join("app.git");
+        let other = w.root.parent().unwrap().join("otro");
+        sh(
+            w.root.parent().unwrap(),
+            &[
+                "clone",
+                "-q",
+                origin.to_str().unwrap(),
+                other.to_str().unwrap(),
+            ],
+        )
+        .await;
+        sh(&other, &["config", "user.email", "o@o"]).await;
+        sh(&other, &["config", "user.name", "o"]).await;
+        std::fs::write(other.join("a.txt"), "choca\n").unwrap();
+        sh(&other, &["commit", "-q", "-am", "otro"]).await;
+        // Sube justo después de que Claude Code abra su worktree.
+        let script = std::fs::read_to_string(&w.args.claude).unwrap().replace(
+            "echo task > app/a.txt",
+            &format!(
+                "echo task > app/a.txt\ngit -C \"{}\" push -q origin develop",
+                other.display()
+            ),
+        );
+        std::fs::write(&w.args.claude, script).unwrap();
+
+        let f = work(&w.args, &w.task, &nolog()).await;
+        assert_eq!(f.status, "blocked", "{}", f.result);
+        assert!(f.result.contains("conflicto con develop"), "{}", f.result);
+        assert_eq!(f.branch, "jira/TIENDA-7");
+        assert_eq!(sh(&origin, &["show", "develop:a.txt"]).await, "choca");
+        assert_eq!(sh(&w.app(), &["show", "jira/TIENDA-7:a.txt"]).await, "task");
+        w.untouched().await;
+    }
+
+    #[tokio::test]
+    async fn blocked_keeps_a_wip_commit() {
+        let mut w = World::new("blocked").await;
+        w.args.push = true;
+        let f = work(&w.args, &w.task, &nolog()).await;
+        assert_eq!(f.status, "blocked");
+        assert!(f.result.contains("(sin push)"), "{}", f.result);
+        let msg = sh(&w.app(), &["log", "-1", "--format=%B", "jira/TIENDA-7"]).await;
+        assert!(msg.starts_with("WIP TIENDA-7"), "{msg}");
+        sh(&w.app(), &["fetch", "-q", "origin"]).await;
+        assert_eq!(
+            sh(&w.app(), &["rev-list", "--count", "origin/develop"]).await,
+            "1"
+        );
+        w.untouched().await;
+    }
+
+    /// Con `--deploy`: el workflow de botón se lanza con `gh` y se espera.
+    #[tokio::test]
+    async fn deploy_runs_the_workflow() {
+        for (conclusion, status) in [("success", "done"), ("failure", "blocked")] {
+            let mut w = World::new("done").await;
+            w.args.push = true;
+            w.args.deploy = true;
+            w.args.deploy_poll = Duration::from_millis(10);
+            let top = w.root.parent().unwrap().to_owned();
+            // `app` está en GitHub (para `gh`), pero git va a su remoto local.
+            let origin = top.join("app.git");
+            sh(
+                &w.app(),
+                &["remote", "set-url", "origin", "git@github.com:Org/app.git"],
+            )
+            .await;
+            sh(
+                &w.app(),
+                &[
+                    "config",
+                    &format!("url.{}.insteadOf", origin.display()),
+                    "git@github.com:Org/app.git",
+                ],
+            )
+            .await;
+            // El workflow llega con el cambio de la task.
+            let script = std::fs::read_to_string(&w.args.claude).unwrap().replace(
+                "echo task > app/a.txt",
+                "echo task > app/a.txt\nmkdir -p app/.github/workflows\n\
+                 printf 'on:\\n  workflow_dispatch:\\n' > app/.github/workflows/deploy-develop.yml",
+            );
+            std::fs::write(&w.args.claude, script).unwrap();
+            let gh = top.join("gh.sh");
+            std::fs::write(
+                &gh,
+                format!(
+                    "#!/bin/sh\necho \"$@\" >> \"{log}\"\n\
+                     if [ \"$1\" = workflow ]; then touch \"{flag}\"; exit 0; fi\n\
+                     if [ -f \"{flag}\" ]; then\n\
+                     echo '[{{\"databaseId\":12,\"status\":\"completed\",\"conclusion\":\"{conclusion}\",\"event\":\"workflow_dispatch\",\"headSha\":\"x\",\"url\":\"https://gh/runs/12\"}},{{\"databaseId\":11,\"status\":\"completed\",\"conclusion\":\"success\",\"event\":\"workflow_dispatch\"}}]'\n\
+                     else echo '[{{\"databaseId\":11,\"status\":\"completed\",\"conclusion\":\"success\",\"event\":\"workflow_dispatch\"}}]'; fi\n",
+                    log = top.join("gh.log").display(),
+                    flag = top.join("launched").display(),
+                ),
+            )
+            .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            w.args.gh = gh;
+
+            let f = work(&w.args, &w.task, &nolog()).await;
+            assert_eq!(f.status, status, "{}", f.result);
+            assert_eq!(sh(&origin, &["show", "develop:a.txt"]).await, "task");
+            let log = std::fs::read_to_string(top.join("gh.log")).unwrap();
+            assert!(
+                log.contains("workflow run deploy-develop.yml -R Org/app --ref develop"),
+                "{log}"
+            );
+            if conclusion == "success" {
+                assert!(f.result.contains("desplegado en dev"), "{}", f.result);
+            } else {
+                assert!(
+                    f.result
+                        .contains("el despliegue falló (failure) https://gh/runs/12"),
+                    "{}",
+                    f.result
+                );
+            }
+            w.untouched().await;
+        }
     }
 }

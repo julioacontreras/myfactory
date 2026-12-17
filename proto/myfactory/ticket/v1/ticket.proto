@@ -23,6 +23,9 @@ service TicketService {
   // TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID). Con ellos, cada task del tablero
   // que termina (done) o se bloquea se avisa en ese grupo.
   rpc TestTelegram(TestTelegramRequest) returns (TestTelegramResponse);
+  // Comprueba el token de GitHub del proyecto (valor GITHUB_TOKEN), con el
+  // que myfactory-runner sube los cambios y lanza los despliegues.
+  rpc TestGithub(TestTelegramRequest) returns (TestTelegramResponse);
 
   // Tablero de tasks: issues de Jira con la etiqueta «to-do» que MyFactory
   // recoge cada 10 minutos (quitándoles la etiqueta, lo único que se toca
@@ -44,6 +47,10 @@ service TicketService {
   rpc HeartbeatBoardTask(BoardTaskRequest) returns (BoardTask);
   // myfactory-runner: la task terminó (done) o no pudo terminarse (blocked).
   rpc FinishBoardTask(FinishBoardTaskRequest) returns (BoardTask);
+  // Quien resuelve la task apunta lo que va haciendo.
+  rpc AppendBoardTaskLog(AppendBoardTaskLogRequest) returns (AppendBoardTaskLogResponse);
+  // Log de la task: las últimas líneas o, con `after`, las posteriores.
+  rpc ListBoardTaskLog(ListBoardTaskLogRequest) returns (BoardTaskLog);
 }
 
 message Ticket {
@@ -146,6 +153,30 @@ message ClaimExternalTaskRequest {
 message ClaimExternalTaskResponse {
   bool found = 1;
   BoardTask task = 2;
+  string github_token = 3;                // GITHUB_TOKEN del proyecto ('' si no tiene)
+}
+
+message BoardLogLine {
+  int64 seq = 1;                          // orden; sirve de `after`
+  google.protobuf.Timestamp at = 2;
+  string text = 3;
+}
+
+message AppendBoardTaskLogRequest {
+  string task_id = 1;
+  repeated string lines = 2;
+}
+
+message AppendBoardTaskLogResponse {}
+
+message ListBoardTaskLogRequest {
+  string task_id = 1;
+  int64 after = 2;                        // 0: las últimas líneas
+}
+
+message BoardTaskLog {
+  repeated BoardLogLine lines = 1;
+  string column = 2;                      // columna de la task ahora
 }
 
 message FinishBoardTaskRequest {

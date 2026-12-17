@@ -3,11 +3,17 @@
 //! son las de myfactory-runner, el que resuelve las tasks external en el host.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use myfactory_proto::ticket::v1 as tk;
+use serde::Deserialize;
+use utoipa::IntoParams;
 
 use crate::error::{ApiResult, ErrorBody};
-use crate::models::{Board, BoardClaim, BoardSettings, BoardTask, ClaimBoardTask, FinishBoardTask};
+use crate::models::{
+    AppendBoardLog, Board, BoardClaim, BoardSettings, BoardTask, BoardTaskLog, ClaimBoardTask,
+    FinishBoardTask,
+};
 use crate::state::AppState;
 
 const TAG: &str = "board";
@@ -100,6 +106,52 @@ pub async fn discard_task(
     Ok(Json(r.into()))
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct LogQuery {
+    /// `seq` de la última línea que ya se tiene. Sin él, las últimas líneas.
+    #[serde(default)]
+    pub after: i64,
+}
+
+/// Log de la task: lo que va haciendo quien la resuelve.
+#[utoipa::path(get, path = "/api/projects/{project_id}/board/tasks/{task_id}/log", tag = TAG,
+    params(LogQuery),
+    responses((status = 200, body = BoardTaskLog), (status = 404, body = ErrorBody)))]
+pub async fn task_log(
+    State(s): State<AppState>,
+    Path((_project_id, task_id)): Path<(String, String)>,
+    Query(q): Query<LogQuery>,
+) -> ApiResult<Json<BoardTaskLog>> {
+    let r = s
+        .tickets
+        .clone()
+        .list_board_task_log(tk::ListBoardTaskLogRequest {
+            task_id,
+            after: q.after,
+        })
+        .await?
+        .into_inner();
+    Ok(Json(r.into()))
+}
+
+/// myfactory-runner: apunta en el log de la task lo que va haciendo.
+#[utoipa::path(post, path = "/api/board/tasks/{task_id}/log", tag = TAG, request_body = AppendBoardLog,
+    responses((status = 204), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)))]
+pub async fn append_task_log(
+    State(s): State<AppState>,
+    Path(task_id): Path<String>,
+    Json(body): Json<AppendBoardLog>,
+) -> ApiResult<StatusCode> {
+    s.tickets
+        .clone()
+        .append_board_task_log(tk::AppendBoardTaskLogRequest {
+            task_id,
+            lines: body.lines,
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// myfactory-runner: toma la siguiente task external (si hay).
 #[utoipa::path(post, path = "/api/board/claim", tag = TAG, request_body = ClaimBoardTask,
     responses((status = 200, body = BoardClaim)))]
@@ -116,6 +168,7 @@ pub async fn claim_task(
         .await?
         .into_inner();
     Ok(Json(BoardClaim {
+        github_token: (r.found && !r.github_token.is_empty()).then_some(r.github_token),
         task: if r.found {
             r.task.map(Into::into)
         } else {

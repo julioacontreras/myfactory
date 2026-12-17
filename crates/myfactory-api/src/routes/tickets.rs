@@ -59,6 +59,26 @@ pub async fn check_jira(
     }))
 }
 
+/// Comprueba el token de GitHub del proyecto (valor GITHUB_TOKEN): de quién
+/// es y si puede subir cambios y lanzar las actions.
+#[utoipa::path(post, path = "/api/projects/{project_id}/tickets/github/test", tag = TAG,
+    responses((status = 200, body = JiraCheck)))]
+pub async fn test_github(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+) -> ApiResult<Json<JiraCheck>> {
+    let r = s
+        .tickets
+        .clone()
+        .test_github(tk::TestTelegramRequest { project_id })
+        .await?
+        .into_inner();
+    Ok(Json(JiraCheck {
+        ok: r.ok,
+        message: r.message,
+    }))
+}
+
 /// Envía un mensaje de prueba al grupo de Telegram del proyecto (valores
 /// TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID).
 #[utoipa::path(post, path = "/api/projects/{project_id}/tickets/telegram/test", tag = TAG,

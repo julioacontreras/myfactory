@@ -220,6 +220,56 @@
         }
       }
     },
+    "/api/board/tasks/{task_id}/log": {
+      "post": {
+        "tags": [
+          "board"
+        ],
+        "summary": "myfactory-runner: apunta en el log de la task lo que va haciendo.",
+        "operationId": "append_task_log",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppendBoardLog"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/code/health": {
       "get": {
         "tags": [
@@ -2855,6 +2905,63 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/board/tasks/{task_id}/log": {
+      "get": {
+        "tags": [
+          "board"
+        ],
+        "summary": "Log de la task: lo que va haciendo quien la resuelve.",
+        "operationId": "task_log",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "`seq` de la última línea que ya se tiene. Sin él, las últimas líneas.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardTaskLog"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -6183,6 +6290,36 @@
         }
       }
     },
+    "/api/projects/{project_id}/tickets/github/test": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Comprueba el token de GitHub del proyecto (valor GITHUB_TOKEN): de quién\nes y si puede subir cambios y lanzar las actions.",
+        "operationId": "test_github",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JiraCheck"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/tickets/telegram/test": {
       "post": {
         "tags": [
@@ -7100,6 +7237,21 @@
           }
         }
       },
+      "AppendBoardLog": {
+        "type": "object",
+        "description": "Lo que va haciendo quien resuelve la task.",
+        "required": [
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ApproveIn": {
         "type": "object",
         "properties": {
@@ -7176,6 +7328,13 @@
         "type": "object",
         "description": "Lo que toma myfactory-runner: la task, si hay alguna.",
         "properties": {
+          "github_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Token de GitHub del proyecto (Ticket → Settings), para subir y\ndesplegar. Sin él, el runner usa lo que tenga su equipo."
+          },
           "task": {
             "oneOf": [
               {
@@ -7185,6 +7344,31 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "BoardLogLine": {
+        "type": "object",
+        "description": "Una línea del log de una task.",
+        "required": [
+          "seq",
+          "text"
+        ],
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Orden; el de la última línea sirve de `after`."
+          },
+          "text": {
+            "type": "string"
           }
         }
       },
@@ -7306,6 +7490,26 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "BoardTaskLog": {
+        "type": "object",
+        "description": "Log de una task del tablero.",
+        "required": [
+          "lines",
+          "column"
+        ],
+        "properties": {
+          "column": {
+            "type": "string",
+            "description": "Columna de la task ahora: todo, doing, blocked o done."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BoardLogLine"
+            }
           }
         }
       },

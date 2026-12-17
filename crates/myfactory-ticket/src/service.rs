@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use myfactory_proto::ticket::v1::{
-    Board, BoardSettings, BoardTask, BoardTaskRequest, CheckJiraRequest, CheckJiraResponse,
+    AppendBoardTaskLogRequest, AppendBoardTaskLogResponse, Board, BoardLogLine, BoardSettings,
+    BoardTask, BoardTaskLog, BoardTaskRequest, CheckJiraRequest, CheckJiraResponse,
     ClaimExternalTaskRequest, ClaimExternalTaskResponse, FinishBoardTaskRequest, GetBoardRequest,
-    ListTicketsRequest, ListTicketsResponse, SetBoardSettingsRequest, SyncBoardNowRequest,
-    TestTelegramRequest, TestTelegramResponse, ticket_service_server::TicketService,
+    ListBoardTaskLogRequest, ListTicketsRequest, ListTicketsResponse, SetBoardSettingsRequest,
+    SyncBoardNowRequest, TestTelegramRequest, TestTelegramResponse,
+    ticket_service_server::TicketService,
 };
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
@@ -137,6 +139,26 @@ impl TicketService for Tickets {
                     ok: false,
                     message: e,
                 },
+            },
+        };
+        Ok(Response::new(answer))
+    }
+
+    async fn test_github(
+        &self,
+        request: Request<TestTelegramRequest>,
+    ) -> Result<Response<TestTelegramResponse>, Status> {
+        let project_id = uuid(&request.get_ref().project_id, "project_id")?;
+        let fail = |message: String| TestTelegramResponse { ok: false, message };
+        let answer = match worker::github_token(&self.ctx, project_id).await {
+            Ok(None) => fail(format!(
+                "El proyecto no tiene el valor {}",
+                crate::github::TOKEN
+            )),
+            Err(e) => fail(e),
+            Ok(Some(token)) => match crate::github::check(&token).await {
+                Ok(message) => TestTelegramResponse { ok: true, message },
+                Err(e) => fail(e),
             },
         };
         Ok(Response::new(answer))
@@ -278,9 +300,20 @@ impl TicketService for Tickets {
         };
         tracing::info!(issue = %t.issue_key, runner = %runner, "task external tomada");
         board::started(&self.ctx, &t).await;
+        // Con token, el runner sube y despliega con él; sin token, con lo que
+        // tenga su equipo.
+        let github_token = match worker::github_token(&self.ctx, t.project_id).await {
+            Ok(token) => token.unwrap_or_default(),
+            Err(e) => {
+                let line = format!("No se puede usar el token de GitHub del proyecto: {e}");
+                let _ = board::append_log(&self.ctx.pool, t.id, &[line]).await;
+                String::new()
+            }
+        };
         Ok(Response::new(ClaimExternalTaskResponse {
             found: true,
             task: Some(t.to_proto()),
+            github_token,
         }))
     }
 
@@ -293,6 +326,46 @@ impl TicketService for Tickets {
             return Err(Status::failed_precondition("la task ya no está en curso"));
         }
         Ok(Response::new(t.to_proto()))
+    }
+
+    async fn append_board_task_log(
+        &self,
+        request: Request<AppendBoardTaskLogRequest>,
+    ) -> Result<Response<AppendBoardTaskLogResponse>, Status> {
+        let req = request.into_inner();
+        let t = self.task(&req.task_id).await?;
+        if req.lines.len() > 500 {
+            return Err(Status::invalid_argument("demasiadas líneas de una vez"));
+        }
+        board::append_log(&self.ctx.pool, t.id, &req.lines)
+            .await
+            .map_err(db)?;
+        Ok(Response::new(AppendBoardTaskLogResponse {}))
+    }
+
+    async fn list_board_task_log(
+        &self,
+        request: Request<ListBoardTaskLogRequest>,
+    ) -> Result<Response<BoardTaskLog>, Status> {
+        let req = request.into_inner();
+        let t = self.task(&req.task_id).await?;
+        let lines = board::list_log(&self.ctx.pool, t.id, req.after.max(0))
+            .await
+            .map_err(db)?;
+        Ok(Response::new(BoardTaskLog {
+            lines: lines
+                .into_iter()
+                .map(|(seq, at, text)| BoardLogLine {
+                    seq,
+                    at: Some(prost_types::Timestamp {
+                        seconds: at.timestamp(),
+                        nanos: at.timestamp_subsec_nanos() as i32,
+                    }),
+                    text,
+                })
+                .collect(),
+            column: t.column,
+        }))
     }
 
     async fn finish_board_task(

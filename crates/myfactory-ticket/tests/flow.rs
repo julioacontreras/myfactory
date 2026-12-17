@@ -20,9 +20,10 @@ use myfactory_proto::memory::v1::{
     value_service_client::ValueServiceClient,
 };
 use myfactory_proto::ticket::v1::{
-    BoardSettings, BoardTaskRequest, CheckJiraRequest, ClaimExternalTaskRequest,
-    FinishBoardTaskRequest, GetBoardRequest, ListTicketsRequest, SetBoardSettingsRequest,
-    SyncBoardNowRequest, TestTelegramRequest, ticket_service_client::TicketServiceClient,
+    AppendBoardTaskLogRequest, BoardSettings, BoardTaskRequest, CheckJiraRequest,
+    ClaimExternalTaskRequest, FinishBoardTaskRequest, GetBoardRequest, ListBoardTaskLogRequest,
+    ListTicketsRequest, SetBoardSettingsRequest, SyncBoardNowRequest, TestTelegramRequest,
+    ticket_service_client::TicketServiceClient,
 };
 use myfactory_proto::tracking::v1::{
     ListStepsRequest, RecordStepRequest, StepStatus, tracking_service_client::TrackingServiceClient,
@@ -1103,6 +1104,36 @@ async fn board_takes_jira_tasks_one_at_a_time() {
         })
         .await
         .unwrap();
+    // El runner apunta lo que va haciendo; el log se lee entero o por tramos.
+    let log = |after: i64| {
+        let (tickets, task_id) = (env.tickets.clone(), first.id.clone());
+        async move {
+            tickets
+                .clone()
+                .list_board_task_log(ListBoardTaskLogRequest { task_id, after })
+                .await
+                .unwrap()
+                .into_inner()
+        }
+    };
+    env.tickets
+        .clone()
+        .append_board_task_log(AppendBoardTaskLogRequest {
+            task_id: first.id.clone(),
+            lines: vec!["$ cargo test".into(), "  ".into(), "Todo en verde".into()],
+        })
+        .await
+        .unwrap();
+    let all = log(0).await;
+    assert_eq!(all.column, "doing");
+    let texts: Vec<&str> = all.lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts.len(), 3, "{texts:?}");
+    assert!(texts[0].contains("TIENDA-52 en curso"), "{texts:?}");
+    assert_eq!(&texts[1..], ["$ cargo test", "Todo en verde"]);
+    let rest = log(all.lines[1].seq).await;
+    assert_eq!(rest.lines.len(), 1);
+    assert_eq!(rest.lines[0].text, "Todo en verde");
+
     let done = env
         .tickets
         .clone()
@@ -1117,6 +1148,10 @@ async fn board_takes_jira_tasks_one_at_a_time() {
         .unwrap()
         .into_inner();
     assert_eq!(done.column, "done");
+    let end = log(all.lines[2].seq).await;
+    assert_eq!(end.column, "done");
+    assert_eq!(end.lines.len(), 1);
+    assert!(end.lines[0].text.contains("TIENDA-52 resuelta"));
 
     // La siguiente; el runner deja de dar señales y se bloquea.
     let second = claim().await.task.unwrap();

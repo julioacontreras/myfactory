@@ -21,6 +21,7 @@
 //! en orden por proyecto. Un proyecto sin valores JIRA_* no usa Jira.
 
 pub mod board;
+pub mod github;
 pub mod jira;
 pub mod listener;
 pub mod service;

@@ -1,5 +1,5 @@
 // Pestaña Ticket de Code: pedir cambios con un prompt sobre el código que ya
-// tiene un módulo, el tablero de tasks que llegan de Jira, y configurar Jira y Telegram. Cada cambio es un plan de
+// tiene un módulo, el tablero de tasks que llegan de Jira, y configurar Jira, GitHub y Telegram. Cada cambio es un plan de
 // myfactory-code: el planificador propone las tareas, se aprueban y, si el
 // proyecto usa Jira, myfactory-ticket crea un ticket por tarea.
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
@@ -7,7 +7,9 @@ import { Link, NavLink, Outlet, useOutletContext } from "react-router";
 
 import { api, type Board, type BoardTask, type CodePlan, type Module, type TicketList, type Value } from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
+import { GitHubCard } from "../components/GitHubCard";
 import { JIRA_VALUES, JiraCard } from "../components/JiraCard";
+import { TaskLogDialog } from "../components/TaskLogDialog";
 import { TelegramCard } from "../components/TelegramCard";
 import type { ProjectContext } from "../components/Layout";
 import { Button, Card, ErrorText, inputClass } from "../components/ui";
@@ -323,6 +325,7 @@ export function TicketSettings() {
       </Card>
       <JiraCard projectId={project.id} values={values} />
       <ResolveInCard projectId={project.id} />
+      <GitHubCard projectId={project.id} values={values} onSaved={load} />
       <TelegramCard projectId={project.id} values={values} onSaved={load} />
     </div>
   );
@@ -413,7 +416,8 @@ function ResolveInCard({ projectId }: { projectId: string }) {
               <span className="block text-xs text-muted">
                 Claude Code en una carpeta de tu equipo, con{" "}
                 <code>myfactory-runner</code>. Deja un commit en la rama{" "}
-                <code>jira/CLAVE</code>, sin push.
+                <code>jira/CLAVE</code>; con <code>--deploy</code>, lo sube a{" "}
+                <code>develop</code> y lo despliega en dev.
               </span>
             </span>
           </label>
@@ -452,12 +456,13 @@ function ResolveInCard({ projectId }: { projectId: string }) {
         </div>
         {resolveIn === "external" && (
           <p className="rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-muted">
-            Las tasks external las ejecuta el runner en tu equipo. Arráncalo
-            con{" "}
+            Las tasks external las ejecuta el runner en tu equipo. Instálalo
+            como servicio con{" "}
             <code>
-              cargo run -p myfactory-runner -- --api {window.location.origin}{" "}
-              --allow {path.trim() || "/ruta"}
-            </code>
+              scripts/install-runner.sh --api {window.location.origin} --allow{" "}
+              {path.trim() || "/ruta"} --deploy --github-https
+            </code>{" "}
+            (sin <code>--deploy</code>, los cambios no salen de tu equipo).
           </p>
         )}
       </form>
@@ -620,6 +625,8 @@ function TaskCard({
   onRequeue: () => void;
   onDiscard: () => void;
 }) {
+  const [logs, setLogs] = useState(false);
+  const closeLogs = useCallback(() => setLogs(false), []);
   return (
     <li className="rounded-lg border border-line bg-surface p-3 text-sm">
       <div className="flex items-baseline justify-between gap-2">
@@ -677,11 +684,17 @@ function TaskCard({
           {t.result}
         </p>
       )}
-      {(t.column === "blocked" ||
-        t.column === "todo" ||
-        t.column === "done") && (
-        <div className="mt-3 flex gap-2">
-          {t.column === "blocked" && (
+      <div className="mt-3 flex gap-2">
+        <Button
+          variant="secondary"
+          className="min-h-7 px-2 text-xs"
+          onClick={() => setLogs(true)}
+        >
+          Logs
+        </Button>
+        {t.column !== "doing" && (
+          <>
+            {t.column === "blocked" && (
             <Button
               variant="secondary"
               className="min-h-7 px-2 text-xs"
@@ -699,7 +712,11 @@ function TaskCard({
           >
             Descartar
           </Button>
-        </div>
+          </>
+        )}
+      </div>
+      {logs && (
+        <TaskLogDialog task={t} projectId={projectId} onClose={closeLogs} />
       )}
     </li>
   );

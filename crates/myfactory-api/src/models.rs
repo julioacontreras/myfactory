@@ -1459,6 +1459,10 @@ impl From<myfactory_proto::ticket::v1::Board> for Board {
 #[derive(Serialize, ToSchema)]
 pub struct BoardClaim {
     pub task: Option<BoardTask>,
+    /// Token de GitHub del proyecto (Ticket → Settings), para subir y
+    /// desplegar. Sin él, el runner usa lo que tenga su equipo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_token: Option<String>,
 }
 
 /// Cómo terminó una task external.
@@ -1472,6 +1476,46 @@ pub struct FinishBoardTask {
     pub branch: String,
     #[serde(default)]
     pub commit: String,
+}
+
+/// Una línea del log de una task.
+#[derive(Serialize, ToSchema)]
+pub struct BoardLogLine {
+    /// Orden; el de la última línea sirve de `after`.
+    pub seq: i64,
+    pub at: Option<DateTime<Utc>>,
+    pub text: String,
+}
+
+/// Log de una task del tablero.
+#[derive(Serialize, ToSchema)]
+pub struct BoardTaskLog {
+    pub lines: Vec<BoardLogLine>,
+    /// Columna de la task ahora: todo, doing, blocked o done.
+    pub column: String,
+}
+
+impl From<myfactory_proto::ticket::v1::BoardTaskLog> for BoardTaskLog {
+    fn from(l: myfactory_proto::ticket::v1::BoardTaskLog) -> Self {
+        Self {
+            lines: l
+                .lines
+                .into_iter()
+                .map(|l| BoardLogLine {
+                    seq: l.seq,
+                    at: ts(l.at),
+                    text: l.text,
+                })
+                .collect(),
+            column: l.column,
+        }
+    }
+}
+
+/// Lo que va haciendo quien resuelve la task.
+#[derive(Deserialize, ToSchema)]
+pub struct AppendBoardLog {
+    pub lines: Vec<String>,
 }
 
 #[derive(Deserialize, ToSchema)]

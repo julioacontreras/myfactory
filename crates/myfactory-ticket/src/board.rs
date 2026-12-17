@@ -425,6 +425,54 @@ pub async fn discard(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
 }
 
 /// Si el plan lo creó el tablero (ya tiene su issue en Jira).
+/// Líneas que se devuelven de una vez.
+const LOG_PAGE: i64 = 1000;
+/// Largo máximo de una línea del log.
+pub const LOG_LINE_CHARS: usize = 2000;
+
+/// Apunta líneas en el log de la task.
+pub async fn append_log(pool: &PgPool, id: Uuid, lines: &[String]) -> sqlx::Result<()> {
+    let lines: Vec<String> = lines
+        .iter()
+        .map(|l| l.trim_end().replace('\0', ""))
+        .filter(|l| !l.is_empty())
+        .map(|l| l.chars().take(LOG_LINE_CHARS).collect())
+        .collect();
+    if lines.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO board_task_log (task_id, text) \
+         SELECT $1, t FROM unnest($2::text[]) WITH ORDINALITY AS u(t, n) ORDER BY n",
+    )
+    .bind(id)
+    .bind(&lines)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Log de la task: con `after`, lo posterior; sin él, las últimas líneas.
+pub async fn list_log(
+    pool: &PgPool,
+    id: Uuid,
+    after: i64,
+) -> sqlx::Result<Vec<(i64, DateTime<Utc>, String)>> {
+    let sql = if after > 0 {
+        "SELECT seq, at, text FROM board_task_log WHERE task_id = $1 AND seq > $2 \
+         ORDER BY seq LIMIT $3"
+    } else {
+        "SELECT seq, at, text FROM (SELECT seq, at, text FROM board_task_log \
+         WHERE task_id = $1 AND seq > $2 ORDER BY seq DESC LIMIT $3) l ORDER BY seq"
+    };
+    sqlx::query_as(sql)
+        .bind(id)
+        .bind(after)
+        .bind(LOG_PAGE)
+        .fetch_all(pool)
+        .await
+}
+
 pub async fn is_board_plan(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM board_tasks WHERE plan_id = $1)")
         .bind(plan_id)
@@ -881,6 +929,9 @@ async fn notify(ctx: &Ctx, t: &TaskRow, column: &str, detail: &str) {
 }
 
 async fn record(ctx: &Ctx, t: &TaskRow, action: &str, status: StepStatus, message: String) {
+    if let Err(e) = append_log(&ctx.pool, t.id, std::slice::from_ref(&message)).await {
+        tracing::warn!(task = %t.issue_key, error = %e, "no se pudo apuntar en el log");
+    }
     let mut step = tracker::step(
         &t.project_id.to_string(),
         &t.id.to_string(),

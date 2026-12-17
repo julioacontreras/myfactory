@@ -30,18 +30,28 @@ En Settings → Valores del proyecto: `JIRA_URL` (`https://<empresa>.atlassian.n
 
 Avisos por Telegram (Code → Ticket → Settings → Telegram): cuando una task del tablero se resuelve o se bloquea, se avisa en un grupo de Telegram con el issue y el motivo. Valores del proyecto: `TELEGRAM_BOT_TOKEN` (secreto; se crea con @BotFather → `/newbot`) y `TELEGRAM_CHAT_ID` (id del grupo, negativo: añade el bot al grupo, escribe un mensaje y míralo en `https://api.telegram.org/bot<token>/getUpdates`). El botón «Enviar mensaje de prueba» lo comprueba. Sin estos valores no se envía nada, y un aviso que falla solo queda en el log.
 
+GitHub (Code → Ticket → Settings → GitHub): el valor del proyecto `GITHUB_TOKEN` (secreto) es el token con el que `myfactory-runner` sube los cambios de las tasks external y lanza las actions de despliegue. Fine-grained, con los repositorios del proyecto y `Contents` y `Actions` en «Read and write»; o clásico, con `repo` y `workflow`. «Probar conexión» dice de quién es y qué le falta. Sin él, el runner usa lo que tenga configurado su equipo.
+
 ### Tablero de tasks (Code → Ticket → Tasks)
 
 Al revés que los tickets: pones la etiqueta `to-do` a un issue del proyecto de Jira y cada 10 minutos (o con «Leer Jira ahora») MyFactory lo apunta en «To do» y le quita la etiqueta. Desde ahí la task vive en MyFactory: en Jira no se comenta ni se mueve nada más. Las tasks se resuelven de una en una por proyecto (To do → Doing → Done, o Blocked con el motivo). «Resolve in» decide cómo:
 
 - **internal**: un plan de `myfactory-code` sobre el módulo cuyo nombre sea una etiqueta del issue (o el único módulo con reglas aprobadas), que se aprueba solo.
-- **external**: Claude Code en un repositorio de tu equipo (ruta absoluta), con el runner del host. Necesita el árbol limpio; deja un commit en la rama `jira/<CLAVE>` (si se bloquea, un commit WIP) y vuelve a la rama de partida. Nunca hace push. Usa la suscripción de Claude Code (sin `ANTHROPIC_API_KEY`).
+- **external**: Claude Code en una carpeta de tu equipo (ruta absoluta: un repositorio git o una carpeta con varios dentro), con el runner del host. Claude Code trabaja en worktrees aparte, en la rama `jira/<CLAVE>` desde `origin/develop`: las carpetas originales no se tocan, estén en la rama que estén. Usa la suscripción de Claude Code (sin `ANTHROPIC_API_KEY`).
 
 ```sh
-cargo run --release -p myfactory-runner -- --api http://localhost:8080 --allow ~/maia-projects
+scripts/install-runner.sh --allow ~/maia-projects --deploy --github-https
 ```
 
-`--allow` limita las carpetas en las que puede trabajar (por defecto, `$HOME`). Si el runner deja de dar señales 15 minutos, la task pasa a Blocked; desde el tablero se vuelve a poner en To do.
+Lo deja instalado como servicio de macOS: arranca con la sesión y toma las tasks solo (To do → Doing en unos segundos). El log está en `~/.myfactory-runner/runner.log`; `scripts/install-runner.sh --uninstall` lo quita. Para probarlo a mano: `cargo run --release -p myfactory-runner -- --allow ~/maia-projects`.
+
+Qué hace al terminar una task depende de cómo se arranque:
+
+- Sin más: un commit en la rama `jira/<CLAVE>` de cada repositorio cambiado (si se bloquea, un commit WIP). No sale nada del equipo.
+- `--push`: si terminó bien, pone los commits al día con `origin/develop` y los sube a `develop`. Si alguno choca, no se sube ninguno y la task queda en Blocked.
+- `--deploy` (incluye `--push`): además despliega en dev cada repositorio que tenga `.github/workflows/deploy-develop.yml`, con `gh`: lanza el workflow (o sigue el que sale solo con el push) y espera a que termine, 30 minutos como mucho. Si el despliegue falla, la task queda en Blocked aunque el código ya esté en `develop`.
+
+Para subir y desplegar usa el `GITHUB_TOKEN` del proyecto (Ticket → Settings → GitHub); si el proyecto no lo tiene, `--github-https` hace que los remotos `git@github.com:` vayan por HTTPS con la cuenta de `gh` del equipo (el servicio no ve el agente de SSH de tu terminal, y sin una de las dos cosas el push falla con «Permission denied (publickey)»). `--base` cambia `develop` por otra rama (y el workflow, por `deploy-<rama>.yml`). `--allow` limita las carpetas en las que puede trabajar (por defecto, `$HOME`). El resultado, con lo que se subió y se desplegó, sale en la task y en el aviso de Telegram. El botón «Logs» de cada tarjeta enseña en directo lo que va haciendo: lo que dice Claude Code, las órdenes que ejecuta, los archivos que toca, y el commit, el push y el despliegue. Si el runner deja de dar señales 15 minutos, la task pasa a Blocked; desde el tablero se vuelve a poner en To do.
 
 ## Verifier y logs
 
@@ -72,7 +82,7 @@ Analyze tiene tres pestañas, con su progreso dibujado encima: Source (traer el 
 | `crates/myfactory-llm` | Trait `LlmProvider` con tipos neutrales y los adaptadores de Claude (API HTTP de Messages y suscripción de Claude Code) y de modelos locales compatibles con OpenAI (`local`, el Student): precios, coste por llamada y elección del modelo por propósito |
 | `crates/myfactory-ship` | Despliegue por SSH en una EC2 (releases, `docker compose up`, comprobación de los contenedores) y cola de generación de los ficheros de despliegue: Dockerfile por módulo según su tipo y su ecosistema (plantillas fijas; el LLM solo completa los datos que no se deducen), Docker Compose con una pasarela de NGINX y un workflow de GitHub Actions que construye las imágenes; no toca los ficheros que una persona editó |
 | `crates/myfactory-ticket` | Tickets de Jira de las tareas: escucha Tracking, crea un ticket por tarea aprobada con su módulo como etiqueta, y lo mueve y comenta según avanza; cola con reintentos y en orden por proyecto. También el tablero de tasks: recoge los issues con la etiqueta `to-do` y los resuelve de uno en uno |
-| `crates/myfactory-runner` | Runner del host: resuelve las tasks external del tablero con Claude Code en un repositorio local y deja un commit en `jira/<CLAVE>` |
+| `crates/myfactory-runner` | Runner del host: resuelve las tasks external del tablero con Claude Code en los repositorios locales; con `--deploy`, sube los cambios a `develop` y los despliega en dev |
 | `crates/myfactory-validation` | Cola de validaciones: casos desde la IR de cada módulo (sin LLM), build en el sandbox, módulos en una red interna `mfv-*` y la sonda (`probe`, la misma imagen) con un cliente gRPC dinámico (`protox` + `prost-reflect`) y uno REST; fases por separado, conectados y con los `service` caídos; envía los logs de cada contenedor a `myfactory-logs` |
 | `crates/myfactory-logs` | Logs de los módulos de los proyectos (validación y despliegue), parseados del JSON de `tracing`, con su `trackingId`; consulta, recorrido de un `trackingId` (`GetFlow`), en vivo y retención |
 | `crates/myfactory-sandbox` | Cliente del sandbox compartido por `myfactory-code` y `myfactory-validation`: Docker a través del proxy, copia del worktree y órdenes por ecosistema |

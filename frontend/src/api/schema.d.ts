@@ -89,6 +89,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/board/tasks/{task_id}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** myfactory-runner: apunta en el log de la task lo que va haciendo. */
+        post: operations["append_task_log"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/code/health": {
         parameters: {
             query?: never;
@@ -966,6 +983,23 @@ export interface paths {
         put?: never;
         /** Quita la task del tablero (no toca Jira). */
         post: operations["discard_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/board/tasks/{task_id}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Log de la task: lo que va haciendo quien la resuelve. */
+        get: operations["task_log"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1976,6 +2010,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/tickets/github/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Comprueba el token de GitHub del proyecto (valor GITHUB_TOKEN): de quién
+         *     es y si puede subir cambios y lanzar las actions.
+         */
+        post: operations["test_github"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/tickets/telegram/test": {
         parameters: {
             query?: never;
@@ -2296,6 +2350,10 @@ export interface components {
         AnalysisList: {
             analyses: components["schemas"]["Analysis"][];
         };
+        /** @description Lo que va haciendo quien resuelve la task. */
+        AppendBoardLog: {
+            lines: string[];
+        };
         ApproveIn: {
             /** @description Tareas aprobadas (seq). Vacío = todas. */
             approved_seqs?: number[];
@@ -2327,7 +2385,23 @@ export interface components {
         };
         /** @description Lo que toma myfactory-runner: la task, si hay alguna. */
         BoardClaim: {
+            /**
+             * @description Token de GitHub del proyecto (Ticket → Settings), para subir y
+             *     desplegar. Sin él, el runner usa lo que tenga su equipo.
+             */
+            github_token?: string | null;
             task?: components["schemas"]["BoardTask"] | null;
+        };
+        /** @description Una línea del log de una task. */
+        BoardLogLine: {
+            /** Format: date-time */
+            at?: string | null;
+            /**
+             * Format: int64
+             * @description Orden; el de la última línea sirve de `after`.
+             */
+            seq: number;
+            text: string;
         };
         /** @description «Resolve in» del tablero. */
         BoardSettings: {
@@ -2370,6 +2444,12 @@ export interface components {
             started_at?: string | null;
             summary: string;
             url: string;
+        };
+        /** @description Log de una task del tablero. */
+        BoardTaskLog: {
+            /** @description Columna de la task ahora: todo, doing, blocked o done. */
+            column: string;
+            lines: components["schemas"]["BoardLogLine"][];
         };
         /** @description Pico de memoria de los builds de un ecosistema. */
         BuildMemory: {
@@ -3998,6 +4078,45 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    append_task_log: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppendBoardLog"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5935,6 +6054,39 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    task_log: {
+        parameters: {
+            query?: {
+                /** @description `seq` de la última línea que ya se tiene. Sin él, las últimas líneas. */
+                after?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardTaskLog"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8080,6 +8232,27 @@ export interface operations {
         };
     };
     check_jira: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JiraCheck"];
+                };
+            };
+        };
+    };
+    test_github: {
         parameters: {
             query?: never;
             header?: never;

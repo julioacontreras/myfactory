@@ -292,6 +292,24 @@ pub async fn telegram_config(
     telegram::config(&values)
 }
 
+/// Token de GitHub del proyecto (`None` si no lo tiene).
+pub async fn github_token(ctx: &Ctx, project_id: Uuid) -> Result<Option<String>, String> {
+    use crate::github;
+    let values = project_values(
+        ctx,
+        project_id,
+        "GITHUB_",
+        github::TOKEN,
+        "el token de GitHub",
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(values
+        .get(github::TOKEN)
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty()))
+}
+
 /// Valores del proyecto que empiezan por `prefix`, en claro. `secret_name`
 /// debe guardarse como secreto.
 async fn project_values(
