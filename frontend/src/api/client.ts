@@ -50,6 +50,9 @@ export type Deploy = S["Deploy"];
 export type Ticket = S["Ticket"];
 export type TicketList = S["TicketList"];
 export type JiraCheck = S["JiraCheck"];
+export type Board = S["Board"];
+export type BoardTask = S["BoardTask"];
+export type BoardSettings = S["BoardSettings"];
 export type ModuleRules = S["ModuleRules"];
 export type RulesExtraction = S["RulesExtraction"];
 export type ModuleRulesSaved = S["ModuleRulesSaved"];
@@ -484,6 +487,14 @@ export const api = {
     request<TicketList>("GET", `${p(id)}/tickets${qs({ plan_id: planId })}`),
   checkJira: (id: string) =>
     request<JiraCheck>("POST", `${p(id)}/tickets/check`),
+  getBoard: (id: string) => request<Board>("GET", `${p(id)}/board`),
+  setBoardSettings: (id: string, settings: { resolve_in: string; external_path: string }) =>
+    request<Board>("PUT", `${p(id)}/board`, settings),
+  syncBoard: (id: string) => request<Board>("POST", `${p(id)}/board/sync`),
+  requeueBoardTask: (id: string, taskId: string) =>
+    request<BoardTask>("POST", `${p(id)}/board/tasks/${taskId}/requeue`),
+  discardBoardTask: (id: string, taskId: string) =>
+    request<BoardTask>("POST", `${p(id)}/board/tasks/${taskId}/discard`),
 
   listSteps: (id: string, before_id = 0) =>
     request<StepPage>(

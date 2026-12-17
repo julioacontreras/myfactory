@@ -1,0 +1,1034 @@
+//! Tablero de tasks: issues de Jira con la etiqueta «to-do» que MyFactory
+//! recoge y resuelve de una en una por proyecto.
+//!
+//! - **Importar** (cada `board_interval`, 10 minutos): por cada proyecto con
+//!   tablero y Jira, busca los issues con la etiqueta, los apunta en «To do»
+//!   y después les quita la etiqueta. Si no se puede quitar, se reintenta en
+//!   la siguiente vuelta sin duplicar la task.
+//! - **Ejecutar** (cada `board_tick`): en un proyecto sin task en curso, la
+//!   más antigua de «To do» empieza según «Resolve in»:
+//!   - internal: un plan de myfactory-code sobre el módulo cuyo nombre es una
+//!     etiqueta del issue (o el único módulo con reglas aprobadas), que se
+//!     aprueba solo. La task termina con el plan.
+//!   - external: la toma myfactory-runner en el host (`ClaimExternalTask`) y
+//!     avisa con `FinishBoardTask`. Si deja de dar señales, se bloquea.
+//! - Cada cambio de columna se comenta en el issue y mueve su tarjeta.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use myfactory_proto::code::v1::{
+    ApprovePlanRequest, CreatePlanRequest, GetPlanRequest, Plan, PlanStatus, TaskStatus,
+};
+use myfactory_proto::memory::v1::ListModulesRequest;
+use myfactory_proto::tracking::v1::StepStatus;
+use sqlx::{PgPool, Row, postgres::PgRow};
+use uuid::Uuid;
+
+use crate::jira::{self, Config, JiraError};
+use crate::listener::{DONE, IN_PROGRESS};
+use crate::{Ctx, tracker, worker};
+
+/// Etiqueta de Jira de los issues que hay que recoger.
+pub const TODO_LABEL: &str = "to-do";
+
+pub const INTERNAL: &str = "internal";
+pub const EXTERNAL: &str = "external";
+
+/// Sin señales del runner durante este tiempo, la task se bloquea.
+pub const RUNNER_TIMEOUT_SECS: i64 = 15 * 60;
+
+// --- Almacén ----------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    pub resolve_in: String,
+    pub external_path: String,
+    pub enabled: bool,
+    pub last_sync_at: Option<DateTime<Utc>>,
+    pub last_sync_error: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct TaskRow {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub issue_key: String,
+    pub url: String,
+    pub summary: String,
+    pub description: String,
+    pub labels: Vec<String>,
+    pub column: String,
+    pub resolve_in: String,
+    pub external_path: String,
+    pub plan_id: Option<Uuid>,
+    pub branch: String,
+    pub commit: String,
+    pub result: String,
+    pub error: String,
+    pub created_at: DateTime<Utc>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+const TASK_COLUMNS: &str = "id, project_id, issue_key, url, summary, description, labels, \
+     board_column, resolve_in, external_path, plan_id, branch, commit_sha, result, error, \
+     created_at, started_at, finished_at";
+
+fn ts(t: DateTime<Utc>) -> prost_types::Timestamp {
+    prost_types::Timestamp {
+        seconds: t.timestamp(),
+        nanos: t.timestamp_subsec_nanos() as i32,
+    }
+}
+
+impl TaskRow {
+    fn from_row(r: &PgRow) -> sqlx::Result<Self> {
+        Ok(Self {
+            id: r.try_get("id")?,
+            project_id: r.try_get("project_id")?,
+            issue_key: r.try_get("issue_key")?,
+            url: r.try_get("url")?,
+            summary: r.try_get("summary")?,
+            description: r.try_get("description")?,
+            labels: r.try_get("labels")?,
+            column: r.try_get("board_column")?,
+            resolve_in: r.try_get("resolve_in")?,
+            external_path: r.try_get("external_path")?,
+            plan_id: r.try_get("plan_id")?,
+            branch: r.try_get("branch")?,
+            commit: r.try_get("commit_sha")?,
+            result: r.try_get("result")?,
+            error: r.try_get("error")?,
+            created_at: r.try_get("created_at")?,
+            started_at: r.try_get("started_at")?,
+            finished_at: r.try_get("finished_at")?,
+        })
+    }
+
+    pub fn to_proto(&self) -> myfactory_proto::ticket::v1::BoardTask {
+        myfactory_proto::ticket::v1::BoardTask {
+            id: self.id.to_string(),
+            project_id: self.project_id.to_string(),
+            issue_key: self.issue_key.clone(),
+            url: self.url.clone(),
+            summary: self.summary.clone(),
+            description: self.description.clone(),
+            labels: self.labels.clone(),
+            column: self.column.clone(),
+            resolve_in: self.resolve_in.clone(),
+            external_path: self.external_path.clone(),
+            plan_id: self.plan_id.map(|p| p.to_string()).unwrap_or_default(),
+            branch: self.branch.clone(),
+            commit: self.commit.clone(),
+            result: self.result.clone(),
+            error: self.error.clone(),
+            created_at: Some(ts(self.created_at)),
+            started_at: self.started_at.map(ts),
+            finished_at: self.finished_at.map(ts),
+        }
+    }
+}
+
+pub async fn settings(pool: &PgPool, project_id: Uuid) -> sqlx::Result<Option<Settings>> {
+    sqlx::query(
+        "SELECT resolve_in, external_path, enabled, last_sync_at, last_sync_error \
+         FROM board_settings WHERE project_id = $1",
+    )
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await?
+    .map(|r| {
+        Ok(Settings {
+            resolve_in: r.try_get("resolve_in")?,
+            external_path: r.try_get("external_path")?,
+            enabled: r.try_get("enabled")?,
+            last_sync_at: r.try_get("last_sync_at")?,
+            last_sync_error: r.try_get("last_sync_error")?,
+        })
+    })
+    .transpose()
+}
+
+pub async fn save_settings(
+    pool: &PgPool,
+    project_id: Uuid,
+    resolve_in: &str,
+    external_path: &str,
+    enabled: bool,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO board_settings (project_id, resolve_in, external_path, enabled) \
+         VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (project_id) DO UPDATE SET resolve_in = $2, external_path = $3, \
+         enabled = $4, updated_at = now()",
+    )
+    .bind(project_id)
+    .bind(resolve_in)
+    .bind(external_path)
+    .bind(enabled)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn set_sync_result(pool: &PgPool, project_id: Uuid, error: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE board_settings SET last_sync_at = now(), last_sync_error = $2 \
+         WHERE project_id = $1",
+    )
+    .bind(project_id)
+    .bind(error)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn enabled_projects(pool: &PgPool) -> sqlx::Result<Vec<(Uuid, String)>> {
+    sqlx::query(
+        "SELECT project_id, resolve_in FROM board_settings WHERE enabled ORDER BY project_id",
+    )
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|r| Ok((r.try_get("project_id")?, r.try_get("resolve_in")?)))
+    .collect()
+}
+
+/// Apunta un issue en «To do» y devuelve su id. Si ya estaba, no hace nada
+/// (`None`).
+pub async fn insert_found(
+    pool: &PgPool,
+    project_id: Uuid,
+    issue: &jira::FoundIssue,
+    url: &str,
+) -> sqlx::Result<Option<Uuid>> {
+    let labels: Vec<String> = issue
+        .labels
+        .iter()
+        .filter(|l| *l != TODO_LABEL)
+        .cloned()
+        .collect();
+    sqlx::query_scalar(
+        "INSERT INTO board_tasks (id, project_id, issue_key, url, summary, description, labels) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (project_id, issue_key) DO NOTHING \
+         RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(project_id)
+    .bind(&issue.key)
+    .bind(url)
+    .bind(&issue.summary)
+    .bind(&issue.description)
+    .bind(&labels)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Issues del proyecto a los que aún hay que quitar la etiqueta.
+async fn labels_to_remove(pool: &PgPool, project_id: Uuid) -> sqlx::Result<Vec<(Uuid, String)>> {
+    sqlx::query(
+        "SELECT id, issue_key FROM board_tasks WHERE project_id = $1 AND NOT label_removed \
+         ORDER BY created_at",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|r| Ok((r.try_get("id")?, r.try_get("issue_key")?)))
+    .collect()
+}
+
+async fn mark_label_removed(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {
+    sqlx::query("UPDATE board_tasks SET label_removed = true WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Tasks del tablero (sin las descartadas), las más antiguas primero.
+pub async fn list(pool: &PgPool, project_id: Uuid) -> sqlx::Result<Vec<TaskRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TASK_COLUMNS} FROM board_tasks WHERE project_id = $1 \
+         AND board_column <> 'discarded' ORDER BY created_at"
+    )))
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(TaskRow::from_row)
+    .collect()
+}
+
+pub async fn get(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<TaskRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TASK_COLUMNS} FROM board_tasks WHERE id = $1"
+    )))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .map(|r| TaskRow::from_row(&r))
+    .transpose()
+}
+
+/// Pasa a «Doing» la task más antigua de «To do» del proyecto, si no hay
+/// otra en curso. Copia «Resolve in» de los ajustes.
+async fn start_next(pool: &PgPool, project_id: Uuid) -> sqlx::Result<Option<TaskRow>> {
+    // El índice único de «doing» impide dos a la vez aunque dos vueltas
+    // coincidan: la segunda falla y no empieza nada.
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE board_tasks t SET board_column = 'doing', started_at = now(), \
+         heartbeat_at = now(), resolve_in = s.resolve_in, external_path = s.external_path, \
+         error = '', result = '' \
+         FROM board_settings s \
+         WHERE s.project_id = t.project_id AND t.id = ( \
+           SELECT id FROM board_tasks WHERE project_id = $1 AND board_column = 'todo' \
+           AND NOT EXISTS (SELECT 1 FROM board_tasks d WHERE d.project_id = $1 \
+                           AND d.board_column = 'doing') \
+           ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) \
+         RETURNING {}",
+        TASK_COLUMNS
+            .split(", ")
+            .map(|c| format!("t.{}", c.trim()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )))
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await;
+    match r {
+        Ok(row) => row.map(|r| TaskRow::from_row(&r)).transpose(),
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Para myfactory-runner: la task external más antigua de un proyecto con
+/// tablero external y sin ninguna en curso.
+pub async fn claim_external(pool: &PgPool) -> sqlx::Result<Option<TaskRow>> {
+    let projects: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT s.project_id FROM board_settings s \
+         WHERE s.enabled AND s.resolve_in = 'external' \
+         AND EXISTS (SELECT 1 FROM board_tasks t WHERE t.project_id = s.project_id \
+                     AND t.board_column = 'todo') \
+         AND NOT EXISTS (SELECT 1 FROM board_tasks t WHERE t.project_id = s.project_id \
+                         AND t.board_column = 'doing') \
+         ORDER BY (SELECT min(created_at) FROM board_tasks t \
+                   WHERE t.project_id = s.project_id AND t.board_column = 'todo')",
+    )
+    .fetch_all(pool)
+    .await?;
+    for p in projects {
+        if let Some(t) = start_next(pool, p).await? {
+            return Ok(Some(t));
+        }
+    }
+    Ok(None)
+}
+
+async fn doing(pool: &PgPool) -> sqlx::Result<Vec<TaskRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TASK_COLUMNS} FROM board_tasks WHERE board_column = 'doing' ORDER BY started_at"
+    )))
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(TaskRow::from_row)
+    .collect()
+}
+
+/// Tasks external en curso sin señales del runner desde hace `secs`.
+async fn stale_external(pool: &PgPool, secs: i64) -> sqlx::Result<Vec<TaskRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TASK_COLUMNS} FROM board_tasks WHERE board_column = 'doing' \
+         AND resolve_in = 'external' \
+         AND heartbeat_at < now() - make_interval(secs => $1::double precision)"
+    )))
+    .bind(secs as f64)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(TaskRow::from_row)
+    .collect()
+}
+
+async fn set_plan(pool: &PgPool, id: Uuid, plan_id: Uuid) -> sqlx::Result<()> {
+    sqlx::query("UPDATE board_tasks SET plan_id = $2 WHERE id = $1")
+        .bind(id)
+        .bind(plan_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn heartbeat(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE board_tasks SET heartbeat_at = now() WHERE id = $1 AND board_column = 'doing'",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// Cierra una task en curso en «done» o «blocked». Devuelve si estaba en
+/// curso (si no, no cambia nada).
+async fn close(
+    pool: &PgPool,
+    id: Uuid,
+    column: &str,
+    result: &str,
+    error: &str,
+    branch: &str,
+    commit: &str,
+) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE board_tasks SET board_column = $2, result = $3, error = $4, branch = $5, \
+         commit_sha = $6, finished_at = now() WHERE id = $1 AND board_column = 'doing'",
+    )
+    .bind(id)
+    .bind(column)
+    .bind(result)
+    .bind(error)
+    .bind(branch)
+    .bind(commit)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// Una task bloqueada vuelve a «To do».
+pub async fn requeue(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE board_tasks SET board_column = 'todo', plan_id = NULL, started_at = NULL, \
+         finished_at = NULL, heartbeat_at = NULL, error = '', result = '', branch = '', \
+         commit_sha = '' WHERE id = $1 AND board_column = 'blocked'",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// Quita del tablero una task que no está en curso.
+pub async fn discard(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE board_tasks SET board_column = 'discarded' WHERE id = $1 \
+         AND board_column IN ('todo', 'blocked', 'done')",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// Si el plan lo creó el tablero (ya tiene su issue en Jira).
+pub async fn is_board_plan(pool: &PgPool, plan_id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM board_tasks WHERE plan_id = $1)")
+        .bind(plan_id)
+        .fetch_one(pool)
+        .await
+}
+
+// --- Reglas -----------------------------------------------------------------------
+
+/// Módulo candidato a resolver una task internal.
+#[derive(Clone, Debug)]
+pub struct ModuleChoice {
+    pub id: String,
+    pub name: String,
+    /// Tiene las reglas aprobadas: admite cambios.
+    pub changeable: bool,
+}
+
+/// Módulo de una task internal: el que se llama como una etiqueta del issue
+/// o, sin ninguna, el único que admite cambios.
+pub fn pick_module(labels: &[String], modules: &[ModuleChoice]) -> Result<ModuleChoice, String> {
+    let named: Vec<&ModuleChoice> = modules
+        .iter()
+        .filter(|m| {
+            labels
+                .iter()
+                .any(|l| *l == m.name || *l == jira::label(&m.name))
+        })
+        .collect();
+    match named.as_slice() {
+        [m] if m.changeable => return Ok((*m).clone()),
+        [m] => {
+            return Err(format!(
+                "el módulo {} no tiene las reglas aprobadas: apruébalas en Modules",
+                m.name
+            ));
+        }
+        [] => {}
+        many => {
+            return Err(format!(
+                "el issue tiene etiquetas de varios módulos ({}): deja solo una",
+                many.iter()
+                    .map(|m| m.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+    let changeable: Vec<&ModuleChoice> = modules.iter().filter(|m| m.changeable).collect();
+    match changeable.as_slice() {
+        [m] => Ok((*m).clone()),
+        [] => Err("el proyecto no tiene ningún módulo con las reglas aprobadas".into()),
+        _ => Err(format!(
+            "falta saber el módulo: pon en el issue una etiqueta con su nombre ({})",
+            changeable
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+/// Lo que toca hacer con una task internal según su plan.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlanOutcome {
+    /// Sigue trabajando.
+    Wait,
+    /// Tareas propuestas: se aprueban todas.
+    Approve,
+    Done(String),
+    Blocked(String),
+}
+
+pub fn plan_outcome(plan: &Plan) -> PlanOutcome {
+    use TaskStatus::*;
+    let stuck: Vec<String> = plan
+        .tasks
+        .iter()
+        .filter(|t| matches!(t.status(), Blocked | Failed | Cancelled))
+        .map(|t| {
+            let what = match t.status() {
+                Blocked => "bloqueada",
+                Failed => "falló",
+                _ => "cancelada",
+            };
+            format!("tarea {} ({}) {what}", t.seq, t.title)
+        })
+        .collect();
+    match plan.status() {
+        PlanStatus::Proposed => {
+            if plan.tasks.is_empty() {
+                PlanOutcome::Blocked("el planificador no propuso ninguna tarea".into())
+            } else {
+                PlanOutcome::Approve
+            }
+        }
+        PlanStatus::Failed => PlanOutcome::Blocked(if plan.error.is_empty() {
+            "el planificador falló".into()
+        } else {
+            format!("el planificador falló: {}", plan.error)
+        }),
+        _ if !stuck.is_empty() => PlanOutcome::Blocked(stuck.join("; ")),
+        PlanStatus::Done => {
+            let done = plan
+                .tasks
+                .iter()
+                .filter(|t| t.status() == Integrated)
+                .count();
+            PlanOutcome::Done(format!(
+                "Plan {} terminado: {done} tarea(s) integrada(s) en main en el módulo {}",
+                plan.id, plan.module_name
+            ))
+        }
+        _ => PlanOutcome::Wait,
+    }
+}
+
+/// Prompt de la task para el planificador o para Claude Code.
+pub fn prompt(t: &TaskRow) -> String {
+    let mut s = format!("{}: {}", t.issue_key, t.summary.trim());
+    if !t.description.trim().is_empty() {
+        s.push_str("\n\n");
+        s.push_str(t.description.trim());
+    }
+    s.chars().take(8000).collect()
+}
+
+// --- Bucles -----------------------------------------------------------------------
+
+/// Importa de Jira cada `board_interval` y ejecuta cada `board_tick`.
+pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>) {
+    let mut last_import: Option<tokio::time::Instant> = None;
+    loop {
+        if last_import.is_none_or(|t| t.elapsed() >= ctx.config.board_interval) {
+            last_import = Some(tokio::time::Instant::now());
+            if let Err(e) = import_all(&ctx).await {
+                tracing::warn!(error = %e, "no se pudieron leer las tasks de Jira");
+            }
+        }
+        if let Err(e) = tick(&ctx).await {
+            tracing::warn!(error = %e, "no se pudo avanzar el tablero");
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(ctx.config.board_tick) => {}
+            _ = ctx.board_wake.notified() => {}
+            _ = shutdown.changed() => return,
+        }
+    }
+}
+
+async fn import_all(ctx: &Ctx) -> sqlx::Result<()> {
+    for (project_id, _) in enabled_projects(&ctx.pool).await? {
+        import_project(ctx, project_id).await?;
+    }
+    Ok(())
+}
+
+/// Lee de Jira los issues «to-do» del proyecto y les quita la etiqueta.
+pub async fn import_project(ctx: &Ctx, project_id: Uuid) -> sqlx::Result<()> {
+    let error = match import_from_jira(ctx, project_id).await {
+        Ok(n) => {
+            if n > 0 {
+                tracing::info!(project = %project_id, nuevas = n, "tasks nuevas de Jira");
+                ctx.board_wake.notify_one();
+            }
+            String::new()
+        }
+        Err(Failure::Db(e)) => return Err(e),
+        Err(Failure::Jira(e)) => e,
+    };
+    set_sync_result(&ctx.pool, project_id, &error).await
+}
+
+enum Failure {
+    Db(sqlx::Error),
+    Jira(String),
+}
+
+impl From<sqlx::Error> for Failure {
+    fn from(e: sqlx::Error) -> Self {
+        Failure::Db(e)
+    }
+}
+
+impl From<JiraError> for Failure {
+    fn from(e: JiraError) -> Self {
+        Failure::Jira(e.to_string())
+    }
+}
+
+async fn import_from_jira(ctx: &Ctx, project_id: Uuid) -> Result<usize, Failure> {
+    let Some(cfg) = worker::config(ctx, project_id).await? else {
+        return Err(Failure::Jira(
+            "el proyecto no tiene Jira configurado (Ticket → Settings)".into(),
+        ));
+    };
+    let mut new = 0;
+    for issue in ctx.jira.search_labeled(&cfg, TODO_LABEL).await? {
+        let url = jira::issue_url(&cfg, &issue.key);
+        if let Some(id) = insert_found(&ctx.pool, project_id, &issue, &url).await? {
+            new += 1;
+            tracker::record_best_effort(
+                &ctx.tracker,
+                tracker::step(
+                    &project_id.to_string(),
+                    &id.to_string(),
+                    "board.imported",
+                    StepStatus::Succeeded,
+                    format!("Task {} recogida de Jira: {}", issue.key, issue.summary),
+                ),
+            )
+            .await;
+        }
+    }
+    // Primero se apunta y después se quita la etiqueta: si falla, la task ya
+    // está y la siguiente vuelta lo vuelve a intentar.
+    let mut first_error = None;
+    for (id, key) in labels_to_remove(&ctx.pool, project_id).await? {
+        match ctx.jira.remove_label(&cfg, &key, TODO_LABEL).await {
+            Ok(()) => mark_label_removed(&ctx.pool, id).await?,
+            Err(e) => {
+                tracing::warn!(issue = %key, error = %e, "no se pudo quitar la etiqueta");
+                first_error.get_or_insert(format!("{key}: no se pudo quitar la etiqueta: {e}"));
+            }
+        }
+    }
+    match first_error {
+        Some(e) => Err(Failure::Jira(e)),
+        None => Ok(new),
+    }
+}
+
+/// Una vuelta del ejecutor.
+pub async fn tick(ctx: &Ctx) -> sqlx::Result<()> {
+    // Tasks external sin señales del runner.
+    for t in stale_external(&ctx.pool, RUNNER_TIMEOUT_SECS).await? {
+        finish(
+            ctx,
+            &t,
+            "blocked",
+            "",
+            "myfactory-runner dejó de dar señales: ¿se paró? Vuelve a ponerla en To do",
+            "",
+            "",
+        )
+        .await?;
+    }
+    // Las internal en curso siguen a su plan.
+    for t in doing(&ctx.pool).await? {
+        if t.resolve_in == INTERNAL {
+            follow_plan(ctx, &t).await?;
+        }
+    }
+    // Empezar la siguiente internal de cada proyecto libre.
+    for (project_id, resolve_in) in enabled_projects(&ctx.pool).await? {
+        if resolve_in != INTERNAL {
+            continue;
+        }
+        if let Some(t) = start_next(&ctx.pool, project_id).await? {
+            started(ctx, &t).await;
+            start_internal(ctx, &t).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Avisa a Jira y a Tracking de que la task empezó.
+pub async fn started(ctx: &Ctx, t: &TaskRow) {
+    let how = if t.resolve_in == EXTERNAL {
+        format!("con Claude Code en {}", t.external_path)
+    } else {
+        "con un plan de myfactory-code".to_owned()
+    };
+    tell_jira(
+        ctx,
+        t,
+        &format!("MyFactory: empieza a resolver esta task {how}."),
+        Some(IN_PROGRESS),
+    )
+    .await;
+    record(
+        ctx,
+        t,
+        "board.started",
+        StepStatus::Progress,
+        format!("{} en curso {how}", t.issue_key),
+    )
+    .await;
+}
+
+async fn start_internal(ctx: &Ctx, t: &TaskRow) -> sqlx::Result<()> {
+    let module = match internal_module(ctx, t).await {
+        Ok(m) => m,
+        Err(e) => return finish(ctx, t, "blocked", "", &e, "", "").await,
+    };
+    let plan = ctx
+        .code
+        .clone()
+        .create_plan(CreatePlanRequest {
+            project_id: t.project_id.to_string(),
+            requested_by: format!("Jira ({})", t.issue_key),
+            module_id: module.id.clone(),
+            request: prompt(t),
+        })
+        .await;
+    match plan {
+        Ok(p) => {
+            let p = p.into_inner();
+            match Uuid::parse_str(&p.id) {
+                Ok(id) => set_plan(&ctx.pool, t.id, id).await,
+                Err(_) => {
+                    finish(
+                        ctx,
+                        t,
+                        "blocked",
+                        "",
+                        "myfactory-code no devolvió el plan",
+                        "",
+                        "",
+                    )
+                    .await
+                }
+            }
+        }
+        Err(s) => {
+            let e = format!("myfactory-code no pudo crear el plan: {}", s.message());
+            finish(ctx, t, "blocked", "", &e, "", "").await
+        }
+    }
+}
+
+async fn internal_module(ctx: &Ctx, t: &TaskRow) -> Result<ModuleChoice, String> {
+    let modules = ctx
+        .memory
+        .modules
+        .clone()
+        .list_modules(ListModulesRequest {
+            project_id: t.project_id.to_string(),
+        })
+        .await
+        .map_err(|s| format!("myfactory-memory: {}", s.message()))?
+        .into_inner()
+        .modules;
+    let choices: Vec<ModuleChoice> = modules
+        .into_iter()
+        .filter(|m| !m.imported)
+        .map(|m| ModuleChoice {
+            changeable: !m.rules_commit.is_empty(),
+            id: m.id,
+            name: m.name,
+        })
+        .collect();
+    pick_module(&t.labels, &choices)
+}
+
+async fn follow_plan(ctx: &Ctx, t: &TaskRow) -> sqlx::Result<()> {
+    let Some(plan_id) = t.plan_id else {
+        // Se cortó entre empezar y crear el plan: se crea ahora.
+        return start_internal(ctx, t).await;
+    };
+    let plan = match ctx
+        .code
+        .clone()
+        .get_plan(GetPlanRequest {
+            plan_id: plan_id.to_string(),
+        })
+        .await
+    {
+        Ok(p) => p.into_inner(),
+        Err(s) if s.code() == tonic::Code::NotFound => {
+            return finish(
+                ctx,
+                t,
+                "blocked",
+                "",
+                "el plan de myfactory-code ya no existe",
+                "",
+                "",
+            )
+            .await;
+        }
+        Err(s) => {
+            tracing::warn!(task = %t.issue_key, error = %s.message(), "myfactory-code no responde");
+            return Ok(());
+        }
+    };
+    match plan_outcome(&plan) {
+        PlanOutcome::Wait => Ok(()),
+        PlanOutcome::Approve => {
+            if let Err(s) = ctx
+                .code
+                .clone()
+                .approve_plan(ApprovePlanRequest {
+                    plan_id: plan.id.clone(),
+                    approved_seqs: Vec::new(),
+                    approved_by: format!("Jira ({})", t.issue_key),
+                    max_cycles: Default::default(),
+                })
+                .await
+            {
+                let e = format!("no se pudo aprobar el plan: {}", s.message());
+                return finish(ctx, t, "blocked", "", &e, "", "").await;
+            }
+            Ok(())
+        }
+        PlanOutcome::Done(summary) => finish(ctx, t, "done", &summary, "", "", "").await,
+        PlanOutcome::Blocked(reason) => finish(ctx, t, "blocked", "", &reason, "", "").await,
+    }
+}
+
+/// Cierra la task en curso y lo cuenta en Jira y en Tracking.
+pub async fn finish(
+    ctx: &Ctx,
+    t: &TaskRow,
+    column: &str,
+    result: &str,
+    error: &str,
+    branch: &str,
+    commit: &str,
+) -> sqlx::Result<()> {
+    if !close(&ctx.pool, t.id, column, result, error, branch, commit).await? {
+        return Ok(());
+    }
+    let (text, category, status) = if column == "done" {
+        let mut s = String::from("MyFactory: task resuelta.");
+        if !branch.is_empty() {
+            s.push_str(&format!("\n\nRama: {branch}"));
+            if !commit.is_empty() {
+                s.push_str(&format!(" (commit {})", &commit[..commit.len().min(12)]));
+            }
+        }
+        if !result.is_empty() {
+            s.push_str(&format!("\n\n{result}"));
+        }
+        (s, Some(DONE), StepStatus::Succeeded)
+    } else {
+        let mut s = format!("MyFactory: la task está bloqueada.\n\n{error}");
+        if !result.is_empty() {
+            s.push_str(&format!("\n\n{result}"));
+        }
+        s.push_str(
+            "\n\nCuando esté resuelto, ponla otra vez en To do desde MyFactory (Ticket → Tasks).",
+        );
+        (s, None, StepStatus::Failed)
+    };
+    tell_jira(ctx, t, &text, category).await;
+    let message = if column == "done" {
+        format!("{} resuelta", t.issue_key)
+    } else {
+        format!("{} bloqueada: {error}", t.issue_key)
+    };
+    record(ctx, t, &format!("board.{column}"), status, message).await;
+    ctx.board_wake.notify_one();
+    Ok(())
+}
+
+/// Comenta el issue y, si se da, mueve su tarjeta. Si falla, lo apunta en la
+/// task sin pararla.
+async fn tell_jira(ctx: &Ctx, t: &TaskRow, text: &str, category: Option<&str>) {
+    let result: Result<(), JiraError> = async {
+        let Some(cfg): Option<Config> = worker::config(ctx, t.project_id).await? else {
+            return Ok(());
+        };
+        ctx.jira.comment(&cfg, &t.issue_key, text).await?;
+        if let Some(c) = category {
+            ctx.jira.move_to(&cfg, &t.issue_key, c).await?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(issue = %t.issue_key, error = %e, "no se pudo avisar a Jira");
+        let _ = sqlx::query(
+            "UPDATE board_tasks SET error = CASE WHEN error = '' THEN $2 ELSE error || ' · ' || $2 END \
+             WHERE id = $1",
+        )
+        .bind(t.id)
+        .bind(format!("Jira: {e}"))
+        .execute(&ctx.pool)
+        .await;
+    }
+}
+
+async fn record(ctx: &Ctx, t: &TaskRow, action: &str, status: StepStatus, message: String) {
+    let mut step = tracker::step(
+        &t.project_id.to_string(),
+        &t.id.to_string(),
+        action,
+        status,
+        message,
+    );
+    step.details = myfactory_rpc::json::json_to_struct(&serde_json::json!({
+        "issue_key": t.issue_key,
+        "resolve_in": t.resolve_in,
+        "plan_id": t.plan_id.map(|p| p.to_string()).unwrap_or_default(),
+    }));
+    tracker::record_best_effort(&ctx.tracker, step).await;
+}
+
+/// Espera entre vueltas del ejecutor por defecto.
+pub fn tick_default() -> Duration {
+    Duration::from_secs(10)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myfactory_proto::code::v1::Task;
+
+    fn m(name: &str, changeable: bool) -> ModuleChoice {
+        ModuleChoice {
+            id: format!("id-{name}"),
+            name: name.into(),
+            changeable,
+        }
+    }
+
+    #[test]
+    fn module_from_labels() {
+        let mods = [m("web", true), m("pagos", true), m("viejo", false)];
+        let l = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(pick_module(&l(&["web"]), &mods).unwrap().name, "web");
+        assert!(
+            pick_module(&l(&["web", "pagos"]), &mods)
+                .unwrap_err()
+                .contains("varios")
+        );
+        assert!(
+            pick_module(&l(&["viejo"]), &mods)
+                .unwrap_err()
+                .contains("reglas")
+        );
+        assert!(
+            pick_module(&l(&["otra"]), &mods)
+                .unwrap_err()
+                .contains("etiqueta")
+        );
+        // Un solo módulo que admite cambios: no hace falta etiqueta.
+        assert_eq!(
+            pick_module(&[], &[m("web", true), m("viejo", false)])
+                .unwrap()
+                .name,
+            "web"
+        );
+        assert!(pick_module(&[], &[]).is_err());
+        // Etiqueta de Jira de un módulo con espacios.
+        assert_eq!(
+            pick_module(&l(&["mi-módulo"]), &[m("mi módulo", true), m("b", true)])
+                .unwrap()
+                .name,
+            "mi módulo"
+        );
+    }
+
+    fn plan(status: PlanStatus, tasks: &[TaskStatus]) -> Plan {
+        Plan {
+            id: "p1".into(),
+            status: status as i32,
+            module_name: "web".into(),
+            tasks: tasks
+                .iter()
+                .enumerate()
+                .map(|(i, s)| Task {
+                    seq: i as i32 + 1,
+                    title: format!("t{i}"),
+                    status: *s as i32,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn plan_outcomes() {
+        use TaskStatus::*;
+        assert_eq!(
+            plan_outcome(&plan(PlanStatus::Planning, &[])),
+            PlanOutcome::Wait
+        );
+        assert_eq!(
+            plan_outcome(&plan(PlanStatus::Proposed, &[Proposed])),
+            PlanOutcome::Approve
+        );
+        assert!(matches!(
+            plan_outcome(&plan(PlanStatus::Proposed, &[])),
+            PlanOutcome::Blocked(_)
+        ));
+        assert_eq!(
+            plan_outcome(&plan(PlanStatus::Running, &[Integrated, Running])),
+            PlanOutcome::Wait
+        );
+        assert!(matches!(
+            plan_outcome(&plan(PlanStatus::Running, &[Integrated, Blocked])),
+            PlanOutcome::Blocked(r) if r.contains("tarea 2")
+        ));
+        assert!(matches!(
+            plan_outcome(&plan(PlanStatus::Done, &[Integrated, Integrated])),
+            PlanOutcome::Done(s) if s.contains("2 tarea")
+        ));
+        assert!(matches!(
+            plan_outcome(&plan(PlanStatus::Failed, &[])),
+            PlanOutcome::Blocked(_)
+        ));
+    }
+}

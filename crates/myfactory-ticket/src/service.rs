@@ -3,14 +3,16 @@
 use std::sync::Arc;
 
 use myfactory_proto::ticket::v1::{
-    CheckJiraRequest, CheckJiraResponse, ListTicketsRequest, ListTicketsResponse,
+    Board, BoardSettings, BoardTask, BoardTaskRequest, CheckJiraRequest, CheckJiraResponse,
+    ClaimExternalTaskRequest, ClaimExternalTaskResponse, FinishBoardTaskRequest, GetBoardRequest,
+    ListTicketsRequest, ListTicketsResponse, SetBoardSettingsRequest, SyncBoardNowRequest,
     ticket_service_server::TicketService,
 };
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
 use crate::jira::JiraError;
-use crate::{Ctx, store, worker};
+use crate::{Ctx, board, store, worker};
 
 pub struct Tickets {
     pub ctx: Arc<Ctx>,
@@ -19,6 +21,60 @@ pub struct Tickets {
 fn uuid(value: &str, field: &str) -> Result<Uuid, Status> {
     Uuid::parse_str(value)
         .map_err(|_| Status::invalid_argument(format!("{field} no es un UUID válido")))
+}
+
+/// Ruta del host para «external»: absoluta, sin `..` ni caracteres de control.
+pub fn valid_external_path(p: &str) -> Result<String, String> {
+    let p = p.trim().trim_end_matches('/');
+    if p.is_empty() {
+        return Err("falta la ruta absoluta de la carpeta".into());
+    }
+    if !p.starts_with('/') {
+        return Err("la ruta debe ser absoluta (empezar por /)".into());
+    }
+    if p.len() > 500 || p.chars().any(char::is_control) {
+        return Err("la ruta no es válida".into());
+    }
+    if p.split('/').any(|c| c == ".." || c == ".") {
+        return Err("la ruta no puede tener . ni ..".into());
+    }
+    Ok(p.to_owned())
+}
+
+impl Tickets {
+    async fn board(&self, project_id: Uuid) -> Result<Board, Status> {
+        let pool = &self.ctx.pool;
+        let settings = board::settings(pool, project_id).await.map_err(db)?;
+        let tasks = board::list(pool, project_id).await.map_err(db)?;
+        let jira_configured = matches!(worker::config(&self.ctx, project_id).await, Ok(Some(_)));
+        let s = settings.unwrap_or_default();
+        Ok(Board {
+            settings: Some(BoardSettings {
+                resolve_in: if s.resolve_in.is_empty() {
+                    board::INTERNAL.into()
+                } else {
+                    s.resolve_in.clone()
+                },
+                external_path: s.external_path.clone(),
+                enabled: s.enabled,
+            }),
+            tasks: tasks.iter().map(board::TaskRow::to_proto).collect(),
+            jira_configured,
+            last_sync_at: s.last_sync_at.map(|t| prost_types::Timestamp {
+                seconds: t.timestamp(),
+                nanos: t.timestamp_subsec_nanos() as i32,
+            }),
+            last_sync_error: s.last_sync_error,
+        })
+    }
+
+    async fn task(&self, id: &str) -> Result<board::TaskRow, Status> {
+        let id = uuid(id, "task_id")?;
+        board::get(&self.ctx.pool, id)
+            .await
+            .map_err(db)?
+            .ok_or_else(|| Status::not_found("la task no existe"))
+    }
 }
 
 fn db(e: sqlx::Error) -> Status {
@@ -84,5 +140,170 @@ impl TicketService for Tickets {
             },
         };
         Ok(Response::new(answer))
+    }
+
+    async fn get_board(
+        &self,
+        request: Request<GetBoardRequest>,
+    ) -> Result<Response<Board>, Status> {
+        let project_id = uuid(&request.get_ref().project_id, "project_id")?;
+        Ok(Response::new(self.board(project_id).await?))
+    }
+
+    async fn set_board_settings(
+        &self,
+        request: Request<SetBoardSettingsRequest>,
+    ) -> Result<Response<Board>, Status> {
+        let req = request.into_inner();
+        let project_id = uuid(&req.project_id, "project_id")?;
+        let s = req.settings.unwrap_or_default();
+        let path = match s.resolve_in.as_str() {
+            board::INTERNAL => s.external_path.trim().to_owned(),
+            board::EXTERNAL => {
+                valid_external_path(&s.external_path).map_err(Status::invalid_argument)?
+            }
+            _ => {
+                return Err(Status::invalid_argument(
+                    "resolve_in debe ser internal o external",
+                ));
+            }
+        };
+        let first = board::settings(&self.ctx.pool, project_id)
+            .await
+            .map_err(db)?
+            .is_none();
+        board::save_settings(&self.ctx.pool, project_id, &s.resolve_in, &path, true)
+            .await
+            .map_err(db)?;
+        if first {
+            // Recién activado: se lee Jira ya.
+            board::import_project(&self.ctx, project_id)
+                .await
+                .map_err(db)?;
+        }
+        self.ctx.board_wake.notify_one();
+        Ok(Response::new(self.board(project_id).await?))
+    }
+
+    async fn sync_board_now(
+        &self,
+        request: Request<SyncBoardNowRequest>,
+    ) -> Result<Response<Board>, Status> {
+        let project_id = uuid(&request.get_ref().project_id, "project_id")?;
+        if board::settings(&self.ctx.pool, project_id)
+            .await
+            .map_err(db)?
+            .is_none()
+        {
+            return Err(Status::failed_precondition(
+                "guarda primero «Resolve in» para activar el tablero",
+            ));
+        }
+        board::import_project(&self.ctx, project_id)
+            .await
+            .map_err(db)?;
+        Ok(Response::new(self.board(project_id).await?))
+    }
+
+    async fn requeue_board_task(
+        &self,
+        request: Request<BoardTaskRequest>,
+    ) -> Result<Response<BoardTask>, Status> {
+        let t = self.task(&request.get_ref().task_id).await?;
+        if !board::requeue(&self.ctx.pool, t.id).await.map_err(db)? {
+            return Err(Status::failed_precondition(
+                "solo vuelve a To do una task bloqueada",
+            ));
+        }
+        self.ctx.board_wake.notify_one();
+        Ok(Response::new(
+            self.task(&t.id.to_string()).await?.to_proto(),
+        ))
+    }
+
+    async fn discard_board_task(
+        &self,
+        request: Request<BoardTaskRequest>,
+    ) -> Result<Response<BoardTask>, Status> {
+        let t = self.task(&request.get_ref().task_id).await?;
+        if !board::discard(&self.ctx.pool, t.id).await.map_err(db)? {
+            return Err(Status::failed_precondition(
+                "una task en curso no se puede descartar",
+            ));
+        }
+        Ok(Response::new(
+            self.task(&t.id.to_string()).await?.to_proto(),
+        ))
+    }
+
+    async fn claim_external_task(
+        &self,
+        request: Request<ClaimExternalTaskRequest>,
+    ) -> Result<Response<ClaimExternalTaskResponse>, Status> {
+        let runner = request.into_inner().runner;
+        let Some(t) = board::claim_external(&self.ctx.pool).await.map_err(db)? else {
+            return Ok(Response::new(ClaimExternalTaskResponse::default()));
+        };
+        tracing::info!(issue = %t.issue_key, runner = %runner, "task external tomada");
+        board::started(&self.ctx, &t).await;
+        Ok(Response::new(ClaimExternalTaskResponse {
+            found: true,
+            task: Some(t.to_proto()),
+        }))
+    }
+
+    async fn heartbeat_board_task(
+        &self,
+        request: Request<BoardTaskRequest>,
+    ) -> Result<Response<BoardTask>, Status> {
+        let t = self.task(&request.get_ref().task_id).await?;
+        if !board::heartbeat(&self.ctx.pool, t.id).await.map_err(db)? {
+            return Err(Status::failed_precondition("la task ya no está en curso"));
+        }
+        Ok(Response::new(t.to_proto()))
+    }
+
+    async fn finish_board_task(
+        &self,
+        request: Request<FinishBoardTaskRequest>,
+    ) -> Result<Response<BoardTask>, Status> {
+        let req = request.into_inner();
+        let t = self.task(&req.task_id).await?;
+        if t.column != "doing" || t.resolve_in != board::EXTERNAL {
+            return Err(Status::failed_precondition(
+                "la task no está en curso con el runner",
+            ));
+        }
+        let clip = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+        let result = clip(req.result.trim(), 4000);
+        let branch = clip(req.branch.trim(), 200);
+        let commit = clip(req.commit.trim(), 64);
+        match req.status.as_str() {
+            "done" => board::finish(&self.ctx, &t, "done", &result, "", &branch, &commit).await,
+            "blocked" => {
+                let reason = if result.is_empty() {
+                    "Claude Code no pudo terminarla".to_owned()
+                } else {
+                    result.clone()
+                };
+                board::finish(&self.ctx, &t, "blocked", "", &reason, &branch, &commit).await
+            }
+            _ => return Err(Status::invalid_argument("status debe ser done o blocked")),
+        }
+        .map_err(db)?;
+        Ok(Response::new(self.task(&req.task_id).await?.to_proto()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn external_paths() {
+        use super::valid_external_path as v;
+        assert_eq!(v("/Users/yo/repo/").unwrap(), "/Users/yo/repo");
+        assert!(v("").is_err());
+        assert!(v("repo").is_err());
+        assert!(v("/Users/yo/../otro").is_err());
+        assert!(v("/a/\nb").is_err());
     }
 }

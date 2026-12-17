@@ -28,6 +28,19 @@ Fase 14 terminada: `myfactory-validation` prueba los módulos `api` (REST) y `se
 
 En Settings → Valores del proyecto: `JIRA_URL` (`https://<empresa>.atlassian.net`), `JIRA_EMAIL`, `JIRA_API_TOKEN` (marcado como secreto; se crea en id.atlassian.com → Seguridad → API tokens) y `JIRA_PROJECT_KEY`. El botón «Probar conexión» de Settings comprueba las credenciales y el proyecto. Instalaciones existentes: ejecuta `scripts/setup.sh` (añade `TICKET_DB_PASSWORD`) y crea el rol con `docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh`.
 
+### Tablero de tasks (Code → Ticket → Tasks)
+
+Al revés que los tickets: pones la etiqueta `to-do` a un issue del proyecto de Jira y cada 10 minutos (o con «Leer Jira ahora») MyFactory lo apunta en «To do» y le quita la etiqueta. Las tasks se resuelven de una en una por proyecto (To do → Doing → Done, o Blocked con el motivo); cada cambio se comenta en el issue y mueve su tarjeta. «Resolve in» decide cómo:
+
+- **internal**: un plan de `myfactory-code` sobre el módulo cuyo nombre sea una etiqueta del issue (o el único módulo con reglas aprobadas), que se aprueba solo.
+- **external**: Claude Code en un repositorio de tu equipo (ruta absoluta), con el runner del host. Necesita el árbol limpio; deja un commit en la rama `jira/<CLAVE>` (si se bloquea, un commit WIP) y vuelve a la rama de partida. Nunca hace push. Usa la suscripción de Claude Code (sin `ANTHROPIC_API_KEY`).
+
+```sh
+cargo run --release -p myfactory-runner -- --api http://localhost:8080 --allow ~/maia-projects
+```
+
+`--allow` limita las carpetas en las que puede trabajar (por defecto, `$HOME`). Si el runner deja de dar señales 15 minutos, la task pasa a Blocked; desde el tablero se vuelve a poner en To do.
+
 ## Verifier y logs
 
 Página Verifier (debajo de Ship): «Verificar todo» o «Verificar» en un módulo. `myfactory-validation` copia main al sandbox, compila cada `api` y `service`, los arranca en una red interna propia de la validación (sin salida a internet) y una sonda les hace peticiones de verdad con casos que salen de sus reglas, sin IA: petición mínima, entrada no válida, clave que no existe, reglas comprobadas sobre la petición y el OpenAPI de cada `api`. Fases: `schema` (las tablas de cada servicio, según su IR y su vocabulario, contra el reparto aprobado de cada base de datos; los avisos no hacen fallar), cada módulo por separado, las `api` con `<SERVICIO>_GRPC_ADDR` de sus `service` y las `api` con sus `service` parados (deben dar un error limpio).
@@ -56,7 +69,8 @@ Analyze tiene tres pestañas, con su progreso dibujado encima: Source (traer el 
 | `crates/myfactory-code` | Cola de planes y tareas, por módulo: el planificador divide el plan del módulo en tareas que una persona aprueba; un programador por tarea en su worktree (herramientas confinadas, sin terminal ni red); el verificador ejecuta build y tests en el sandbox y revisa el diff; myfactory-memory integra en main |
 | `crates/myfactory-llm` | Trait `LlmProvider` con tipos neutrales y los adaptadores de Claude (API HTTP de Messages y suscripción de Claude Code) y de modelos locales compatibles con OpenAI (`local`, el Student): precios, coste por llamada y elección del modelo por propósito |
 | `crates/myfactory-ship` | Despliegue por SSH en una EC2 (releases, `docker compose up`, comprobación de los contenedores) y cola de generación de los ficheros de despliegue: Dockerfile por módulo según su tipo y su ecosistema (plantillas fijas; el LLM solo completa los datos que no se deducen), Docker Compose con una pasarela de NGINX y un workflow de GitHub Actions que construye las imágenes; no toca los ficheros que una persona editó |
-| `crates/myfactory-ticket` | Tickets de Jira de las tareas: escucha Tracking, crea un ticket por tarea aprobada con su módulo como etiqueta, y lo mueve y comenta según avanza; cola con reintentos y en orden por proyecto |
+| `crates/myfactory-ticket` | Tickets de Jira de las tareas: escucha Tracking, crea un ticket por tarea aprobada con su módulo como etiqueta, y lo mueve y comenta según avanza; cola con reintentos y en orden por proyecto. También el tablero de tasks: recoge los issues con la etiqueta `to-do` y los resuelve de uno en uno |
+| `crates/myfactory-runner` | Runner del host: resuelve las tasks external del tablero con Claude Code en un repositorio local y deja un commit en `jira/<CLAVE>` |
 | `crates/myfactory-validation` | Cola de validaciones: casos desde la IR de cada módulo (sin LLM), build en el sandbox, módulos en una red interna `mfv-*` y la sonda (`probe`, la misma imagen) con un cliente gRPC dinámico (`protox` + `prost-reflect`) y uno REST; fases por separado, conectados y con los `service` caídos; envía los logs de cada contenedor a `myfactory-logs` |
 | `crates/myfactory-logs` | Logs de los módulos de los proyectos (validación y despliegue), parseados del JSON de `tracing`, con su `trackingId`; consulta, recorrido de un `trackingId` (`GetFlow`), en vivo y retención |
 | `crates/myfactory-sandbox` | Cliente del sandbox compartido por `myfactory-code` y `myfactory-validation`: Docker a través del proxy, copia del worktree y órdenes por ecosistema |

@@ -1358,6 +1358,129 @@ pub struct JiraCheck {
     pub message: String,
 }
 
+// --- Tablero de tasks (myfactory-ticket) ----------------------------------------
+
+/// Task del tablero: un issue de Jira con la etiqueta «to-do».
+#[derive(Serialize, ToSchema)]
+pub struct BoardTask {
+    pub id: String,
+    pub project_id: String,
+    pub issue_key: String,
+    pub url: String,
+    pub summary: String,
+    pub description: String,
+    pub labels: Vec<String>,
+    /// todo, doing, blocked o done.
+    pub column: String,
+    /// internal o external ('' hasta que empieza).
+    pub resolve_in: String,
+    pub external_path: String,
+    /// internal: el plan de myfactory-code.
+    pub plan_id: Option<String>,
+    /// external: rama con el commit.
+    pub branch: String,
+    pub commit: String,
+    /// Resumen al terminar.
+    pub result: String,
+    /// Motivo del bloqueo o último error con Jira.
+    pub error: String,
+    pub created_at: Option<DateTime<Utc>>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+impl From<myfactory_proto::ticket::v1::BoardTask> for BoardTask {
+    fn from(t: myfactory_proto::ticket::v1::BoardTask) -> Self {
+        Self {
+            created_at: ts(t.created_at),
+            started_at: ts(t.started_at),
+            finished_at: ts(t.finished_at),
+            id: t.id,
+            project_id: t.project_id,
+            issue_key: t.issue_key,
+            url: t.url,
+            summary: t.summary,
+            description: t.description,
+            labels: t.labels,
+            column: t.column,
+            resolve_in: t.resolve_in,
+            external_path: t.external_path,
+            plan_id: (!t.plan_id.is_empty()).then_some(t.plan_id),
+            branch: t.branch,
+            commit: t.commit,
+            result: t.result,
+            error: t.error,
+        }
+    }
+}
+
+/// «Resolve in» del tablero.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct BoardSettings {
+    /// internal (un plan de myfactory-code) o external (Claude Code en una
+    /// carpeta del host, con myfactory-runner).
+    pub resolve_in: String,
+    /// Ruta absoluta de la carpeta en el host (external).
+    #[serde(default)]
+    pub external_path: String,
+    /// El proyecto tiene tablero (desde que guarda los ajustes).
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Board {
+    pub settings: BoardSettings,
+    pub tasks: Vec<BoardTask>,
+    pub jira_configured: bool,
+    /// Última lectura de Jira.
+    pub last_sync_at: Option<DateTime<Utc>>,
+    pub last_sync_error: String,
+}
+
+impl From<myfactory_proto::ticket::v1::Board> for Board {
+    fn from(b: myfactory_proto::ticket::v1::Board) -> Self {
+        let s = b.settings.unwrap_or_default();
+        Self {
+            settings: BoardSettings {
+                resolve_in: s.resolve_in,
+                external_path: s.external_path,
+                enabled: s.enabled,
+            },
+            tasks: b.tasks.into_iter().map(Into::into).collect(),
+            jira_configured: b.jira_configured,
+            last_sync_at: ts(b.last_sync_at),
+            last_sync_error: b.last_sync_error,
+        }
+    }
+}
+
+/// Lo que toma myfactory-runner: la task, si hay alguna.
+#[derive(Serialize, ToSchema)]
+pub struct BoardClaim {
+    pub task: Option<BoardTask>,
+}
+
+/// Cómo terminó una task external.
+#[derive(Deserialize, ToSchema)]
+pub struct FinishBoardTask {
+    /// done o blocked.
+    pub status: String,
+    #[serde(default)]
+    pub result: String,
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub commit: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ClaimBoardTask {
+    /// Nombre del runner (para Tracking).
+    #[serde(default)]
+    pub runner: String,
+}
+
 // --- Validación (myfactory-validation) -----------------------------------------
 
 /// Un caso de la validación: una petición a un módulo y lo que se esperaba.

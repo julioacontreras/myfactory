@@ -97,7 +97,16 @@ async fn execute(ctx: &Arc<Ctx>, a: &Action) -> Result<Outcome, JiraError> {
         return Ok(Outcome::Skipped);
     };
     match a.kind {
-        Kind::CreatePlan => create_plan(ctx, a, &cfg).await,
+        Kind::CreatePlan => {
+            // Plan creado por el tablero: ya tiene su issue en Jira.
+            if crate::board::is_board_plan(&ctx.pool, a.target_id)
+                .await
+                .map_err(retry("base de datos"))?
+            {
+                return Ok(Outcome::Skipped);
+            }
+            create_plan(ctx, a, &cfg).await
+        }
         Kind::Transition | Kind::Comment => {
             let Some(t) = store::ticket(&ctx.pool, a.target_id)
                 .await

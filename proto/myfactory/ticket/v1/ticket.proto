@@ -19,6 +19,27 @@ service TicketService {
   // Comprueba los valores JIRA_* del proyecto contra Jira (credenciales y
   // proyecto), sin cambiar nada.
   rpc CheckJira(CheckJiraRequest) returns (CheckJiraResponse);
+
+  // Tablero de tasks: issues de Jira con la etiqueta «to-do» que MyFactory
+  // recoge cada 10 minutos (quitándoles la etiqueta) y resuelve de una en
+  // una, dentro de MyFactory (internal: un plan de myfactory-code) o en un
+  // repositorio del host (external: myfactory-runner con Claude Code).
+  rpc GetBoard(GetBoardRequest) returns (Board);
+  // Guarda «Resolve in» y activa el tablero del proyecto.
+  rpc SetBoardSettings(SetBoardSettingsRequest) returns (Board);
+  // Lee Jira ya, sin esperar a la siguiente vuelta.
+  rpc SyncBoardNow(SyncBoardNowRequest) returns (Board);
+  // Una task bloqueada vuelve a «To do».
+  rpc RequeueBoardTask(BoardTaskRequest) returns (BoardTask);
+  // Quita la task del tablero (no toca Jira).
+  rpc DiscardBoardTask(BoardTaskRequest) returns (BoardTask);
+  // myfactory-runner: toma la task external más antigua de un proyecto sin
+  // ninguna en curso y la pasa a «Doing». Sin task, `found` es false.
+  rpc ClaimExternalTask(ClaimExternalTaskRequest) returns (ClaimExternalTaskResponse);
+  // myfactory-runner: sigue trabajando en la task.
+  rpc HeartbeatBoardTask(BoardTaskRequest) returns (BoardTask);
+  // myfactory-runner: la task terminó (done) o no pudo terminarse (blocked).
+  rpc FinishBoardTask(FinishBoardTaskRequest) returns (BoardTask);
 }
 
 message Ticket {
@@ -51,4 +72,73 @@ message CheckJiraRequest {
 message CheckJiraResponse {
   bool ok = 1;
   string message = 2;                     // con quién se conectó, o el problema
+}
+
+message BoardTask {
+  string id = 1;
+  string project_id = 2;
+  string issue_key = 3;
+  string url = 4;
+  string summary = 5;
+  string description = 6;
+  repeated string labels = 7;
+  string column = 8;                      // todo, doing, blocked, done
+  string resolve_in = 9;                  // internal o external ('' hasta que empieza)
+  string external_path = 10;
+  string plan_id = 11;                    // internal: el plan de myfactory-code
+  string branch = 12;                     // external: rama con el commit
+  string commit = 13;
+  string result = 14;                     // resumen al terminar
+  string error = 15;                      // motivo del bloqueo o último error con Jira
+  google.protobuf.Timestamp created_at = 16;
+  google.protobuf.Timestamp started_at = 17;
+  google.protobuf.Timestamp finished_at = 18;
+}
+
+message BoardSettings {
+  string resolve_in = 1;                  // internal o external
+  string external_path = 2;               // ruta absoluta en el host (external)
+  bool enabled = 3;                       // el proyecto tiene tablero
+}
+
+message Board {
+  BoardSettings settings = 1;
+  repeated BoardTask tasks = 2;
+  bool jira_configured = 3;
+  google.protobuf.Timestamp last_sync_at = 4;
+  string last_sync_error = 5;
+}
+
+message GetBoardRequest {
+  string project_id = 1;
+}
+
+message SetBoardSettingsRequest {
+  string project_id = 1;
+  BoardSettings settings = 2;
+}
+
+message SyncBoardNowRequest {
+  string project_id = 1;
+}
+
+message BoardTaskRequest {
+  string task_id = 1;
+}
+
+message ClaimExternalTaskRequest {
+  string runner = 1;                      // nombre del runner (para Tracking)
+}
+
+message ClaimExternalTaskResponse {
+  bool found = 1;
+  BoardTask task = 2;
+}
+
+message FinishBoardTaskRequest {
+  string task_id = 1;
+  string status = 2;                      // done o blocked
+  string result = 3;
+  string branch = 4;
+  string commit = 5;
 }

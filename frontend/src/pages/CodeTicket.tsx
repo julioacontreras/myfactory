@@ -1,11 +1,11 @@
 // Pestaña Ticket de Code: pedir cambios con un prompt sobre el código que ya
-// tiene un módulo, y configurar Jira. Cada cambio es un plan de
+// tiene un módulo, el tablero de tasks que llegan de Jira, y configurar Jira. Cada cambio es un plan de
 // myfactory-code: el planificador propone las tareas, se aprueban y, si el
 // proyecto usa Jira, myfactory-ticket crea un ticket por tarea.
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, useOutletContext } from "react-router";
 
-import { api, type CodePlan, type Module, type TicketList, type Value } from "../api/client";
+import { api, type Board, type BoardTask, type CodePlan, type Module, type TicketList, type Value } from "../api/client";
 import { CodePlanPanel } from "../components/CodePlanPanel";
 import { JIRA_VALUES, JiraCard } from "../components/JiraCard";
 import type { ProjectContext } from "../components/Layout";
@@ -14,6 +14,7 @@ import { useSteps } from "../hooks/useSteps";
 
 const TABS = [
   { to: "", label: "Cambios", end: true },
+  { to: "tasks", label: "Tasks", end: false },
   { to: "settings", label: "Settings", end: false },
 ];
 
@@ -321,5 +322,357 @@ export function TicketSettings() {
       </Card>
       <JiraCard projectId={project.id} values={values} />
     </div>
+  );
+}
+
+const COLUMNS: { id: string; label: string; tone: string }[] = [
+  { id: "todo", label: "To do", tone: "text-muted" },
+  { id: "doing", label: "Doing", tone: "text-link" },
+  { id: "blocked", label: "Blocked", tone: "text-warn" },
+  { id: "done", label: "Done", tone: "text-ok" },
+];
+
+/** Subpestaña Tasks: issues de Jira con la etiqueta «to-do», resueltos de uno en uno. */
+export function TicketTasks() {
+  const { project } = useOutletContext<ProjectContext>();
+  const [board, setBoard] = useState<Board | null>(null);
+  const [resolveIn, setResolveIn] = useState("internal");
+  const [path, setPath] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const apply = useCallback((b: Board, withSettings: boolean) => {
+    setBoard(b);
+    if (withSettings) {
+      setResolveIn(b.settings.resolve_in || "internal");
+      setPath(b.settings.external_path ?? "");
+    }
+  }, []);
+
+  useEffect(() => {
+    let first = true;
+    const load = () =>
+      api
+        .getBoard(project.id)
+        .then((b) => {
+          apply(b, first);
+          first = false;
+        })
+        .catch((e: Error) => setError(e.message));
+    load();
+    const timer = setInterval(load, 10_000);
+    return () => clearInterval(timer);
+  }, [project.id, apply]);
+
+  const run = async (what: string, fn: () => Promise<void>) => {
+    setBusy(what);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    setSaved(false);
+    return run("save", async () => {
+      apply(
+        await api.setBoardSettings(project.id, {
+          resolve_in: resolveIn,
+          external_path: path.trim(),
+        }),
+        true,
+      );
+      setSaved(true);
+    });
+  };
+  const sync = () =>
+    run("sync", async () => apply(await api.syncBoard(project.id), false));
+  const act = (t: BoardTask, kind: "requeue" | "discard") =>
+    run(`${kind}-${t.id}`, async () => {
+      if (kind === "requeue") await api.requeueBoardTask(project.id, t.id);
+      else await api.discardBoardTask(project.id, t.id);
+      apply(await api.getBoard(project.id), false);
+    });
+
+  const enabled = board?.settings.enabled ?? false;
+  const changed =
+    !board ||
+    resolveIn !== board.settings.resolve_in ||
+    (resolveIn === "external" && path.trim() !== (board.settings.external_path ?? ""));
+  const byColumn = (c: string) =>
+    (board?.tasks ?? []).filter((t) => t.column === c);
+
+  return (
+    <div className="space-y-6">
+      <Card title="Resolve in">
+        <form onSubmit={save} className="space-y-3">
+          <fieldset className="space-y-2 text-sm">
+            <legend className="sr-only">Dónde se resuelven las tasks</legend>
+            <label className="flex items-start gap-2">
+              <input
+                type="radio"
+                name="resolve_in"
+                value="internal"
+                checked={resolveIn === "internal"}
+                onChange={() => setResolveIn("internal")}
+                className="mt-1"
+              />
+              <span>
+                <span className="font-medium">Internal</span>
+                <span className="block text-xs text-muted">
+                  Un plan de myfactory-code sobre el módulo cuyo nombre sea una
+                  etiqueta del issue (o el único módulo con reglas aprobadas).
+                  Se aprueba solo.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input
+                type="radio"
+                name="resolve_in"
+                value="external"
+                checked={resolveIn === "external"}
+                onChange={() => setResolveIn("external")}
+                className="mt-1"
+              />
+              <span>
+                <span className="font-medium">External</span>
+                <span className="block text-xs text-muted">
+                  Claude Code en una carpeta de tu equipo, con{" "}
+                  <code>myfactory-runner</code>. Deja un commit en la rama{" "}
+                  <code>jira/CLAVE</code>, sin push.
+                </span>
+              </span>
+            </label>
+          </fieldset>
+          {resolveIn === "external" && (
+            <label className="block text-sm">
+              <span className="mb-1 block text-muted">
+                Ruta absoluta del repositorio
+              </span>
+              <input
+                className={`${inputClass} font-mono`}
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
+                placeholder="/Users/tu-usuario/proyectos/mi-repo"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="submit"
+              disabled={
+                busy !== null ||
+                (enabled && !changed) ||
+                (resolveIn === "external" && !path.trim())
+              }
+            >
+              {busy === "save"
+                ? "Guardando…"
+                : enabled
+                  ? "Guardar"
+                  : "Activar tablero"}
+            </Button>
+            {saved && <span className="text-xs text-ok">Guardado.</span>}
+          </div>
+          {resolveIn === "external" && (
+            <p className="rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-muted">
+              Las tasks external las ejecuta el runner en tu equipo. Arráncalo
+              con{" "}
+              <code>
+                cargo run -p myfactory-runner -- --api {window.location.origin}{" "}
+                --allow {path.trim() || "/ruta"}
+              </code>
+            </p>
+          )}
+        </form>
+        <ErrorText error={error} />
+      </Card>
+
+      <Card
+        title="Tasks"
+        actions={
+          enabled && (
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-muted">
+                {board?.last_sync_at
+                  ? `Jira leído ${new Date(board.last_sync_at).toLocaleTimeString()} · cada 10 min`
+                  : "Jira aún sin leer"}
+              </span>
+              <Button
+                variant="secondary"
+                onClick={sync}
+                disabled={busy !== null}
+              >
+                {busy === "sync" ? "Leyendo…" : "Leer Jira ahora"}
+              </Button>
+            </div>
+          )
+        }
+      >
+        {board && !board.jira_configured && (
+          <p className="mb-4 rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-muted">
+            El proyecto no tiene Jira configurado.{" "}
+            <Link
+              to={`/p/${project.id}/code/ticket/settings`}
+              className="text-link hover:underline"
+            >
+              Configurar Jira
+            </Link>
+          </p>
+        )}
+        {board?.last_sync_error && (
+          <p className="mb-4 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
+            Última lectura de Jira: {board.last_sync_error}
+          </p>
+        )}
+        {!enabled ? (
+          <p className="text-sm text-muted">
+            Elige «Resolve in» y activa el tablero. Cada 10 minutos se leen los
+            issues de Jira con la etiqueta <code>to-do</code>: se apuntan aquí,
+            se les quita la etiqueta y se resuelven de uno en uno.
+          </p>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            {COLUMNS.map((c) => {
+              const tasks = byColumn(c.id);
+              return (
+                <section
+                  key={c.id}
+                  className="flex min-h-40 flex-col rounded-lg border border-line bg-bg/40 p-3"
+                >
+                  <h3
+                    className={`mb-3 flex items-center justify-between text-sm font-semibold ${c.tone}`}
+                  >
+                    {c.label}
+                    <span className="rounded bg-elevated px-1.5 text-xs text-muted">
+                      {tasks.length}
+                    </span>
+                  </h3>
+                  <ul className="space-y-2">
+                    {tasks.map((t) => (
+                      <TaskCard
+                        key={t.id}
+                        task={t}
+                        projectId={project.id}
+                        busy={busy}
+                        onRequeue={() => act(t, "requeue")}
+                        onDiscard={() => act(t, "discard")}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function TaskCard({
+  task: t,
+  projectId,
+  busy,
+  onRequeue,
+  onDiscard,
+}: {
+  task: BoardTask;
+  projectId: string;
+  busy: string | null;
+  onRequeue: () => void;
+  onDiscard: () => void;
+}) {
+  return (
+    <li className="rounded-lg border border-line bg-surface p-3 text-sm">
+      <div className="flex items-baseline justify-between gap-2">
+        <a
+          href={t.url}
+          target="_blank"
+          rel="noreferrer"
+          className="font-mono text-xs text-link hover:underline"
+        >
+          {t.issue_key}
+        </a>
+        {t.resolve_in && (
+          <span className="text-[11px] text-muted">{t.resolve_in}</span>
+        )}
+      </div>
+      <p className="mt-1 line-clamp-3">{t.summary}</p>
+      {t.labels.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {t.labels.map((l) => (
+            <span
+              key={l}
+              className="rounded bg-elevated px-1.5 py-0.5 text-[11px] text-muted"
+            >
+              {l}
+            </span>
+          ))}
+        </div>
+      )}
+      {t.column === "doing" && t.started_at && (
+        <p className="mt-2 text-xs text-muted">
+          Desde {new Date(t.started_at).toLocaleTimeString()}
+        </p>
+      )}
+      {t.plan_id && (
+        <p className="mt-2 text-xs">
+          <Link
+            to={`/p/${projectId}/code/ticket`}
+            className="text-link hover:underline"
+          >
+            Plan de myfactory-code
+          </Link>
+        </p>
+      )}
+      {t.branch && (
+        <p className="mt-2 break-all font-mono text-xs text-muted">
+          {t.branch}
+          {t.commit && ` · ${t.commit.slice(0, 10)}`}
+        </p>
+      )}
+      {t.error && (
+        <p className="mt-2 whitespace-pre-wrap text-xs text-warn">{t.error}</p>
+      )}
+      {t.result && t.column === "done" && (
+        <p className="mt-2 line-clamp-4 whitespace-pre-wrap text-xs text-muted">
+          {t.result}
+        </p>
+      )}
+      {(t.column === "blocked" ||
+        t.column === "todo" ||
+        t.column === "done") && (
+        <div className="mt-3 flex gap-2">
+          {t.column === "blocked" && (
+            <Button
+              variant="secondary"
+              className="min-h-7 px-2 text-xs"
+              onClick={onRequeue}
+              disabled={busy !== null}
+            >
+              Reintentar
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            className="min-h-7 px-2 text-xs"
+            onClick={onDiscard}
+            disabled={busy !== null}
+          >
+            Descartar
+          </Button>
+        </div>
+      )}
+    </li>
   );
 }

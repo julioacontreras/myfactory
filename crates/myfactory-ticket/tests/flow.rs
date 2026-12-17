@@ -10,21 +10,24 @@ use std::time::Duration;
 use myfactory_proto::code::v1::{
     ApprovePlanRequest, BackfillExamplesRequest, BackfillExamplesResponse, CancelTaskRequest,
     CreatePlanRequest, FreeMemoryRequest, FreeMemoryResponse, GetHealthRequest, GetPlanRequest,
-    Health, ListPlansRequest, ListPlansResponse, Plan, RetryTaskRequest, SetTaskCyclesRequest,
-    SetTaskProfileRequest, Task, TaskStatus,
+    Health, ListPlansRequest, ListPlansResponse, Plan, PlanStatus, RetryTaskRequest,
+    SetTaskCyclesRequest, SetTaskProfileRequest, Task, TaskStatus,
     code_service_server::{CodeService, CodeServiceServer},
 };
 use myfactory_proto::memory::v1::{
-    CreateProjectRequest, SetValueRequest, project_service_client::ProjectServiceClient,
+    CreateModulesRequest, CreateProjectRequest, ModuleKind, NewModule, SetValueRequest,
+    module_service_client::ModuleServiceClient, project_service_client::ProjectServiceClient,
     value_service_client::ValueServiceClient,
 };
 use myfactory_proto::ticket::v1::{
-    CheckJiraRequest, ListTicketsRequest, ticket_service_client::TicketServiceClient,
+    BoardSettings, BoardTaskRequest, CheckJiraRequest, ClaimExternalTaskRequest,
+    FinishBoardTaskRequest, GetBoardRequest, ListTicketsRequest, SetBoardSettingsRequest,
+    SyncBoardNowRequest, ticket_service_client::TicketServiceClient,
 };
 use myfactory_proto::tracking::v1::{
     ListStepsRequest, RecordStepRequest, StepStatus, tracking_service_client::TrackingServiceClient,
 };
-use myfactory_ticket::jira::{Config, Jira, JiraError, NewIssue};
+use myfactory_ticket::jira::{Config, FoundIssue, Jira, JiraError, NewIssue};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
@@ -35,6 +38,7 @@ enum Call {
     Create(String, Vec<String>),
     Move(String, String),
     Comment(String, String),
+    RemoveLabel(String, String),
 }
 
 #[derive(Default)]
@@ -45,6 +49,10 @@ struct FakeJira {
     next: Mutex<u32>,
     /// Tickets que existen y su categoría de estado.
     issues: Mutex<BTreeMap<String, String>>,
+    /// Issues con la etiqueta «to-do» (se quitan al quitarles la etiqueta).
+    labeled: Mutex<Vec<FoundIssue>>,
+    /// Las primeras N veces que se quita una etiqueta falla.
+    fail_removes: Mutex<u32>,
 }
 
 #[tonic::async_trait]
@@ -105,11 +113,47 @@ impl Jira for FakeJira {
     async fn check(&self, cfg: &Config) -> Result<(String, String), JiraError> {
         Ok(("Dev".into(), cfg.project_key.clone()))
     }
+    async fn search_labeled(
+        &self,
+        _cfg: &Config,
+        label: &str,
+    ) -> Result<Vec<FoundIssue>, JiraError> {
+        Ok(self
+            .labeled
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|i| i.labels.iter().any(|l| l == label))
+            .cloned()
+            .collect())
+    }
+    async fn remove_label(&self, _cfg: &Config, key: &str, label: &str) -> Result<(), JiraError> {
+        {
+            let mut f = self.fail_removes.lock().unwrap();
+            if *f > 0 {
+                *f -= 1;
+                return Err(JiraError::Retry("Jira respondió 503".into()));
+            }
+        }
+        for i in self.labeled.lock().unwrap().iter_mut() {
+            if i.key == key {
+                i.labels.retain(|l| l != label);
+            }
+        }
+        self.calls
+            .lock()
+            .unwrap()
+            .push(Call::RemoveLabel(key.into(), label.into()));
+        Ok(())
+    }
 }
 
 /// myfactory-code falso: GetPlan y apunta los reintentos y cancelaciones.
 struct FakeCode {
     plan: Plan,
+    /// Plan creado con CreatePlan (el del tablero): propuesto con una tarea;
+    /// al aprobarlo, termina.
+    created: Mutex<Vec<Plan>>,
     /// (retry o cancel, tarea, quién)
     calls: Mutex<Vec<(String, String, String)>>,
 }
@@ -153,10 +197,38 @@ impl CodeService for FakeCode {
     ) -> Result<Response<Task>, Status> {
         Err(Status::unimplemented(""))
     }
-    async fn create_plan(&self, _: Request<CreatePlanRequest>) -> Result<Response<Plan>, Status> {
-        Err(Status::unimplemented(""))
+    async fn create_plan(&self, r: Request<CreatePlanRequest>) -> Result<Response<Plan>, Status> {
+        let r = r.into_inner();
+        let plan = Plan {
+            id: Uuid::new_v4().to_string(),
+            project_id: r.project_id,
+            module_id: r.module_id,
+            module_name: "web".into(),
+            request: r.request,
+            requested_by: r.requested_by,
+            status: PlanStatus::Proposed as i32,
+            tasks: vec![task(1, "Hacerlo", TaskStatus::Proposed)],
+            ..Default::default()
+        };
+        self.created.lock().unwrap().push(plan.clone());
+        Ok(Response::new(plan))
+    }
+    async fn review_student_task(
+        &self,
+        _: Request<myfactory_proto::code::v1::ReviewStudentTaskRequest>,
+    ) -> Result<Response<Task>, Status> {
+        Err(Status::unimplemented("review_student_task"))
     }
     async fn get_plan(&self, r: Request<GetPlanRequest>) -> Result<Response<Plan>, Status> {
+        if let Some(p) = self
+            .created
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|p| p.id == r.get_ref().plan_id)
+        {
+            return Ok(Response::new(p.clone()));
+        }
         if r.get_ref().plan_id == self.plan.id {
             Ok(Response::new(self.plan.clone()))
         } else {
@@ -169,8 +241,17 @@ impl CodeService for FakeCode {
     ) -> Result<Response<ListPlansResponse>, Status> {
         Err(Status::unimplemented(""))
     }
-    async fn approve_plan(&self, _: Request<ApprovePlanRequest>) -> Result<Response<Plan>, Status> {
-        Err(Status::unimplemented(""))
+    async fn approve_plan(&self, r: Request<ApprovePlanRequest>) -> Result<Response<Plan>, Status> {
+        let mut created = self.created.lock().unwrap();
+        let p = created
+            .iter_mut()
+            .find(|p| p.id == r.get_ref().plan_id)
+            .ok_or_else(|| Status::not_found("el plan no existe"))?;
+        p.status = PlanStatus::Done as i32;
+        for t in &mut p.tasks {
+            t.status = TaskStatus::Integrated as i32;
+        }
+        Ok(Response::new(p.clone()))
     }
     async fn retry_task(&self, r: Request<RetryTaskRequest>) -> Result<Response<Task>, Status> {
         let r = r.into_inner();
@@ -262,6 +343,7 @@ struct Env {
     tracking: TrackingServiceClient<tonic::transport::Channel>,
     tickets: TicketServiceClient<tonic::transport::Channel>,
     ticket_pool: sqlx::PgPool,
+    mem_pool: sqlx::PgPool,
     jira: Arc<FakeJira>,
     code: Arc<FakeCode>,
 }
@@ -302,7 +384,7 @@ async fn setup(url: &str, jira: FakeJira, plan: impl FnOnce(&str) -> Plan) -> En
     let mem_pool = pool(url, "memory_test").await;
     myfactory_memory::MIGRATOR.run(&mem_pool).await.unwrap();
     let mem_ctx = Arc::new(myfactory_memory::Ctx {
-        pool: mem_pool,
+        pool: mem_pool.clone(),
         config: myfactory_memory::Config::with_workspaces(dir.path().join("workspaces")),
         tracker: Arc::new(myfactory_memory::tracker::MemoryTracker::default()),
         graph: Arc::new(myfactory_memory::graph::NoGraph),
@@ -351,6 +433,7 @@ async fn setup(url: &str, jira: FakeJira, plan: impl FnOnce(&str) -> Plan) -> En
     let incoming = myfactory_rpc::uds::bind(&code_socket).unwrap();
     let code = Arc::new(FakeCode {
         plan: plan(&p.id),
+        created: Mutex::new(Vec::new()),
         calls: Mutex::new(Vec::new()),
     });
     let server = CodeServiceServer::from_arc(code.clone());
@@ -371,6 +454,8 @@ async fn setup(url: &str, jira: FakeJira, plan: impl FnOnce(&str) -> Plan) -> En
             poll_interval: Duration::from_millis(100),
             reconnect_delay: Duration::from_millis(100),
             sync_interval: Duration::from_millis(200),
+            board_interval: Duration::from_millis(300),
+            board_tick: Duration::from_millis(100),
         },
         memory: myfactory_ticket::Memory::new(mem_channel.clone()),
         code: myfactory_proto::code::v1::code_service_client::CodeServiceClient::new(
@@ -383,6 +468,7 @@ async fn setup(url: &str, jira: FakeJira, plan: impl FnOnce(&str) -> Plan) -> En
         jira: jira.clone(),
         identity: Some(identity),
         wake: tokio::sync::Notify::new(),
+        board_wake: tokio::sync::Notify::new(),
     });
     let socket = dir.path().join("myfactory-ticket.sock");
     let s = socket.clone();
@@ -398,6 +484,7 @@ async fn setup(url: &str, jira: FakeJira, plan: impl FnOnce(&str) -> Plan) -> En
         tracking,
         tickets,
         ticket_pool,
+        mem_pool,
         jira,
         code,
     }
@@ -752,4 +839,300 @@ async fn jira_changes_reach_the_tasks() {
     env.jira.issues.lock().unwrap().clear();
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(env.code.calls.lock().unwrap().len(), 3);
+}
+
+fn issue(key: &str, summary: &str, labels: &[&str]) -> FoundIssue {
+    FoundIssue {
+        key: key.into(),
+        summary: summary.into(),
+        description: format!("Detalle de {summary}"),
+        labels: labels.iter().map(|l| l.to_string()).collect(),
+    }
+}
+
+impl Env {
+    async fn board(&self) -> myfactory_proto::ticket::v1::Board {
+        self.tickets
+            .clone()
+            .get_board(GetBoardRequest {
+                project_id: self.project_id.clone(),
+            })
+            .await
+            .unwrap()
+            .into_inner()
+    }
+
+    /// Columna de cada issue del tablero.
+    async fn columns(&self) -> BTreeMap<String, String> {
+        self.board()
+            .await
+            .tasks
+            .into_iter()
+            .map(|t| (t.issue_key, t.column))
+            .collect()
+    }
+
+    /// Espera hasta que el tablero cumpla `done` (unos 10 s como mucho).
+    async fn board_until(&self, done: impl Fn(&BTreeMap<String, String>) -> bool) -> bool {
+        for _ in 0..200 {
+            if done(&self.columns().await) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    async fn settings(&self, resolve_in: &str, path: &str) -> Result<(), Status> {
+        self.tickets
+            .clone()
+            .set_board_settings(SetBoardSettingsRequest {
+                project_id: self.project_id.clone(),
+                settings: Some(BoardSettings {
+                    resolve_in: resolve_in.into(),
+                    external_path: path.into(),
+                    enabled: true,
+                }),
+            })
+            .await
+            .map(|_| ())
+    }
+}
+
+#[tokio::test]
+async fn board_takes_jira_tasks_one_at_a_time() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        return;
+    };
+    let env = setup(
+        &url,
+        FakeJira {
+            labeled: Mutex::new(vec![
+                issue("TIENDA-50", "Arreglar suma", &["to-do", "web"]),
+                issue("TIENDA-51", "Añadir resta", &["to-do"]),
+                issue("TIENDA-60", "No es para MyFactory", &["otra"]),
+            ]),
+            // Quitar la primera etiqueta falla: se reintenta en la siguiente vuelta.
+            fail_removes: Mutex::new(1),
+            ..Default::default()
+        },
+        |project| Plan {
+            id: Uuid::new_v4().to_string(),
+            project_id: project.into(),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    // Internal sin módulos: se bloquean.
+    env.settings("internal", "").await.unwrap();
+    assert!(
+        env.board_until(
+            |c| c.get("TIENDA-50").map(String::as_str) == Some("blocked")
+                && c.get("TIENDA-51").map(String::as_str) == Some("blocked")
+        )
+        .await,
+        "sin módulo, bloqueadas: {:?}",
+        env.columns().await
+    );
+    let board = env.board().await;
+    assert!(
+        !board.columns_contains("TIENDA-60"),
+        "solo las de la etiqueta"
+    );
+    let t50 = board
+        .tasks
+        .iter()
+        .find(|t| t.issue_key == "TIENDA-50")
+        .unwrap()
+        .clone();
+    assert!(t50.error.contains("módulo"), "{}", t50.error);
+    assert_eq!(t50.labels, ["web"], "sin la etiqueta to-do");
+    // Las etiquetas se quitaron (la primera, al segundo intento) y no hay duplicados.
+    assert!(
+        until(|| {
+            let calls = env.jira.calls.lock().unwrap();
+            ["TIENDA-50", "TIENDA-51"].iter().all(|k| {
+                calls
+                    .iter()
+                    .filter(|c| **c == Call::RemoveLabel((*k).into(), "to-do".into()))
+                    .count()
+                    == 1
+            })
+        })
+        .await,
+        "{:?}",
+        env.jira.calls.lock().unwrap()
+    );
+    assert_eq!(env.board().await.tasks.len(), 2);
+    {
+        let calls = env.jira.calls.lock().unwrap();
+        assert!(calls.contains(&Call::Move("TIENDA-50".into(), "indeterminate".into())));
+        assert!(calls.iter().any(
+            |c| matches!(c, Call::Comment(k, t) if k == "TIENDA-50" && t.contains("bloqueada"))
+        ));
+    }
+
+    // Con un módulo «web» con las reglas aprobadas, al volver a To do se
+    // resuelven con un plan que se aprueba solo.
+    let module = ModuleServiceClient::new(env.mem_channel.clone())
+        .create_modules(CreateModulesRequest {
+            project_id: env.project_id.clone(),
+            modules: vec![NewModule {
+                name: "web".into(),
+                kind: ModuleKind::Frontend as i32,
+                ..Default::default()
+            }],
+            requested_by: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .modules
+        .remove(0);
+    sqlx::query("UPDATE modules SET rules_commit = 'abc' WHERE id = $1::uuid")
+        .bind(&module.id)
+        .execute(&env.mem_pool)
+        .await
+        .unwrap();
+    for t in env.board().await.tasks {
+        env.tickets
+            .clone()
+            .requeue_board_task(BoardTaskRequest { task_id: t.id })
+            .await
+            .unwrap();
+    }
+    assert!(
+        env.board_until(|c| c.values().all(|v| v == "done")).await,
+        "{:?}",
+        env.columns().await
+    );
+    let created = env.code.created.lock().unwrap().clone();
+    assert_eq!(created.len(), 2, "un plan por task");
+    assert!(created[0].request.starts_with("TIENDA-50: Arreglar suma"));
+    assert_eq!(created[0].module_id, module.id);
+    assert!(
+        env.jira
+            .calls
+            .lock()
+            .unwrap()
+            .contains(&Call::Move("TIENDA-50".into(), "done".into()))
+    );
+
+    // El plan.approved de un plan del tablero no crea tickets nuevos.
+    env.tracking
+        .clone()
+        .record_step(env.step("plan.approved", &created[0].id, "", ""))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        !env.jira
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| matches!(c, Call::Create(..))),
+        "sin tickets duplicados"
+    );
+
+    // External: una ruta relativa no vale.
+    assert_eq!(
+        env.settings("external", "repo").await.unwrap_err().code(),
+        tonic::Code::InvalidArgument
+    );
+    env.settings("external", "/Users/dev/repo").await.unwrap();
+    env.jira.labeled.lock().unwrap().extend([
+        issue("TIENDA-52", "Tercera", &["to-do"]),
+        issue("TIENDA-53", "Cuarta", &["to-do"]),
+    ]);
+    env.tickets
+        .clone()
+        .sync_board_now(SyncBoardNowRequest {
+            project_id: env.project_id.clone(),
+        })
+        .await
+        .unwrap();
+    let claim = || async {
+        env.tickets
+            .clone()
+            .claim_external_task(ClaimExternalTaskRequest {
+                runner: "test".into(),
+            })
+            .await
+            .unwrap()
+            .into_inner()
+    };
+    let first = claim().await;
+    assert!(first.found);
+    let first = first.task.unwrap();
+    assert_eq!(first.issue_key, "TIENDA-52");
+    assert_eq!(first.external_path, "/Users/dev/repo");
+    assert!(!claim().await.found, "una en curso por proyecto");
+    env.tickets
+        .clone()
+        .heartbeat_board_task(BoardTaskRequest {
+            task_id: first.id.clone(),
+        })
+        .await
+        .unwrap();
+    let done = env
+        .tickets
+        .clone()
+        .finish_board_task(FinishBoardTaskRequest {
+            task_id: first.id.clone(),
+            status: "done".into(),
+            result: "Hecho".into(),
+            branch: "jira/TIENDA-52".into(),
+            commit: "0123456789abcdef".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(done.column, "done");
+    assert!(env.jira.calls.lock().unwrap().iter().any(
+        |c| matches!(c, Call::Comment(k, t) if k == "TIENDA-52" && t.contains("jira/TIENDA-52"))
+    ));
+
+    // La siguiente; el runner deja de dar señales y se bloquea.
+    let second = claim().await.task.unwrap();
+    assert_eq!(second.issue_key, "TIENDA-53");
+    sqlx::query(
+        "UPDATE board_tasks SET heartbeat_at = now() - interval '1 hour' WHERE id = $1::uuid",
+    )
+    .bind(&second.id)
+    .execute(&env.ticket_pool)
+    .await
+    .unwrap();
+    assert!(
+        env.board_until(|c| c.get("TIENDA-53").map(String::as_str) == Some("blocked"))
+            .await
+    );
+    // Reintentar y descartar.
+    env.tickets
+        .clone()
+        .requeue_board_task(BoardTaskRequest {
+            task_id: second.id.clone(),
+        })
+        .await
+        .unwrap();
+    env.tickets
+        .clone()
+        .discard_board_task(BoardTaskRequest {
+            task_id: second.id.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(!env.columns().await.contains_key("TIENDA-53"));
+}
+
+trait BoardExt {
+    fn columns_contains(&self, key: &str) -> bool;
+}
+
+impl BoardExt for myfactory_proto::ticket::v1::Board {
+    fn columns_contains(&self, key: &str) -> bool {
+        self.tasks.iter().any(|t| t.issue_key == key)
+    }
 }

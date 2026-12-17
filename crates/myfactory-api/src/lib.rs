@@ -22,8 +22,8 @@ pub use config::Config;
 pub use state::AppState;
 
 use routes::{
-    analysis, code, data, databases, distill, git_repos, ir, logs, migration, modules, projects,
-    ship, tickets, tracking, validation, values, workspace,
+    analysis, board, code, data, databases, distill, git_repos, ir, logs, migration, modules,
+    projects, ship, tickets, tracking, validation, values, workspace,
 };
 
 #[derive(OpenApi)]
@@ -186,6 +186,13 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(ship::rollback_deploy))
         .routes(routes!(tickets::list_tickets))
         .routes(routes!(tickets::check_jira))
+        .routes(routes!(board::get_board, board::set_board_settings))
+        .routes(routes!(board::sync_board))
+        .routes(routes!(board::requeue_task))
+        .routes(routes!(board::discard_task))
+        .routes(routes!(board::claim_task))
+        .routes(routes!(board::heartbeat_task))
+        .routes(routes!(board::finish_task))
         .routes(routes!(tracking::list_all_steps))
         .routes(routes!(tracking::list_project_steps))
         .routes(routes!(tracking::all_events))

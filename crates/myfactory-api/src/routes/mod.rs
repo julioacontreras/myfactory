@@ -1,6 +1,7 @@
 //! Rutas de la API.
 
 pub mod analysis;
+pub mod board;
 pub mod code;
 pub mod data;
 pub mod databases;

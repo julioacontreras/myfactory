@@ -254,6 +254,94 @@ pub trait Jira: Send + Sync + 'static {
     /// Comprueba las credenciales y el proyecto. Devuelve el nombre de la
     /// cuenta y el del proyecto.
     async fn check(&self, cfg: &Config) -> Result<(String, String), JiraError>;
+    /// Issues del proyecto con la etiqueta `label`, los más antiguos primero
+    /// (como mucho [`SEARCH_MAX`]).
+    async fn search_labeled(&self, cfg: &Config, label: &str)
+    -> Result<Vec<FoundIssue>, JiraError>;
+    /// Quita la etiqueta `label` del issue.
+    async fn remove_label(&self, cfg: &Config, key: &str, label: &str) -> Result<(), JiraError>;
+}
+
+/// Issues por búsqueda.
+pub const SEARCH_MAX: usize = 50;
+
+/// Issue encontrado en Jira.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FoundIssue {
+    pub key: String,
+    pub summary: String,
+    /// Descripción en texto plano.
+    pub description: String,
+    pub labels: Vec<String>,
+}
+
+/// JQL de los issues del proyecto con una etiqueta. La etiqueta se escapa.
+pub fn labeled_jql(project_key: &str, label: &str) -> String {
+    let l = label.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("project = {project_key} AND labels = \"{l}\" ORDER BY created ASC")
+}
+
+/// Texto plano de un documento ADF: un párrafo por bloque, las listas con
+/// guiones.
+pub fn adf_to_text(v: &Value) -> String {
+    fn walk(v: &Value, out: &mut String) {
+        match v["type"].as_str() {
+            Some("text") => out.push_str(v["text"].as_str().unwrap_or("")),
+            Some("hardBreak") => out.push('\n'),
+            Some("listItem") => {
+                out.push_str("- ");
+                for c in v["content"].as_array().into_iter().flatten() {
+                    walk(c, out);
+                }
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            Some("paragraph" | "heading" | "codeBlock" | "blockquote") => {
+                for c in v["content"].as_array().into_iter().flatten() {
+                    walk(c, out);
+                }
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            _ => {
+                for c in v["content"].as_array().into_iter().flatten() {
+                    walk(c, out);
+                }
+            }
+        }
+    }
+    if let Some(s) = v.as_str() {
+        return s.trim().to_owned();
+    }
+    let mut out = String::new();
+    walk(v, &mut out);
+    out.trim().to_owned()
+}
+
+/// Issues de la respuesta de `search/jql`.
+pub fn found_issues(v: &Value) -> Vec<FoundIssue> {
+    v["issues"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let key = i["key"].as_str().filter(|k| valid_issue_key(k))?;
+            let f = &i["fields"];
+            Some(FoundIssue {
+                key: key.to_owned(),
+                summary: f["summary"].as_str().unwrap_or("").to_owned(),
+                description: adf_to_text(&f["description"]),
+                labels: f["labels"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|l| l.as_str().map(str::to_owned))
+                    .collect(),
+            })
+        })
+        .collect()
 }
 
 /// Claves por petición de `POST /rest/api/3/issue/bulkfetch`.
@@ -520,6 +608,42 @@ impl Jira for HttpJira {
             project["name"].as_str().unwrap_or("?").to_owned(),
         ))
     }
+
+    async fn search_labeled(
+        &self,
+        cfg: &Config,
+        label: &str,
+    ) -> Result<Vec<FoundIssue>, JiraError> {
+        let v = self
+            .send(
+                cfg,
+                reqwest::Method::POST,
+                "/rest/api/3/search/jql",
+                Some(&json!({
+                    "jql": labeled_jql(&cfg.project_key, label),
+                    "fields": ["summary", "description", "labels"],
+                    "maxResults": SEARCH_MAX,
+                })),
+            )
+            .await?;
+        Ok(found_issues(&v))
+    }
+
+    async fn remove_label(&self, cfg: &Config, key: &str, label: &str) -> Result<(), JiraError> {
+        if !valid_issue_key(key) {
+            return Err(JiraError::Permanent(format!(
+                "clave de ticket no válida: {key}"
+            )));
+        }
+        self.send(
+            cfg,
+            reqwest::Method::PUT,
+            &format!("/rest/api/3/issue/{key}"),
+            Some(&json!({"update": {"labels": [{"remove": label}]}})),
+        )
+        .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -606,6 +730,39 @@ mod tests {
             "suma(1,2) == 3"
         );
         assert_eq!(body["fields"]["labels"][1], "web");
+    }
+
+    #[test]
+    fn search_results() {
+        assert_eq!(
+            labeled_jql("TIENDA", "to-do"),
+            r#"project = TIENDA AND labels = "to-do" ORDER BY created ASC"#
+        );
+        assert_eq!(
+            labeled_jql("TIENDA", r#"a"b"#),
+            r#"project = TIENDA AND labels = "a\"b" ORDER BY created ASC"#
+        );
+        let v = json!({"issues": [
+            {"key": "TIENDA-3", "fields": {
+                "summary": "Arreglar suma",
+                "labels": ["to-do", "web"],
+                "description": {"type": "doc", "version": 1, "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": "Falla con "}, {"type": "text", "text": "negativos."}]},
+                    {"type": "bulletList", "content": [
+                        {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "uno"}]}]},
+                        {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "dos"}]}]}
+                    ]}
+                ]}
+            }},
+            {"key": "mal/../x", "fields": {}},
+            {"key": "TIENDA-4", "fields": {"summary": "Sin descripción", "description": null}}
+        ]});
+        let found = found_issues(&v);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].key, "TIENDA-3");
+        assert_eq!(found[0].description, "Falla con negativos.\n- uno\n- dos");
+        assert_eq!(found[0].labels, ["to-do", "web"]);
+        assert_eq!(found[1].description, "");
     }
 
     #[test]

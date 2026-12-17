@@ -198,6 +198,7 @@ async fn start_with(tune: impl FnOnce(&mut myfactory_api::Config)) -> Option<Env
         jira: Arc::new(myfactory_ticket::jira::HttpJira::new().unwrap()),
         identity: None,
         wake: tokio::sync::Notify::new(),
+        board_wake: tokio::sync::Notify::new(),
     });
     let ticket_socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-ticket");
     let s = ticket_socket.clone();
@@ -1387,6 +1388,81 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         .unwrap();
     // La del Docker al crear los módulos y la pedida aquí.
     assert_eq!(list["runs"].as_array().unwrap().len(), 2);
+}
+
+/// Tablero de tasks: ajustes, validación de la ruta y rutas del runner.
+#[tokio::test]
+async fn board_settings_and_runner_routes() {
+    let Some(env) = start().await else { return };
+    let p = env.new_project().await;
+    let pid = p["id"].as_str().unwrap();
+    let url = env.url(&format!("/api/projects/{pid}/board"));
+    let board: Value = env
+        .http
+        .get(&url)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(board["settings"]["resolve_in"], "internal");
+    assert_eq!(board["settings"]["enabled"], false);
+    assert_eq!(board["jira_configured"], false);
+
+    // Sin activar el tablero no se puede leer Jira.
+    let r = env
+        .http
+        .post(env.url(&format!("/api/projects/{pid}/board/sync")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409);
+
+    // External con ruta relativa: no.
+    let r = env
+        .http
+        .put(&url)
+        .json(&json!({"resolve_in": "external", "external_path": "repo"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+    let board: Value = env
+        .http
+        .put(&url)
+        .json(&json!({"resolve_in": "external", "external_path": "/Users/dev/repo/"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(board["settings"]["enabled"], true);
+    assert_eq!(board["settings"]["external_path"], "/Users/dev/repo");
+    // Sin Jira, la lectura deja el motivo.
+    assert!(board["last_sync_error"].as_str().unwrap().contains("Jira"));
+
+    // El runner no encuentra nada.
+    let claim: Value = env
+        .http
+        .post(env.url("/api/board/claim"))
+        .json(&json!({"runner": "test"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(claim["task"].is_null());
+    let r = env
+        .http
+        .post(env.url("/api/board/tasks/no-uuid/finish"))
+        .json(&json!({"status": "done"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
 }
 
 /// Un proyecto sin valores JIRA_* no usa Jira; con valores a medias, se dice

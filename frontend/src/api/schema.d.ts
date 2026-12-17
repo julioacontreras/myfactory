@@ -38,6 +38,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/board/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** myfactory-runner: toma la siguiente task external (si hay). */
+        post: operations["claim_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/board/tasks/{task_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** myfactory-runner: la task terminó (done) o no pudo terminarse (blocked). */
+        post: operations["finish_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/board/tasks/{task_id}/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** myfactory-runner: sigue trabajando en la task. */
+        post: operations["heartbeat_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/code/health": {
         parameters: {
             query?: never;
@@ -863,6 +914,75 @@ export interface paths {
          *     del proyecto (job_id = id del análisis).
          */
         post: operations["start_analysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tablero del proyecto: «Resolve in» y las tasks por columna. */
+        get: operations["get_board"];
+        /** Guarda «Resolve in» y activa el tablero (la primera vez lee Jira ya). */
+        put: operations["set_board_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/board/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lee Jira ya, sin esperar a la siguiente vuelta de 10 minutos. */
+        post: operations["sync_board"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/board/tasks/{task_id}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Quita la task del tablero (no toca Jira). */
+        post: operations["discard_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/board/tasks/{task_id}/requeue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Una task bloqueada vuelve a «To do». */
+        post: operations["requeue_task"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2174,6 +2294,63 @@ export interface components {
              */
             tasks: number;
         };
+        Board: {
+            jira_configured: boolean;
+            /**
+             * Format: date-time
+             * @description Última lectura de Jira.
+             */
+            last_sync_at?: string | null;
+            last_sync_error: string;
+            settings: components["schemas"]["BoardSettings"];
+            tasks: components["schemas"]["BoardTask"][];
+        };
+        /** @description Lo que toma myfactory-runner: la task, si hay alguna. */
+        BoardClaim: {
+            task?: components["schemas"]["BoardTask"] | null;
+        };
+        /** @description «Resolve in» del tablero. */
+        BoardSettings: {
+            /** @description El proyecto tiene tablero (desde que guarda los ajustes). */
+            enabled?: boolean;
+            /** @description Ruta absoluta de la carpeta en el host (external). */
+            external_path?: string;
+            /**
+             * @description internal (un plan de myfactory-code) o external (Claude Code en una
+             *     carpeta del host, con myfactory-runner).
+             */
+            resolve_in: string;
+        };
+        /** @description Task del tablero: un issue de Jira con la etiqueta «to-do». */
+        BoardTask: {
+            /** @description external: rama con el commit. */
+            branch: string;
+            /** @description todo, doing, blocked o done. */
+            column: string;
+            commit: string;
+            /** Format: date-time */
+            created_at?: string | null;
+            description: string;
+            /** @description Motivo del bloqueo o último error con Jira. */
+            error: string;
+            external_path: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+            id: string;
+            issue_key: string;
+            labels: string[];
+            /** @description internal: el plan de myfactory-code. */
+            plan_id?: string | null;
+            project_id: string;
+            /** @description internal o external ('' hasta que empieza). */
+            resolve_in: string;
+            /** @description Resumen al terminar. */
+            result: string;
+            /** Format: date-time */
+            started_at?: string | null;
+            summary: string;
+            url: string;
+        };
         /** @description Pico de memoria de los builds de un ecosistema. */
         BuildMemory: {
             /**
@@ -2189,6 +2366,10 @@ export interface components {
             oom_killed: number;
             /** Format: int64 */
             peak_max_bytes: number;
+        };
+        ClaimBoardTask: {
+            /** @description Nombre del runner (para Tracking). */
+            runner?: string;
         };
         ClaimJob: {
             /** @description train, serve (los del entrenador). */
@@ -2530,6 +2711,8 @@ export interface components {
             /** Format: int32 */
             benchmark: number;
             created_at?: string | null;
+            /** @description `file` o `fn`. */
+            format: string;
             hash: string;
             id: string;
             path: string;
@@ -2618,6 +2801,8 @@ export interface components {
             adapter_path: string;
             base_model: string;
             created_at?: string | null;
+            /** @description `file` o `fn`: cómo se le pide el código. */
+            dataset_format: string;
             dataset_id: string;
             dataset_version: string;
             error: string;
@@ -2692,6 +2877,14 @@ export interface components {
             commit: string;
             entries: components["schemas"]["FileEntry"][];
         };
+        /** @description Cómo terminó una task external. */
+        FinishBoardTask: {
+            branch?: string;
+            commit?: string;
+            result?: string;
+            /** @description done o blocked. */
+            status: string;
+        };
         FinishJob: {
             error?: string;
             ok: boolean;
@@ -2725,6 +2918,8 @@ export interface components {
             summary: string;
         };
         FreezeDataset: {
+            /** @description `file` (vacío) o `fn`: una función por ejemplo (Patch Student). */
+            format?: string;
             requested_by?: string;
         };
         /** @description Un repositorio guardado. El token no sale nunca. */
@@ -3690,6 +3885,99 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    claim_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimBoardTask"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardClaim"];
+                };
+            };
+        };
+    };
+    finish_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinishBoardTask"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardTask"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    heartbeat_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardTask"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5506,6 +5794,157 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_board: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Board"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_board_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BoardSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Board"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sync_board: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Board"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    discard_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardTask"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    requeue_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardTask"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -12,9 +12,15 @@
 //! mueve a «hecho» o borra el ticket de una tarea que no ha terminado, se
 //! cancela (módulo `sync`).
 //!
+//! Y al revés, un tablero de tasks por proyecto (módulo `board`): recoge de
+//! Jira cada 10 minutos los issues con la etiqueta «to-do» y los resuelve de
+//! uno en uno, con un plan de myfactory-code (internal) o con
+//! myfactory-runner en un repositorio del host (external).
+//!
 //! Tiene su propia cola de acciones en el esquema `ticket`, con reintentos y
 //! en orden por proyecto. Un proyecto sin valores JIRA_* no usa Jira.
 
+pub mod board;
 pub mod jira;
 pub mod listener;
 pub mod service;
@@ -28,6 +34,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use myfactory_proto::code::v1::code_service_client::CodeServiceClient;
+use myfactory_proto::memory::v1::module_service_client::ModuleServiceClient;
 use myfactory_proto::memory::v1::value_service_client::ValueServiceClient;
 use myfactory_proto::ticket::v1::ticket_service_server::TicketServiceServer;
 use myfactory_proto::tracking::v1::tracking_service_client::TrackingServiceClient;
@@ -43,6 +50,10 @@ pub struct Config {
     pub reconnect_delay: Duration,
     /// Cada cuánto se leen en Jira los cambios hechos por personas.
     pub sync_interval: Duration,
+    /// Cada cuánto se recogen de Jira los issues con la etiqueta «to-do».
+    pub board_interval: Duration,
+    /// Cada cuánto avanza el tablero (empezar y seguir tasks).
+    pub board_tick: Duration,
 }
 
 impl Default for Config {
@@ -51,20 +62,24 @@ impl Default for Config {
             poll_interval: Duration::from_secs(5),
             reconnect_delay: listener::reconnect_default(),
             sync_interval: Duration::from_secs(60),
+            board_interval: Duration::from_secs(10 * 60),
+            board_tick: board::tick_default(),
         }
     }
 }
 
-/// Clientes de myfactory-memory (solo los valores del proyecto).
+/// Clientes de myfactory-memory (los valores y los módulos del proyecto).
 #[derive(Clone)]
 pub struct Memory {
     pub values: ValueServiceClient<Channel>,
+    pub modules: ModuleServiceClient<Channel>,
 }
 
 impl Memory {
     pub fn new(channel: Channel) -> Self {
         Self {
-            values: ValueServiceClient::new(channel),
+            values: ValueServiceClient::new(channel.clone()),
+            modules: ModuleServiceClient::new(channel),
         }
     }
 }
@@ -83,6 +98,8 @@ pub struct Ctx {
     pub identity: Option<age::x25519::Identity>,
     /// Despierta al trabajador cuando hay acciones nuevas.
     pub wake: tokio::sync::Notify,
+    /// Despierta al tablero (tasks nuevas o una que terminó).
+    pub board_wake: tokio::sync::Notify,
 }
 
 /// Arranca el servidor gRPC, el oyente de Tracking y el trabajador hasta que
@@ -95,7 +112,8 @@ pub async fn serve(
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let listener = tokio::spawn(listener::run(ctx.clone(), stop_rx.clone()));
     let worker = tokio::spawn(worker::run(ctx.clone(), stop_rx.clone()));
-    let sync = tokio::spawn(sync::run(ctx.clone(), stop_rx));
+    let sync = tokio::spawn(sync::run(ctx.clone(), stop_rx.clone()));
+    let board = tokio::spawn(board::run(ctx.clone(), stop_rx));
 
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
     health_reporter
@@ -114,6 +132,7 @@ pub async fn serve(
     listener.abort();
     worker.abort();
     sync.abort();
+    board.abort();
     let _ = std::fs::remove_file(socket);
     tracing::info!("myfactory-ticket parado");
     Ok(())

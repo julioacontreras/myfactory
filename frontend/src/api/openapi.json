@@ -93,6 +93,133 @@
         }
       }
     },
+    "/api/board/claim": {
+      "post": {
+        "tags": [
+          "board"
+        ],
+        "summary": "myfactory-runner: toma la siguiente task external (si hay).",
+        "operationId": "claim_task",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimBoardTask"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardClaim"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/board/tasks/{task_id}/finish": {
+      "post": {
+        "tags": [
+          "board"
+        ],
+        "summary": "myfactory-runner: la task terminó (done) o no pudo terminarse (blocked).",
+        "operationId": "finish_task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishBoardTask"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/board/tasks/{task_id}/heartbeat": {
+      "post": {
+        "tags": [
+          "board"
+        ],
+        "summary": "myfactory-runner: sigue trabajando en la task.",
+        "operationId": "heartbeat_task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardTask"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/code/health": {
       "get": {
         "tags": [
@@ -2556,6 +2683,225 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/board": {
+      "get": {
+        "tags": [
+          "board"
+        ],
+        "summary": "Tablero del proyecto: «Resolve in» y las tasks por columna.",
+        "operationId": "get_board",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Board"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "board"
+        ],
+        "summary": "Guarda «Resolve in» y activa el tablero (la primera vez lee Jira ya).",
+        "operationId": "set_board_settings",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Board"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/board/sync": {
+      "post": {
+        "tags": [
+          "board"
+        ],
+        "summary": "Lee Jira ya, sin esperar a la siguiente vuelta de 10 minutos.",
+        "operationId": "sync_board",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Board"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/board/tasks/{task_id}/discard": {
+      "post": {
+        "tags": [
+          "board"
+        ],
+        "summary": "Quita la task del tablero (no toca Jira).",
+        "operationId": "discard_task",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardTask"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/board/tasks/{task_id}/requeue": {
+      "post": {
+        "tags": [
+          "board"
+        ],
+        "summary": "Una task bloqueada vuelve a «To do».",
+        "operationId": "requeue_task",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardTask"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -6762,6 +7108,177 @@
           }
         }
       },
+      "Board": {
+        "type": "object",
+        "required": [
+          "settings",
+          "tasks",
+          "jira_configured",
+          "last_sync_error"
+        ],
+        "properties": {
+          "jira_configured": {
+            "type": "boolean"
+          },
+          "last_sync_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Última lectura de Jira."
+          },
+          "last_sync_error": {
+            "type": "string"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/BoardSettings"
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BoardTask"
+            }
+          }
+        }
+      },
+      "BoardClaim": {
+        "type": "object",
+        "description": "Lo que toma myfactory-runner: la task, si hay alguna.",
+        "properties": {
+          "task": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BoardTask"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "BoardSettings": {
+        "type": "object",
+        "description": "«Resolve in» del tablero.",
+        "required": [
+          "resolve_in"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "El proyecto tiene tablero (desde que guarda los ajustes)."
+          },
+          "external_path": {
+            "type": "string",
+            "description": "Ruta absoluta de la carpeta en el host (external)."
+          },
+          "resolve_in": {
+            "type": "string",
+            "description": "internal (un plan de myfactory-code) o external (Claude Code en una\ncarpeta del host, con myfactory-runner)."
+          }
+        }
+      },
+      "BoardTask": {
+        "type": "object",
+        "description": "Task del tablero: un issue de Jira con la etiqueta «to-do».",
+        "required": [
+          "id",
+          "project_id",
+          "issue_key",
+          "url",
+          "summary",
+          "description",
+          "labels",
+          "column",
+          "resolve_in",
+          "external_path",
+          "branch",
+          "commit",
+          "result",
+          "error"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string",
+            "description": "external: rama con el commit."
+          },
+          "column": {
+            "type": "string",
+            "description": "todo, doing, blocked o done."
+          },
+          "commit": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "description": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "description": "Motivo del bloqueo o último error con Jira."
+          },
+          "external_path": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "issue_key": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "plan_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "internal: el plan de myfactory-code."
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "resolve_in": {
+            "type": "string",
+            "description": "internal o external ('' hasta que empieza)."
+          },
+          "result": {
+            "type": "string",
+            "description": "Resumen al terminar."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "BuildMemory": {
         "type": "object",
         "description": "Pico de memoria de los builds de un ecosistema.",
@@ -6791,6 +7308,15 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "ClaimBoardTask": {
+        "type": "object",
+        "properties": {
+          "runner": {
+            "type": "string",
+            "description": "Nombre del runner (para Tracking)."
           }
         }
       },
@@ -7662,7 +8188,8 @@
           "benchmark",
           "hash",
           "projects",
-          "path"
+          "path",
+          "format"
         ],
         "properties": {
           "benchmark": {
@@ -7674,6 +8201,10 @@
               "string",
               "null"
             ]
+          },
+          "format": {
+            "type": "string",
+            "description": "`file` o `fn`."
           },
           "hash": {
             "type": "string"
@@ -7996,6 +8527,7 @@
           "version",
           "dataset_id",
           "dataset_version",
+          "dataset_format",
           "base_model",
           "trained",
           "hyperparams",
@@ -8024,6 +8556,10 @@
               "string",
               "null"
             ]
+          },
+          "dataset_format": {
+            "type": "string",
+            "description": "`file` o `fn`: cómo se le pide el código."
           },
           "dataset_id": {
             "type": "string"
@@ -8241,6 +8777,28 @@
           }
         }
       },
+      "FinishBoardTask": {
+        "type": "object",
+        "description": "Cómo terminó una task external.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "done o blocked."
+          }
+        }
+      },
       "FinishJob": {
         "type": "object",
         "required": [
@@ -8338,6 +8896,10 @@
       "FreezeDataset": {
         "type": "object",
         "properties": {
+          "format": {
+            "type": "string",
+            "description": "`file` (vacío) o `fn`: una función por ejemplo (Patch Student)."
+          },
           "requested_by": {
             "type": "string"
           }

@@ -71,6 +71,7 @@ async fn main() -> anyhow::Result<()> {
         jira: Arc::new(myfactory_ticket::jira::HttpJira::new()?),
         identity,
         wake: tokio::sync::Notify::new(),
+        board_wake: tokio::sync::Notify::new(),
     });
     myfactory_ticket::serve(
         ctx,

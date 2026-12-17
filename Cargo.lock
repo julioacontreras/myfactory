@@ -2274,6 +2274,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "myfactory-runner"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "myfactory-sandbox"
 version = "0.1.0"
 dependencies = [
