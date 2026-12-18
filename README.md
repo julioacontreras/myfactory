@@ -1,14 +1,31 @@
 <p align="center"><img src="branding/logo.png" alt="MyFactory" width="520"></p>
 
-Fábrica de software: analiza código existente, planifica, genera código con agentes y lo publica.
+Fábrica de software que, con agentes:
 
-## Estado
+* **Analiza código existente:** importa un zip o un repositorio git, lo analiza (lenguajes, arquitectura, endpoints, duplicados, dependencias y vulnerabilidades), saca un informe de auditoría en PDF y propone los módulos.
+* **Planifica:** extrae las reglas del código legacy para que una persona las apruebe y divide el plan de cada módulo en tareas, que también aprueba una persona.
+* **Genera:** un programador por tarea escribe el código en su propio worktree; el verificador compila y pasa los tests en un sandbox sin red, revisa el diff e integra en main. Después se prueban los módulos arrancados de verdad.
+* **Despliega:** prepara el Dockerfile, Docker Compose, NGINX y GitHub Actions de cada módulo y lo publica en una EC2 por SSH, con vuelta atrás a las últimas releases.
+* **Mantiene el código:** resuelve los issues del tablero de Jira de uno en uno, sube los cambios a `develop`, los despliega en dev y avisa por Telegram.
 
-Fase 1 terminada: `myfactory-memory`, `myfactory-tracking`, `myfactory-api` y el frontend, con Docker Compose.
-Fase 2 terminada: `myfactory-analyzer` con el análisis estático, el grafo de `legacy/`, las vulnerabilidades (Trivy), el informe de auditoría en PDF (Typst) y un borrador de plan.
-Fase 3 terminada: `myfactory-code` (planificador, programador y verificador con Claude), `myfactory-llm` y `myfactory-sandbox-proxy`. La clave de Claude va en `CLAUDE_KEY` del `.env`.
-Fase 4 terminada: módulos. Un proyecto tiene varios módulos (frontend, API o servicio interno), cada uno con su carpeta y su plan. El análisis de un zip propone un módulo por cada parte detectada y una persona les pone nombre.
-Fase 5 terminada: `myfactory-ship` genera los ficheros de despliegue de cada módulo (Dockerfile, Docker Compose, NGINX y GitHub Actions) y los despliega en una EC2 con Docker Compose por SSH.
+![Arquitectura de MyFactory](branding/arquitectura.svg)
+
+## Sobre
+
+| Módulo | Descripción |
+|---|---|
+| `myfactory-memory` | Proyectos, módulos, workspace git, valores y secretos cifrados, y el grafo en MyGraph |
+| `myfactory-tracking` | Registro de los pasos de todos los servicios y progreso en vivo |
+| `myfactory-api` | API REST para el frontend |
+| `frontend` | Interfaz web de la fábrica |
+| `myfactory-analyzer` | Análisis estático, grafo de `legacy/`, vulnerabilidades (Trivy), informe de auditoría en PDF (Typst) y borrador de plan; propone un módulo por cada parte detectada |
+| `myfactory-code` | Planificador, programador y verificador con Claude, por módulo |
+| `myfactory-llm` | Proveedores de LLM: Claude y modelos locales |
+| `myfactory-sandbox-proxy` | Único servicio con acceso a Docker; crea los contenedores del sandbox |
+| `myfactory-ship` | Genera los ficheros de despliegue de cada módulo (Dockerfile, Docker Compose, NGINX y GitHub Actions) y los despliega en una EC2 por SSH |
+| `myfactory-ticket` | Lleva las tareas de `myfactory-code` a Jira: un ticket por tarea aprobada, que se mueve y se comenta según avanza |
+| `myfactory-validation` | Prueba los módulos `api` (REST) y `service` (gRPC) arrancándolos en el sandbox, por separado y conectados |
+| `myfactory-logs` | Guarda los logs de los módulos con el `trackingId` de cada petición |
 
 ## Desplegar un proyecto
 
@@ -21,8 +38,6 @@ Vista previa de un frontend, sin servidor: en Ship, dentro de cada módulo front
 Variables de entorno de los módulos: valores del proyecto con destino `deploy`. `NOMBRE` va a todos los módulos y `<módulo>.NOMBRE` solo a ese; pueden ser secretos. Desde el historial de despliegues se puede volver a cualquiera de las 5 últimas releases.
 
 `myfactory-ship` descifra la clave SSH con `secrets/age.key`. En Linux, el contenedor (UID 10001) debe poder leerla: `sudo chown 10001 secrets/age.key`.
-Fase 6 terminada: `myfactory-ticket` lleva las tareas de `myfactory-code` a Jira: un ticket por tarea aprobada, que se mueve y se comenta según avanza la tarea.
-Fase 14 terminada: `myfactory-validation` prueba los módulos `api` (REST) y `service` (gRPC) arrancándolos en el sandbox, cada uno por separado y conectados, y `myfactory-logs` guarda sus logs con el `trackingId` de cada petición.
 
 ## Jira
 
