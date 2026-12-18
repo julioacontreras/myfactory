@@ -359,30 +359,6 @@ export function TicketTasks() {
               >
                 {busy === "sync" ? "Reading…" : "Read Jira now"}
               </Button>
-              {external && (
-                <Button
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `Send to production?\n\nIt moves what is in develop to main and deploys it to production (${toRelease.length} task${toRelease.length === 1 ? "" : "s"} in Done).`,
-                      )
-                    )
-                      void sendToProduction();
-                  }}
-                  disabled={busy !== null || releasing || toRelease.length === 0}
-                  title={
-                    releasing
-                      ? "A release is already waiting or in progress"
-                      : toRelease.length === 0
-                        ? "There is nothing in Done that has not been sent yet"
-                        : "Merge develop into main and deploy to production"
-                  }
-                >
-                  {busy === "release" || releasing
-                    ? "Sending…"
-                    : `Send to production${toRelease.length ? ` (${toRelease.length})` : ""}`}
-                </Button>
-              )}
             </div>
           )
         }
@@ -428,10 +404,39 @@ export function TicketTasks() {
                   <h3
                     className={`mb-3 flex items-center justify-between text-sm font-semibold ${c.tone}`}
                   >
-                    {c.label}
-                    <span className="rounded bg-elevated px-1.5 text-xs text-muted">
-                      {tasks.length}
+                    <span className="flex items-center gap-2">
+                      {c.label}
+                      <span className="rounded bg-elevated px-1.5 text-xs text-muted">
+                        {tasks.length}
+                      </span>
                     </span>
+                    {c.id === "done" && external && (
+                      <Button
+                        className="ml-auto !min-h-7 !px-2 !text-xs"
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Send to production?\n\nIt moves what is in develop to main and deploys it to production (${toRelease.length} task${toRelease.length === 1 ? "" : "s"} in Done).`,
+                            )
+                          )
+                            void sendToProduction();
+                        }}
+                        disabled={
+                          busy !== null || releasing || toRelease.length === 0
+                        }
+                        title={
+                          releasing
+                            ? "A release is already waiting or in progress"
+                            : toRelease.length === 0
+                              ? "There is nothing in Done that has not been sent yet"
+                              : "Merge develop into main and deploy to production"
+                        }
+                      >
+                        {busy === "release" || releasing
+                          ? "Sending…"
+                          : `Prod${toRelease.length ? ` (${toRelease.length})` : ""}`}
+                      </Button>
+                    )}
                   </h3>
                   <ul className="space-y-2">
                     {tasks.map((t) => (
