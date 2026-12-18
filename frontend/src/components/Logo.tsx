@@ -1,5 +1,5 @@
-// Logotipo de MyFactory: la silueta con el degradado azul → violeta
-// (branding/logo-mark.png, copiada en public/logo-mark.png).
+// MyFactory logo: the silhouette with the blue → violet gradient
+// (branding/logo-mark.png, copied to public/logo-mark.png).
 
 export function LogoMark({ size = 28 }: { size?: number }) {
   return (
@@ -15,7 +15,7 @@ export function LogoMark({ size = 28 }: { size?: number }) {
   );
 }
 
-/** "My" en claro y "Factory" con el degradado, como en branding/logo.png. */
+/** "My" in light and "Factory" with the gradient, as in branding/logo.png. */
 export function Logo({ size = 28 }: { size?: number }) {
   return (
     <span className="flex items-center gap-2.5">

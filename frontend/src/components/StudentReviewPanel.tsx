@@ -1,13 +1,13 @@
-// Modo supervisado del Student: lo que el verificador le aprobó espera aquí a
-// una persona, con su diff y el veredicto del revisor. Aprobar lo integra (se
-// comprueba otra vez sobre main, sin IA); rechazar lo manda a Claude, que lee
-// la nota. Después queda a la vista qué se decidió.
+// Student supervised mode: work the verifier approved waits here for a
+// person, with its diff and the reviewer's verdict. Approving integrates it
+// (checked again on main, no AI); rejecting sends it to Claude, who reads the
+// note. Afterwards the decision stays visible.
 import { useState } from "react";
 
 import { api, type CodeTask } from "../api/client";
 import { Button, ErrorText, inputClass } from "./ui";
 
-/** Color de cada línea del diff unificado. */
+/** Color of each line of the unified diff. */
 function lineClass(line: string): string {
   if (line.startsWith("+++") || line.startsWith("---")) return "text-muted";
   if (line.startsWith("@@")) return "text-link";
@@ -17,8 +17,8 @@ function lineClass(line: string): string {
 }
 
 const DECISION: Record<string, string> = {
-  approved: "Aprobado: se integra el trabajo del Student",
-  rejected: "Rechazado: la programa Claude",
+  approved: "Approved: the Student's work is integrated",
+  rejected: "Rejected: Claude codes it",
 };
 
 export function StudentReviewPanel({ task, onChanged }: { task: CodeTask; onChanged: () => void }) {
@@ -46,26 +46,26 @@ export function StudentReviewPanel({ task, onChanged }: { task: CodeTask; onChan
   return (
     <section
       className={`mt-2 space-y-2 rounded-lg border p-3 text-sm ${waiting ? "border-warn/40 bg-warn/5" : "border-line bg-bg/40"}`}
-      aria-label={`Trabajo del Student en la tarea ${task.seq}`}
+      aria-label={`Student work on task ${task.seq}`}
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="font-semibold">
-          Trabajo del Student <span className="font-mono font-normal text-muted">{sr.version}</span>
+          Student work <span className="font-mono font-normal text-muted">{sr.version}</span>
         </span>
         <span className="font-mono text-xs text-muted">{sr.path}</span>
       </div>
       <p className="text-xs text-muted">
-        Pasó build, tests y test por regla. Revisor: <span className="text-fg/90">{sr.review}</span>
+        Passed build, tests and per-rule tests. Reviewer: <span className="text-fg/90">{sr.review}</span>
       </p>
       {sr.decision && (
         <p className={`text-xs ${sr.decision === "approved" ? "text-ok" : "text-warn"}`}>
           {DECISION[sr.decision] ?? sr.decision}
           {sr.decided_by && ` · ${sr.decided_by}`}
-          {sr.note && ` · «${sr.note}»`}
+          {sr.note && ` · “${sr.note}”`}
         </p>
       )}
       <button className="text-xs text-link hover:underline" onClick={() => setShowDiff(!showDiff)}>
-        {showDiff ? "Ocultar el diff" : "Ver el diff del Student"}
+        {showDiff ? "Hide the diff" : "View the Student's diff"}
       </button>
       {showDiff && (
         <pre className="max-h-96 overflow-auto rounded border border-line bg-bg p-2 font-mono text-xs leading-5">
@@ -82,15 +82,15 @@ export function StudentReviewPanel({ task, onChanged }: { task: CodeTask; onChan
             className={`${inputClass} h-16 text-sm`}
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="Nota (opcional). Si lo rechazas, Claude la lee antes de programarla."
-            aria-label={`Nota sobre el trabajo del Student en la tarea ${task.seq}`}
+            placeholder="Note (optional). If you reject it, Claude reads it before coding the task."
+            aria-label={`Note on the Student's work on task ${task.seq}`}
           />
           <div className="flex flex-wrap gap-2">
             <Button disabled={busy} onClick={() => decide(true)}>
-              Aprobar e integrar
+              Approve and integrate
             </Button>
             <Button variant="secondary" disabled={busy} onClick={() => decide(false)}>
-              Rechazar: que la haga Claude
+              Reject: let Claude do it
             </Button>
           </div>
         </div>

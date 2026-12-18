@@ -1,9 +1,9 @@
-// Migrar (tercer paso de la migración de un servicio): pasa los datos legacy
-// a la base de datos del servicio, con la migración generada (un script por
-// BD legacy, en main) y la copia con datos de cada BD legacy. develop: la BD
-// de la última validación en el sandbox (si no la hay, se valida aquí);
-// production: la del servidor (o la del conector del servicio). Se puede
-// repetir: lo que ya está no se vuelve a copiar.
+// Migrate (third step of a service migration): moves the legacy data into
+// the service database, using the generated migration (one script per legacy
+// DB, in main) and the data copy of each legacy DB. develop: the DB of the
+// latest validation in the sandbox (if there is none, validate here);
+// production: the server's (or the service connector's). It can be repeated:
+// what is already there is not copied again.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
@@ -24,12 +24,12 @@ type CheckResult = {
   legacy_table: string;
   legacy: number | null;
   service: number | null;
-  /** Filas quitadas por no tener una referencia. */
+  /** Rows removed for lacking a reference. */
   dropped?: number;
   ok: boolean;
   error?: string;
 };
-/** Una referencia con filas legacy que apuntan a algo que no está. */
+/** A reference with legacy rows pointing to something that does not exist. */
 type OrphanResult = {
   term: string;
   attribute: string;
@@ -37,7 +37,7 @@ type OrphanResult = {
   legacy_table: string;
   legacy_column: string;
   orphans: number;
-  /** Quitadas del servicio en esta migración. */
+  /** Removed from the service in this migration. */
   dropped?: number;
   error?: string;
 };
@@ -47,9 +47,9 @@ type DatabaseReport = {
   tables: number;
   warnings?: string;
   error?: string;
-  /** El término en el que falló el script: se puede ignorar y seguir. */
+  /** The term where the script failed: it can be ignored to continue. */
   failed_term?: string;
-  /** Términos que no se migraron porque se ignoraron. */
+  /** Terms that were not migrated because they were ignored. */
   skipped?: string[];
   checks: CheckResult[];
   orphans?: OrphanResult[];
@@ -62,7 +62,7 @@ type Outcome =
   | { state: "done"; report: Report }
   | { state: "failed"; error: string };
 
-/** Lo que el paso Migrar enseña en el flujo. */
+/** What the Migrate step shows in the flow. */
 export type MigrateState =
   | { state: "idle" }
   | { state: "running"; env: string }
@@ -72,8 +72,8 @@ export type MigrateState =
 const ACTIVE = new Set(["queued", "running"]);
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
-/** La BD de develop: la deja la fase stack de la última validación en la que
- * el servicio compiló. */
+/** The develop DB: left by the stack phase of the latest validation in which
+ * the service built. */
 export type DevDb =
   | { state: "loading" }
   | { state: "validating"; v: Validation }
@@ -83,9 +83,9 @@ export type DevDb =
 function devDb(module: string, vs: Validation[]): DevDb {
   const active = vs.find((v) => ACTIVE.has(v.status));
   if (active) return { state: "validating", v: active };
-  // La última en la que entró: si compiló, su fase stack dejó la BD.
+  // The latest one that included it: if it built, its stack phase left the DB.
   const last = vs.find((v) => v.modules.some((m) => m.module === module));
-  if (!last) return { state: "missing", why: `${module} aún no se ha validado`, notBuilt: false, buildOutput: "" };
+  if (!last) return { state: "missing", why: `${module} has not been validated yet`, notBuilt: false, buildOutput: "" };
   const m = last.modules.find((x) => x.module === module);
   if (m?.built && last.status !== "cancelled") return { state: "ready" };
   return {
@@ -94,14 +94,14 @@ function devDb(module: string, vs: Validation[]): DevDb {
     buildOutput: m?.build_output ?? "",
     why:
       last.status === "cancelled"
-        ? "la última validación se canceló"
+        ? "the latest validation was cancelled"
         : m && !m.built
-          ? `en la última validación ${module} no compiló`
-          : "la última validación no llegó a la fase stack",
+          ? `${module} did not build in the latest validation`
+          : "the latest validation did not reach the stack phase",
   };
 }
 
-/** La BD de develop de `module` y validarlo (si no la hay). */
+/** The develop DB of `module`, and validating it (if there is none). */
 export function useDevDb(projectId: string, module: string, moduleId: string) {
   const [db, setDb] = useState<DevDb>({ state: "loading" });
   const [error, setError] = useState<string | null>(null);
@@ -115,7 +115,7 @@ export function useDevDb(projectId: string, module: string, moduleId: string) {
     setDb({ state: "loading" });
     loadDb().catch((e: Error) => setError(e.message));
   }, [loadDb]);
-  // Mientras valida, se mira cada pocos segundos.
+  // While validating, poll every few seconds.
   const timer = useRef<number | null>(null);
   useEffect(() => {
     if (db.state !== "validating") return;
@@ -154,9 +154,9 @@ export function MigrateCard({
 }) {
   const [env, setEnv] = useState<DataEnv>("develop");
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  // Tablas (términos) que no se migran: se ignoran con «Ignorar y continuar».
+  // Tables (terms) that are not migrated: ignored with "Ignore and continue".
   const [skip, setSkip] = useState<string[]>([]);
-  // Referencias cuyas filas sin ella se quitan: «Quitar esas filas».
+  // References whose rows without it are removed: "Remove those rows".
   const [drop, setDrop] = useState<string[]>([]);
   useEffect(() => {
     setSkip([]);
@@ -164,8 +164,8 @@ export function MigrateCard({
   }, [module]);
   const running = outcome?.state === "running";
 
-  // En develop, antes de migrar: ¿tiene la BD las tablas y columnas del
-  // vocabulario? Si no, se dice qué falta y por qué en vez de migrar.
+  // In develop, before migrating: does the DB have the vocabulary's tables and
+  // columns? If not, say what is missing and why instead of migrating.
   const [check, setCheck] = useState<MigrationCheck | null>(null);
   const runCheck = useCallback(async (): Promise<MigrationCheck | null> => {
     try {
@@ -173,7 +173,7 @@ export function MigrateCard({
       setCheck(c);
       return c;
     } catch {
-      // Sin BD o sin vocabulario: lo dice lo de siempre (devDb, Migrar).
+      // No DB or no vocabulary: the usual messages say so (devDb, Migrate).
       setCheck(null);
       return null;
     }
@@ -182,8 +182,8 @@ export function MigrateCard({
     if (env === "develop" && db.state === "ready") void runCheck();
     else setCheck(null);
   }, [env, db.state, runCheck]);
-  // Al volver a la pestaña (p. ej. después de aprobar las reglas en Code),
-  // se comprueba otra vez: lo que se ve no se queda viejo.
+  // When coming back to the tab (e.g. after approving the rules in Code),
+  // check again so what is shown does not go stale.
   useEffect(() => {
     if (env !== "develop" || db.state !== "ready") return;
     const again = () => {
@@ -200,13 +200,13 @@ export function MigrateCard({
   const blocked: string | null =
     env === "develop"
       ? db.state === "loading"
-        ? "Comprobando la base de datos de develop…"
+        ? "Checking the develop database…"
         : db.state === "validating"
-          ? "Hay una validación en marcha"
+          ? "A validation is running"
           : db.state === "missing"
-            ? `${module} no tiene base de datos en develop: valídalo primero`
+            ? `${module} has no develop database: validate it first`
             : check?.status === "behind"
-              ? `La base de datos de develop de ${module} no está al día: pulsa «Poner al día»`
+              ? `The develop database of ${module} is not up to date: press "Bring up to date"`
               : null
       : null;
 
@@ -217,15 +217,15 @@ export function MigrateCard({
     }
     const where =
       env === "production"
-        ? `en PRODUCCIÓN (${hasServiceConnector ? "la base de datos de su conector" : "la base de datos del servidor"})`
-        : "en develop (la base de datos de la última validación, en el sandbox)";
+        ? `in PRODUCTION (${hasServiceConnector ? "its connector's database" : "the server's database"})`
+        : "in develop (the database of the latest validation, in the sandbox)";
     const without =
-      (skipped.length ? ` Sin migrar: ${skipped.join(", ")}.` : "") +
-      (dropped.length ? ` Se quitan las filas sin referencia de: ${dropped.join(", ")}.` : "");
+      (skipped.length ? ` Not migrated: ${skipped.join(", ")}.` : "") +
+      (dropped.length ? ` Rows without a reference are removed from: ${dropped.join(", ")}.` : "");
     if (
       (ask || env === "production") &&
       !window.confirm(
-        `Se van a copiar los datos legacy a ${module} ${where}.${without} Lo que ya está no se vuelve a copiar. ¿Migrar?`,
+        `The legacy data will be copied to ${module} ${where}.${without} What is already there is not copied again. Migrate?`,
       )
     )
       return;
@@ -244,12 +244,12 @@ export function MigrateCard({
 
   return (
     <Card
-      title={`Migrar ${module}`}
+      title={`Migrate ${module}`}
       actions={
         <div className="flex items-center gap-2">
           <select
             aria-label="Environment"
-            title="develop: la base de datos de la última validación (sandbox) · production: la del servidor"
+            title="develop: the database of the latest validation (sandbox) · production: the server's"
             className={`${inputClass} w-40`}
             value={env}
             disabled={running}
@@ -264,16 +264,16 @@ export function MigrateCard({
             title={blocked ?? undefined}
             onClick={() => migrate()}
           >
-            {running ? "Migrando…" : "Migrar"}
+            {running ? "Migrating…" : "Migrate"}
           </Button>
         </div>
       }
     >
       <p className="text-sm text-muted">
-        Copia los datos legacy a la base de datos de {module} con la migración generada y la copia con datos (.dump)
-        de cada base de datos legacy. Después compara las filas de cada tabla legacy con las del servicio y borra la
-        copia: en el servicio solo quedan sus tablas.
-        {env === "production" ? " Escribe en la base de datos de producción." : ""}
+        Copies the legacy data into the database of {module} using the generated migration and the data copy
+        (.dump) of each legacy database. Then it compares the rows of each legacy table with the service's and
+        deletes the copy: only its own tables remain in the service.
+        {env === "production" ? " It writes to the production database." : ""}
       </p>
       {env === "develop" && db.state === "missing" &&
         (db.notBuilt ? (
@@ -281,17 +281,17 @@ export function MigrateCard({
         ) : (
           <div className="mt-3 flex items-center gap-4 rounded-lg border border-warn/40 bg-warn/10 px-4 py-3 text-sm">
             <p className="min-w-0 flex-1 text-warn">
-              {module} no tiene base de datos en develop: {db.why}. La crea la fase stack de una validación.
+              {module} has no develop database: {db.why}. It is created by the stack phase of a validation.
             </p>
             <Button variant="secondary" className="shrink-0" onClick={validate} disabled={!moduleId}>
-              Validar {module}
+              Validate {module}
             </Button>
           </div>
         ))}
       {env === "develop" && db.state === "validating" && (
         <p className="mt-3 rounded-lg border border-line px-3 py-2 text-sm text-muted">
-          Validando {db.v.module_ids.length ? module : "el proyecto"}
-          {db.v.stage ? ` · ${db.v.stage}` : ""}… Migrar se habilita cuando acabe.
+          Validating {db.v.module_ids.length ? module : "the project"}
+          {db.v.stage ? ` · ${db.v.stage}` : ""}… Migrate is enabled when it finishes.
         </p>
       )}
       {env === "develop" && check && check.status !== "ok" && (
@@ -309,15 +309,15 @@ export function MigrateCard({
       <ErrorText error={dbError} />
       {skip.length > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-muted">Sin migrar:</span>
+          <span className="text-muted">Not migrated:</span>
           {skip.map((t) => (
             <span key={t} className="inline-flex items-center gap-1 rounded bg-elevated px-2 py-0.5 font-mono text-xs">
               {t}
               <button
                 type="button"
                 className="text-muted hover:text-danger"
-                title={`Volver a migrar ${t}`}
-                aria-label={`Volver a migrar ${t}`}
+                title={`Migrate ${t} again`}
+                aria-label={`Migrate ${t} again`}
                 disabled={running}
                 onClick={() => setSkip(skip.filter((x) => x !== t))}
               >
@@ -329,15 +329,15 @@ export function MigrateCard({
       )}
       {drop.length > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-muted">Se quitan las filas sin referencia de:</span>
+          <span className="text-muted">Rows without a reference are removed from:</span>
           {drop.map((r) => (
             <span key={r} className="inline-flex items-center gap-1 rounded bg-elevated px-2 py-0.5 font-mono text-xs">
               {r}
               <button
                 type="button"
                 className="text-muted hover:text-danger"
-                title={`Dejar de quitarlas (las ya quitadas vuelven al migrar otra vez)`}
-                aria-label={`Dejar de quitar las filas sin ${r}`}
+                title={`Stop removing them (the ones already removed come back when migrating again)`}
+                aria-label={`Stop removing the rows without ${r}`}
                 disabled={running}
                 onClick={() => setDrop(drop.filter((x) => x !== r))}
               >
@@ -370,9 +370,9 @@ export function MigrateCard({
   );
 }
 
-/** Lo que hay que hacer cuando el servicio no compila: llevar su código al
- * día (Rules → Plan → Code) o, si ya lo está, pedir el arreglo a la IA; y
- * luego validar de nuevo. */
+/** What to do when the service does not build: bring its code up to date
+ * (Rules → Plan → Code) or, if it already is, ask the AI for a fix; then
+ * validate again. */
 function CodeFix({
   projectId,
   module,
@@ -418,7 +418,7 @@ function CodeFix({
       setAsked(
         await api.createCodePlan(
           moduleId,
-          `${module} no compila en la validación. Corrige el código para que compile con las reglas y el vocabulario actuales, sin cambiar su comportamiento. Errores del build:\n${errors}`,
+          `${module} does not build in the validation. Fix the code so it builds with the current rules and vocabulary, without changing its behavior. Build errors:\n${errors}`,
         ),
       );
     } catch (e) {
@@ -431,14 +431,14 @@ function CodeFix({
   return (
     <div id="migrate-fix" className="mt-3 scroll-mt-4 rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm">
       <p className="font-semibold text-danger">
-        {module} no tiene base de datos en develop: {db.why}.
+        {module} has no develop database: {db.why}.
       </p>
       <p className="mt-1 text-muted">
-        La base de datos la crea la fase stack de la validación, y para llegar a ella {module} tiene que compilar.
+        The database is created by the stack phase of the validation, and to get there {module} has to build.
         {loaded &&
           (upToDate
-            ? " Sus reglas, su plan y su código están al día, así que el fallo está en el código generado."
-            : " Su código no está al día con sus reglas: por eso no compila.")}
+            ? " Its rules, plan and code are up to date, so the failure is in the generated code."
+            : " Its code is not up to date with its rules: that is why it does not build.")}
       </p>
       {loaded && (
         <ol className="mt-3 space-y-2">
@@ -450,19 +450,19 @@ function CodeFix({
               <span className="flex-1">
                 {asked ? (
                   <>
-                    Plan de arreglo pedido.{" "}
+                    Fix plan requested.{" "}
                     <Link to={codeLink} className="text-link hover:underline">
-                      Revísalo y apruébalo en {module}
+                      Review and approve it in {module}
                     </Link>{" "}
-                    y deja que genere el código.
+                    and let it generate the code.
                   </>
                 ) : (
-                  <>Pide a la IA un plan que lo arregle con los errores del build (lo revisas antes de aplicarlo).</>
+                  <>Ask the AI for a plan that fixes it using the build errors (you review it before it is applied).</>
                 )}
               </span>
               {!asked && (
                 <Button className="shrink-0" onClick={askAi} disabled={busy}>
-                  {busy ? "Pidiendo…" : "Pedir el arreglo a la IA"}
+                  {busy ? "Requesting…" : "Ask the AI for a fix"}
                 </Button>
               )}
             </li>
@@ -477,7 +477,7 @@ function CodeFix({
                   {s.state === "done" ? "✓" : i + 1}
                 </span>
                 <span className={`flex-1 ${s.state === "done" ? "text-muted" : ""}`}>
-                  {s.id === "rules" ? "Aprueba las reglas" : s.id === "plan" ? "Planifica y aprueba el plan" : "Genera el código"}
+                  {s.id === "rules" ? "Approve the rules" : s.id === "plan" ? "Plan and approve the plan" : "Generate the code"}
                   <span className="text-muted"> · {s.detail}</span>
                 </span>
                 {s === todo && (
@@ -485,7 +485,7 @@ function CodeFix({
                     to={codeLink}
                     className="inline-flex min-h-9 shrink-0 items-center rounded-lg bg-primary px-4 font-semibold text-white hover:bg-primary-hover"
                   >
-                    Ir a {module} en Code
+                    Go to {module} in Code
                   </Link>
                 )}
               </li>
@@ -496,9 +496,9 @@ function CodeFix({
               {upToDate ? 2 : 4}
             </span>
             <span className="flex-1">
-              Vuelve aquí y valida de nuevo: Migrar se habilita cuando {module} compile.{" "}
+              Come back here and validate again: Migrate is enabled when {module} builds.{" "}
               <Link to={`/p/${projectId}/verifier`} className="text-link hover:underline">
-                Ver los errores
+                See the errors
               </Link>
             </span>
             <Button
@@ -506,9 +506,9 @@ function CodeFix({
               className="shrink-0"
               onClick={onValidate}
               disabled={!upToDate}
-              title={upToDate ? undefined : `Antes, pon al día el código de ${module}: volvería a fallar`}
+              title={upToDate ? undefined : `First bring the code of ${module} up to date: it would fail again`}
             >
-              Validar de nuevo
+              Validate again
             </Button>
           </li>
         </ol>
@@ -536,14 +536,14 @@ function ServiceOutcome({
     outcome.report.databases.some((d) => (d.orphans ?? []).some((o) => o.orphans > 0 && !o.dropped));
   const badge =
     outcome.state === "waiting"
-      ? ["en cola", "bg-elevated text-muted"]
+      ? ["queued", "bg-elevated text-muted"]
       : outcome.state === "running"
-        ? ["migrando…", "bg-primary/15 text-link"]
+        ? ["migrating…", "bg-primary/15 text-link"]
         : outcome.state === "failed" || !outcome.report.ok
-          ? ["con errores", "bg-danger/15 text-danger"]
+          ? ["with errors", "bg-danger/15 text-danger"]
           : pendingOrphans
-            ? ["migrado con avisos", "bg-warn/15 text-warn"]
-            : ["migrado", "bg-ok/15 text-ok"];
+            ? ["migrated with warnings", "bg-warn/15 text-warn"]
+            : ["migrated", "bg-ok/15 text-ok"];
   return (
     <div className="rounded-lg border border-line px-4 py-3">
       <div className="flex items-center gap-2">
@@ -558,35 +558,35 @@ function ServiceOutcome({
               <span className="font-mono">{d.database}</span>
               <span className="text-muted">
                 {" "}
-                · {d.tables} tablas en la copia · {secs(d.ms)}
+                · {d.tables} tables in the copy · {secs(d.ms)}
               </span>
             </p>
             {d.error && <p className="text-danger">{d.error}</p>}
             {d.failed_term && (
               <div className="mt-2 flex items-center gap-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2">
                 <p className="min-w-0 flex-1">
-                  Falló al copiar <span className="font-mono">{d.failed_term}</span> y no se migró nada (el script es
-                  una transacción). Puedes dejar esa tabla sin migrar y copiar el resto.
+                  Copying <span className="font-mono">{d.failed_term}</span> failed and nothing was migrated (the
+                  script is one transaction). You can leave that table out and copy the rest.
                 </p>
                 <Button variant="secondary" className="shrink-0" disabled={busy} onClick={() => onIgnore(d.failed_term!)}>
-                  Ignorar y continuar
+                  Ignore and continue
                 </Button>
               </div>
             )}
             {d.skipped && d.skipped.length > 0 && (
               <p className="text-muted">
-                Sin migrar (ignoradas): <span className="font-mono">{d.skipped.join(", ")}</span>
+                Not migrated (ignored): <span className="font-mono">{d.skipped.join(", ")}</span>
               </p>
             )}
-            {d.warnings && <p className="text-warn">Avisos de pg_restore: {d.warnings}</p>}
+            {d.warnings && <p className="text-warn">pg_restore warnings: {d.warnings}</p>}
             {d.checks.length > 0 && (
               <table className="mt-1 w-full text-left text-xs">
                 <thead className="text-muted">
                   <tr>
-                    <th className="py-1 pr-3 font-medium">Término</th>
-                    <th className="py-1 pr-3 font-medium">Tabla legacy</th>
+                    <th className="py-1 pr-3 font-medium">Term</th>
+                    <th className="py-1 pr-3 font-medium">Legacy table</th>
                     <th className="py-1 pr-3 text-right font-medium">Legacy</th>
-                    <th className="py-1 pr-3 text-right font-medium">Servicio</th>
+                    <th className="py-1 pr-3 text-right font-medium">Service</th>
                     <th className="py-1 font-medium" />
                   </tr>
                 </thead>
@@ -598,7 +598,7 @@ function ServiceOutcome({
                       <td className="py-1 pr-3 text-right">{c.legacy ?? "—"}</td>
                       <td className="py-1 pr-3 text-right">{c.service ?? "—"}</td>
                       <td className={`py-1 ${c.ok ? "text-ok" : "text-danger"}`}>
-                        {c.error ?? (c.ok ? (c.dropped ? `cuadran · ${c.dropped} quitadas por no tener referencia` : "iguales") : "distintas")}
+                        {c.error ?? (c.ok ? (c.dropped ? `match · ${c.dropped} removed for lacking a reference` : "equal") : "different")}
                       </td>
                     </tr>
                   ))}
@@ -620,10 +620,10 @@ function ServiceOutcome({
   );
 }
 
-const fmt = (n: number) => n.toLocaleString("es-ES");
+const fmt = (n: number) => n.toLocaleString("en");
 
-/** Una referencia con filas que apuntan a algo que no está: se migraron sin
- * ella. Se pueden dejar así o quitar del servicio. */
+/** A reference with rows pointing to something that does not exist: they were
+ * migrated without it. They can be kept as is or removed from the service. */
 function Orphans({
   o,
   total,
@@ -637,7 +637,7 @@ function Orphans({
 }) {
   const [kept, setKept] = useState(false);
   const id = `${o.term}.${o.attribute}`;
-  const rows = `${fmt(o.orphans)}${total != null ? ` de ${fmt(total)}` : ""} filas`;
+  const rows = `${fmt(o.orphans)}${total != null ? ` of ${fmt(total)}` : ""} rows`;
 
   if (o.error) {
     return (
@@ -649,31 +649,31 @@ function Orphans({
   if (o.dropped != null) {
     return (
       <p className="mt-2 text-muted">
-        <span className="font-mono">{id}</span>: se quitaron {fmt(o.dropped)} filas del servicio porque apuntaban a{" "}
-        <span className="font-mono">{o.target}</span> que no existe en el legacy.
+        <span className="font-mono">{id}</span>: {fmt(o.dropped)} rows were removed from the service because they
+        pointed to a <span className="font-mono">{o.target}</span> that does not exist in the legacy DB.
       </p>
     );
   }
   if (kept) {
     return (
       <p className="mt-2 text-warn">
-        <span className="font-mono">{id}</span>: {rows} migradas sin {o.target}.
+        <span className="font-mono">{id}</span>: {rows} migrated without {o.target}.
       </p>
     );
   }
   return (
     <div className="mt-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2">
       <p className="text-warn">
-        <span className="font-mono">{id}</span> — {rows} apuntan a {o.target === o.term ? "otra fila" : `un ${o.target}`}{" "}
-        que no existe en el legacy (columna <span className="font-mono">{o.legacy_column}</span>). Se han migrado sin{" "}
-        {o.target} (<span className="font-mono">{o.attribute}</span> vacío).
+        <span className="font-mono">{id}</span> — {rows} point to {o.target === o.term ? "another row" : `a ${o.target}`}{" "}
+        that does not exist in the legacy DB (column <span className="font-mono">{o.legacy_column}</span>). They were
+        migrated without {o.target} (<span className="font-mono">{o.attribute}</span> empty).
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         <Button variant="secondary" disabled={busy} onClick={() => setKept(true)}>
-          Dejarlas así
+          Keep them as is
         </Button>
         <Button variant="danger" disabled={busy} onClick={() => onDrop(id)}>
-          Quitar esas {fmt(o.orphans)} filas
+          Remove those {fmt(o.orphans)} rows
         </Button>
       </div>
     </div>

@@ -1,8 +1,7 @@
-// Analyze en tres pasos: Source (el código legacy, de un zip o de un repo
-// git), Analyze (analizarlo para preparar la codificación) y Code (crear los
-// módulos que propone el análisis). Aquí se decide en qué punto está cada
-// paso; ModuleFlow lo dibuja. Un paso no toca (pending) hasta que el anterior
-// está hecho.
+// Analyze in three steps: Source (the legacy code, from a zip or a git repo),
+// Analyze (analyze it to prepare the coding) and Code (create the modules the
+// analysis proposes). This decides where each step stands; ModuleFlow draws
+// it. A step is not due (pending) until the previous one is done.
 import type { Analysis } from "../api/client";
 import type { Stage } from "./moduleFlow";
 import { shortCommit } from "./format";
@@ -10,21 +9,21 @@ import { shortCommit } from "./format";
 export type AnalyzeStageId = "source" | "analysis" | "code";
 
 export type AnalyzeInput = {
-  /** Carpetas de legacy/ (una por importación). */
+  /** Folders in legacy/ (one per import). */
   imports: string[];
-  /** Repositorios git guardados. */
+  /** Saved git repositories. */
   repos: number;
-  /** Importando un zip o trayendo un repo ahora. */
+  /** Importing a zip or fetching a repo right now. */
   importing: "zip" | "git" | null;
-  /** Último análisis de legacy/ (puede estar en marcha). */
+  /** Latest analysis of legacy/ (may be running). */
   latest: Analysis | null;
-  /** El análisis está en marcha (y su último paso, si hay). */
+  /** The analysis is running (and its latest step, if any). */
   running: boolean;
   progress?: string;
-  /** Propuestas del último análisis terminado, y cuántas ya son módulos. */
+  /** Proposals of the latest finished analysis, and how many are already modules. */
   proposed: number;
   created: number;
-  /** Hay un informe terminado. */
+  /** There is a finished report. */
   hasReport: boolean;
 };
 
@@ -35,33 +34,33 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 function sourceStage(i: AnalyzeInput): Stage<AnalyzeStageId> {
   const base = { id: "source" as const, label: "Source" };
   if (i.importing)
-    return { ...base, state: "running", detail: i.importing === "git" ? "Trayendo el repositorio…" : "Importando el zip…" };
+    return { ...base, state: "running", detail: i.importing === "git" ? "Fetching the repository…" : "Importing the zip…" };
   if (i.imports.length === 0)
-    return { ...base, state: "todo", detail: i.repos > 0 ? "Trae un repositorio" : "Sin código todavía" };
-  return { ...base, state: "done", detail: plural(i.imports.length, "importación", "importaciones") };
+    return { ...base, state: "todo", detail: i.repos > 0 ? "Fetch a repository" : "No code yet" };
+  return { ...base, state: "done", detail: plural(i.imports.length, "import", "imports") };
 }
 
 function analysisStage(i: AnalyzeInput, ready: boolean): Stage<AnalyzeStageId> {
   const base = { id: "analysis" as const, label: "Analyze" };
-  if (i.running) return { ...base, state: "running", detail: i.progress || "Analizando…" };
-  if (!ready) return { ...base, state: "pending", detail: "Tras importar el código" };
-  if (!i.latest) return { ...base, state: "todo", detail: "Sin analizar" };
-  if (i.latest.status === "failed") return { ...base, state: "error", detail: "Falló el análisis" };
+  if (i.running) return { ...base, state: "running", detail: i.progress || "Analyzing…" };
+  if (!ready) return { ...base, state: "pending", detail: "After importing the code" };
+  if (!i.latest) return { ...base, state: "todo", detail: "Not analyzed" };
+  if (i.latest.status === "failed") return { ...base, state: "error", detail: "Analysis failed" };
   if (i.latest.status === "succeeded")
-    return { ...base, state: "done", detail: `Analizado · ${shortCommit(i.latest.commit)}` };
-  return { ...base, state: "running", detail: "En cola…" };
+    return { ...base, state: "done", detail: `Analyzed · ${shortCommit(i.latest.commit)}` };
+  return { ...base, state: "running", detail: "Queued…" };
 }
 
 function codeStage(i: AnalyzeInput, ready: boolean): Stage<AnalyzeStageId> {
   const base = { id: "code" as const, label: "Code" };
-  if (!ready) return { ...base, state: "pending", detail: "Tras analizar" };
+  if (!ready) return { ...base, state: "pending", detail: "After analyzing" };
   if (i.proposed === 0)
-    return { ...base, state: i.hasReport ? "done" : "todo", detail: "Sin módulos propuestos" };
+    return { ...base, state: i.hasReport ? "done" : "todo", detail: "No proposed modules" };
   if (i.created >= i.proposed)
-    return { ...base, state: "done", detail: `${plural(i.created, "módulo creado", "módulos creados")}` };
+    return { ...base, state: "done", detail: `${plural(i.created, "module created", "modules created")}` };
   if (i.created > 0)
-    return { ...base, state: "todo", detail: `${i.created} de ${plural(i.proposed, "módulo", "módulos")} creados` };
-  return { ...base, state: "todo", detail: plural(i.proposed, "módulo propuesto", "módulos propuestos") };
+    return { ...base, state: "todo", detail: `${i.created} of ${plural(i.proposed, "module", "modules")} created` };
+  return { ...base, state: "todo", detail: plural(i.proposed, "proposed module", "proposed modules") };
 }
 
 export function analyzeFlow(i: AnalyzeInput): AnalyzeFlow {

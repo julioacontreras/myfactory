@@ -497,6 +497,8 @@ export const api = {
   setBoardSettings: (id: string, settings: { resolve_in: string; external_path: string }) =>
     request<Board>("PUT", `${p(id)}/board`, settings),
   syncBoard: (id: string) => request<Board>("POST", `${p(id)}/board/sync`),
+  requestRelease: (id: string) =>
+    request<BoardTask>("POST", `${p(id)}/board/release`),
   requeueBoardTask: (id: string, taskId: string) =>
     request<BoardTask>("POST", `${p(id)}/board/tasks/${taskId}/requeue`),
   getBoardTaskLog: (id: string, taskId: string, after = 0) =>

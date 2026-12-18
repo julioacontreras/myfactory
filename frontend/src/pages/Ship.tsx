@@ -1,6 +1,6 @@
-// Ship: genera los ficheros de despliegue de cada módulo (Dockerfile por
-// módulo, Docker Compose, la pasarela de NGINX y el workflow de GitHub
-// Actions) y despliega en el servidor del proyecto.
+// Ship: generates the deployment files of each module (a Dockerfile per
+// module, Docker Compose, the NGINX gateway and the GitHub Actions
+// workflow) and deploys to the project's server.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useOutletContext } from "react-router";
 
@@ -17,10 +17,10 @@ import { MODULE_KIND_LABEL } from "../lib/report";
 
 const ACTIVE = new Set(["queued", "running"]);
 const STATUS: Record<string, { label: string; style: string }> = {
-  queued: { label: "En cola", style: "bg-elevated text-muted" },
-  running: { label: "Generando", style: "bg-violet/20 text-[#c4a1ff]" },
-  succeeded: { label: "Listo", style: "bg-ok/15 text-ok" },
-  failed: { label: "Falló", style: "bg-danger/15 text-danger" },
+  queued: { label: "Queued", style: "bg-elevated text-muted" },
+  running: { label: "Generating", style: "bg-violet/20 text-[#c4a1ff]" },
+  succeeded: { label: "Done", style: "bg-ok/15 text-ok" },
+  failed: { label: "Failed", style: "bg-danger/15 text-danger" },
 };
 
 function FileList({
@@ -40,7 +40,7 @@ function FileList({
           {f}
           {kept && (
             <span className="ml-2 font-sans text-muted">
-              editado a mano: no se toca
+              edited by hand: left untouched
             </span>
           )}
         </li>
@@ -59,28 +59,28 @@ function ModuleRow({ m }: { m: ShipModule }) {
         </span>
         {m.skipped ? (
           <span className="rounded bg-warn/15 px-1.5 py-0.5 text-xs font-medium text-warn">
-            Sin plantilla
+            No template
           </span>
         ) : (
           <>
             <span className="text-xs text-muted">
               {m.ecosystem}
-              {m.framework && ` · ${m.framework}`} · puerto {m.port}
+              {m.framework && ` · ${m.framework}`} · port {m.port}
             </span>
             <span className="text-xs">
               {m.route ? (
                 <>
-                  Público en <span className="font-mono">{m.route}</span>
+                  Public at <span className="font-mono">{m.route}</span>
                 </>
               ) : (
-                <span className="text-muted">Solo red interna</span>
+                <span className="text-muted">Internal network only</span>
               )}
             </span>
           </>
         )}
         {m.used_llm && (
           <span className="rounded bg-violet/20 px-1.5 py-0.5 text-xs font-medium text-[#c4a1ff]">
-            Completado con IA
+            Completed with AI
           </span>
         )}
         <BackingBadges backing={m.backing} />
@@ -125,7 +125,7 @@ export function Ship() {
     load().catch((e: Error) => setError(e.message));
   }, [load]);
 
-  // Pasos de la ejecución en curso; al terminar se recarga.
+  // Steps of the running job; reloads when it finishes.
   const progress = useMemo(
     () =>
       latest
@@ -160,11 +160,11 @@ export function Ship() {
     <>
       <PageHeader
         title="Ship"
-        description="Ficheros de despliegue de cada módulo (Dockerfile, Docker Compose, NGINX y GitHub Actions) y despliegue en tu servidor."
+        description="Deployment files for each module (Dockerfile, Docker Compose, NGINX and GitHub Actions) and deployment to your server."
       />
       <div className="space-y-6">
         <Card
-          title="Ficheros de despliegue"
+          title="Deployment files"
           actions={
             <div className="flex items-center gap-3">
               {status && (
@@ -179,41 +179,41 @@ export function Ship() {
                 disabled={running || modules.length === 0}
               >
                 {running
-                  ? "Generando…"
+                  ? "Generating…"
                   : latest
-                    ? "Generar de nuevo"
-                    : "Generar"}
+                    ? "Generate again"
+                    : "Generate"}
               </Button>
             </div>
           }
         >
           <p className="text-sm text-muted">
-            Cada módulo recibe un Dockerfile según su tipo y su ecosistema: un
-            frontend se compila y lo sirve NGINX; una API y un servicio interno
-            arrancan su servidor. Un Docker Compose junta todos los módulos
-            detrás de una pasarela que publica los frontends y las APIs; los
-            servicios internos quedan en la red interna. Si editas un fichero
-            generado y borras su primera línea, no se vuelve a tocar.
+            Each module gets a Dockerfile based on its kind and ecosystem: a
+            frontend is built and served by NGINX; an API and an internal
+            service start their server. A Docker Compose puts all modules
+            behind a gateway that publishes the frontends and the APIs;
+            internal services stay on the internal network. If you edit a
+            generated file and delete its first line, it is no longer touched.
           </p>
           {modules.length === 0 && (
             <p className="mt-3 text-sm">
-              El proyecto no tiene módulos.{" "}
+              The project has no modules.{" "}
               <Link to="../modules" className="text-link hover:underline">
-                Crea uno
+                Create one
               </Link>{" "}
-              primero.
+              first.
             </p>
           )}
           <ErrorText error={error} />
           {latest?.status === "failed" && (
             <p className="mt-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
-              {latest.error || "La generación falló."}
+              {latest.error || "Generation failed."}
             </p>
           )}
           {running && (
             <ol className="mt-4 space-y-1 text-sm">
               {progress.length === 0 && (
-                <li className="text-muted">En cola…</li>
+                <li className="text-muted">Queued…</li>
               )}
               {progress.map((s, i) => {
                 const current = i === progress.length - 1;
@@ -233,7 +233,7 @@ export function Ship() {
         {latest?.status === "succeeded" && (
           <>
             <Card
-              title="Módulos"
+              title="Modules"
               actions={
                 <span className="text-xs text-muted">
                   {formatDate(latest.finished_at)} · commit{" "}
@@ -242,7 +242,7 @@ export function Ship() {
                   </span>
                   {formatTokenUse(latest) && ` · ${formatTokenUse(latest)}`} ·{" "}
                   <Link to="../code" className="text-link hover:underline">
-                    ver en Code
+                    view in Code
                   </Link>
                 </span>
               }
@@ -253,18 +253,18 @@ export function Ship() {
                 ))}
               </ul>
             </Card>
-            <Card title="Docker Compose del proyecto">
+            <Card title="Project Docker Compose">
               {latest.files.length === 0 ? (
                 <p className="text-sm text-muted">
-                  Ningún módulo tiene plantilla: no hay Compose ni workflow.
+                  No module has a template: there is no Compose or workflow.
                 </p>
               ) : (
                 <>
                   <p className="text-sm text-muted">
-                    <span className="font-mono">deploy/compose.yaml</span> junta
-                    el <span className="font-mono">compose.yaml</span> de cada
-                    módulo (con sus servicios de apoyo, solo suyos) y la
-                    pasarela, en la red común{" "}
+                    <span className="font-mono">deploy/compose.yaml</span> combines
+                    the <span className="font-mono">compose.yaml</span> of each
+                    module (with its own backing services) and the
+                    gateway, on the shared network{" "}
                     <span className="font-mono">
                       {projectSlug(project.name)}-net
                     </span>
@@ -273,10 +273,10 @@ export function Ship() {
                   <table className="mt-3 w-full text-left text-sm">
                     <thead className="text-xs text-muted">
                       <tr>
-                        <th className="py-1">Servicio</th>
-                        <th>Imagen</th>
-                        <th>De</th>
-                        <th>Detalle</th>
+                        <th className="py-1">Service</th>
+                        <th>Image</th>
+                        <th>From</th>
+                        <th>Detail</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line/60">
@@ -291,7 +291,7 @@ export function Ship() {
                             {c.service}
                           </td>
                           <td className="font-mono text-xs">{c.image}</td>
-                          <td className="text-xs">{c.module || "proyecto"}</td>
+                          <td className="text-xs">{c.module || "project"}</td>
                           <td className="text-xs text-muted">{c.detail}</td>
                         </tr>
                       ))}
@@ -301,16 +301,16 @@ export function Ship() {
                     <FileList files={latest.files} />
                   </div>
                   <p className="mt-3 text-xs text-muted">
-                    Para probarlo todo en local, desde la raíz del repositorio:
-                    una vez{" "}
+                    To try it all locally, from the repository root:
+                    once{" "}
                     <span className="font-mono">
                       docker network create {projectSlug(project.name)}-net
                     </span>
-                    , y luego{" "}
+                    , then{" "}
                     <span className="font-mono">
                       docker compose -f deploy/compose.yaml up --build
                     </span>
-                    ; abre{" "}
+                    ; open{" "}
                     <span className="font-mono">http://localhost:8080</span>.
                   </p>
                 </>

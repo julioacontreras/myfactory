@@ -1,5 +1,5 @@
-// Dónde se va el tiempo: una fila por paso, con una barra de su parte del
-// total. El paso que más tarda se marca.
+// Where the time goes: one row per step, with a bar for its share of the
+// total. The slowest step is highlighted.
 import { formatSpan, type Timings } from "../lib/timings";
 
 export function TimingsTable({ timings }: { timings: Timings }) {
@@ -9,21 +9,21 @@ export function TimingsTable({ timings }: { timings: Timings }) {
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-xs text-muted">
-            <th className="py-1 pr-3 font-normal">Paso</th>
-            <th className="py-1 pr-3 text-right font-normal">Tiempo</th>
-            <th className="w-1/3 py-1 pr-3 font-normal">Parte del total</th>
+            <th className="py-1 pr-3 font-normal">Step</th>
+            <th className="py-1 pr-3 text-right font-normal">Time</th>
+            <th className="w-1/3 py-1 pr-3 font-normal">Share of total</th>
             {model && (
               <>
-                <th className="py-1 pr-3 text-right font-normal" title="Sumando las llamadas que van a la vez">
-                  Modelo
+                <th className="py-1 pr-3 text-right font-normal" title="Adding up concurrent calls">
+                  Model
                 </th>
-                <th className="py-1 pr-3 text-right font-normal">Llamadas</th>
-                <th className="py-1 pr-3 text-right font-normal">Tokens escritos</th>
-                <th className="py-1 pr-3 text-right font-normal" title="Tokens escritos por segundo de modelo">
+                <th className="py-1 pr-3 text-right font-normal">Calls</th>
+                <th className="py-1 pr-3 text-right font-normal">Output tokens</th>
+                <th className="py-1 pr-3 text-right font-normal" title="Output tokens per model second">
                   Tokens/s
                 </th>
-                <th className="py-1 text-right font-normal" title="Reintentos y tiempo perdido en fallos y esperas">
-                  Perdido
+                <th className="py-1 text-right font-normal" title="Retries and time lost to failures and waits">
+                  Lost
                 </th>
               </>
             )}
@@ -36,7 +36,7 @@ export function TimingsTable({ timings }: { timings: Timings }) {
               <tr key={r.name} className="border-t border-line">
                 <td className={`py-1.5 pr-3 ${slowest ? "font-semibold" : ""}`}>
                   {r.name}
-                  {slowest && <span className="ml-2 rounded bg-warn/15 px-1.5 py-0.5 text-xs text-warn">el más lento</span>}
+                  {slowest && <span className="ml-2 rounded bg-warn/15 px-1.5 py-0.5 text-xs text-warn">slowest</span>}
                 </td>
                 <td className="py-1.5 pr-3 text-right tabular-nums">{formatSpan(r.seconds)}</td>
                 <td className="py-1.5 pr-3">
@@ -57,12 +57,12 @@ export function TimingsTable({ timings }: { timings: Timings }) {
                     </td>
                     <td className="py-1.5 pr-3 text-right tabular-nums text-muted">{r.calls || "—"}</td>
                     <td className="py-1.5 pr-3 text-right tabular-nums text-muted">
-                      {r.outputTokens ? r.outputTokens.toLocaleString("es") : "—"}
+                      {r.outputTokens ? r.outputTokens.toLocaleString("en") : "—"}
                     </td>
                     <td className="py-1.5 pr-3 text-right tabular-nums text-muted">{r.tokensPerSecond ?? "—"}</td>
                     <td className={`py-1.5 text-right tabular-nums ${r.lostSeconds ? "text-danger" : "text-muted"}`}>
                       {r.retries || r.lostSeconds
-                        ? `${formatSpan(r.lostSeconds ?? 0)} (${r.retries} reintento${r.retries === 1 ? "" : "s"})`
+                        ? `${formatSpan(r.lostSeconds ?? 0)} (${r.retries} ${r.retries === 1 ? "retry" : "retries"})`
                         : "—"}
                     </td>
                   </>
@@ -79,8 +79,8 @@ export function TimingsTable({ timings }: { timings: Timings }) {
       </table>
       {model && (
         <p className="mt-2 text-xs text-muted">
-          «Modelo» suma las llamadas que van a la vez: si es mayor que el tiempo, ese paso se hizo en paralelo. El
-          modelo tarda sobre todo por lo que escribe (tokens escritos).
+          "Model" adds up concurrent calls: if it is larger than the time, that step ran in parallel. The model
+          spends most of its time on what it writes (output tokens).
         </p>
       )}
     </div>

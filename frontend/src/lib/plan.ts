@@ -1,45 +1,45 @@
-// Utilidades de la generación de código (planes y tareas de myfactory-code).
+// Code generation helpers (myfactory-code plans and tasks).
 import type { CodeTask } from "../api/client";
 
 export const TASK_STATUS: Record<string, { label: string; style: string }> = {
-  proposed: { label: "Propuesta", style: "bg-elevated text-fg/80" },
-  queued: { label: "En cola", style: "bg-link/15 text-link" },
-  running: { label: "Programando", style: "bg-violet/20 text-[#c4a1ff]" },
-  verifying: { label: "Verificando", style: "bg-violet/20 text-[#c4a1ff]" },
-  integrated: { label: "Integrada", style: "bg-ok/15 text-ok" },
-  blocked: { label: "Bloqueada", style: "bg-warn/15 text-warn" },
-  failed: { label: "Fallida", style: "bg-danger/15 text-danger" },
-  cancelled: { label: "Cancelada", style: "bg-elevated text-muted" },
-  skipped: { label: "Omitida", style: "bg-elevated text-muted" },
-  split: { label: "Quebrada", style: "bg-elevated text-muted" },
-  awaiting_review: { label: "Espera tu revisión", style: "bg-warn/15 text-warn" },
+  proposed: { label: "Proposed", style: "bg-elevated text-fg/80" },
+  queued: { label: "Queued", style: "bg-link/15 text-link" },
+  running: { label: "Coding", style: "bg-violet/20 text-[#c4a1ff]" },
+  verifying: { label: "Verifying", style: "bg-violet/20 text-[#c4a1ff]" },
+  integrated: { label: "Integrated", style: "bg-ok/15 text-ok" },
+  blocked: { label: "Blocked", style: "bg-warn/15 text-warn" },
+  failed: { label: "Failed", style: "bg-danger/15 text-danger" },
+  cancelled: { label: "Cancelled", style: "bg-elevated text-muted" },
+  skipped: { label: "Skipped", style: "bg-elevated text-muted" },
+  split: { label: "Split", style: "bg-elevated text-muted" },
+  awaiting_review: { label: "Awaiting your review", style: "bg-warn/15 text-warn" },
 };
 
 export const PLAN_STATUS: Record<string, { label: string; style: string }> = {
-  planning: { label: "Planificando", style: "bg-violet/20 text-[#c4a1ff]" },
-  proposed: { label: "Pendiente de aprobación", style: "bg-warn/15 text-warn" },
-  running: { label: "Generando código", style: "bg-link/15 text-link" },
-  paused: { label: "Pausado", style: "bg-warn/15 text-warn" },
-  done: { label: "Terminado", style: "bg-ok/15 text-ok" },
-  failed: { label: "Fallido", style: "bg-danger/15 text-danger" },
+  planning: { label: "Planning", style: "bg-violet/20 text-[#c4a1ff]" },
+  proposed: { label: "Awaiting approval", style: "bg-warn/15 text-warn" },
+  running: { label: "Generating code", style: "bg-link/15 text-link" },
+  paused: { label: "Paused", style: "bg-warn/15 text-warn" },
+  done: { label: "Finished", style: "bg-ok/15 text-ok" },
+  failed: { label: "Failed", style: "bg-danger/15 text-danger" },
 };
 
-export const COMPLEXITY_LABEL: Record<string, string> = { low: "Baja", medium: "Media", high: "Alta" };
+export const COMPLEXITY_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High" };
 
 export const canRetry = (t: CodeTask) => ["blocked", "failed", "cancelled"].includes(t.status);
-/** Sus ciclos se cambian ya (las propuestas, al aprobar; las terminadas, no). */
+/** Its cycles can be changed now (proposed ones on approval; finished ones, never). */
 export const canSetCycles = (t: CodeTask) => !t.split_requested && !["proposed", "integrated", "split"].includes(t.status);
-/** Se puede elegir el modelo con el que se programa (hasta que termina). */
+/** The coding model can be chosen (until it finishes). */
 export const canSetProfile = (t: CodeTask) => !t.split_requested && !["integrated", "split"].includes(t.status);
 export const canCancel = (t: CodeTask) => ["queued", "running", "verifying"].includes(t.status);
 
-/** Se puede quebrar en subtareas: no integrada, ni quebrada, ni quebrándose. */
+/** Can be split into subtasks: not integrated, not split, not being split. */
 export const canSplit = (t: CodeTask) => !t.split_requested && !["integrated", "split"].includes(t.status);
 
-/** Estados que no cuentan en el total del plan (las quebradas las sustituyen sus subtareas). */
+/** States that do not count in the plan total (split tasks are replaced by their subtasks). */
 export const NOT_COUNTED = new Set(["skipped", "split"]);
 
-/** Tareas en orden de lista: cada subtarea justo después de la tarea de la que sale. */
+/** Tasks in list order: each subtask right after the task it comes from. */
 export function orderTasks(tasks: CodeTask[]): CodeTask[] {
   const seqs = new Set(tasks.map((t) => t.seq));
   const children = new Map<number, CodeTask[]>();
@@ -57,19 +57,19 @@ export function orderTasks(tasks: CodeTask[]): CodeTask[] {
   return out;
 }
 
-/** Se puede empezar suelta: no se aprobó (omitida) en un plan ya aprobado. */
+/** Can be started on its own: it was not approved (skipped) in an already approved plan. */
 export const canStart = (t: CodeTask) => t.status === "skipped";
 
-/** Dependencias que impiden empezarla: las que no están integradas ni en marcha. */
+/** Dependencies that prevent starting it: those neither integrated nor running. */
 export function startBlockedBy(task: CodeTask, tasks: CodeTask[]): number[] {
   const started = new Set(["integrated", "queued", "running", "verifying"]);
   return task.depends_on.filter((d) => !started.has(tasks.find((t) => t.seq === d)?.status ?? ""));
 }
 
 /**
- * Cambia la selección de una tarea propuesta respetando las dependencias:
- * al marcarla se marcan las tareas de las que depende; al desmarcarla, las
- * que dependen de ella.
+ * Toggles the selection of a proposed task respecting dependencies: checking
+ * it checks the tasks it depends on; unchecking it unchecks the tasks that
+ * depend on it.
  */
 export function toggleSelection(tasks: CodeTask[], selected: Set<number>, seq: number): Set<number> {
   const next = new Set(selected);
@@ -81,7 +81,7 @@ export function toggleSelection(tasks: CodeTask[], selected: Set<number>, seq: n
     };
     unselect(seq);
   } else {
-    // Las dependencias integradas ya están hechas: no hace falta elegirlas.
+    // Integrated dependencies are already done: no need to select them.
     const select = (s: number) => {
       next.add(s);
       for (const d of bySeq.get(s)?.depends_on ?? [])
@@ -92,16 +92,16 @@ export function toggleSelection(tasks: CodeTask[], selected: Set<number>, seq: n
   return next;
 }
 
-/** Tareas que se pueden aprobar (las pendientes: tras parar un plan, no las integradas). */
+/** Tasks that can be approved (pending ones: after stopping a plan, not the integrated ones). */
 export const approvable = (tasks: CodeTask[]) => tasks.filter((t) => t.status === "proposed");
 
-/** Se puede parar el plan y volver a elegir: en marcha o pausado, o terminado con tareas sin integrar. */
+/** The plan can be stopped and re-chosen: running or paused, or finished with non-integrated tasks. */
 export function canStop(plan: { status: string; tasks: CodeTask[] }): boolean {
   if (plan.status === "running" || plan.status === "paused") return true;
   return plan.status === "done" && plan.tasks.some((t) => ["skipped", "blocked", "failed", "cancelled"].includes(t.status));
 }
 
-/** Tareas de las que espera una tarea en cola (dependencias sin integrar). */
+/** Tasks a queued task waits on (non-integrated dependencies). */
 export function waitingOn(task: CodeTask, tasks: CodeTask[]): number[] {
   if (task.status !== "queued") return [];
   return task.depends_on.filter((d) => tasks.find((t) => t.seq === d)?.status !== "integrated");

@@ -1,10 +1,10 @@
-// Claves y etiquetas comunes del área de migración.
+// Shared keys and labels for the migration area.
 
-/** Una tabla legacy enlazada: su BD y su id (`public.users`). */
+/** A linked legacy table: its DB and its id (`public.users`). */
 export type LinkPair = { db: string; table: string };
 
-/** Clave de `db.tabla` (en un select y en listas). */
+/** Key for `db.table` (in a select and in lists). */
 export const legacyKey = (db: string, table: string) => `${db}|${table}`;
 
-const CONFIDENCE: Record<string, string> = { high: "alta", medium: "media", low: "baja" };
+const CONFIDENCE: Record<string, string> = { high: "high", medium: "medium", low: "low" };
 export const confidenceLabel = (c: string) => CONFIDENCE[c] ?? c;

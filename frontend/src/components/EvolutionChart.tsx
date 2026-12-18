@@ -1,17 +1,17 @@
-// Evolución del Student: el benchmark de cada versión, de la más antigua a la
-// más nueva. Dos líneas en la misma escala (% de los casos): cuántos compilan
-// y cuántos pasan todo (build, tests y test por regla). La tabla de versiones
-// de debajo tiene los mismos números.
+// Student evolution: the benchmark of each version, from oldest to
+// newest. Two lines on the same scale (% of cases): how many compile
+// and how many pass everything (build, tests and per-rule test). The versions table
+// below has the same numbers.
 import { useCallback, useRef, useState } from "react";
 
 import type { EvolutionPoint } from "../lib/distill";
 
-// Paleta categórica (pasos oscuros), validada sobre la superficie #151d30.
-// Se dibujan en este orden: «Pasan» encima y con el punto más pequeño, para
-// que se vean las dos cuando coinciden (todo lo que compila pasa).
+// Categorical palette (dark steps), validated on the #151d30 surface.
+// Drawn in this order: "Pass" on top and with the smaller dot, so
+// both are visible when they overlap (everything that compiles passes).
 const SERIES = [
-  { key: "compiledPct", label: "Compilan", color: "#e76624", r: 7, count: (p: EvolutionPoint) => p.compiled },
-  { key: "passedPct", label: "Pasan", color: "#338ced", r: 4, count: (p: EvolutionPoint) => p.passed },
+  { key: "compiledPct", label: "Compile", color: "#e76624", r: 7, count: (p: EvolutionPoint) => p.compiled },
+  { key: "passedPct", label: "Pass", color: "#338ced", r: 4, count: (p: EvolutionPoint) => p.passed },
 ] as const;
 
 const H = 220;
@@ -20,8 +20,8 @@ const TICKS = [0, 25, 50, 75, 100];
 
 export function EvolutionChart({ points }: { points: EvolutionPoint[] }) {
   const [hover, setHover] = useState<number | null>(null);
-  // El ancho real de la tarjeta: el SVG no se escala y el texto mide lo mismo
-  // que el resto de la página.
+  // The real width of the card: the SVG is not scaled and the text has the same size
+  // as the rest of the page.
   const [W, setW] = useState(640);
   const box = useRef<ResizeObserver | null>(null);
   const measure = useCallback((el: HTMLDivElement | null) => {
@@ -31,7 +31,7 @@ export function EvolutionChart({ points }: { points: EvolutionPoint[] }) {
     box.current.observe(el);
   }, []);
   if (points.length === 0) {
-    return <p className="text-sm text-muted">Aún no hay versiones con benchmark.</p>;
+    return <p className="text-sm text-muted">No versions with a benchmark yet.</p>;
   }
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
@@ -50,7 +50,7 @@ export function EvolutionChart({ points }: { points: EvolutionPoint[] }) {
             {s.label}
           </span>
         ))}
-        <span>% de los casos del benchmark</span>
+        <span>% of benchmark cases</span>
       </div>
       <div className="relative" ref={measure}>
         <svg
@@ -58,8 +58,8 @@ export function EvolutionChart({ points }: { points: EvolutionPoint[] }) {
           height={H}
           className="block"
           role="img"
-          aria-label={`Evolución del benchmark: ${points
-            .map((q) => `${q.version} pasan ${q.passed} de ${q.cases}`)
+          aria-label={`Benchmark evolution: ${points
+            .map((q) => `${q.version} passes ${q.passed} of ${q.cases}`)
             .join(", ")}`}
           onMouseLeave={() => setHover(null)}
         >
@@ -77,7 +77,7 @@ export function EvolutionChart({ points }: { points: EvolutionPoint[] }) {
                 {q.version}
               </text>
               <text x={x(i)} y={H - PAD.bottom + 29} textAnchor="middle" fontSize={11} fill="#94a3b8">
-                {q.active ? "activa" : q.trained ? "" : "base"}
+                {q.active ? "active" : q.trained ? "" : "base"}
               </text>
             </g>
           ))}
@@ -139,8 +139,8 @@ export function EvolutionChart({ points }: { points: EvolutionPoint[] }) {
             <div className="mb-1 font-mono font-semibold">
               {p.version}
               <span className="ml-2 font-sans font-normal text-muted">
-                {p.active ? "activa · " : ""}
-                {p.trained ? "entrenada" : "modelo base"}
+                {p.active ? "active · " : ""}
+                {p.trained ? "trained" : "base model"}
               </span>
             </div>
             {[...SERIES].reverse().map((s) => (
@@ -148,7 +148,7 @@ export function EvolutionChart({ points }: { points: EvolutionPoint[] }) {
                 <span className="inline-block h-2 w-2 rounded-full" style={{ background: s.color }} />
                 <span className="text-muted">{s.label}</span>
                 <span className="ml-auto tabular-nums">
-                  {s.count(p)} de {p.cases} ({Math.round(p[s.key])} %)
+                  {s.count(p)} of {p.cases} ({Math.round(p[s.key])} %)
                 </span>
               </div>
             ))}

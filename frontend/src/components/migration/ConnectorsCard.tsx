@@ -1,6 +1,6 @@
-// Conectores: las bases de datos legacy y la del servicio elegido. La URL se
-// guarda cifrada en myfactory-memory y no vuelve: aquí solo se ve
-// usuario@host:puerto/bd. Un conector legacy se lee al guardarlo.
+// Connectors: the legacy databases and the one of the chosen service. The URL
+// is stored encrypted in myfactory-memory and never comes back: only
+// user@host:port/db is shown here. A legacy connector is read when saved.
 import { useState } from "react";
 
 import { api, type Analysis, type Connector } from "../../api/client";
@@ -10,7 +10,8 @@ import { Button, Card, ErrorText, inputClass } from "../ui";
 
 const URL_OK = /^postgres(ql)?:\/\//;
 
-/** La URL que da ship a la BD de un módulo en su compose (para empezar). */
+/** The URL ship gives a module's DB in its compose (to start with). The
+ * password must match the backend's default (`POSTGRES_DEFAULT_PASSWORD`). */
 export function serviceUrlHint(module: string): string {
   return `postgres://postgres:cambia-esta-clave@${module}-db:5432/${module.replace(/-/g, "_")}`;
 }
@@ -23,7 +24,7 @@ function Status({ c }: { c: Connector }) {
       </span>
     );
   if (c.last_ok_at) return <span className="text-ok">ok · {formatDate(c.last_ok_at)}</span>;
-  return <span className="text-muted">sin probar</span>;
+  return <span className="text-muted">not tested</span>;
 }
 
 function Row({
@@ -68,7 +69,7 @@ function Row({
               c.kind === "legacy" ? "bg-warn/15 text-warn" : "bg-primary/15 text-primary"
             }`}
           >
-            {c.kind === "legacy" ? "legacy" : `servicio ${c.module}`}
+            {c.kind === "legacy" ? "legacy" : `service ${c.module}`}
           </span>
         </div>
         <div className="min-w-0 truncate">
@@ -81,7 +82,7 @@ function Row({
             disabled={busy !== null}
             onClick={() => run("test", () => api.testConnector(projectId, c.name))}
           >
-            {busy === "test" ? "Probando…" : "Probar"}
+            {busy === "test" ? "Testing…" : "Test"}
           </Button>
           {c.kind === "legacy" && (
             <Button
@@ -91,37 +92,37 @@ function Row({
                 run("refresh", () => api.refreshConnector(projectId, c.name).then(saved))
               }
             >
-              {busy === "refresh" ? "Leyendo…" : "Releer schema"}
+              {busy === "refresh" ? "Reading…" : "Reread schema"}
             </Button>
           )}
           {c.kind === "legacy" && (
             <Button
               variant="secondary"
-              title="pg_dump de la base de datos: la copia con datos que usan Migrar y la validación"
+              title="pg_dump of the database: the data copy used by Migrate and validation"
               disabled={busy !== null}
               onClick={() =>
                 run("snapshot", async () => {
                   const d = await api.snapshotConnector(projectId, c.name);
-                  setNote(`Copia con datos guardada: ${(d.dump_bytes / 1024 / 1024).toFixed(1)} MiB.`);
+                  setNote(`Data copy saved: ${(d.dump_bytes / 1024 / 1024).toFixed(1)} MiB.`);
                 })
               }
             >
-              {busy === "snapshot" ? "Copiando…" : "Guardar copia con datos"}
+              {busy === "snapshot" ? "Copying…" : "Save data copy"}
             </Button>
           )}
           <Button variant="secondary" disabled={busy !== null} onClick={() => setEditing((e) => !e)}>
-            Cambiar URL
+            Change URL
           </Button>
           <Button
             variant="secondary"
             disabled={busy !== null}
             onClick={() =>
               window.confirm(
-                `¿Borrar el conector ${c.name}? La base de datos leída y su enlace se quedan.`,
+                `Delete connector ${c.name}? The database that was read and its link are kept.`,
               ) && run("delete", () => api.deleteConnector(projectId, c.name))
             }
           >
-            Borrar
+            Delete
           </Button>
         </div>
       </div>
@@ -130,9 +131,9 @@ function Row({
           <input
             type="password"
             autoComplete="off"
-            aria-label={`Nueva URL de ${c.name}`}
+            aria-label={`New URL for ${c.name}`}
             className={`${inputClass} font-mono`}
-            placeholder="postgres://usuario:clave@host:5432/bd"
+            placeholder="postgres://user:password@host:5432/db"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
           />
@@ -152,7 +153,7 @@ function Row({
               })
             }
           >
-            Guardar
+            Save
           </Button>
         </div>
       )}
@@ -201,7 +202,7 @@ export function ConnectorsCard({
       });
       setUrl("");
       setName("");
-      if (r.connector.last_error) setError(`Guardado, pero no se pudo leer: ${r.connector.last_error}`);
+      if (r.connector.last_error) setError(`Saved, but it could not be read: ${r.connector.last_error}`);
       if (r.analysis) onImported(r.connector.name, r.analysis);
       onChanged();
     } catch (e) {
@@ -211,16 +212,16 @@ export function ConnectorsCard({
     }
   };
   return (
-    <Card title="Conectores">
+    <Card title="Connectors">
       <p className="mb-3 text-sm text-muted">
-        Las bases de datos legacy de las que salen los datos y la del servicio{" "}
-        <span className="font-mono">{module}</span>. La URL se guarda cifrada y no
-        se vuelve a enseñar. Una legacy se lee al guardarla (solo lectura; mejor
-        con un usuario de solo lectura). Desde los contenedores, el equipo local
-        es <span className="font-mono">host.docker.internal</span>.
+        The legacy databases the data comes from, and the database of the service{" "}
+        <span className="font-mono">{module}</span>. The URL is stored encrypted and
+        never shown again. A legacy database is read when saved (read only; ideally
+        with a read-only user). From the containers, the local machine
+        is <span className="font-mono">host.docker.internal</span>.
       </p>
       {shown.length === 0 ? (
-        <p className="text-sm text-muted">Aún no hay conectores.</p>
+        <p className="text-sm text-muted">No connectors yet.</p>
       ) : (
         <ul className="divide-y divide-line/60">
           {shown.map((c) => (
@@ -230,20 +231,20 @@ export function ConnectorsCard({
       )}
       <div className="mt-4 grid items-start gap-3 border-t border-line/60 pt-4 sm:grid-cols-[9rem_12rem_1fr_auto]">
         <select
-          aria-label="Tipo de conector"
+          aria-label="Connector type"
           className={inputClass}
           value={kind}
           onChange={(e) => setKind(e.target.value as "legacy" | "service")}
         >
           <option value="legacy">legacy</option>
           <option value="service" disabled={!!own}>
-            servicio {module}
+            service {module}
           </option>
         </select>
         <input
-          aria-label="Nombre del conector"
+          aria-label="Connector name"
           className={`${inputClass} font-mono`}
-          placeholder={kind === "service" ? serviceName : "nombre de la BD"}
+          placeholder={kind === "service" ? serviceName : "DB name"}
           value={name}
           maxLength={40}
           onChange={(e) => setName(e.target.value.toLowerCase())}
@@ -251,14 +252,14 @@ export function ConnectorsCard({
         <input
           type="password"
           autoComplete="off"
-          aria-label="URL del conector"
+          aria-label="Connector URL"
           className={`${inputClass} font-mono`}
-          placeholder={kind === "service" ? serviceUrlHint(module) : "postgres://usuario:clave@host:5432/bd"}
+          placeholder={kind === "service" ? serviceUrlHint(module) : "postgres://user:password@host:5432/db"}
           value={url}
           onChange={(e) => setUrl(e.target.value)}
         />
         <Button onClick={add} disabled={!ok || busy}>
-          {busy ? "Guardando…" : "Añadir"}
+          {busy ? "Saving…" : "Add"}
         </Button>
       </div>
       <ErrorText error={error} />

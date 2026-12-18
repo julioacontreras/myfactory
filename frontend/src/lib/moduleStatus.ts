@@ -1,5 +1,5 @@
-// Estado de un módulo mientras se crea: sale de la última escritura de sus
-// reglas (myfactory-analyzer). Lo calcula la API en el listado de módulos.
+// State of a module while it is being created: it comes from the latest write
+// of its rules (myfactory-analyzer). The API computes it in the module list.
 
 export type ModuleStatus = "new" | "processing" | "done" | "stopped" | "failed" | "imported";
 
@@ -8,45 +8,45 @@ export const MODULE_STATUS: Record<
   { label: string; style: string; help: string }
 > = {
   new: {
-    label: "Nuevo",
+    label: "New",
     style: "bg-elevated text-muted",
-    help: "Sus reglas aún no se han escrito",
+    help: "Its rules have not been written yet",
   },
   processing: {
-    label: "Procesando",
+    label: "Processing",
     style: "bg-primary/15 text-link",
-    help: "Se están escribiendo sus reglas",
+    help: "Its rules are being written",
   },
   done: {
-    label: "Listo",
+    label: "Ready",
     style: "bg-ok/15 text-ok",
-    help: "Sus reglas están escritas: revísalas y apruébalas para generar",
+    help: "Its rules are written: review and approve them to generate",
   },
   stopped: {
-    label: "Parado",
+    label: "Stopped",
     style: "bg-warn/15 text-warn",
-    help: "Se paró la escritura de sus reglas: puedes lanzarla de nuevo",
+    help: "Writing its rules was stopped: you can start it again",
   },
   failed: {
     label: "Error",
     style: "bg-danger/15 text-danger",
-    help: "La escritura de sus reglas falló",
+    help: "Writing its rules failed",
   },
   imported: {
-    label: "Importado",
+    label: "Imported",
     style: "bg-ok/15 text-ok",
-    help: "Conserva el código de su legacy, sin migrar: solo se prepara su despliegue",
+    help: "Keeps its legacy code, not migrated: only its deployment is prepared",
   },
 };
 
-/** El estado que manda la API, o `null` si no lo sabe (el analizador no respondió). */
+/** The state the API sends, or `null` if unknown (the analyzer did not answer). */
 export function moduleStatus(
   status: string | null | undefined,
 ): ModuleStatus | null {
   return status && status in MODULE_STATUS ? (status as ModuleStatus) : null;
 }
 
-/** Hay algún módulo procesándose: la lista se refresca sola. */
+/** Some module is processing: the list refreshes itself. */
 export function anyProcessing(modules: { status?: string | null }[]): boolean {
   return modules.some((m) => m.status === "processing");
 }

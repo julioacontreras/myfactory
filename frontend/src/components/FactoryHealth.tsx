@@ -1,6 +1,6 @@
-// Franja de «salud de la fábrica»: solo aparece si hay alguna alarma (tareas
-// paradas por la máquina, esperas largas, disco o memoria justos). Con un
-// aviso de memoria ofrece liberarla.
+// "Factory health" strip: only shown if there is an alert (tasks
+// stopped by the machine, long waits, low disk or memory). With a
+// memory warning it offers to free it.
 import { useCallback, useEffect, useState } from "react";
 
 import { api, type FactoryHealth as Health } from "../api/client";
@@ -8,7 +8,7 @@ import { formatDate } from "../lib/format";
 import { buildMemoryLine, healthAlerts, offersFreeMemory } from "../lib/factoryHealth";
 import { Button } from "./ui";
 
-/** Cada cuánto se vuelve a pedir la salud. */
+/** How often health is requested again. */
 const POLL_MS = 30_000;
 
 export function FactoryHealth({ active }: { active: boolean }) {
@@ -20,7 +20,7 @@ export function FactoryHealth({ active }: { active: boolean }) {
       api
         .getFactoryHealth()
         .then((h) => live() && setHealth(h))
-        // Sin salud no se avisa de nada: no tapa el plan con un error más.
+        // Without health nothing is reported: don't cover the plan with one more error.
         .catch(() => live() && setHealth(null)),
     [],
   );
@@ -59,15 +59,15 @@ export function FactoryHealth({ active }: { active: boolean }) {
       }`}
     >
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-xs text-muted">Salud de la fábrica</span>
+        <span className="text-xs text-muted">Factory health</span>
         {offersFreeMemory(alerts) && (
           <Button
             variant="secondary"
             onClick={() => void freeMemory()}
             disabled={freeing}
-            title="Para los contenedores de build que siguen vivos sin una tarea en marcha. Los builds en marcha no se tocan."
+            title="Stops build containers that are still alive without a running task. Running builds are not touched."
           >
-            {freeing ? "Liberando…" : "Liberar memoria"}
+            {freeing ? "Freeing…" : "Free memory"}
           </Button>
         )}
       </div>
@@ -81,8 +81,8 @@ export function FactoryHealth({ active }: { active: boolean }) {
       {freed && <p className={`mt-1 text-xs ${freed.ok ? "text-muted" : "text-danger"}`}>{freed.text}</p>}
       {health.measured && (
         <p className="mt-1 text-xs text-muted">
-          Builds en marcha: {health.builds_running}/{health.builds_total}
-          {health.last_cleanup_at && ` · última limpieza ${formatDate(health.last_cleanup_at)}: ${health.last_cleanup}`}
+          Running builds: {health.builds_running}/{health.builds_total}
+          {health.last_cleanup_at && ` · last cleanup ${formatDate(health.last_cleanup_at)}: ${health.last_cleanup}`}
         </p>
       )}
       {health.measured && buildMemoryLine(health) && (

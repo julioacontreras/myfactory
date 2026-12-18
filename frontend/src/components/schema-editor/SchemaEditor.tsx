@@ -1,13 +1,12 @@
-// Editor visual del schema de una base de datos (pestaña Edit de Database):
-// las tablas como nodos, las FKs como cables entre columnas y un panel con
-// los detalles de lo seleccionado. Se edita en local (con deshacer); al
-// guardar, el servidor compara con el schema guardado, enseña la migración y
-// escribe schema.sql y changes/<fecha>.sql en un commit. No toca ninguna base
-// de datos viva.
+// Visual editor for a database schema (Edit tab of Database): tables as
+// nodes, FKs as wires between columns and a panel with the details of the
+// selection. Edits are local (with undo); on save, the server compares with
+// the saved schema, shows the migration and writes schema.sql and
+// changes/<date>.sql in a commit. It does not touch any live database.
 //
-// También edita las tablas de un servicio interno: salen de su vocabulario
-// (cada tabla es un término, cada columna un atributo) y al guardar se
-// escribe su vocabulary.json, que pierde la aprobación de las reglas.
+// It also edits the tables of an internal service: they come from its
+// vocabulary (each table is a term, each column an attribute) and saving
+// writes its vocabulary.json, which loses the rules' approval.
 import "@xyflow/react/dist/style.css";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -55,7 +54,7 @@ import { PlanDialog } from "./PlanDialog";
 import type { Selection } from "./selection";
 import { EditorContext, type TableFlowNode, TableNode } from "./TableNode";
 
-/** Lo que se edita: una base de datos del proyecto o un servicio interno. */
+/** What is edited: a project database or an internal service. */
 export type EditorTarget =
   | { kind: "database"; name: string; db: Database | null; onSaved: (r: DatabaseImported) => void }
   | { kind: "service"; moduleId: string; module: string; onSaved: (r: ModuleRulesSaved) => void };
@@ -69,13 +68,13 @@ const nodeTypes: NodeTypes = { table: TableNode };
 const layoutKey = (project: string, t: EditorTarget) =>
   t.kind === "database" ? `schema-layout:${project}:${t.name}` : `schema-layout:${project}:service:${t.module}`;
 
-/** Tipos de columna que caben en un atributo (y sus listas). */
+/** Column types that fit in an attribute (and their lists). */
 const SERVICE_TYPES = ["text", "bigint", "numeric", "boolean", "date", "timestamptz"].flatMap((t) => [t, `${t}[]`]);
 const SERVICE_KEY: Column = { name: "_key", type: "text", nullable: false };
-/** El `id` de cada término: toda tabla nueva lo lleva. */
+/** The `id` of each term: every new table gets it. */
 const SERVICE_ID: Column = { name: "id", type: "text", nullable: false };
 
-/** El esquema de Postgres de un servicio (`order-service` → `order_service`). */
+/** The Postgres schema of a service (`order-service` → `order_service`). */
 export const serviceSchema = (module: string) => module.replaceAll("-", "_");
 
 type Backend = {
@@ -117,7 +116,7 @@ export function SchemaEditor(props: Props) {
 function Editor({ projectId, target }: Props) {
   const flow = useReactFlow();
   const key = layoutKey(projectId, target);
-  // El padre cambia `key` al cambiar de destino: basta con leerlo al montar.
+  // The parent changes `key` when the target changes: reading it on mount is enough.
   const [io] = useState(() => backend(projectId, target));
   const service = target.kind === "service" ? serviceSchema(target.module) : null;
   const [st, setSt] = useState<EditorState | null>(null);
@@ -169,7 +168,7 @@ function Editor({ projectId, target }: Props) {
     load();
   }, [load]);
 
-  // Avisar antes de salir con cambios sin guardar.
+  // Warn before leaving with unsaved changes.
   const dirty = st ? isDirty(st) : false;
   useEffect(() => {
     if (!dirty) return;
@@ -180,7 +179,7 @@ function Editor({ projectId, target }: Props) {
 
   const run = useCallback(
     (op: Op): string | null => {
-      if (!st) return "el schema aún no ha cargado";
+      if (!st) return "the schema has not loaded yet";
       const r = apply(st, op);
       if (typeof r === "string") return r;
       setSt(r);
@@ -194,7 +193,7 @@ function Editor({ projectId, target }: Props) {
     [st, positions, savePositions],
   );
 
-  // Nodos: de schema y posiciones; React Flow lleva el arrastre y la medida.
+  // Nodes: from schema and positions; React Flow handles dragging and measuring.
   const [nodes, setNodes, onNodesChange] = useNodesState<TableFlowNode>([]);
   const graph = useMemo(() => (st ? toFlow(st.schema, positions) : { nodes: [], edges: [] }), [st, positions]);
   useEffect(() => {
@@ -243,7 +242,7 @@ function Editor({ projectId, target }: Props) {
     let err: string | null = null;
     switch (selection.kind) {
       case "table":
-        if (!window.confirm(`¿Borrar la tabla ${selection.table}?`)) return;
+        if (!window.confirm(`Delete table ${selection.table}?`)) return;
         err = run({ kind: "dropTable", table: selection.table });
         break;
       case "column":
@@ -262,7 +261,7 @@ function Editor({ projectId, target }: Props) {
     else setSelection(selection.kind === "table" ? null : { kind: "table", table: selection.table });
   }, [selection, run]);
 
-  // Teclado: Supr borra lo seleccionado; ⌘Z / ⇧⌘Z deshacer y rehacer.
+  // Keyboard: Delete removes the selection; ⌘Z / ⇧⌘Z undo and redo.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -334,13 +333,13 @@ function Editor({ projectId, target }: Props) {
 
   const ctx = useMemo(() => ({ selection, select: setSelection }), [selection]);
 
-  if (loading && !st) return <p className="text-sm text-muted">Cargando el schema…</p>;
+  if (loading && !st) return <p className="text-sm text-muted">Loading the schema…</p>;
   if (!st)
     return (
       <div className="space-y-3">
         <ErrorText error={error} />
         <Button variant="secondary" onClick={load}>
-          Reintentar
+          Retry
         </Button>
       </div>
     );
@@ -361,61 +360,61 @@ function Editor({ projectId, target }: Props) {
               ref={newTableInput}
               autoFocus
               className={`${inputClass} w-48 text-sm`}
-              placeholder="nombre_de_la_tabla"
+              placeholder="table_name"
               value={newTable.name}
               onChange={(e) => setNewTable({ ...newTable, name: e.target.value })}
               onKeyDown={(e) => e.key === "Escape" && setNewTable(null)}
             />
-            <Button disabled={!newTable.name.trim()}>Crear</Button>
+            <Button disabled={!newTable.name.trim()}>Create</Button>
             <Button type="button" variant="secondary" onClick={() => setNewTable(null)}>
-              Cancelar
+              Cancel
             </Button>
           </form>
         ) : (
           <Button variant="secondary" onClick={() => setNewTable({ name: "" })}>
-            + Tabla
+            + Table
           </Button>
         )}
         <Button variant="secondary" onClick={() => setSelection({ kind: "enums" })}>
           Enums
         </Button>
         <span className="mx-1 h-6 w-px bg-line" />
-        <Button variant="secondary" disabled={!st.past.length} onClick={() => setSt(undo(st))} title="Deshacer (⌘Z)">
+        <Button variant="secondary" disabled={!st.past.length} onClick={() => setSt(undo(st))} title="Undo (⌘Z)">
           ↶
         </Button>
-        <Button variant="secondary" disabled={!st.future.length} onClick={() => setSt(redo(st))} title="Rehacer (⇧⌘Z)">
+        <Button variant="secondary" disabled={!st.future.length} onClick={() => setSt(redo(st))} title="Redo (⇧⌘Z)">
           ↷
         </Button>
         <Button variant="secondary" onClick={arrange}>
-          Ordenar
+          Arrange
         </Button>
         <Button variant="secondary" onClick={() => flow.fitView({ padding: 0.15, duration: 300 })}>
-          Ajustar
+          Fit
         </Button>
         <div className="ml-auto flex items-center gap-2">
           <span className="text-xs text-muted">
-            {dirty ? `${changes} cambio${changes === 1 ? "" : "s"} sin guardar` : "Sin cambios"} · commit{" "}
+            {dirty ? `${changes} unsaved change${changes === 1 ? "" : "s"}` : "No changes"} · commit{" "}
             <span className="font-mono">{commit.slice(0, 8)}</span>
           </span>
           <Button
             variant="secondary"
             disabled={!dirty}
-            onClick={() => window.confirm("¿Descartar todos los cambios sin guardar?") && load()}
+            onClick={() => window.confirm("Discard all unsaved changes?") && load()}
           >
-            Descartar
+            Discard
           </Button>
           <Button disabled={!dirty || planning} onClick={review}>
-            {planning ? "Comparando…" : "Revisar y guardar"}
+            {planning ? "Comparing…" : "Review and save"}
           </Button>
         </div>
       </div>
       {service && (
         <p className="text-xs text-muted">
-          Las tablas salen del vocabulario de <span className="font-mono">{target.kind === "service" && target.module}</span>:
-          cada tabla es un término (con su clave <span className="font-mono">_key</span>), cada columna un atributo, una FK
-          desde <span className="font-mono">&lt;atributo&gt;_key</span> es un ref, y una tabla{" "}
-          <span className="font-mono">&lt;término&gt;__&lt;atributo&gt;</span> una lista de refs. Índices, UNIQUE y CHECK
-          no caben en el vocabulario. Al guardar se escribe <span className="font-mono">rules/vocabulary.json</span>.
+          The tables come from the vocabulary of <span className="font-mono">{target.kind === "service" && target.module}</span>:
+          each table is a term (with its <span className="font-mono">_key</span>), each column an attribute, an FK
+          from <span className="font-mono">&lt;attribute&gt;_key</span> is a ref, and a table{" "}
+          <span className="font-mono">&lt;term&gt;__&lt;attribute&gt;</span> is a list of refs. Indexes, UNIQUE and CHECK
+          do not fit in the vocabulary. Saving writes <span className="font-mono">rules/vocabulary.json</span>.
         </p>
       )}
       <ErrorText error={error} />

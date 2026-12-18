@@ -1,11 +1,11 @@
-// Modules (pestaña de Code): los módulos del proyecto. Cada uno es un frontend, una API o un
-// servicio interno, con su carpeta y su plan. Aquí se crean a mano, con su
-// plan escrito sobre la plantilla de su tipo (de él salen sus reglas); los que
-// salen de un análisis se crean en Analyze. También se importan tal cual
-// desde un zip (sin legacy ni migración). Se cambia su tipo y se
-// borran. El plan y las reglas de cada módulo están en su propia página
-// (code/modules/:moduleId). Dos pestañas: New (crear o importar) y Modules
-// (la lista).
+// Modules (Code tab): the project's modules. Each one is a frontend, an API or an
+// internal service, with its folder and its plan. Here they are created by hand, with
+// their plan written on top of their kind's template (their rules come from it); those
+// that come from an analysis are created in Analyze. They can also be imported as is
+// from a zip (no legacy, no migration). Their kind can be changed and they can be
+// deleted. Each module's plan and rules are on its own page
+// (code/modules/:moduleId). Two tabs: New (create or import) and Modules
+// (the list).
 import { useEffect, useState, type FormEvent } from "react";
 import {
   Link,
@@ -46,7 +46,7 @@ export function Modules() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
-  // Pestaña en `?tab=`; sin ella, Modules si ya hay alguno y New si no.
+  // Tab in `?tab=`; without it, Modules if there are any and New otherwise.
   const [params, setParams] = useSearchParams();
   const tabParam = params.get("tab");
   const tab: Tab =
@@ -70,8 +70,8 @@ export function Modules() {
   const usesOldPlan = adopt && hasOldPlan;
   const planMissing = !usesOldPlan && planIsBlank(plan);
 
-  // La plantilla sigue al nombre y al tipo mientras no se haya tocado; si ya
-  // se escribió algo, cambiar el tipo pregunta antes de sustituirlo.
+  // The template follows the name and kind while untouched; if something
+  // was already written, changing the kind asks before replacing it.
   const changeName = (next: string) => {
     setName(next);
     if (isUntouchedTemplate(plan)) setPlan(planTemplate(kind, next));
@@ -81,13 +81,13 @@ export function Modules() {
     if (
       isUntouchedTemplate(plan) ||
       confirm(
-        `¿Sustituir lo que has escrito por la plantilla de ${MODULE_KIND_LABEL[next]}?`,
+        `Replace what you wrote with the ${MODULE_KIND_LABEL[next]} template?`,
       )
     )
       setPlan(planTemplate(next, name));
   };
 
-  // Mientras alguno se procesa, la lista se refresca sola (su paso en curso).
+  // While any is processing, the list refreshes itself (its current step).
   const processing = anyProcessing(modules);
   useEffect(() => {
     if (!processing) return;
@@ -99,7 +99,7 @@ export function Modules() {
   const stop = async (m: Module) => {
     if (
       !confirm(
-        `¿Parar la escritura de las reglas de ${m.name}? Se corta el trabajo en curso y no se escribe nada.`,
+        `Stop writing the rules of ${m.name}? The running job is cut off and nothing is written.`,
       )
     )
       return;
@@ -144,7 +144,7 @@ export function Modules() {
       setPlan(planTemplate(kind, ""));
       setAdopt(false);
       await refresh();
-      // Al crearlo, a su página: allí se ven sus reglas mientras se escriben.
+      // Once created, go to its page: its rules show there while being written.
       if (r.modules[0]) navigate(r.modules[0].id);
     } catch (err) {
       setError((err as Error).message);
@@ -165,7 +165,7 @@ export function Modules() {
 
   const rename = async (m: Module) => {
     const name = prompt(
-      `Nombre nuevo para ${m.name}. Su carpeta se mueve en un commit y las tareas siguientes escriben en la nueva.`,
+      `New name for ${m.name}. Its folder is moved in a commit and later tasks write to the new one.`,
       m.name,
     );
     if (name === null || name.trim() === m.name) return;
@@ -189,9 +189,9 @@ export function Modules() {
   const remove = async (m: Module) => {
     if (
       !confirm(
-        `¿Borrar el módulo ${m.name}? Se borra su carpeta ${m.path}/ y su plan. ` +
-          "Sus planes, tickets y despliegues anteriores quedan como historial. " +
-          "Queda un commit: se puede volver atrás desde Tracking.",
+        `Delete module ${m.name}? Its folder ${m.path}/ and its plan are deleted. ` +
+          "Its previous plans, tickets and deployments are kept as history. " +
+          "A commit is left: you can go back from Tracking.",
       )
     )
       return;
@@ -207,14 +207,14 @@ export function Modules() {
   return (
     <>
       <p className="mb-4 text-sm text-muted">
-        Cada módulo es un frontend, una API o un servicio interno, con su
-        carpeta y su propio plan. Entra en un módulo para ver su plan y generar
-        su código.
+        Each module is a frontend, an API or an internal service, with its own
+        folder and plan. Open a module to see its plan and generate
+        its code.
       </p>
       <nav
         className="mb-6 flex gap-1 border-b border-line/60"
         role="tablist"
-        aria-label="Pestañas de Modules"
+        aria-label="Modules tabs"
       >
         {TABS.map((t) => (
           <button
@@ -238,12 +238,12 @@ export function Modules() {
         <div className="space-y-6">
           {hasOldPlan && (
             <div className="rounded-xl border border-warn/40 bg-warn/10 p-4 text-sm">
-              Este proyecto tiene un plan anterior a los módulos. Crea un
-              módulo, ponle nombre y marca «Usar el plan anterior del proyecto»
-              para asignárselo.
+              This project has a plan from before modules. Create a
+              module, name it and check "Use the project's previous plan"
+              to assign it.
             </div>
           )}
-          <Card title="Nuevo módulo">
+          <Card title="New module">
             <form
               onSubmit={create}
               className="grid items-start gap-3 sm:grid-cols-[1fr_12rem_auto]"
@@ -253,12 +253,12 @@ export function Modules() {
                   className="mb-1 block text-xs text-muted"
                   htmlFor="module-name"
                 >
-                  Nombre
+                  Name
                 </label>
                 <input
                   id="module-name"
                   className={`${inputClass} font-mono ${nameError ? "border-danger" : ""}`}
-                  placeholder="por ejemplo, web o api-pagos"
+                  placeholder="for example, web or payments-api"
                   value={name}
                   maxLength={40}
                   required
@@ -268,7 +268,7 @@ export function Modules() {
                   className={`mt-1 text-xs ${nameError ? "text-danger" : "text-muted"}`}
                 >
                   {nameError ||
-                    "Es también el nombre de su carpeta. Si lo cambias después, la carpeta se mueve."}
+                    "It is also its folder name. If you change it later, the folder is moved."}
                 </p>
               </div>
               <div>
@@ -276,7 +276,7 @@ export function Modules() {
                   className="mb-1 block text-xs text-muted"
                   htmlFor="module-kind"
                 >
-                  Tipo
+                  Kind
                 </label>
                 <select
                   id="module-kind"
@@ -297,11 +297,11 @@ export function Modules() {
                 disabled={busy || !name || nameError !== "" || planMissing}
                 title={
                   planMissing
-                    ? "Completa el plan: de él salen las reglas del módulo"
+                    ? "Fill in the plan: the module's rules come from it"
                     : undefined
                 }
               >
-                Crear
+                Create
               </Button>
               <div className="sm:col-span-3">
                 <label
@@ -319,11 +319,11 @@ export function Modules() {
                   onChange={(e) => setPlan(e.target.value)}
                 />
                 <p className="mt-1 text-xs text-muted">
-                  Completa la plantilla de su tipo: qué hace, sus datos, sus
-                  operaciones o pantallas y sus reglas. Los comentarios{" "}
-                  <code>&lt;!-- --&gt;</code> son instrucciones y no forman
-                  parte del plan. Del plan salen las reglas del módulo, que
-                  revisas y apruebas antes de generar su código.
+                  Fill in its kind's template: what it does, its data, its
+                  operations or screens and its rules. The{" "}
+                  <code>&lt;!-- --&gt;</code> comments are instructions and are not
+                  part of the plan. The module's rules come from the plan; you
+                  review and approve them before generating its code.
                 </p>
               </div>
               {hasOldPlan && (
@@ -333,20 +333,20 @@ export function Modules() {
                     checked={adopt}
                     onChange={(e) => setAdopt(e.target.checked)}
                   />
-                  Usar el plan anterior del proyecto como plan de este módulo
+                  Use the project's previous plan as this module's plan
                 </label>
               )}
             </form>
             <p className="mt-3 text-xs text-muted">
-              El módulo empieza con la carpeta vacía. Para crear módulos a
-              partir de código existente,{" "}
+              The module starts with an empty folder. To create modules
+              from existing code,{" "}
               <Link
                 to={`/p/${project.id}/analyze`}
                 className="text-link hover:underline"
               >
-                importa el código (zip o repositorio git) en Analyze
+                import the code (zip or git repository) in Analyze
               </Link>
-              : el análisis propone uno por cada parte que detecta.
+              : the analysis proposes one for each part it detects.
             </p>
             <ErrorText error={error} />
           </Card>
@@ -362,9 +362,9 @@ export function Modules() {
         </div>
       ) : (
         <div className="space-y-6">
-          <Card title="Módulos del proyecto">
+          <Card title="Project modules">
             {modules.length === 0 ? (
-              <p className="text-sm text-muted">Todavía no hay módulos.</p>
+              <p className="text-sm text-muted">No modules yet.</p>
             ) : (
               <ul className="divide-y divide-line/60">
                 {modules.map((m) => (
@@ -382,7 +382,7 @@ export function Modules() {
                         </Link>
                         {module?.id === m.id && (
                           <span className="ml-2 rounded bg-primary/15 px-1.5 py-0.5 text-xs font-medium">
-                            elegido
+                            selected
                           </span>
                         )}
                       </p>
@@ -397,27 +397,27 @@ export function Modules() {
                       <p className="mt-0.5 text-xs text-muted">
                         {m.source_path ? (
                           <>
-                            {m.imported ? "Importado tal cual de" : "Sale de"}{" "}
+                            {m.imported ? "Imported as is from" : "Comes from"}{" "}
                             <span className="font-mono">{m.source_path}/</span>
                           </>
                         ) : m.imported ? (
-                          "Importado de un zip, sin migrar"
+                          "Imported from a zip, not migrated"
                         ) : (
-                          "Creado a mano"
+                          "Created by hand"
                         )}
                         {" · "}
-                        puerto <span className="font-mono">{m.port}</span>
+                        port <span className="font-mono">{m.port}</span>
                         {" · "}
                         {!m.imported &&
                           (m.plan_markdown.trim()
-                            ? "con plan · "
-                            : "sin plan · ")}
+                            ? "with plan · "
+                            : "no plan · ")}
                         {formatDate(m.created_at)}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <select
-                        aria-label={`Tipo de ${m.name}`}
+                        aria-label={`Kind of ${m.name}`}
                         className={`${inputClass} w-44`}
                         value={m.kind}
                         onChange={(e) =>
@@ -434,30 +434,30 @@ export function Modules() {
                       <Button
                         variant="secondary"
                         onClick={() => navigate(`${m.id}/details`)}
-                        title="Análisis de su legacy, variables de entorno y Docker"
+                        title="Legacy analysis, environment variables and Docker"
                       >
-                        Detalles
+                        Details
                       </Button>
                       <Button
                         variant="secondary"
                         onClick={() => selectModule(m.id)}
                         disabled={module?.id === m.id}
                       >
-                        Elegir
+                        Select
                       </Button>
                       <a
                         href={api.moduleZipUrl(m.id)}
                         download
                         className="inline-flex min-h-9 items-center justify-center rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-fg transition-colors hover:border-muted hover:bg-elevated"
-                        title={`Descarga ${m.path}/ tal como está en main (.zip)`}
+                        title={`Download ${m.path}/ as it is on main (.zip)`}
                       >
-                        Descargar
+                        Download
                       </a>
                       <Button variant="secondary" onClick={() => rename(m)}>
-                        Renombrar
+                        Rename
                       </Button>
                       <Button variant="secondary" onClick={() => remove(m)}>
-                        Borrar
+                        Delete
                       </Button>
                     </div>
                   </li>

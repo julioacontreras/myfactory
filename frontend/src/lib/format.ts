@@ -1,4 +1,4 @@
-// Utilidades de presentación.
+// Presentation helpers.
 
 export const shortCommit = (c?: string | null) => (c ? c.slice(0, 8) : "");
 
@@ -14,27 +14,27 @@ export function formatBytes(n: number): string {
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
 }
 
-/** Cantidad de tokens corta: 850, 35 k, 1,2 M. */
+/** Short token count: 850, 35 k, 1.2 M. */
 export function formatTokens(n: number): string {
   if (n < 1000) return String(n);
   if (n < 1_000_000) {
     const k = n / 1000;
-    return `${k.toLocaleString("es-ES", { maximumFractionDigits: k < 10 ? 1 : 0 })} k`;
+    return `${k.toLocaleString("en", { maximumFractionDigits: k < 10 ? 1 : 0 })} k`;
   }
   const m = n / 1_000_000;
-  return `${m.toLocaleString("es-ES", { maximumFractionDigits: m < 10 ? 1 : 0 })} M`;
+  return `${m.toLocaleString("en", { maximumFractionDigits: m < 10 ? 1 : 0 })} M`;
 }
 
-/** Tokens usados (con la suscripción el coste es 0): el total y, aparte, los escritos. */
+/** Tokens used (with the subscription the cost is 0): the total and, separately, the written ones. */
 export function formatTokenUse(u: { tokens_read: number; tokens_written: number }): string {
   const total = u.tokens_read + u.tokens_written;
   if (total === 0) return "";
-  return `${formatTokens(total)} tokens (${formatTokens(u.tokens_written)} escritos)`;
+  return `${formatTokens(total)} tokens (${formatTokens(u.tokens_written)} written)`;
 }
 
 export function formatDate(iso?: string | null): string {
   if (!iso) return "";
-  return new Date(iso).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "medium" });
+  return new Date(iso).toLocaleString("en", { dateStyle: "short", timeStyle: "medium" });
 }
 
 export const STATUS_STYLE: Record<string, string> = {
@@ -46,14 +46,14 @@ export const STATUS_STYLE: Record<string, string> = {
 };
 
 export const STATUS_LABEL: Record<string, string> = {
-  started: "Iniciado",
-  progress: "En curso",
-  succeeded: "Correcto",
-  failed: "Fallido",
-  blocked: "Bloqueado",
+  started: "Started",
+  progress: "In progress",
+  succeeded: "Succeeded",
+  failed: "Failed",
+  blocked: "Blocked",
 };
 
-/** Inserta pasos nuevos sin duplicar y los deja del más reciente al más antiguo. */
+/** Inserts new steps without duplicates and orders them newest first. */
 export function mergeSteps<T extends { id: number }>(current: T[], incoming: T[]): T[] {
   const byId = new Map(current.map((s) => [s.id, s]));
   for (const s of incoming) byId.set(s.id, s);
@@ -68,9 +68,9 @@ interface TimedStep {
 }
 
 /**
- * Tiempo gastado hasta cada paso desde el primero de su trabajo (mismo servicio
- * y job_id) entre los pasos cargados. Sin entrada para el primero de cada
- * trabajo ni para los pasos sueltos (sin job_id).
+ * Time spent up to each step since the first step of its job (same service
+ * and job_id) among the loaded steps. No entry for the first step of each job
+ * nor for standalone steps (without job_id).
  */
 export function stepDurations(steps: TimedStep[]): Map<number, number> {
   const start = new Map<string, { id: number; t: number }>();
@@ -90,7 +90,7 @@ export function stepDurations(steps: TimedStep[]): Map<number, number> {
   return out;
 }
 
-/** Tokens de una llamada (un paso de Tracking): leídos = entrada + caché. */
+/** Tokens of a call (a Tracking step): read = input + cache. */
 export function stepTokens(u: {
   input_tokens: number;
   output_tokens: number;

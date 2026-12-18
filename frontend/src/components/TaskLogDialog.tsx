@@ -1,5 +1,5 @@
-// Log de una task del tablero: lo que va haciendo quien la resuelve. Mientras
-// está abierto pide las líneas nuevas cada segundo y medio.
+// Log of a board task: what its worker is doing. While open it fetches new
+// lines every second and a half.
 import { useEffect, useRef, useState } from "react";
 
 import { api, type BoardLogLine, type BoardTask } from "../api/client";
@@ -8,10 +8,10 @@ import { Button, ErrorText } from "./ui";
 const POLL_MS = 1500;
 
 const COLUMN: Record<string, string> = {
-  todo: "en To do",
-  doing: "en curso",
-  blocked: "bloqueada",
-  done: "resuelta",
+  todo: "in To do",
+  doing: "in progress",
+  blocked: "blocked",
+  done: "done",
 };
 
 export function TaskLogDialog({
@@ -28,7 +28,7 @@ export function TaskLogDialog({
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  // Si el usuario sube a leer, no se le arrastra al final con cada línea.
+  // If the user scrolls up to read, don't drag them to the bottom on every line.
   const follow = useRef(true);
 
   useEffect(() => {
@@ -77,7 +77,7 @@ export function TaskLogDialog({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={`Logs de ${task.issue_key}`}
+        aria-label={`Logs for ${task.issue_key}`}
         className="flex h-[80vh] w-full max-w-4xl flex-col rounded-xl border border-line bg-surface shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -91,11 +91,11 @@ export function TaskLogDialog({
                 <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-ok" />
               )}
               {COLUMN[column] ?? column}
-              {column === "doing" && " · en directo"}
+              {column === "doing" && " · live"}
             </p>
           </div>
           <Button variant="secondary" className="min-h-7 px-2 text-xs" onClick={onClose}>
-            Cerrar
+            Close
           </Button>
         </header>
         <div
@@ -109,8 +109,8 @@ export function TaskLogDialog({
           {loaded && lines.length === 0 && (
             <p className="text-muted">
               {column === "todo"
-                ? "Todavía no ha empezado."
-                : "Sin logs: esta task se resolvió antes de que se guardaran."}
+                ? "Not started yet."
+                : "No logs: this task was resolved before logs were saved."}
             </p>
           )}
           {lines.map((l) => (

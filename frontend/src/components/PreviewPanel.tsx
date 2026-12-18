@@ -1,7 +1,7 @@
-// Vista previa de un frontend: myfactory-validation compila el commit actual
-// de main en el sandbox y el NGINX de la fábrica sirve el resultado en un
-// subdominio (http://<módulo>.<proyecto>.localhost). Solo los ficheros
-// estáticos: sin el backend detrás.
+// Frontend preview: myfactory-validation builds the current main commit in
+// the sandbox and the factory's NGINX serves the result on a subdomain
+// (http://<module>.<project>.localhost). Static files only: no backend
+// behind it.
 import { useCallback, useEffect, useState } from "react";
 
 import { api, type Preview } from "../api/client";
@@ -24,7 +24,7 @@ export function PreviewPanel({ moduleId }: { moduleId: string }) {
   }, [load]);
 
   const building = preview?.status === "building";
-  // Mientras compila, se pregunta cada poco.
+  // While building, poll frequently.
   useEffect(() => {
     if (!building) return;
     const t = setInterval(() => {
@@ -48,7 +48,7 @@ export function PreviewPanel({ moduleId }: { moduleId: string }) {
   return (
     <div className="mt-3 rounded-lg border border-line/60 px-3 py-2">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-sm font-medium">Vista previa</span>
+        <span className="text-sm font-medium">Preview</span>
         {ready && (
           <a
             href={url}
@@ -62,7 +62,7 @@ export function PreviewPanel({ moduleId }: { moduleId: string }) {
         {building && (
           <span className="flex items-center gap-2 text-sm text-muted">
             <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-violet" />
-            Compilando…
+            Building…
           </span>
         )}
         <span className="ml-auto">
@@ -72,8 +72,8 @@ export function PreviewPanel({ moduleId }: { moduleId: string }) {
             disabled={!preview || building}
           >
             {preview && preview.status !== "none"
-              ? "Compilar de nuevo"
-              : "Compilar vista previa"}
+              ? "Rebuild"
+              : "Build preview"}
           </Button>
         </span>
       </div>
@@ -81,21 +81,21 @@ export function PreviewPanel({ moduleId }: { moduleId: string }) {
         {ready && preview ? (
           <>
             Commit <span className="font-mono">{shortCommit(preview.commit)}</span>{" "}
-            de main, compilado {formatDate(preview.finished_at)}. Solo los
-            ficheros del frontend: no hay backend detrás.
+            of main, built {formatDate(preview.finished_at)}. Frontend files
+            only: there is no backend behind it.
           </>
         ) : (
           <>
-            Compila el commit actual de main en el sandbox y lo publica en{" "}
-            <span className="font-mono">{url || "…"}</span>. Solo los ficheros
-            del frontend: no hay backend detrás.
+            Builds the current main commit in the sandbox and publishes it at{" "}
+            <span className="font-mono">{url || "…"}</span>. Frontend files
+            only: there is no backend behind it.
           </>
         )}
       </p>
       <ErrorText error={error} />
       {preview?.status === "failed" && (
         <div className="mt-2 rounded border border-danger/40 bg-danger/10 px-2 py-1 text-xs text-danger">
-          <p>{preview.error || "La vista previa falló."}</p>
+          <p>{preview.error || "The preview failed."}</p>
           {preview.output && (
             <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-fg/80">
               {preview.output}

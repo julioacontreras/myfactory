@@ -1,7 +1,7 @@
-// Verifier: prueba los módulos api (REST) y service (gRPC) en el sandbox,
-// cada uno por separado y conectados entre sí, con casos que salen de sus
-// reglas. Cada caso lleva un trackingId: con él se ve su recorrido por los
-// logs de todos los módulos.
+// Verifier: tests the api (REST) and service (gRPC) modules in the sandbox,
+// each one separately and connected to each other, with cases that come from their
+// rules. Each case carries a trackingId: with it you can follow its path through the
+// logs of all modules.
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useOutletContext } from "react-router";
 
@@ -50,7 +50,7 @@ function time(ts?: string | null): string {
   return `${d.toLocaleTimeString()}.${String(d.getMilliseconds()).padStart(3, "0")}`;
 }
 
-/** El recorrido de un trackingId: qué módulo hizo qué, cuánto tardó y dónde falló. */
+/** The path of a trackingId: which module did what, how long it took and where it failed. */
 function FlowPanel({
   projectId,
   trackingId,
@@ -82,22 +82,22 @@ function FlowPanel({
     : 1;
   return (
     <Card
-      title="Recorrido"
+      title="Trace"
       actions={
         <div className="flex items-center gap-3">
           <span className="font-mono text-xs text-muted">{trackingId}</span>
           <Button variant="secondary" onClick={onClose}>
-            Cerrar
+            Close
           </Button>
         </div>
       }
     >
       <ErrorText error={error} />
-      {!flow && !error && <p className="text-sm text-muted">Cargando…</p>}
+      {!flow && !error && <p className="text-sm text-muted">Loading…</p>}
       {flow && flow.lines.length === 0 && (
         <p className="text-sm text-muted">
-          No hay logs con este trackingId (los módulos generados antes de los
-          logs con trackingId no los escriben).
+          No logs with this trackingId (modules generated before trackingId
+          logging do not write them).
         </p>
       )}
       {flow && flow.hops.length > 0 && (
@@ -201,7 +201,7 @@ function LogTable({
   );
 }
 
-/** Los casos de un módulo en su última validación. */
+/** A module's cases in its latest validation. */
 function ModuleCases({
   validationId,
   module,
@@ -220,7 +220,7 @@ function ModuleCases({
       .catch((e: Error) => setError(e.message));
   }, [validationId]);
   if (error) return <ErrorText error={error} />;
-  if (!v) return <p className="mt-2 text-sm text-muted">Cargando casos…</p>;
+  if (!v) return <p className="mt-2 text-sm text-muted">Loading cases…</p>;
   const m = v.modules.find((x) => x.module === module);
   const groups = casesByPhase(v.cases, module);
   return (
@@ -236,7 +236,7 @@ function ModuleCases({
         </pre>
       )}
       {groups.length === 0 && m?.built && (
-        <p className="text-sm text-muted">Sin casos.</p>
+        <p className="text-sm text-muted">No cases.</p>
       )}
       {groups.map((g) => (
         <div key={g.phase.id}>
@@ -247,10 +247,10 @@ function ModuleCases({
           <table className="mt-1 w-full text-left text-xs">
             <thead className="text-muted">
               <tr>
-                <th className="py-1">Caso</th>
-                <th>Petición</th>
-                <th>Se espera</th>
-                <th>Responde</th>
+                <th className="py-1">Case</th>
+                <th>Request</th>
+                <th>Expected</th>
+                <th>Response</th>
                 <th className="text-right">ms</th>
                 <th />
               </tr>
@@ -287,7 +287,7 @@ function ModuleCases({
                           className="text-link hover:underline"
                           onClick={() => onTrack(c.tracking_id)}
                         >
-                          recorrido
+                          trace
                         </button>
                       )}
                     </td>
@@ -322,7 +322,7 @@ function ModuleCases({
                                 >
                                   {s.expected && (
                                     <span className="text-muted">
-                                      se espera {s.expected} ·{" "}
+                                      expected {s.expected} ·{" "}
                                     </span>
                                   )}
                                   {s.actual}
@@ -397,9 +397,9 @@ function ModuleRow({
                 checked={collection.enabled}
                 onChange={toggleCollection}
               />
-              Logs del despliegue
+              Deployment logs
               {collection.enabled && collection.last_error && (
-                <span className="text-warn">(no se pudieron traer)</span>
+                <span className="text-warn">(could not be fetched)</span>
               )}
             </label>
           )}
@@ -408,11 +408,11 @@ function ModuleRow({
               className="text-xs text-link hover:underline"
               onClick={() => setOpen((o) => !o)}
             >
-              {open ? "Ocultar casos" : "Ver casos"}
+              {open ? "Hide cases" : "Show cases"}
             </button>
           )}
           <Button variant="secondary" onClick={onVerify} disabled={busy}>
-            Verificar
+            Verify
           </Button>
         </div>
       </div>
@@ -427,7 +427,7 @@ function ModuleRow({
   );
 }
 
-/** Los logs del proyecto, con filtros y en vivo. */
+/** The project's logs, with filters and live. */
 function LogsCard({
   projectId,
   modules,
@@ -487,7 +487,7 @@ function LogsCard({
             checked={live}
             onChange={() => setLive((l) => !l)}
           />
-          En vivo
+          Live
         </label>
       }
     >
@@ -497,7 +497,7 @@ function LogsCard({
           value={filters.module_id}
           onChange={set("module_id")}
         >
-          <option value="">Todos los módulos</option>
+          <option value="">All modules</option>
           {modules.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
@@ -509,23 +509,23 @@ function LogsCard({
           value={filters.source}
           onChange={set("source")}
         >
-          <option value="">Validación y despliegue</option>
-          <option value="validation">Validación</option>
-          <option value="deploy">Despliegue</option>
+          <option value="">Validation and deployment</option>
+          <option value="validation">Validation</option>
+          <option value="deploy">Deployment</option>
         </select>
         <select
           className={inputClass}
           value={filters.min_level}
           onChange={set("min_level")}
         >
-          <option value="">Todos los niveles</option>
-          <option value="error">Errores</option>
-          <option value="warn">Avisos y errores</option>
-          <option value="info">Info y más</option>
+          <option value="">All levels</option>
+          <option value="error">Errors</option>
+          <option value="warn">Warnings and errors</option>
+          <option value="info">Info and above</option>
         </select>
         <input
           className={inputClass}
-          placeholder="Texto"
+          placeholder="Text"
           value={filters.text}
           onChange={set("text")}
         />
@@ -538,7 +538,7 @@ function LogsCard({
       </div>
       <ErrorText error={error} />
       {lines.length === 0 ? (
-        <p className="mt-3 text-sm text-muted">Sin logs con estos filtros.</p>
+        <p className="mt-3 text-sm text-muted">No logs with these filters.</p>
       ) : (
         <LogTable lines={lines} onTrack={onTrack} />
       )}
@@ -564,7 +564,7 @@ export function Verifier() {
   }, [load]);
 
   const active = validations.find((v) => ACTIVE_VALIDATION.has(v.status));
-  // Mientras corre, se vuelve a leer cada 3 s.
+  // While running, it is re-read every 3 s.
   useEffect(() => {
     if (!active) return;
     const t = setInterval(() => load().catch(() => {}), 3000);
@@ -608,37 +608,37 @@ export function Verifier() {
     <>
       <PageHeader
         title="Verifier"
-        description="Arranca las API (REST) y los servicios internos (gRPC) en el sandbox y les hace peticiones de verdad, con casos que salen de sus reglas: cada uno por separado y conectados entre sí."
+        description="Starts the APIs (REST) and internal services (gRPC) in the sandbox and sends them real requests, with cases that come from their rules: each one separately and connected to each other."
       />
       <div className="space-y-6">
         <Card
-          title="Módulos"
+          title="Modules"
           actions={
             <div className="flex items-center gap-3">
               {status && <Badge label={status.label} style={status.style} />}
               {active ? (
                 <Button variant="secondary" onClick={stop}>
-                  Parar
+                  Stop
                 </Button>
               ) : null}
               <Button
                 onClick={() => verify([])}
                 disabled={!!active || targets.length === 0}
               >
-                {active ? "Verificando…" : "Verificar todo"}
+                {active ? "Verifying…" : "Verify all"}
               </Button>
             </div>
           }
         >
           <p className="text-sm text-muted">
-            Por cada operación: una petición mínima válida, una entrada no
-            válida, una clave que no existe y los casos de sus reglas. Los
-            módulos corren en una red interna sin salida a internet. Las API se
-            prueban también con sus servicios internos y con ellos caídos.
+            For each operation: a minimal valid request, an invalid input, a
+            key that does not exist and the cases from its rules. The
+            modules run on an internal network with no internet access. APIs are
+            also tested with their internal services up and down.
           </p>
           {last && !active && (
             <p className="mt-2 text-xs text-muted">
-              Última: {formatDate(last.finished_at ?? last.created_at)}
+              Latest: {formatDate(last.finished_at ?? last.created_at)}
               {last.commit && (
                 <>
                   {" "}
@@ -646,8 +646,8 @@ export function Verifier() {
                   <span className="font-mono">{shortCommit(last.commit)}</span>
                 </>
               )}{" "}
-              · {last.passed} pasan, {last.failed} fallan
-              {last.skipped > 0 && `, ${last.skipped} sin ejecutar`}
+              · {last.passed} passed, {last.failed} failed
+              {last.skipped > 0 && `, ${last.skipped} not run`}
             </p>
           )}
           {last?.status === "error" && (
@@ -660,7 +660,7 @@ export function Verifier() {
             <ol className="mt-4 space-y-1 text-sm">
               {progress.length === 0 && (
                 <li className="text-muted">
-                  {STAGE_LABEL[active.stage] ?? "En cola…"}
+                  {STAGE_LABEL[active.stage] ?? "Queued…"}
                 </li>
               )}
               {progress.map((s, i) => {
@@ -678,7 +678,7 @@ export function Verifier() {
           )}
           {targets.length === 0 ? (
             <p className="mt-4 text-sm">
-              El proyecto no tiene módulos API ni servicios internos.
+              The project has no API modules or internal services.
             </p>
           ) : (
             <ul className="mt-4 divide-y divide-line/60">

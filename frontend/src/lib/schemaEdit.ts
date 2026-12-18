@@ -1,14 +1,13 @@
-// Lógica del editor del schema (pestaña Edit de Database), sin React.
+// Schema editor logic (Database's Edit tab), without React.
 //
-// - Las operaciones de edición sobre un `Schema` (dbschema/v1): cada una
-//   mantiene coherentes las referencias (renombrar una columna cambia la PK,
-//   los índices y las FKs que la usan; borrar una tabla quita las FKs que
-//   apuntan a ella).
-// - Los renombres (`Renames`): qué tenía otro nombre en el schema guardado,
-//   para que la migración haga RENAME y no borre y cree. Lo que se creó en el
-//   editor no cuenta como renombre.
-// - Deshacer y rehacer.
-// - `toFlow`: los nodos y aristas del lienzo (React Flow).
+// - Edit operations on a `Schema` (dbschema/v1): each one keeps references
+//   consistent (renaming a column changes the PK, indexes and FKs that use
+//   it; dropping a table removes the FKs that point to it).
+// - Renames (`Renames`): what had another name in the saved schema, so the
+//   migration does a RENAME instead of drop and create. What was created in
+//   the editor does not count as a rename.
+// - Undo and redo.
+// - `toFlow`: the canvas nodes and edges (React Flow).
 
 import type { Column, ForeignKey, Index, Schema, Table } from "./dbschema";
 import { tableId } from "./dbschema";
@@ -17,15 +16,15 @@ export type EnumType = { schema: string; name: string; values: string[] };
 
 export type Renames = {
   tables: { from: string; to: string }[];
-  /** `table`: el id de la tabla ya con su nombre nuevo. */
+  /** `table`: the table id, already with its new name. */
   columns: { table: string; from: string; to: string }[];
   enums: { from: string; to: string }[];
 };
 
-/** Lo creado en el editor (no estaba en el schema guardado). */
+/** What was created in the editor (not in the saved schema). */
 type Created = {
   tables: string[];
-  /** `<tabla>\u0000<columna>`. */
+  /** `<table>\u0000<column>`. */
   columns: string[];
   enums: string[];
 };
@@ -33,7 +32,7 @@ type Created = {
 type Draft = { schema: Schema; renames: Renames; created: Created };
 
 export type EditorState = Draft & {
-  /** El schema guardado. */
+  /** The saved schema. */
   base: Schema;
   past: Draft[];
   future: Draft[];
@@ -96,7 +95,7 @@ export function initEditor(schema: Schema): EditorState {
   };
 }
 
-/** Si hay cambios respecto al guardado. */
+/** Whether there are changes compared with the saved one. */
 export function isDirty(st: EditorState): boolean {
   return JSON.stringify(st.schema) !== JSON.stringify(st.base);
 }
@@ -127,7 +126,7 @@ function draftOf(st: EditorState): Draft {
   return { schema: st.schema, renames: st.renames, created: st.created };
 }
 
-/** Aplica `op`: el estado nuevo o, si no se puede, por qué. */
+/** Applies `op`: the new state or, if it cannot, why. */
 export function apply(st: EditorState, op: Op): EditorState | string {
   const d = clone(draftOf(st));
   const err = edit(d, op);
@@ -138,9 +137,9 @@ export function apply(st: EditorState, op: Op): EditorState | string {
 const NAME = /^[A-Za-z_][A-Za-z0-9_$]*$/;
 
 function checkName(name: string, what: string): string | null {
-  if (!name.trim()) return `${what}: falta el nombre`;
-  if (!NAME.test(name)) return `${what}: «${name}» no es un nombre válido (letras, números y _)`;
-  if (name.length > 63) return `${what}: el nombre no puede pasar de 63 caracteres`;
+  if (!name.trim()) return `${what}: the name is missing`;
+  if (!NAME.test(name)) return `${what}: "${name}" is not a valid name (letters, digits and _)`;
+  if (name.length > 63) return `${what}: the name cannot exceed 63 characters`;
   return null;
 }
 
@@ -148,7 +147,7 @@ function findTable(s: Schema, id: string): Table | undefined {
   return s.tables.find((t) => tableId(t) === id);
 }
 
-/** Las columnas de una FK en la tabla destino (las de su PK si no lo dice). */
+/** An FK's columns in the target table (its PK columns if not stated). */
 export function refColumns(s: Schema, fk: ForeignKey): string[] {
   if (fk.ref_columns && fk.ref_columns.length > 0) return fk.ref_columns;
   return findTable(s, fk.ref_table)?.primary_key ?? [];
@@ -165,16 +164,16 @@ function renameIn(list: string[] | undefined, from: string, to: string): string[
 function edit(d: Draft, op: Op): string | null {
   const s = d.schema;
   const table = "table" in op ? findTable(s, op.table) : undefined;
-  if ("table" in op && !table) return `la tabla ${op.table} no existe`;
+  if ("table" in op && !table) return `table ${op.table} does not exist`;
   const t = table as Table;
 
   switch (op.kind) {
     case "addTable": {
       const schema = op.schema?.trim() || DEFAULT_SCHEMA;
-      const e = checkName(op.name, "Tabla") ?? checkName(schema, "Esquema");
+      const e = checkName(op.name, "Table") ?? checkName(schema, "Schema");
       if (e) return e;
       const id = `${schema}.${op.name}`;
-      if (findTable(s, id)) return `ya hay una tabla ${id}`;
+      if (findTable(s, id)) return `there is already a table ${id}`;
       s.tables.push({
         schema,
         name: op.name,
@@ -190,18 +189,18 @@ function edit(d: Draft, op: Op): string | null {
 
     case "renameTable": {
       const schema = op.schema?.trim() || t.schema;
-      const e = checkName(op.name, "Tabla") ?? checkName(schema, "Esquema");
+      const e = checkName(op.name, "Table") ?? checkName(schema, "Schema");
       if (e) return e;
       const from = op.table;
       const to = `${schema}.${op.name}`;
       if (from === to) return null;
-      if (findTable(s, to)) return `ya hay una tabla ${to}`;
+      if (findTable(s, to)) return `there is already a table ${to}`;
       t.schema = schema;
       t.name = op.name;
       for (const x of s.tables)
         for (const fk of x.foreign_keys ?? []) if (fk.ref_table === from) fk.ref_table = to;
       s.tables.sort((a, b) => tableId(a).localeCompare(tableId(b)));
-      // Renombres.
+      // Renames.
       const created = d.created.tables.indexOf(from);
       if (created >= 0) d.created.tables[created] = to;
       else {
@@ -224,7 +223,7 @@ function edit(d: Draft, op: Op): string | null {
       d.created.tables = d.created.tables.filter((x) => x !== id);
       d.created.columns = d.created.columns.filter((k) => !k.startsWith(`${id}\u0000`));
       d.renames.columns = d.renames.columns.filter((c) => c.table !== id);
-      // Si se había renombrado, se borra con su nombre de antes.
+      // If it had been renamed, it is dropped with its previous name.
       d.renames.tables = d.renames.tables.filter((x) => x.to !== id);
       return null;
     }
@@ -234,11 +233,11 @@ function edit(d: Draft, op: Op): string | null {
       return null;
 
     case "addColumn": {
-      const e = checkName(op.column.name, "Columna");
+      const e = checkName(op.column.name, "Column");
       if (e) return e;
       if (t.columns.some((c) => c.name === op.column.name))
-        return `ya hay una columna ${op.column.name} en ${op.table}`;
-      if (!op.column.type.trim()) return "Columna: falta el tipo";
+        return `there is already a column ${op.column.name} in ${op.table}`;
+      if (!op.column.type.trim()) return "Column: the type is missing";
       t.columns.push(cleanColumn({ ...op.column }));
       d.created.columns.push(colKey(op.table, op.column.name));
       return null;
@@ -246,21 +245,21 @@ function edit(d: Draft, op: Op): string | null {
 
     case "updateColumn": {
       const c = t.columns.find((x) => x.name === op.column);
-      if (!c) return `la columna ${op.column} no existe`;
+      if (!c) return `column ${op.column} does not exist`;
       Object.assign(c, op.patch);
-      if (!c.type.trim()) return "Columna: falta el tipo";
+      if (!c.type.trim()) return "Column: the type is missing";
       if (t.primary_key?.includes(c.name)) c.nullable = false;
       cleanColumn(c);
       return null;
     }
 
     case "renameColumn": {
-      const e = checkName(op.name, "Columna");
+      const e = checkName(op.name, "Column");
       if (e) return e;
       const c = t.columns.find((x) => x.name === op.column);
-      if (!c) return `la columna ${op.column} no existe`;
+      if (!c) return `column ${op.column} does not exist`;
       if (op.column === op.name) return null;
-      if (t.columns.some((x) => x.name === op.name)) return `ya hay una columna ${op.name} en ${op.table}`;
+      if (t.columns.some((x) => x.name === op.name)) return `there is already a column ${op.name} in ${op.table}`;
       const from = op.column;
       const to = op.name;
       c.name = to;
@@ -272,7 +271,7 @@ function edit(d: Draft, op: Op): string | null {
         for (const fk of x.foreign_keys ?? [])
           if (fk.ref_table === op.table && fk.ref_columns?.length)
             fk.ref_columns = renameIn(fk.ref_columns, from, to);
-      // Renombres.
+      // Renames.
       const key = colKey(op.table, from);
       const created = d.created.columns.indexOf(key);
       if (created >= 0) d.created.columns[created] = colKey(op.table, to);
@@ -287,8 +286,8 @@ function edit(d: Draft, op: Op): string | null {
 
     case "dropColumn": {
       const name = op.column;
-      if (!t.columns.some((x) => x.name === name)) return `la columna ${name} no existe`;
-      if (t.columns.length === 1) return "una tabla necesita al menos una columna";
+      if (!t.columns.some((x) => x.name === name)) return `column ${name} does not exist`;
+      if (t.columns.length === 1) return "a table needs at least one column";
       const has = (cols: string[] | undefined) => (cols ?? []).some((c) => indexColumn(c) === name);
       const inPk = has(t.primary_key);
       t.columns = t.columns.filter((x) => x.name !== name);
@@ -318,7 +317,7 @@ function edit(d: Draft, op: Op): string | null {
 
     case "setPrimaryKey": {
       for (const c of op.columns)
-        if (!t.columns.some((x) => x.name === c)) return `la columna ${c} no existe`;
+        if (!t.columns.some((x) => x.name === c)) return `column ${c} does not exist`;
       t.primary_key = [...op.columns];
       for (const c of t.columns) if (op.columns.includes(c.name)) c.nullable = false;
       return null;
@@ -332,7 +331,7 @@ function edit(d: Draft, op: Op): string | null {
       t.foreign_keys ??= [];
       if (op.kind === "addFk") t.foreign_keys.push(fk);
       else {
-        if (!t.foreign_keys[op.index]) return "esa FK no existe";
+        if (!t.foreign_keys[op.index]) return "that FK does not exist";
         t.foreign_keys[op.index] = fk;
       }
       return null;
@@ -345,24 +344,24 @@ function edit(d: Draft, op: Op): string | null {
     case "addIndex":
     case "updateIndex": {
       const idx = op.index;
-      if (!idx.columns.length) return "Índice: elige al menos una columna";
+      if (!idx.columns.length) return "Index: choose at least one column";
       for (const c of idx.columns)
         if (!c.includes("(") && !t.columns.some((x) => x.name === indexColumn(c)))
-          return `Índice: la columna ${indexColumn(c)} no existe`;
+          return `Index: column ${indexColumn(c)} does not exist`;
       if (idx.name) {
-        const e = checkName(idx.name, "Índice");
+        const e = checkName(idx.name, "Index");
         if (e) return e;
         const dup = (t.indexes ?? []).some(
           (x, i) => x.name === idx.name && (op.kind === "addIndex" || i !== op.at),
         );
-        if (dup) return `ya hay un índice ${idx.name}`;
+        if (dup) return `there is already an index ${idx.name}`;
       }
       const clean: Index = { columns: [...idx.columns], unique: !!idx.unique };
       if (idx.name) clean.name = idx.name;
       t.indexes ??= [];
       if (op.kind === "addIndex") t.indexes.push(clean);
       else {
-        if (!t.indexes[op.at]) return "ese índice no existe";
+        if (!t.indexes[op.at]) return "that index does not exist";
         t.indexes[op.at] = clean;
       }
       return null;
@@ -373,10 +372,10 @@ function edit(d: Draft, op: Op): string | null {
       return null;
 
     case "addUnique": {
-      if (!op.columns.length) return "UNIQUE: elige al menos una columna";
+      if (!op.columns.length) return "UNIQUE: choose at least one column";
       for (const c of op.columns)
-        if (!t.columns.some((x) => x.name === c)) return `UNIQUE: la columna ${c} no existe`;
-      if ((t.uniques ?? []).some((u) => u.join() === op.columns.join())) return "ese UNIQUE ya está";
+        if (!t.columns.some((x) => x.name === c)) return `UNIQUE: column ${c} does not exist`;
+      if ((t.uniques ?? []).some((u) => u.join() === op.columns.join())) return "that UNIQUE already exists";
       t.uniques = [...(t.uniques ?? []), [...op.columns]];
       return null;
     }
@@ -388,7 +387,7 @@ function edit(d: Draft, op: Op): string | null {
     case "addCheck":
     case "updateCheck": {
       const expr = op.expr.trim();
-      if (!expr) return "CHECK: falta la expresión";
+      if (!expr) return "CHECK: the expression is missing";
       t.checks ??= [];
       if (op.kind === "addCheck") t.checks.push(expr);
       else t.checks[op.at] = expr;
@@ -404,7 +403,7 @@ function edit(d: Draft, op: Op): string | null {
       const e = checkName(op.name, "Enum") ?? checkEnumValues(op.values);
       if (e) return e;
       const id = `${schema}.${op.name}`;
-      if (enumsOf(s).some((x) => enumId(x) === id)) return `ya hay un enum ${id}`;
+      if (enumsOf(s).some((x) => enumId(x) === id)) return `there is already an enum ${id}`;
       s.enums = [...enumsOf(s), { schema, name: op.name, values: [...op.values] }];
       d.created.enums.push(id);
       return null;
@@ -412,7 +411,7 @@ function edit(d: Draft, op: Op): string | null {
 
     case "updateEnum": {
       const en = enumsOf(s).find((x) => enumId(x) === op.enum);
-      if (!en) return `el enum ${op.enum} no existe`;
+      if (!en) return `enum ${op.enum} does not exist`;
       const e = checkEnumValues(op.values);
       if (e) return e;
       en.values = [...op.values];
@@ -421,13 +420,13 @@ function edit(d: Draft, op: Op): string | null {
 
     case "renameEnum": {
       const en = enumsOf(s).find((x) => enumId(x) === op.enum);
-      if (!en) return `el enum ${op.enum} no existe`;
+      if (!en) return `enum ${op.enum} does not exist`;
       const e = checkName(op.name, "Enum");
       if (e) return e;
       const from = op.enum;
       const to = `${en.schema}.${op.name}`;
       if (from === to) return null;
-      if (enumsOf(s).some((x) => enumId(x) === to)) return `ya hay un enum ${to}`;
+      if (enumsOf(s).some((x) => enumId(x) === to)) return `there is already an enum ${to}`;
       en.name = op.name;
       for (const x of s.tables)
         for (const c of x.columns) {
@@ -449,7 +448,7 @@ function edit(d: Draft, op: Op): string | null {
       const users = s.tables.flatMap((x) =>
         x.columns.filter((c) => retype(c.type, op.enum, op.enum)).map((c) => `${tableId(x)}.${c.name}`),
       );
-      if (users.length) return `lo usan ${users.join(", ")}: cambia antes su tipo`;
+      if (users.length) return `used by ${users.join(", ")}: change their type first`;
       s.enums = enumsOf(s).filter((x) => enumId(x) !== op.enum);
       d.created.enums = d.created.enums.filter((x) => x !== op.enum);
       d.renames.enums = d.renames.enums.filter((x) => x.to !== op.enum);
@@ -475,29 +474,29 @@ function cleanFk(fk: ForeignKey): ForeignKey {
 }
 
 function checkFk(s: Schema, t: Table, fk: ForeignKey): string | null {
-  if (!fk.columns.length) return "FK: elige al menos una columna";
+  if (!fk.columns.length) return "FK: choose at least one column";
   for (const c of fk.columns)
-    if (!t.columns.some((x) => x.name === c)) return `FK: la columna ${c} no existe`;
+    if (!t.columns.some((x) => x.name === c)) return `FK: column ${c} does not exist`;
   const target = findTable(s, fk.ref_table);
-  if (!target) return `FK: la tabla ${fk.ref_table} no existe`;
+  if (!target) return `FK: table ${fk.ref_table} does not exist`;
   const refs = refColumns(s, fk);
-  if (!refs.length) return `FK: ${fk.ref_table} no tiene clave primaria; elige a qué columnas apunta`;
+  if (!refs.length) return `FK: ${fk.ref_table} has no primary key; choose which columns it points to`;
   if (refs.length !== fk.columns.length)
-    return `FK: tiene ${fk.columns.length} columna(s) y apunta a ${refs.length}`;
+    return `FK: it has ${fk.columns.length} column(s) and points to ${refs.length}`;
   for (const r of refs)
-    if (!target.columns.some((x) => x.name === r)) return `FK: ${fk.ref_table}.${r} no existe`;
+    if (!target.columns.some((x) => x.name === r)) return `FK: ${fk.ref_table}.${r} does not exist`;
   if (fk.name) return checkName(fk.name, "FK");
   return null;
 }
 
 function checkEnumValues(values: string[]): string | null {
-  if (!values.length) return "Enum: añade al menos un valor";
-  if (values.some((v) => !v.trim())) return "Enum: hay un valor vacío";
-  if (new Set(values).size !== values.length) return "Enum: hay valores repetidos";
+  if (!values.length) return "Enum: add at least one value";
+  if (values.some((v) => !v.trim())) return "Enum: there is an empty value";
+  if (new Set(values).size !== values.length) return "Enum: there are repeated values";
   return null;
 }
 
-/** Si `type` es el enum `id` (`estado`, `public.estado`, `estado[]`), el tipo con el nombre nuevo. */
+/** If `type` is the enum `id` (`status`, `public.status`, `status[]`), the type with the new name. */
 export function retype(type: string, id: string, newId: string): string | null {
   const t = type.trim();
   const array = t.endsWith("[]") ? "[]" : "";
@@ -507,7 +506,7 @@ export function retype(type: string, id: string, newId: string): string | null {
   return same ? `${newId}${array}` : null;
 }
 
-// ---------------------------------------------------------------- tipos
+// ---------------------------------------------------------------- types
 
 export type TypeFamily = "id" | "text" | "number" | "time" | "bool" | "json" | "enum" | "other";
 
@@ -534,7 +533,7 @@ export function typeFamily(type: string, enums: EnumType[] = []): TypeFamily {
   return "other";
 }
 
-/** Tipos para el desplegable de columnas (además de los enums). */
+/** Types for the column dropdown (besides the enums). */
 export const COMMON_TYPES = [
   "bigint",
   "integer",
@@ -554,23 +553,23 @@ export const COMMON_TYPES = [
   "bytea",
 ];
 
-// ---------------------------------------------------------------- problemas
+// ---------------------------------------------------------------- issues
 
 export type Issue = { level: "error" | "warning"; at: string; message: string };
 
-/** Lo que el servidor rechazaría (versión ligera de `validate` de dbschema). */
+/** What the server would reject (a light version of dbschema's `validate`). */
 export function issues(s: Schema): Issue[] {
   const out: Issue[] = [];
   const ids = new Set<string>();
   for (const t of s.tables) {
     const id = tableId(t);
-    if (ids.has(id)) out.push({ level: "error", at: id, message: "hay dos tablas con este nombre" });
+    if (ids.has(id)) out.push({ level: "error", at: id, message: "there are two tables with this name" });
     ids.add(id);
-    if (!t.columns.length) out.push({ level: "error", at: id, message: "la tabla no tiene columnas" });
+    if (!t.columns.length) out.push({ level: "error", at: id, message: "the table has no columns" });
     const names = new Set<string>();
     for (const c of t.columns) {
       if (names.has(c.name))
-        out.push({ level: "error", at: `${id}.${c.name}`, message: "hay dos columnas con este nombre" });
+        out.push({ level: "error", at: `${id}.${c.name}`, message: "there are two columns with this name" });
       names.add(c.name);
     }
     for (const fk of t.foreign_keys ?? []) {
@@ -578,21 +577,21 @@ export function issues(s: Schema): Issue[] {
       if (e) out.push({ level: "error", at: id, message: e });
     }
     if (!t.primary_key?.length)
-      out.push({ level: "warning", at: id, message: "no tiene clave primaria" });
+      out.push({ level: "warning", at: id, message: "it has no primary key" });
   }
   return out;
 }
 
-// ---------------------------------------------------------------- lienzo
+// ---------------------------------------------------------------- canvas
 
 export type Positions = Record<string, { x: number; y: number }>;
 
 export type TableNodeData = {
   table: Table;
   enums: EnumType[];
-  /** Columnas que son origen de una FK. */
+  /** Columns that are the source of an FK. */
   fkColumns: string[];
-  /** Columnas únicas por sí solas (UNIQUE o índice único de una columna). */
+  /** Columns unique on their own (UNIQUE or single-column unique index). */
   uniqueColumns: string[];
   errors: number;
   [key: string]: unknown;
@@ -621,7 +620,7 @@ export const columnOfHandle = (h: string | null | undefined) => (h ?? "").replac
 export const NODE_WIDTH = 280;
 const ROW = 24;
 
-/** Alto aproximado de un nodo (para colocarlo antes de medirlo). */
+/** Approximate height of a node (to place it before measuring). */
 export function nodeHeight(t: Table): number {
   return 44 + ROW * t.columns.length + (t.indexes?.length ? 12 + 20 * t.indexes.length : 0);
 }
@@ -678,7 +677,7 @@ export function toFlow(s: Schema, positions: Positions): { nodes: FlowNode[]; ed
   return { nodes, edges };
 }
 
-/** Color de una FK según su `ON DELETE`. */
+/** Color of an FK according to its `ON DELETE`. */
 export function onDeleteColor(onDelete: string): string {
   switch (onDelete.toUpperCase()) {
     case "CASCADE":
@@ -693,7 +692,7 @@ export function onDeleteColor(onDelete: string): string {
   }
 }
 
-/** Una FK nueva al unir dos columnas en el lienzo. */
+/** A new FK when joining two columns on the canvas. */
 export function fkFromConnection(
   s: Schema,
   source: string,
@@ -701,18 +700,18 @@ export function fkFromConnection(
   target: string,
   targetHandle: string | null | undefined,
 ): Op | string {
-  // Se puede arrastrar en los dos sentidos: el origen es la columna de "out".
+  // It can be dragged both ways: the source is the "out" column.
   let [from, fromCol, to, toCol] = [source, columnOfHandle(sourceHandle), target, columnOfHandle(targetHandle)];
   if (sourceHandle?.startsWith("in:")) [from, fromCol, to, toCol] = [to, toCol, from, fromCol];
-  if (!fromCol || !toCol) return "une una columna con otra";
+  if (!fromCol || !toCol) return "connect one column to another";
   const t = findTable(s, from);
-  if (!t) return `la tabla ${from} no existe`;
+  if (!t) return `table ${from} does not exist`;
   if ((t.foreign_keys ?? []).some((fk) => fk.ref_table === to && fk.columns.join() === fromCol))
-    return "esa FK ya está";
+    return "that FK already exists";
   return { kind: "addFk", table: from, fk: { columns: [fromCol], ref_table: to, ref_columns: [toCol] } };
 }
 
-/** Cambia las claves de las posiciones al renombrar una tabla. */
+/** Changes the position keys when renaming a table. */
 export function movePosition(p: Positions, from: string, to: string): Positions {
   if (!(from in p)) return p;
   const { [from]: pos, ...rest } = p;

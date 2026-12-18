@@ -21,8 +21,8 @@ const mod = (m: Partial<ShipModule>): ShipModule =>
     ...m,
   }) as ShipModule;
 
-describe("compose del proyecto", () => {
-  it("cada módulo con sus servicios de apoyo, y la pasarela si algo se publica", () => {
+describe("project compose", () => {
+  it("each module with its backing services, and the gateway if something is published", () => {
     const s = composeServices("tienda", [
       mod({ name: "web", kind: "frontend", route: "/", port: 8080 }),
       mod({
@@ -47,21 +47,21 @@ describe("compose del proyecto", () => {
     expect(s[0]!.image).toBe("tienda/web");
   });
 
-  it("sin nada publicado, sin pasarela", () => {
+  it("nothing published, no gateway", () => {
     const s = composeServices("p", [mod({ name: "motor", kind: "service" })]);
     expect(s.map((x) => x.service)).toEqual(["motor"]);
   });
 });
 
-describe("nombre del proyecto en Docker", () => {
-  it("como myfactory-ship", () => {
+describe("project name in Docker", () => {
+  it("like myfactory-ship", () => {
     expect(projectSlug("Mi Tienda!")).toBe("mi-tienda");
     expect(projectSlug("ñ")).toBe("proyecto");
   });
 });
 
-describe("URL de la vista previa", () => {
-  it("un subdominio de localhost en el puerto de la fábrica", () => {
+describe("preview URL", () => {
+  it("a localhost subdomain on the factory port", () => {
     expect(
       previewUrl("frontend-login.maia", { protocol: "http:", port: "8080" }),
     ).toBe("http://frontend-login.maia.localhost:8080/");

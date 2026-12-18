@@ -1,11 +1,11 @@
-// Telegram (Messenger): valores del proyecto para avisar en un grupo cuando
-// una task del tablero termina o se bloquea, y un mensaje de prueba.
+// Telegram (Messenger): project values to notify a group when a board task
+// finishes or gets blocked, and a test message.
 import { useEffect, useState, type FormEvent } from "react";
 
 import { api, type JiraCheck, type Value } from "../api/client";
 import { Button, Card, ErrorText, inputClass } from "./ui";
 
-/** Valores de Telegram: nombre, si debe ser secreto y qué es. */
+/** Telegram values: name, whether it must be secret and what it is. */
 export const TELEGRAM_VALUES: {
   name: string;
   secret: boolean;
@@ -14,12 +14,12 @@ export const TELEGRAM_VALUES: {
   {
     name: "TELEGRAM_BOT_TOKEN",
     secret: true,
-    help: "token del bot, lo da @BotFather (secreto)",
+    help: "bot token, given by @BotFather (secret)",
   },
   {
     name: "TELEGRAM_CHAT_ID",
     secret: false,
-    help: "id del grupo, un número negativo como -1001234567890",
+    help: "group id, a negative number like -1001234567890",
   },
 ];
 
@@ -40,7 +40,7 @@ export function TelegramCard({
   const [check, setCheck] = useState<JiraCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Los valores en claro se rellenan; los secretos no se pueden leer.
+  // Plain values are filled in; secrets cannot be read back.
   useEffect(() => {
     setForm(
       Object.fromEntries(
@@ -103,31 +103,31 @@ export function TelegramCard({
           onClick={test}
           disabled={testing || !configured}
         >
-          {testing ? "Enviando…" : "Enviar mensaje de prueba"}
+          {testing ? "Sending…" : "Send test message"}
         </Button>
       }
     >
       <p className="text-sm text-muted">
-        Avisa en un grupo de Telegram cuando una task del tablero se resuelve
-        (✅) o se bloquea (⛔), con el issue de Jira y el motivo. Sin estos
-        valores no se envía nada.
+        Notifies a Telegram group when a board task is resolved (✅) or
+        blocked (⛔), with the Jira issue and the reason. Without these values
+        nothing is sent.
       </p>
       <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-xs text-muted">
         <li>
-          En Telegram, habla con <span className="font-mono">@BotFather</span>,
-          envía <span className="font-mono">/newbot</span> y copia el token.
+          In Telegram, talk to <span className="font-mono">@BotFather</span>,
+          send <span className="font-mono">/newbot</span> and copy the token.
         </li>
         <li>
-          Añade el bot al grupo (por ejemplo, el de QA) y escribe un mensaje en
-          el grupo.
+          Add the bot to the group (for example, the QA one) and post a message
+          in the group.
         </li>
         <li>
-          Abre{" "}
+          Open{" "}
           <span className="font-mono">
             https://api.telegram.org/bot&lt;token&gt;/getUpdates
           </span>{" "}
-          y copia el <span className="font-mono">chat.id</span> del grupo
-          (empieza por «-»).
+          and copy the group's <span className="font-mono">chat.id</span>
+          (it starts with "-").
         </li>
       </ol>
       <form onSubmit={save} className="mt-4 space-y-3">
@@ -139,7 +139,7 @@ export function TelegramCard({
                 <span className="font-mono">{d.name}</span>
                 <span className="text-xs text-muted">{d.help}</span>
                 {cur && d.secret && !cur.is_secret && (
-                  <span className="text-xs text-danger">debe ser secreto</span>
+                  <span className="text-xs text-danger">must be secret</span>
                 )}
               </span>
               <input
@@ -149,7 +149,7 @@ export function TelegramCard({
                 value={form[d.name] ?? ""}
                 onChange={(e) => setForm({ ...form, [d.name]: e.target.value })}
                 placeholder={
-                  d.secret && cur ? "guardado (escribe para cambiarlo)" : ""
+                  d.secret && cur ? "saved (type to change it)" : ""
                 }
               />
             </label>
@@ -157,11 +157,11 @@ export function TelegramCard({
         })}
         <div className="flex items-center gap-3">
           <Button type="submit" disabled={busy}>
-            {busy ? "Guardando…" : "Guardar"}
+            {busy ? "Saving…" : "Save"}
           </Button>
           {saved && (
             <span className="text-xs text-ok">
-              Guardado. Pulsa «Enviar mensaje de prueba» para comprobarlo.
+              Saved. Click "Send test message" to check it.
             </span>
           )}
         </div>

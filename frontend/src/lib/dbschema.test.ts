@@ -53,7 +53,7 @@ const proposal: Split = {
       owner: null,
       status: "unowned",
       confidence: "low",
-      reason: "nadie",
+      reason: "nobody",
     },
     {
       table: "public.customers",
@@ -74,8 +74,8 @@ const proposal: Split = {
 
 const report = { schema, proposal } as unknown as DbReport;
 
-describe("reparto", () => {
-  it("empieza por el guardado y añade las tablas nuevas", () => {
+describe("split", () => {
+  it("starts from the saved split and adds new tables", () => {
     const saved: Split = {
       version: "dbschema/v1",
       tables: [proposal.tables[1]!],
@@ -89,7 +89,7 @@ describe("reparto", () => {
     expect(initialSplit(report, null)).toEqual(proposal);
   });
 
-  it("cambia dueños, recalcula las FKs que cruzan y lo pendiente", () => {
+  it("changes owners, recomputes crossing FKs and what is pending", () => {
     expect(crossFks(schema, proposal)).toEqual([
       {
         table: "public.orders",
@@ -112,10 +112,10 @@ describe("reparto", () => {
   });
 });
 
-describe("propuestas de la IA", () => {
+describe("AI proposals", () => {
   const suggestion = {
     owner: "pedidos",
-    reason: "la escribe al pagar",
+    reason: "writes it on payment",
     by: "ia",
   };
   const withAi: Split = {
@@ -126,7 +126,7 @@ describe("propuestas de la IA", () => {
   };
   const aiReport = { schema, proposal: withAi } as unknown as DbReport;
 
-  it("llegan también sobre un reparto ya guardado", () => {
+  it("also apply on top of a saved split", () => {
     const saved: Split = {
       version: "dbschema/v1",
       tables: [proposal.tables[0]!],
@@ -136,20 +136,20 @@ describe("propuestas de la IA", () => {
     expect(hasPendingSuggestion(s.tables[0]!)).toBe(true);
   });
 
-  it("no se aplican solas; al aceptarlas queda decidida", () => {
+  it("are not applied automatically; accepting them marks it decided", () => {
     expect(withAi.tables[0]?.owner).toBeNull();
     const one = acceptSuggestion(withAi, "public.audit_log");
     expect(one.tables[0]).toMatchObject({ owner: "pedidos", status: "manual" });
-    expect(one.tables[0]?.reason).toContain("la escribe al pagar");
+    expect(one.tables[0]?.reason).toContain("writes it on payment");
     expect(hasPendingSuggestion(one.tables[0]!)).toBe(false);
-    // Las tablas sin propuesta no cambian.
+    // Tables without a proposal do not change.
     expect(acceptSuggestion(withAi).tables.slice(1)).toEqual(
       withAi.tables.slice(1),
     );
   });
 });
 
-describe("linkar tablas desde la IR", () => {
+describe("linking tables from the IR", () => {
   const split: Split = {
     version: "dbschema/v1",
     tables: [
@@ -162,35 +162,35 @@ describe("linkar tablas desde la IR", () => {
   const links = {
     module: "bookings",
     tables: [
-      { table: "public.bookings", role: "own" as const, reason: "escribe booking" },
-      { table: "public.slots", role: "own" as const, reason: "escribe slot", current_owner: "agenda" },
-      { table: "public.rooms", role: "read" as const, reason: "lee room", current_owner: "bookings" },
+      { table: "public.bookings", role: "own" as const, reason: "writes booking" },
+      { table: "public.slots", role: "own" as const, reason: "writes slot", current_owner: "agenda" },
+      { table: "public.rooms", role: "read" as const, reason: "reads room", current_owner: "bookings" },
     ],
   };
 
-  it("asigna las tablas sin dueño y solo propone las de otro servicio", () => {
+  it("assigns tables with no owner and only proposes those of another service", () => {
     const s = applyLink(split, links);
     expect(s.tables.map((t) => t.owner)).toEqual(["bookings", "agenda", "bookings", "auth"]);
     expect(s.tables[0]).toMatchObject({ owner: "bookings", status: "manual" });
-    expect(s.tables[0]?.reason).toBe("propuesta de la IR: escribe booking");
-    // La de otro servicio conserva su dueño y queda por aceptar.
+    expect(s.tables[0]?.reason).toBe("proposed by the IR: writes booking");
+    // The one from another service keeps its owner and awaits acceptance.
     expect(s.tables[1]?.suggestion).toEqual({
       owner: "bookings",
-      reason: "escribe slot (hoy es de agenda)",
+      reason: "writes slot (currently owned by agenda)",
       by: "ir",
     });
     expect(hasPendingSuggestion(s.tables[1]!)).toBe(true);
-    // Ya es suya, y la que no necesita no se toca.
+    // Already its own, and the one it does not need is left alone.
     expect(s.tables[2]).toEqual(split.tables[2]);
     expect(s.tables[3]).toEqual(split.tables[3]);
   });
 
-  it("la propuesta de la IA no le quita la tabla recién asignada", () => {
+  it("the AI proposal does not take away the newly assigned table", () => {
     const withAi: Split = {
       ...split,
       tables: split.tables.map((t, i) =>
         i === 0
-          ? { ...t, suggestion: { owner: "api", reason: "dominio de negocio", by: "ia" } }
+          ? { ...t, suggestion: { owner: "api", reason: "business domain", by: "ia" } }
           : t,
       ),
     };
@@ -198,14 +198,14 @@ describe("linkar tablas desde la IR", () => {
     expect(s.tables[0]?.owner).toBe("bookings");
   });
 
-  it("al aceptar, la de otro servicio pasa al módulo", () => {
+  it("on accept, the one from another service moves to the module", () => {
     const s = acceptSuggestion(applyLink(split, links));
     expect(s.tables[1]).toMatchObject({ owner: "bookings", status: "manual" });
-    expect(s.tables[1]?.reason).toContain("propuesta de la IR");
+    expect(s.tables[1]?.reason).toContain("proposed by the IR");
   });
 });
 
-describe("comparación", () => {
+describe("comparison", () => {
   const empty = {
     tables_added: [],
     tables_removed: [],
@@ -237,12 +237,12 @@ describe("comparación", () => {
     checks_removed: [],
   };
 
-  it("sabe si no hay cambios", () => {
+  it("knows when there are no changes", () => {
     expect(diffIsEmpty(empty)).toBe(true);
     expect(diffIsEmpty({ ...empty, views_added: ["public.v"] })).toBe(false);
   });
 
-  it("los cambios de una tabla, en líneas", () => {
+  it("a table's changes, as lines", () => {
     expect(tableChanges(table)).toEqual([
       { sign: "+", text: "phone TEXT" },
       { sign: "~", text: "email: VARCHAR(255) → VARCHAR(320) NOT NULL" },
@@ -252,8 +252,8 @@ describe("comparación", () => {
   });
 });
 
-describe("verificación con la IR", () => {
-  it("cuenta errores y avisos por tabla, sin los informativos", () => {
+describe("check against the IR", () => {
+  it("counts errors and warnings per table, excluding informational ones", () => {
     const issue = (severity: "error" | "warning" | "info", table?: string) => ({
       severity,
       kind: "k",
@@ -281,7 +281,7 @@ describe("verificación con la IR", () => {
   });
 });
 
-describe("enlace con los servicios", () => {
+describe("link to the services", () => {
   const link: Link = {
     version: "1",
     tables: [
@@ -300,16 +300,16 @@ describe("enlace con los servicios", () => {
     unlinked: [{ legacy_table: "public.log", module: "shop", reason: "IA: log" }],
   };
 
-  it("cambiar de término vacía las columnas y lo marca como tuyo", () => {
+  it("changing the term empties the columns and marks it as yours", () => {
     const l = setTableTerm(link, "public.orders", "shop", "invoice");
     expect(l.tables[0]).toMatchObject({ term: "invoice", by: "usuario", columns: [] });
-    // El mismo término no cambia nada.
+    // The same term changes nothing.
     expect(setTableTerm(link, "public.orders", "shop", "order").tables[0]).toEqual(
       link.tables[0],
     );
   });
 
-  it("quitar el término la pasa a sin enlazar y enlazar una sin enlazar la saca", () => {
+  it("removing the term moves it to unlinked, and linking an unlinked one takes it out", () => {
     const off = setTableTerm(link, "public.orders", null, null);
     expect(off.tables).toHaveLength(0);
     expect(off.unlinked?.map((u) => u.legacy_table)).toEqual([
@@ -322,7 +322,7 @@ describe("enlace con los servicios", () => {
     expect(takenTerms(on, "shop", "public.log")).toEqual(new Set(["order"]));
   });
 
-  it("una columna, un atributo; un atributo, una columna", () => {
+  it("one column, one attribute; one attribute, one column", () => {
     let l = setColumnAttribute(link, "public.orders", "net_total", "amount");
     expect(l.tables[0]?.columns).toEqual([
       { legacy_column: "user_id", attribute: "customer", by: "regla" },
@@ -332,7 +332,7 @@ describe("enlace con los servicios", () => {
     expect(l.tables[0]?.columns?.map((c) => c.legacy_column)).toEqual(["net_total"]);
   });
 
-  it("agrupa por módulo y empieza por lo guardado", () => {
+  it("groups by module and starts from the saved link", () => {
     const two = setTableTerm(link, "public.users", "auth", "user");
     expect(linksByModule(two).map(([m, t]) => [m, t.length])).toEqual([
       ["auth", 1],
@@ -344,7 +344,7 @@ describe("enlace con los servicios", () => {
   });
 });
 
-describe("migración por servicio", () => {
+describe("migration per service", () => {
   const mig: ModuleMigration = {
     module: "pedidos",
     link: { version: "2", tables: [] },
@@ -392,7 +392,7 @@ describe("migración por servicio", () => {
     problems: [],
   };
 
-  it("propone columnas por nombre al emparejar", () => {
+  it("proposes columns by name when pairing", () => {
     const cols = seedColumns(mig.databases[0]!.tables[0]!, mig.target.terms[0]!);
     expect(cols.map((c) => [c.legacy_column, c.attribute])).toEqual([
       ["Total", "total"],
@@ -400,20 +400,20 @@ describe("migración por servicio", () => {
     ]);
   });
 
-  it("empareja tablas de dos BD y un término sale de una sola", () => {
+  it("pairs tables from two DBs and a term comes from only one", () => {
     let link = setModuleTable(mig, mig.link, "erp", "public.orders", "order");
     link = setModuleTable(mig, link, "crm", "public.clients", "customer");
     expect(link.tables.map((t) => `${t.legacy_db}.${t.legacy_table}→${t.term}`)).toEqual([
       "crm.public.clients→customer",
       "erp.public.orders→order",
     ]);
-    // crm.clients pasa a order: erp.orders se suelta.
+    // crm.clients moves to order: erp.orders is unpaired.
     const moved = setModuleTable(mig, link, "crm", "public.clients", "order");
     expect(moved.tables.map((t) => t.legacy_db)).toEqual(["crm"]);
     expect(setModuleTable(mig, link, "erp", "public.orders", null).tables).toHaveLength(1);
   });
 
-  it("una columna, un atributo", () => {
+  it("one column, one attribute", () => {
     let link = setModuleTable(mig, mig.link, "erp", "public.orders", "order");
     link = setModuleColumn(link, "erp", "public.orders", "id", "total");
     const cols = link.tables[0]!.columns!.map((c) => `${c.legacy_column}→${c.attribute}`);
@@ -422,7 +422,7 @@ describe("migración por servicio", () => {
     expect(link.tables[0]!.columns).toHaveLength(1);
   });
 
-  it("sugerencias de la IA de cada BD, sin lo ya enlazado", () => {
+  it("AI suggestions from each DB, excluding what is already linked", () => {
     const report = (database: string, tables: Link["tables"]) =>
       ({ database, proposal: { version: "2", tables } }) as unknown as LinkReport;
     const link = setModuleTable(mig, mig.link, "erp", "public.orders", "order");

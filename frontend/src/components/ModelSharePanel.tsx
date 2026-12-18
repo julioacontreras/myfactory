@@ -1,6 +1,6 @@
-// Estado de los modelos de un plan: qué parte de sus tareas programa el
-// Student (modelo local) y qué parte Claude (el Teacher), y con qué modelo.
-// Sirve para ver si el Student va progresando.
+// Model share of a plan: how many of its tasks the Student (local model)
+// codes and how many Claude (the Teacher) does, and with which model.
+// Shows whether the Student is improving.
 import { Link } from "react-router";
 
 import type { CodeTask } from "../api/client";
@@ -16,11 +16,11 @@ export function ModelSharePanel({ tasks, projectId }: { tasks: CodeTask[]; proje
   if (s.total === 0) return null;
   const teacherAll = s.teacher + s.escalated;
   return (
-    <section className="mt-4 rounded-lg border border-line bg-bg/40 p-4" aria-label="Modelos del plan">
+    <section className="mt-4 rounded-lg border border-line bg-bg/40 p-4" aria-label="Plan models">
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <span className="font-semibold">Teacher y Student</span>
+        <span className="font-semibold">Teacher and Student</span>
         <span className="tabular-nums text-muted">
-          {s.total} {s.total === 1 ? "tarea" : "tareas"} con modelo
+          {s.total} {s.total === 1 ? "task" : "tasks"} with a model
         </span>
       </div>
       <div className="mt-2 flex overflow-hidden rounded bg-elevated">
@@ -29,7 +29,7 @@ export function ModelSharePanel({ tasks, projectId }: { tasks: CodeTask[]; proje
           part={s.escalated}
           total={s.total}
           className="bg-warn"
-          title={`Claude tras fallar el Student: ${s.escalated}`}
+          title={`Claude after Student failed: ${s.escalated}`}
         />
         <Segment part={s.teacher} total={s.total} className="bg-violet" title={`Claude: ${s.teacher}`} />
       </div>
@@ -39,20 +39,20 @@ export function ModelSharePanel({ tasks, projectId }: { tasks: CodeTask[]; proje
           Student <strong className="tabular-nums">{pct(s.student, s.total)} %</strong>
         </span>
         {s.escalated > 0 && (
-          <span title="Las empezó el Student, no pasó el verificador y las terminó Claude">
+          <span title="Started by the Student, failed the verifier and finished by Claude">
             <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-warn" />
-            Claude tras fallar el Student <strong className="tabular-nums">{pct(s.escalated, s.total)} %</strong>
+            Claude after Student failed <strong className="tabular-nums">{pct(s.escalated, s.total)} %</strong>
             <span className="text-muted"> ({s.escalated})</span>
           </span>
         )}
         <span>
           <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-violet" />
           Teacher (Claude) <strong className="tabular-nums">{pct(s.teacher, s.total)} %</strong>
-          {s.escalated > 0 && <span className="text-muted"> · {pct(teacherAll, s.total)} % con las anteriores</span>}
+          {s.escalated > 0 && <span className="text-muted"> · {pct(teacherAll, s.total)} % including the above</span>}
         </span>
         {s.integrated > 0 && (
           <span className="text-muted">
-            Integradas por el Student: {s.integratedByStudent} de {s.integrated} (
+            Integrated by the Student: {s.integratedByStudent} of {s.integrated} (
             {pct(s.integratedByStudent, s.integrated)} %)
           </span>
         )}
@@ -69,8 +69,8 @@ export function ModelSharePanel({ tasks, projectId }: { tasks: CodeTask[]; proje
       </ul>
       {s.student === 0 && s.escalated === 0 && (
         <p className="mt-2 text-xs text-muted">
-          El Student aún no programa en este plan: solo toma tareas bajas de un fichero de <code>src/ops/</code>, con
-          el permiso del proyecto y una versión activa (<Link to={`/p/${projectId}/models`} className="text-link hover:underline">Models</Link>).
+          The Student does not code in this plan yet: it only takes low tasks in a single <code>src/ops/</code> file, with
+          the project's permission and an active version (<Link to={`/p/${projectId}/models`} className="text-link hover:underline">Models</Link>).
         </p>
       )}
     </section>

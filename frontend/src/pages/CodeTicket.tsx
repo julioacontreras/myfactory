@@ -1,6 +1,6 @@
-// Pestaña Ticket de Code: el tablero de tasks que llegan de Jira, y configurar
-// Jira, GitHub y Telegram. Si el proyecto usa Jira, myfactory-ticket crea un
-// ticket por tarea aprobada de myfactory-code.
+// Code's Ticket tab: the board of tasks coming from Jira, and setup of
+// Jira, GitHub and Telegram. If the project uses Jira, myfactory-ticket creates a
+// ticket for each approved myfactory-code task.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, useOutletContext } from "react-router";
 
@@ -17,13 +17,13 @@ const TABS = [
   { to: "settings", label: "Settings", end: false },
 ];
 
-/** Contenedor de las subpestañas de Ticket. */
+/** Container of the Ticket sub-tabs. */
 export function CodeTicket() {
   const ctx = useOutletContext<ProjectContext>();
   const base = `/p/${ctx.project.id}/code/ticket`;
   return (
     <>
-      <nav className="mb-6 flex gap-1" aria-label="Pestañas de Ticket">
+      <nav className="mb-6 flex gap-1" aria-label="Ticket tabs">
         {TABS.map((t) => (
           <NavLink
             key={t.label}
@@ -42,7 +42,7 @@ export function CodeTicket() {
   );
 }
 
-/** Subpestaña Settings: los valores JIRA_* del proyecto, la prueba de conexión y «Resolve in». */
+/** Settings sub-tab: the project's JIRA_* values, the connection test and "Resolve in". */
 export function TicketSettings() {
   const { project } = useOutletContext<ProjectContext>();
   const [values, setValues] = useState<Value[]>([]);
@@ -54,7 +54,7 @@ export function TicketSettings() {
   const load = useCallback(async () => {
     const v = await api.listValues(project.id);
     setValues(v);
-    // Los valores en claro se rellenan; los secretos no se pueden leer.
+    // Plain values are prefilled; secrets cannot be read.
     setForm(
       Object.fromEntries(
         JIRA_VALUES.map((d) => {
@@ -79,7 +79,7 @@ export function TicketSettings() {
       for (const d of JIRA_VALUES) {
         const value = (form[d.name] ?? "").trim();
         const cur = byName.get(d.name);
-        // Un secreto vacío se queda como está; un valor en claro igual, también.
+        // An empty secret is left as is; so is an unchanged plain value.
         if (!value || (cur && !cur.is_secret && cur.value === value)) continue;
         await api.setValue(project.id, d.name, {
           value,
@@ -99,7 +99,7 @@ export function TicketSettings() {
 
   return (
     <div className="space-y-6">
-      <Card title="Conexión con Jira">
+      <Card title="Jira connection">
         <form onSubmit={save} className="space-y-3">
           {JIRA_VALUES.map((d) => {
             const cur = byName.get(d.name);
@@ -107,7 +107,7 @@ export function TicketSettings() {
               <label key={d.name} className="block text-sm">
                 <span className="mb-1 flex flex-wrap items-baseline gap-2">
                   <span className="font-mono">{d.name}</span>
-                  {!d.required && <span className="text-xs text-muted">opcional</span>}
+                  {!d.required && <span className="text-xs text-muted">optional</span>}
                   <span className="text-xs text-muted">{d.help}</span>
                 </span>
                 <input
@@ -116,16 +116,16 @@ export function TicketSettings() {
                   autoComplete="off"
                   value={form[d.name] ?? ""}
                   onChange={(e) => setForm({ ...form, [d.name]: e.target.value })}
-                  placeholder={d.secret && cur ? "guardado (escribe para cambiarlo)" : ""}
+                  placeholder={d.secret && cur ? "saved (type to change it)" : ""}
                 />
               </label>
             );
           })}
           <div className="flex items-center gap-3">
             <Button type="submit" disabled={busy}>
-              {busy ? "Guardando…" : "Guardar"}
+              {busy ? "Saving…" : "Save"}
             </Button>
-            {saved && <span className="text-xs text-ok">Guardado. Pulsa «Probar conexión» para comprobarlo.</span>}
+            {saved && <span className="text-xs text-ok">Saved. Click "Test connection" to check it.</span>}
           </div>
         </form>
         <ErrorText error={error} />
@@ -138,7 +138,7 @@ export function TicketSettings() {
   );
 }
 
-/** Dónde se resuelven las tasks del tablero; guardarlo por primera vez lo activa. */
+/** Where the board's tasks are resolved; saving it for the first time enables it. */
 function ResolveInCard({ projectId }: { projectId: string }) {
   const [board, setBoard] = useState<Board | null>(null);
   const [resolveIn, setResolveIn] = useState("internal");
@@ -190,7 +190,7 @@ function ResolveInCard({ projectId }: { projectId: string }) {
     <Card title="Resolve in">
       <form onSubmit={save} className="space-y-3">
         <fieldset className="space-y-2 text-sm">
-          <legend className="sr-only">Dónde se resuelven las tasks</legend>
+          <legend className="sr-only">Where tasks are resolved</legend>
           <label className="flex items-start gap-2">
             <input
               type="radio"
@@ -203,9 +203,9 @@ function ResolveInCard({ projectId }: { projectId: string }) {
             <span>
               <span className="font-medium">Internal</span>
               <span className="block text-xs text-muted">
-                Un plan de myfactory-code sobre el módulo cuyo nombre sea una
-                etiqueta del issue (o el único módulo con reglas aprobadas).
-                Se aprueba solo.
+                A myfactory-code plan on the module whose name matches a
+                label of the issue (or the only module with approved rules).
+                It is approved automatically.
               </span>
             </span>
           </label>
@@ -221,10 +221,10 @@ function ResolveInCard({ projectId }: { projectId: string }) {
             <span>
               <span className="font-medium">External</span>
               <span className="block text-xs text-muted">
-                Claude Code en una carpeta de tu equipo, con{" "}
-                <code>myfactory-runner</code>. Deja un commit en la rama{" "}
-                <code>jira/CLAVE</code>; con <code>--deploy</code>, lo sube a{" "}
-                <code>develop</code> y lo despliega en dev.
+                Claude Code in a folder on your machine, with{" "}
+                <code>myfactory-runner</code>. Leaves a commit on the branch{" "}
+                <code>jira/KEY</code>; with <code>--deploy</code>, it pushes it to{" "}
+                <code>develop</code> and deploys it to dev.
               </span>
             </span>
           </label>
@@ -232,13 +232,13 @@ function ResolveInCard({ projectId }: { projectId: string }) {
         {resolveIn === "external" && (
           <label className="block text-sm">
             <span className="mb-1 block text-muted">
-              Ruta absoluta del repositorio
+              Absolute repository path
             </span>
             <input
               className={`${inputClass} font-mono`}
               value={path}
               onChange={(e) => setPath(e.target.value)}
-              placeholder="/Users/tu-usuario/proyectos/mi-repo"
+              placeholder="/Users/your-user/projects/my-repo"
               autoComplete="off"
               spellCheck={false}
             />
@@ -254,22 +254,22 @@ function ResolveInCard({ projectId }: { projectId: string }) {
             }
           >
             {busy === "save"
-              ? "Guardando…"
+              ? "Saving…"
               : enabled
-                ? "Guardar"
-                : "Activar tablero"}
+                ? "Save"
+                : "Enable board"}
           </Button>
-          {saved && <span className="text-xs text-ok">Guardado.</span>}
+          {saved && <span className="text-xs text-ok">Saved.</span>}
         </div>
         {resolveIn === "external" && (
           <p className="rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-muted">
-            Las tasks external las ejecuta el runner en tu equipo. Instálalo
-            como servicio con{" "}
+            External tasks are run by the runner on your machine. Install it
+            as a service with{" "}
             <code>
               scripts/install-runner.sh --api {window.location.origin} --allow{" "}
-              {path.trim() || "/ruta"} --deploy --github-https
+              {path.trim() || "/path"} --deploy --github-https
             </code>{" "}
-            (sin <code>--deploy</code>, los cambios no salen de tu equipo).
+            (without <code>--deploy</code>, changes do not leave your machine).
           </p>
         )}
       </form>
@@ -285,7 +285,7 @@ const COLUMNS: { id: string; label: string; tone: string }[] = [
   { id: "done", label: "Done", tone: "text-ok" },
 ];
 
-/** Subpestaña Tasks: issues de Jira con la etiqueta «to-do», resueltos de uno en uno. */
+/** Tasks sub-tab: Jira issues with the "to-do" label, resolved one at a time. */
 export function TicketTasks() {
   const { project } = useOutletContext<ProjectContext>();
   const [board, setBoard] = useState<Board | null>(null);
@@ -323,7 +323,20 @@ export function TicketTasks() {
       setBoard(await api.getBoard(project.id));
     });
 
+  const sendToProduction = () =>
+    run("release", async () => {
+      await api.requestRelease(project.id);
+      setBoard(await api.getBoard(project.id));
+    });
+
   const enabled = board?.settings.enabled ?? false;
+  const toRelease = (board?.tasks ?? []).filter(
+    (t) => t.kind !== "release" && t.column === "done" && !t.released_at,
+  );
+  const releasing = (board?.tasks ?? []).some(
+    (t) => t.kind === "release" && (t.column === "todo" || t.column === "doing"),
+  );
+  const external = board?.settings.resolve_in === "external";
   const byColumn = (c: string) =>
     (board?.tasks ?? []).filter((t) => t.column === c);
 
@@ -336,48 +349,72 @@ export function TicketTasks() {
             <div className="flex items-center gap-3">
               <span className="text-xs text-muted">
                 {board?.last_sync_at
-                  ? `Jira leído ${new Date(board.last_sync_at).toLocaleTimeString()} · cada 10 min`
-                  : "Jira aún sin leer"}
+                  ? `Jira read at ${new Date(board.last_sync_at).toLocaleTimeString()} · every 10 min`
+                  : "Jira not read yet"}
               </span>
               <Button
                 variant="secondary"
                 onClick={sync}
                 disabled={busy !== null}
               >
-                {busy === "sync" ? "Leyendo…" : "Leer Jira ahora"}
+                {busy === "sync" ? "Reading…" : "Read Jira now"}
               </Button>
+              {external && (
+                <Button
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Send to production?\n\nIt moves what is in develop to main and deploys it to production (${toRelease.length} task${toRelease.length === 1 ? "" : "s"} in Done).`,
+                      )
+                    )
+                      void sendToProduction();
+                  }}
+                  disabled={busy !== null || releasing || toRelease.length === 0}
+                  title={
+                    releasing
+                      ? "A release is already waiting or in progress"
+                      : toRelease.length === 0
+                        ? "There is nothing in Done that has not been sent yet"
+                        : "Merge develop into main and deploy to production"
+                  }
+                >
+                  {busy === "release" || releasing
+                    ? "Sending…"
+                    : `Send to production${toRelease.length ? ` (${toRelease.length})` : ""}`}
+                </Button>
+              )}
             </div>
           )
         }
       >
         {board && !board.jira_configured && (
           <p className="mb-4 rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-muted">
-            El proyecto no tiene Jira configurado.{" "}
+            The project has no Jira configured.{" "}
             <Link
               to={`/p/${project.id}/code/ticket/settings`}
               className="text-link hover:underline"
             >
-              Configurar Jira
+              Configure Jira
             </Link>
           </p>
         )}
         {board?.last_sync_error && (
           <p className="mb-4 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
-            Última lectura de Jira: {board.last_sync_error}
+            Last Jira read: {board.last_sync_error}
           </p>
         )}
         {!enabled ? (
           <p className="text-sm text-muted">
-            Elige «Resolve in» y activa el tablero en{" "}
+            Choose "Resolve in" and enable the board in{" "}
             <Link
               to={`/p/${project.id}/code/ticket/settings`}
               className="text-link hover:underline"
             >
               Settings
             </Link>
-            . Cada 10 minutos se leen los
-            issues de Jira con la etiqueta <code>to-do</code>: se apuntan aquí,
-            se les quita la etiqueta y se resuelven de uno en uno.
+            . Every 10 minutes the Jira issues with the label{" "}
+            <code>to-do</code> are read: they are recorded here, the label is
+            removed and they are resolved one at a time.
           </p>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -437,14 +474,31 @@ function TaskCard({
   return (
     <li className="rounded-lg border border-line bg-surface p-3 text-sm">
       <div className="flex items-baseline justify-between gap-2">
-        <a
-          href={t.url}
-          target="_blank"
-          rel="noreferrer"
-          className="font-mono text-xs text-link hover:underline"
-        >
-          {t.issue_key}
-        </a>
+        {t.url ? (
+          <a
+            href={t.url}
+            target="_blank"
+            rel="noreferrer"
+            className="font-mono text-xs text-link hover:underline"
+          >
+            {t.issue_key}
+          </a>
+        ) : (
+          <span className="font-mono text-xs">{t.issue_key}</span>
+        )}
+        {t.kind === "release" && (
+          <span className="rounded bg-elevated px-1.5 text-[11px] text-ok">
+            production
+          </span>
+        )}
+        {t.released_at && (
+          <span
+            className="rounded bg-elevated px-1.5 text-[11px] text-ok"
+            title={`Sent to production at ${new Date(t.released_at).toLocaleString()}`}
+          >
+            in production
+          </span>
+        )}
         {t.resolve_in && (
           <span className="text-[11px] text-muted">{t.resolve_in}</span>
         )}
@@ -464,7 +518,7 @@ function TaskCard({
       )}
       {t.column === "doing" && t.started_at && (
         <p className="mt-2 text-xs text-muted">
-          Desde {new Date(t.started_at).toLocaleTimeString()}
+          Since {new Date(t.started_at).toLocaleTimeString()}
         </p>
       )}
       {t.branch && (
@@ -498,7 +552,7 @@ function TaskCard({
               onClick={onRequeue}
               disabled={busy !== null}
             >
-              {t.ship_pending ? "Reintentar subida" : "Reintentar"}
+              {t.ship_pending ? "Retry push" : "Retry"}
             </Button>
           )}
           <Button
@@ -507,7 +561,7 @@ function TaskCard({
             onClick={onDiscard}
             disabled={busy !== null}
           >
-            Descartar
+            Discard
           </Button>
           </>
         )}

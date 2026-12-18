@@ -3,18 +3,18 @@ import { describe, expect, it } from "vitest";
 import { formatBytes, mergeSteps, shortCommit, stepDurations } from "./format";
 
 describe("format", () => {
-  it("acorta commits", () => {
+  it("shortens commits", () => {
     expect(shortCommit("0123456789abcdef")).toBe("01234567");
     expect(shortCommit(null)).toBe("");
   });
 
-  it("formatea tamaños", () => {
+  it("formats sizes", () => {
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(1536)).toBe("1.5 KB");
     expect(formatBytes(20 * 1024 * 1024)).toBe("20 MB");
   });
 
-  it("mezcla pasos sin duplicar, del más reciente al más antiguo", () => {
+  it("merges steps without duplicates, newest first", () => {
     const merged = mergeSteps(
       [
         { id: 3, v: "a" },
@@ -32,7 +32,7 @@ describe("format", () => {
     ]);
   });
 
-  it("mide cada paso desde el primero de su trabajo", () => {
+  it("measures each step from the first of its job", () => {
     const at = (s: number) => new Date(Date.UTC(2026, 10, 18, 15, 0, s)).toISOString();
     const d = stepDurations([
       { id: 4, service: "ship", job_id: "j1", occurred_at: at(50) },

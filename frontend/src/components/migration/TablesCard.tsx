@@ -1,6 +1,6 @@
-// Tablas: qué tabla legacy (de cualquier BD) llena cada tabla del servicio
-// (un término de su vocabulario). Lo propone la IA por BD; la persona acepta,
-// cambia o añade.
+// Tables: which legacy table (from any DB) fills each service table (a term
+// of its vocabulary). The AI proposes it per DB; the user accepts, changes
+// or adds.
 import { useState } from "react";
 
 import {
@@ -60,7 +60,7 @@ export function TablesCard({
   };
   const accept = (s: TableLink) => {
     const next = setModuleTable(mig, link, s.legacy_db ?? "", s.legacy_table, s.term);
-    // Con lo que propuso la IA (columnas incluidas), no lo sembrado por nombre.
+    // With what the AI proposed (columns included), not what was seeded by name.
     setLink({
       ...next,
       tables: next.tables.map((t) =>
@@ -70,21 +70,21 @@ export function TablesCard({
   };
   return (
     <Card
-      title="Tablas"
+      title="Tables"
       actions={
         <Button variant="secondary" disabled={aiRunning || mig.databases.length === 0} onClick={onRelink}>
-          {aiRunning ? "La IA está enlazando…" : "Enlazar con la IA"}
+          {aiRunning ? "AI is linking…" : "Link with AI"}
         </Button>
       }
     >
       {terms.length === 0 && (
         <p className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
-          {mig.module} no tiene vocabulario: extrae primero sus reglas (sus
-          términos son las tablas del servicio).
+          {mig.module} has no vocabulary: extract its rules first (its
+          terms are the service tables).
         </p>
       )}
       {link.tables.length === 0 ? (
-        <p className="text-sm text-muted">Ninguna tabla legacy enlazada con {mig.module}.</p>
+        <p className="text-sm text-muted">No legacy table linked to {mig.module}.</p>
       ) : (
         <ul className="divide-y divide-line/60 text-sm">
           {link.tables.map((t) => {
@@ -110,11 +110,11 @@ export function TablesCard({
                 </span>
                 <span className="flex items-center gap-2">
                   <By t={t} />
-                  <span className="text-xs text-muted">{t.columns?.length ?? 0} campos</span>
+                  <span className="text-xs text-muted">{t.columns?.length ?? 0} fields</span>
                   <button
                     type="button"
                     className="text-muted hover:text-danger"
-                    aria-label={`Quitar ${db}.${t.legacy_table}`}
+                    aria-label={`Remove ${db}.${t.legacy_table}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       setLink(setModuleTable(mig, link, db, t.legacy_table, null));
@@ -130,7 +130,7 @@ export function TablesCard({
       )}
       {suggestions.length > 0 && (
         <div className="mt-4">
-          <h3 className="mb-1 text-sm font-medium">Propuestas de la IA</h3>
+          <h3 className="mb-1 text-sm font-medium">AI suggestions</h3>
           <ul className="divide-y divide-line/60 text-sm">
             {suggestions.map((s) => (
               <li
@@ -147,7 +147,7 @@ export function TablesCard({
                 <span className="flex items-center gap-2">
                   <By t={s} />
                   <Button variant="secondary" onClick={() => accept(s)}>
-                    Aceptar
+                    Accept
                   </Button>
                 </span>
               </li>
@@ -157,12 +157,12 @@ export function TablesCard({
       )}
       <div className="mt-4 grid items-center gap-3 border-t border-line/60 pt-4 sm:grid-cols-[1fr_2rem_1fr_auto]">
         <select
-          aria-label="Tabla legacy"
+          aria-label="Legacy table"
           className={`${inputClass} font-mono`}
           value={from}
           onChange={(e) => setFrom(e.target.value)}
         >
-          <option value="">tabla legacy…</option>
+          <option value="">legacy table…</option>
           {mig.databases.map((d) => (
             <optgroup key={d.name} label={d.name}>
               {[...d.tables]
@@ -178,7 +178,7 @@ export function TablesCard({
                     disabled={used.has(legacyKey(d.name, t.id))}
                   >
                     {d.name}.{t.id}
-                    {d.owned.includes(t.id) ? " ★ reparto" : ""}
+                    {d.owned.includes(t.id) ? " ★ split" : ""}
                   </option>
                 ))}
             </optgroup>
@@ -186,29 +186,29 @@ export function TablesCard({
         </select>
         <span className="text-center text-lg">↔</span>
         <select
-          aria-label="Tabla del servicio"
+          aria-label="Service table"
           className={`${inputClass} font-mono`}
           value={term}
           onChange={(e) => setTerm(e.target.value)}
         >
-          <option value="">tabla de {mig.module}…</option>
+          <option value="">{mig.module} table…</option>
           {terms.map((t) => {
             const from = link.tables.find((x) => x.term === t.id);
             return (
               <option key={t.id} value={t.id}>
                 {mig.module}.{t.id} ({t.name})
-                {from ? ` · ya sale de ${from.legacy_db}.${from.legacy_table}` : ""}
+                {from ? ` · already from ${from.legacy_db}.${from.legacy_table}` : ""}
               </option>
             );
           })}
         </select>
         <Button disabled={!from || !term} onClick={add}>
-          Enlazar
+          Link
         </Button>
       </div>
       <p className="mt-2 text-xs text-muted">
-        ★ reparto: la tabla es de {mig.module} en el reparto de su base de datos.
-        Un término sale de una sola tabla: elegir uno que ya sale de otra la sustituye.
+        ★ split: the table belongs to {mig.module} in its database's split.
+        A term comes from a single table: picking one that already comes from another replaces it.
       </p>
     </Card>
   );

@@ -1,6 +1,6 @@
-// Colocar las tablas del editor con ELK (capas de izquierda a derecha: cada
-// tabla a la izquierda de las tablas a las que apunta). Se carga solo al
-// ordenar, para no meter ELK en el bundle de la página.
+// Lay out the editor's tables with ELK (layers from left to right: each
+// table to the left of the tables it points to). Loaded only when arranging,
+// to keep ELK out of the page bundle.
 import type { Schema } from "../../lib/dbschema";
 import { tableId } from "../../lib/dbschema";
 import { NODE_WIDTH, nodeHeight, type Positions } from "../../lib/schemaEdit";
@@ -41,7 +41,7 @@ export async function autoLayout(
   const pos: Positions = {};
   for (const n of out.children ?? []) pos[n.id] = { x: n.x ?? 0, y: n.y ?? 0 };
   if (!only) return pos;
-  // Solo las que no tenían sitio: debajo de las que ya lo tienen.
+  // Only the ones without a position: below the ones that already have one.
   const bottom = Math.max(0, ...Object.values(fixed).map((p) => p.y)) + 360;
   const res: Positions = {};
   only.forEach((id, i) => {

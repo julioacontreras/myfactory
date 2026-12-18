@@ -1,151 +1,157 @@
 <p align="center"><img src="branding/logo.png" alt="MyFactory" width="520"></p>
 
-Fábrica de software que, con agentes:
+A software factory that uses agents to:
 
-* **Analiza código existente:** importa un zip o un repositorio git, lo analiza (lenguajes, arquitectura, endpoints, duplicados, dependencias y vulnerabilidades), saca un informe de auditoría en PDF y propone los módulos.
-* **Planifica:** extrae las reglas del código legacy para que una persona las apruebe y divide el plan de cada módulo en tareas, que también aprueba una persona.
-* **Genera:** un programador por tarea escribe el código en su propio worktree; el verificador compila y pasa los tests en un sandbox sin red, revisa el diff e integra en main. Después se prueban los módulos arrancados de verdad.
-* **Despliega:** prepara el Dockerfile, Docker Compose, NGINX y GitHub Actions de cada módulo y lo publica en una EC2 por SSH, con vuelta atrás a las últimas releases.
-* **Mantiene el código:** resuelve los issues del tablero de Jira de uno en uno, sube los cambios a `develop`, los despliega en dev y avisa por Telegram.
+* **Analyze existing code:** imports a zip or a git repository, analyzes it (languages, architecture, endpoints, duplicates, dependencies and vulnerabilities), produces a PDF audit report and proposes the modules.
+* **Plan:** extracts the rules from the legacy code for a person to approve, and splits each module's plan into tasks, which a person also approves.
+* **Generate:** one programmer per task writes the code in its own worktree; the verifier builds and runs the tests in a sandbox with no network, reviews the diff and integrates into main. Then the modules are tested by actually starting them.
+* **Deploy:** prepares each module's Dockerfile, Docker Compose, NGINX and GitHub Actions, and publishes it to an EC2 instance over SSH, with rollback to the latest releases.
+* **Maintain the code:** resolves the issues on the Jira board one at a time, pushes the changes to `develop`, deploys them to dev and sends a notification on Telegram.
 
-![Arquitectura de MyFactory](branding/arquitectura.svg)
+![MyFactory architecture](branding/arquitectura.svg)
 
-## Sobre
+The application, on a project's Analyze page: the legacy code is brought in (zip or git repository), analyzed, and the modules proposed by the analysis are created.
 
-| Módulo | Descripción |
+![MyFactory Analyze page](branding/analyze.png)
+
+## About
+
+| Module | Description |
 |---|---|
-| `myfactory-memory` | Proyectos, módulos, workspace git, valores y secretos cifrados, y el grafo en MyGraph |
-| `myfactory-tracking` | Registro de los pasos de todos los servicios y progreso en vivo |
-| `myfactory-api` | API REST para el frontend |
-| `frontend` | Interfaz web de la fábrica |
-| `myfactory-analyzer` | Análisis estático, grafo de `legacy/`, vulnerabilidades (Trivy), informe de auditoría en PDF (Typst) y borrador de plan; propone un módulo por cada parte detectada |
-| `myfactory-code` | Planificador, programador y verificador con Claude, por módulo |
-| `myfactory-llm` | Proveedores de LLM: Claude y modelos locales |
-| `myfactory-sandbox-proxy` | Único servicio con acceso a Docker; crea los contenedores del sandbox |
-| `myfactory-ship` | Genera los ficheros de despliegue de cada módulo (Dockerfile, Docker Compose, NGINX y GitHub Actions) y los despliega en una EC2 por SSH |
-| `myfactory-ticket` | Lleva las tareas de `myfactory-code` a Jira: un ticket por tarea aprobada, que se mueve y se comenta según avanza |
-| `myfactory-validation` | Prueba los módulos `api` (REST) y `service` (gRPC) arrancándolos en el sandbox, por separado y conectados |
-| `myfactory-logs` | Guarda los logs de los módulos con el `trackingId` de cada petición |
+| `myfactory-memory` | Projects, modules, git workspace, encrypted values and secrets, and the graph in MyGraph |
+| `myfactory-tracking` | Log of the steps of every service, and live progress |
+| `myfactory-api` | REST API for the frontend |
+| `frontend` | The factory's web interface |
+| `myfactory-analyzer` | Static analysis, graph of `legacy/`, vulnerabilities (Trivy), PDF audit report (Typst) and draft plan; proposes one module for each part it detects |
+| `myfactory-code` | Planner, programmer and verifier with Claude, per module |
+| `myfactory-llm` | LLM providers: Claude and local models |
+| `myfactory-sandbox-proxy` | The only service with access to Docker; creates the sandbox containers |
+| `myfactory-ship` | Generates each module's deployment files (Dockerfile, Docker Compose, NGINX and GitHub Actions) and deploys them to an EC2 instance over SSH |
+| `myfactory-ticket` | Brings `myfactory-code` tasks to Jira: one ticket per approved task, moved and commented on as it progresses |
+| `myfactory-validation` | Tests the `api` (REST) and `service` (gRPC) modules by starting them in the sandbox, on their own and connected |
+| `myfactory-logs` | Stores the modules' logs with each request's `trackingId` |
 
-## Desplegar un proyecto
+## Deploying a project
 
-1. Prepara una EC2 con Docker y el plugin compose. El usuario de SSH debe poder usar Docker (grupo `docker`). El security group abre el 22 a MyFactory y el 8080 a quien use la aplicación.
-2. En Settings → Valores del proyecto: `DEPLOY_HOST`, `DEPLOY_SSH_KEY` (marcado como secreto) y `DEPLOY_HOST_KEY` (la salida de `ssh-keyscan <servidor>`). Opcionales: `DEPLOY_USER` (ubuntu), `DEPLOY_PORT` (22), `DEPLOY_PATH`, `DEPLOY_DOMAIN` (dominio público con HTTPS de Let's Encrypt; su DNS debe apuntar a la EC2 y el security group abrir 80 y 443) y `DEPLOY_BASIC_AUTH` (`usuario:contraseña`, como secreto: la pide el dominio). Con dominio, cierra el 8080: por ahí se entra sin contraseña.
-3. En Ship: Generar y después Publish. La aplicación queda en `http://<servidor>:8080/`.
+1. Prepare an EC2 instance with Docker and the compose plugin. The SSH user must be able to use Docker (`docker` group). The security group opens port 22 to MyFactory and 8080 to whoever uses the application.
+2. In Settings → Project values: `DEPLOY_HOST`, `DEPLOY_SSH_KEY` (marked as secret) and `DEPLOY_HOST_KEY` (the output of `ssh-keyscan <server>`). Optional: `DEPLOY_USER` (ubuntu), `DEPLOY_PORT` (22), `DEPLOY_PATH`, `DEPLOY_DOMAIN` (public domain with HTTPS from Let's Encrypt; its DNS must point to the EC2 instance and the security group must open 80 and 443) and `DEPLOY_BASIC_AUTH` (`user:password`, as a secret: the domain asks for it). With a domain, close port 8080: it lets anyone in without a password.
+3. In Ship: **Generate** and then **Publish**. The application is available at `http://<server>:8080/`.
 
-Vista previa de un frontend, sin servidor: en Ship, dentro de cada módulo frontend, «Compilar vista previa». `myfactory-validation` compila el commit actual de main en el sandbox (instala con la red de salida y hace `npm run build` sin red) y deja `dist/` en la carpeta `previews/` del volumen de workspaces. El NGINX de la fábrica la sirve, en solo lectura, en `http://<módulo>.<proyecto>.localhost:8080/`: en la raíz, como desplegado. Solo son los ficheros del frontend; no hay backend detrás.
+Frontend preview, without a server: in Ship, inside each frontend module, **Build preview**. `myfactory-validation` builds the current main commit in the sandbox (installs with outbound network and runs `npm run build` with no network) and leaves `dist/` in the `previews/` folder of the workspaces volume. The factory's NGINX serves it, read-only, at `http://<module>.<project>.localhost:8080/`: at the root, as when deployed. It is only the frontend files; there is no backend behind it.
 
-Variables de entorno de los módulos: valores del proyecto con destino `deploy`. `NOMBRE` va a todos los módulos y `<módulo>.NOMBRE` solo a ese; pueden ser secretos. Desde el historial de despliegues se puede volver a cualquiera de las 5 últimas releases.
+Module environment variables: project values with target `deploy`. `NAME` goes to every module and `<module>.NAME` only to that one; they can be secrets. From the deployment history you can roll back to any of the last 5 releases.
 
-`myfactory-ship` descifra la clave SSH con `secrets/age.key`. En Linux, el contenedor (UID 10001) debe poder leerla: `sudo chown 10001 secrets/age.key`.
+`myfactory-ship` decrypts the SSH key with `secrets/age.key`. On Linux, the container (UID 10001) must be able to read it: `sudo chown 10001 secrets/age.key`.
 
 ## Jira
 
-En Settings → Valores del proyecto: `JIRA_URL` (`https://<empresa>.atlassian.net`), `JIRA_EMAIL`, `JIRA_API_TOKEN` (marcado como secreto; se crea en id.atlassian.com → Seguridad → API tokens) y `JIRA_PROJECT_KEY`. El botón «Probar conexión» de Settings comprueba las credenciales y el proyecto. Instalaciones existentes: ejecuta `scripts/setup.sh` (añade `TICKET_DB_PASSWORD`) y crea el rol con `docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh`.
+In Settings → Project values: `JIRA_URL` (`https://<company>.atlassian.net`), `JIRA_EMAIL`, `JIRA_API_TOKEN` (marked as secret; created at id.atlassian.com → Security → API tokens) and `JIRA_PROJECT_KEY`. The **Test connection** button in Settings checks the credentials and the project. Existing installations: run `scripts/setup.sh` (adds `TICKET_DB_PASSWORD`) and create the role with `docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh`.
 
-Avisos por Telegram (Code → Ticket → Settings → Telegram): cuando una task del tablero se resuelve o se bloquea, se avisa en un grupo de Telegram con el issue y el motivo. Valores del proyecto: `TELEGRAM_BOT_TOKEN` (secreto; se crea con @BotFather → `/newbot`) y `TELEGRAM_CHAT_ID` (id del grupo, negativo: añade el bot al grupo, escribe un mensaje y míralo en `https://api.telegram.org/bot<token>/getUpdates`). El botón «Enviar mensaje de prueba» lo comprueba. Sin estos valores no se envía nada, y un aviso que falla solo queda en el log.
+Telegram notifications (Code → Ticket → Settings → Telegram): when a board task is resolved or blocked, a Telegram group is notified with the issue and the reason. Project values: `TELEGRAM_BOT_TOKEN` (secret; created with @BotFather → `/newbot`) and `TELEGRAM_CHAT_ID` (the group id, negative: add the bot to the group, write a message and look it up at `https://api.telegram.org/bot<token>/getUpdates`). The **Send test message** button checks it. Without these values nothing is sent, and a failed notification only shows up in the log.
 
-GitHub (Code → Ticket → Settings → GitHub): el valor del proyecto `GITHUB_TOKEN` (secreto) es el token con el que `myfactory-runner` sube los cambios de las tasks external y lanza las actions de despliegue. Fine-grained, con los repositorios del proyecto y `Contents` y `Actions` en «Read and write»; o clásico, con `repo` y `workflow`. «Probar conexión» dice de quién es y qué le falta. Sin él, el runner usa lo que tenga configurado su equipo.
+GitHub (Code → Ticket → Settings → GitHub): the `GITHUB_TOKEN` project value (secret) is the token `myfactory-runner` uses to push the changes of external tasks and trigger the deployment actions. Fine-grained, with the project's repositories and `Contents` and `Actions` set to "Read and write"; or classic, with `repo` and `workflow`. **Test connection** tells you whose token it is and what it is missing. Without it, the runner uses whatever its machine has configured.
 
-### Tablero de tasks (Code → Ticket → Tasks)
+### Task board (Code → Ticket → Tasks)
 
-Al revés que los tickets: pones la etiqueta `to-do` a un issue del proyecto de Jira y cada 10 minutos (o con «Leer Jira ahora») MyFactory lo apunta en «To do» y le quita la etiqueta. Desde ahí la task vive en MyFactory: en Jira no se comenta ni se mueve nada más. Las tasks se resuelven de una en una por proyecto (To do → Doing → Done, o Blocked con el motivo). «Resolve in» decide cómo:
+The opposite of tickets: you add the `to-do` label to an issue in the Jira project and every 10 minutes (or with **Read Jira now**) MyFactory records it in "To do" and removes the label. From then on the task lives in MyFactory: nothing else is commented or moved in Jira. Tasks are resolved one at a time per project (To do → Doing → Done, or Blocked with the reason). "Resolve in" decides how:
 
-- **internal**: un plan de `myfactory-code` sobre el módulo cuyo nombre sea una etiqueta del issue (o el único módulo con reglas aprobadas), que se aprueba solo.
-- **external**: Claude Code en una carpeta de tu equipo (ruta absoluta: un repositorio git o una carpeta con varios dentro), con el runner del host. Claude Code trabaja en worktrees aparte, en la rama `jira/<CLAVE>` desde `origin/develop`: las carpetas originales no se tocan, estén en la rama que estén. Usa la suscripción de Claude Code (sin `ANTHROPIC_API_KEY`).
+- **internal**: a `myfactory-code` plan on the module whose name is one of the issue's labels (or the only module with approved rules), which is approved automatically.
+- **external**: Claude Code in a folder on your machine (absolute path: a git repository or a folder containing several), with the host runner. Claude Code works in separate worktrees, on the `jira/<KEY>` branch from `origin/develop`: the original folders are not touched, whatever branch they are on. It uses the Claude Code subscription (no `ANTHROPIC_API_KEY`).
 
 ```sh
 scripts/install-runner.sh --allow ~/maia-projects --deploy --github-https
 ```
 
-Lo deja instalado como servicio de macOS: arranca con la sesión y toma las tasks solo (To do → Doing en unos segundos). El log está en `~/.myfactory-runner/runner.log`; `scripts/install-runner.sh --uninstall` lo quita. Para probarlo a mano: `cargo run --release -p myfactory-runner -- --allow ~/maia-projects`.
+This installs it as a macOS service: it starts with the session and picks up tasks on its own (To do → Doing within a few seconds). The log is at `~/.myfactory-runner/runner.log`; `scripts/install-runner.sh --uninstall` removes it. To try it by hand: `cargo run --release -p myfactory-runner -- --allow ~/maia-projects`.
 
-Qué hace al terminar una task depende de cómo se arranque:
+What it does when a task finishes depends on how it is started:
 
-- Sin más: un commit en la rama `jira/<CLAVE>` de cada repositorio cambiado (si se bloquea, un commit WIP). No sale nada del equipo.
-- `--push`: si terminó bien, pone los commits al día con `origin/develop` y los sube a `develop`. Si alguno choca, no se sube ninguno y la task queda en Blocked. Antes de empezar comprueba que llega al remoto: si no (token caducado o sin permisos), la task pasa a Blocked sin que Claude Code trabaje.
-- `--deploy` (incluye `--push`): además despliega en dev cada repositorio que tenga `.github/workflows/deploy-develop.yml`, con `gh`: lanza el workflow (o sigue el que sale solo con el push) y espera a que termine, 30 minutos como mucho. Si el despliegue falla, la task queda en Blocked aunque el código ya esté en `develop`.
+- With no flags: a commit on the `jira/<KEY>` branch of each changed repository (a WIP commit if it gets blocked). Nothing leaves the machine.
+- `--push`: if it finished successfully, it brings the commits up to date with `origin/develop` and pushes them to `develop`. If any of them conflicts, none is pushed and the task stays in Blocked. Before starting it checks that it can reach the remote: if not (expired token or missing permissions), the task moves to Blocked without Claude Code doing any work.
+- `--deploy` (includes `--push`): also deploys to dev every repository that has `.github/workflows/deploy-develop.yml`, with `gh`: it triggers the workflow (or follows the one the push starts on its own) and waits for it to finish, 30 minutes at most. If the deployment fails, the task stays in Blocked even though the code is already in `develop`.
 
-Si Claude Code terminó bien y solo falló la subida o el despliegue, el trabajo no se pierde: el commit queda en la rama `jira/<CLAVE>` y el botón de la tarjeta pasa a «Reintentar subida». Al pulsarlo, el runner retoma esa rama y solo la sube y la despliega, sin volver a lanzar Claude Code. En el resto de bloqueos, «Reintentar» empieza de cero.
+If Claude Code finished successfully and only the push or the deployment failed, the work is not lost: the commit stays on the `jira/<KEY>` branch and the card's button changes to **Retry push**. Clicking it makes the runner pick up that branch and only push and deploy it, without running Claude Code again. For any other block, **Retry** starts from scratch.
 
-Para subir y desplegar usa el `GITHUB_TOKEN` del proyecto (Ticket → Settings → GitHub); si el proyecto no lo tiene, `--github-https` hace que los remotos `git@github.com:` vayan por HTTPS con la cuenta de `gh` del equipo (el servicio no ve el agente de SSH de tu terminal, y sin una de las dos cosas el push falla con «Permission denied (publickey)»). `--base` cambia `develop` por otra rama (y el workflow, por `deploy-<rama>.yml`). `--allow` limita las carpetas en las que puede trabajar (por defecto, `$HOME`). El resultado, con lo que se subió y se desplegó, sale en la task y en el aviso de Telegram. El botón «Logs» de cada tarjeta enseña en directo lo que va haciendo: lo que dice Claude Code, las órdenes que ejecuta, los archivos que toca, y el commit, el push y el despliegue. Si el runner deja de dar señales 15 minutos, la task pasa a Blocked; desde el tablero se vuelve a poner en To do.
+To push and deploy it uses the project's `GITHUB_TOKEN` (Ticket → Settings → GitHub); if the project does not have one, `--github-https` makes `git@github.com:` remotes go over HTTPS with the machine's `gh` account (the service does not see your terminal's SSH agent, and without one of the two the push fails with "Permission denied (publickey)"). `--base` replaces `develop` with another branch (and the workflow with `deploy-<branch>.yml`). `--allow` limits the folders it can work in (by default, `$HOME`). The result, with what was pushed and deployed, shows up in the task and in the Telegram notification. Each card's **Logs** button shows live what it is doing: what Claude Code says, the commands it runs, the files it touches, and the commit, the push and the deployment. If the runner stops sending signals for 15 minutes, the task moves to Blocked; from the board it can be put back in To do.
 
-## Verifier y logs
+**Send to production** (Ticket → Tasks, external boards): sends everything in Done that has not gone out yet. It creates a `RELEASE-…` card that the runner (it needs `--deploy`) resolves without Claude Code: in every repository it brings `origin/develop` into `origin/main` (fast-forward, or a merge if `main` has commits of its own; with a conflict nothing is pushed and the card stays in Blocked) and launches `deploy-production.yml` with `gh`, waiting for it to finish. A repository whose `main` was already up to date is only redeployed if its last production run did not succeed. When it ends, the tasks that went out show **in production**. `--prod-branch` and `--prod-workflow` replace `main` and `deploy-production.yml`.
 
-Página Verifier (debajo de Ship): «Verificar todo» o «Verificar» en un módulo. `myfactory-validation` copia main al sandbox, compila cada `api` y `service`, los arranca en una red interna propia de la validación (sin salida a internet) y una sonda les hace peticiones de verdad con casos que salen de sus reglas, sin IA: petición mínima, entrada no válida, clave que no existe, reglas comprobadas sobre la petición y el OpenAPI de cada `api`. Fases: `schema` (las tablas de cada servicio, según su IR y su vocabulario, contra el reparto aprobado de cada base de datos; los avisos no hacen fallar), cada módulo por separado, las `api` con `<SERVICIO>_GRPC_ADDR` de sus `service` y las `api` con sus `service` parados (deben dar un error limpio).
+## Verifier and logs
 
-El código generado escribe logs en JSON con un `trackingId` por petición (cabecera y metadato gRPC `x-tracking-id`): la `api` lo crea si no llega, lo pasa a sus `service` y lo devuelve en la respuesta y en el cuerpo de error. `myfactory-logs` guarda los de la validación y, si se marca «Logs del despliegue» en el módulo, los de lo desplegado (los trae `myfactory-ship` por SSH cada `LOGS_POLL_SECS`, 30 s). En Verifier, «recorrido» enseña por qué módulos pasó un caso, cuánto tardó cada uno y dónde falló. Se guardan `LOGS_RETENTION_DAYS` días (7).
+Verifier page (below Ship): **Verify all**, or **Verify** on a module. `myfactory-validation` copies main to the sandbox, builds each `api` and `service`, starts them on an internal network of their own for the validation (no internet access) and a probe sends them real requests with cases derived from their rules, without AI: minimal request, invalid input, key that does not exist, rules checked against the request, and each `api`'s OpenAPI. Phases: `schema` (each service's tables, according to its IR and its vocabulary, against the approved split of each database; warnings do not fail it), each module on its own, the `api` modules with `<SERVICE>_GRPC_ADDR` pointing at their `service` modules, and the `api` modules with their `service` modules stopped (they must return a clean error).
 
-Instalaciones existentes: ejecuta `scripts/setup.sh` (añade `VALIDATION_DB_PASSWORD` y `LOGS_DB_PASSWORD`) y crea los roles con `docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh`. Los módulos generados antes de esta fase no escriben el `trackingId` hasta que se vuelvan a generar.
+The generated code writes JSON logs with one `trackingId` per request (header and gRPC metadata `x-tracking-id`): the `api` creates it if it does not arrive, passes it to its `service` modules and returns it in the response and in the error body. `myfactory-logs` stores the validation logs and, if **Deployment logs** is checked on the module, those of the deployed code (`myfactory-ship` fetches them over SSH every `LOGS_POLL_SECS`, 30 s). In Verifier, **Flow** shows which modules a case went through, how long each one took and where it failed. They are kept for `LOGS_RETENTION_DAYS` days (7).
 
-## Proyectos y módulos
+Existing installations: run `scripts/setup.sh` (adds `VALIDATION_DB_PASSWORD` and `LOGS_DB_PASSWORD`) and create the roles with `docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh`. Modules generated before this phase do not write the `trackingId` until they are generated again.
 
-El workspace de un proyecto es un solo repositorio git:
+## Projects and modules
 
-- `legacy/<importación>/`: cada zip importado o repositorio git traído (Analyze → Source). Un repositorio se guarda con su URL HTTPS, su rama y, si es privado, un token de acceso cifrado con la clave de conectores (no vuelve a salir); traerlo copia su rama sin historial ni `.git`, con los mismos filtros y límites que un zip. Nadie escribe ahí después de importar.
-- `<módulo>/`: una carpeta por módulo. Si el módulo sale de un análisis, se migra o se importa:
-  - Migrar: la carpeta empieza vacía; sus reglas se extraen de `legacy/`, se aprueban y el código se genera desde ellas.
-  - Importar tal cual: la carpeta empieza con una copia de su código de `legacy/` y se queda con él. No tiene reglas ni se genera; solo se prepara su Docker para desplegarlo con Ship.
-- Un módulo también se importa sin legacy (Code → Modules → «Importar módulo»): el zip es su código y va directo a `<módulo>/`, sin migrar. Se analiza su carpeta (el resumen queda en el módulo) y se prepara su Docker para Ship. No tiene reglas ni se genera.
+A project's workspace is a single git repository:
 
-Analyze tiene tres pestañas, con su progreso dibujado encima: Source (traer el código), Analyze (el análisis y su informe) y Code (los módulos que propone). Un módulo se crea desde Analyze → Code (el análisis lo propone y la persona pone el nombre) o a mano desde la pestaña Modules de Code. Plan, Code y Tracking trabajan sobre el módulo elegido en el selector. Los agentes leen todo el repositorio, pero solo escriben en la carpeta de su módulo.
+- `legacy/<import>/`: each imported zip or fetched git repository (Analyze → Source). A repository is stored with its HTTPS URL, its branch and, if it is private, an access token encrypted with the connectors key (it is never shown again); fetching it copies its branch without history or `.git`, with the same filters and limits as a zip. Nobody writes there after the import.
+- `<module>/`: one folder per module. If the module comes from an analysis, it is either migrated or imported:
+  - Migrate: the folder starts empty; its rules are extracted from `legacy/`, approved, and the code is generated from them.
+  - Import as is: the folder starts with a copy of its code from `legacy/` and keeps it. It has no rules and is not generated; only its Docker setup is prepared to deploy it with Ship.
+- A module can also be imported without legacy (Code → Modules → **Import module**): the zip is its code and goes straight to `<module>/`, with no migration. Its folder is analyzed (the summary is stored on the module) and its Docker setup is prepared for Ship. It has no rules and is not generated.
 
-| Pieza | Qué hace |
+Analyze has three tabs, with their progress drawn above them: Source (bring in the code), Analyze (the analysis and its report) and Code (the modules it proposes). A module is created from Analyze → Code (the analysis proposes it and the person gives it a name) or by hand from Code's Modules tab. Plan, Code and Tracking work on the module chosen in the selector. The agents read the whole repository, but only write in their module's folder.
+
+| Component | What it does |
 |---|---|
-| `crates/myfactory-memory` | Proyectos, módulos (tabla `modules`, su carpeta y su plan), workspace git (worktrees, integración, rollback), valores y secretos cifrados, grafo en MyGraph |
-| `crates/myfactory-tracking` | Registro de los pasos de todos los servicios y progreso en vivo |
-| `crates/myfactory-analyzer` | Cola de análisis de una carpeta (una importación de `legacy/` o un módulo); propone un módulo por cada parte detectada, con su tipo y su plan: lenguajes, módulos y arquitectura, símbolos e imports (tree-sitter), endpoints, código duplicado, accesibilidad y dependencias; vulnerabilidades con Trivy, informe PDF con Typst y borrador de plan; envía el grafo a `myfactory-memory` |
-| `crates/myfactory-code` | Cola de planes y tareas, por módulo: el planificador divide el plan del módulo en tareas que una persona aprueba; un programador por tarea en su worktree (herramientas confinadas, sin terminal ni red); el verificador ejecuta build y tests en el sandbox y revisa el diff; myfactory-memory integra en main |
-| `crates/myfactory-llm` | Trait `LlmProvider` con tipos neutrales y los adaptadores de Claude (API HTTP de Messages y suscripción de Claude Code) y de modelos locales compatibles con OpenAI (`local`, el Student): precios, coste por llamada y elección del modelo por propósito |
-| `crates/myfactory-ship` | Despliegue por SSH en una EC2 (releases, `docker compose up`, comprobación de los contenedores) y cola de generación de los ficheros de despliegue: Dockerfile por módulo según su tipo y su ecosistema (plantillas fijas; el LLM solo completa los datos que no se deducen), Docker Compose con una pasarela de NGINX y un workflow de GitHub Actions que construye las imágenes; no toca los ficheros que una persona editó |
-| `crates/myfactory-ticket` | Tickets de Jira de las tareas: escucha Tracking, crea un ticket por tarea aprobada con su módulo como etiqueta, y lo mueve y comenta según avanza; cola con reintentos y en orden por proyecto. También el tablero de tasks: recoge los issues con la etiqueta `to-do` y los resuelve de uno en uno |
-| `crates/myfactory-runner` | Runner del host: resuelve las tasks external del tablero con Claude Code en los repositorios locales; con `--deploy`, sube los cambios a `develop` y los despliega en dev |
-| `crates/myfactory-validation` | Cola de validaciones: casos desde la IR de cada módulo (sin LLM), build en el sandbox, módulos en una red interna `mfv-*` y la sonda (`probe`, la misma imagen) con un cliente gRPC dinámico (`protox` + `prost-reflect`) y uno REST; fases por separado, conectados y con los `service` caídos; envía los logs de cada contenedor a `myfactory-logs` |
-| `crates/myfactory-logs` | Logs de los módulos de los proyectos (validación y despliegue), parseados del JSON de `tracing`, con su `trackingId`; consulta, recorrido de un `trackingId` (`GetFlow`), en vivo y retención |
-| `crates/myfactory-sandbox` | Cliente del sandbox compartido por `myfactory-code` y `myfactory-validation`: Docker a través del proxy, copia del worktree y órdenes por ecosistema |
-| `crates/myfactory-sandbox-proxy` | Único servicio con el socket de Docker: solo deja crear contenedores de sandbox sin privilegios, sin red (salvo la instalación de dependencias con órdenes fijas, y las redes internas `mfv-*` de las validaciones, sin salida) y con límites |
-| `crates/myfactory-distill` | Modelos propios ([docs/llm-plan.md](docs/llm-plan.md)): ejemplos que la fábrica ya validó (filtro de secretos, duplicados, benchmark apartado por operación), datasets congelados en `MODELS_DIR`, versiones del Student, activar y volver atrás, cola de trabajos (`train` y `serve` para el entrenador del host; `evaluate` y `teacher` para `myfactory-code`) y el bucle de aprendizaje continuo. Ver [Modelos propios](#modelos-propios-el-student) |
-| `trainer/` | Entrenador del Student en el host, en Python con MLX (la única pieza fuera de Rust): QLoRA con `mlx_lm.lora`, salidas del benchmark y `mlx_lm.server` con la versión activa |
-| `crates/myfactory-api` | API REST (axum) para el frontend, con OpenAPI en `/api/openapi.json` y progreso por SSE |
-| `crates/myfactory-proto`, `crates/myfactory-rpc` | Contratos gRPC (`proto/`) y utilidades comunes de gRPC sobre UDS |
-| `frontend` | Vite, React y Tailwind, con el estilo de la familia MyGraph |
+| `crates/myfactory-memory` | Projects, modules (`modules` table, their folder and their plan), git workspace (worktrees, integration, rollback), encrypted values and secrets, graph in MyGraph |
+| `crates/myfactory-tracking` | Log of the steps of every service, and live progress |
+| `crates/myfactory-analyzer` | Analysis queue for a folder (a `legacy/` import or a module); proposes one module for each part it detects, with its type and its plan: languages, modules and architecture, symbols and imports (tree-sitter), endpoints, duplicated code, accessibility and dependencies; vulnerabilities with Trivy, PDF report with Typst and draft plan; sends the graph to `myfactory-memory` |
+| `crates/myfactory-code` | Plan and task queue, per module: the planner splits the module's plan into tasks that a person approves; one programmer per task in its worktree (confined tools, no terminal or network); the verifier runs the build and tests in the sandbox and reviews the diff; myfactory-memory integrates into main |
+| `crates/myfactory-llm` | `LlmProvider` trait with neutral types and the adapters for Claude (Messages HTTP API and Claude Code subscription) and for OpenAI-compatible local models (`local`, the Student): prices, cost per call and model choice by purpose |
+| `crates/myfactory-ship` | Deployment over SSH to an EC2 instance (releases, `docker compose up`, container checks) and the queue that generates the deployment files: a Dockerfile per module according to its type and its ecosystem (fixed templates; the LLM only fills in the data that cannot be inferred), Docker Compose with an NGINX gateway and a GitHub Actions workflow that builds the images; it does not touch files a person has edited |
+| `crates/myfactory-ticket` | Jira tickets for the tasks: listens to Tracking, creates one ticket per approved task with its module as label, and moves and comments on it as it progresses; queue with retries, in order per project. Also the task board: picks up the issues with the `to-do` label and resolves them one at a time |
+| `crates/myfactory-runner` | Host runner: resolves the board's external tasks with Claude Code in the local repositories; with `--deploy`, pushes the changes to `develop` and deploys them to dev |
+| `crates/myfactory-validation` | Validation queue: cases from each module's IR (no LLM), build in the sandbox, modules on an internal `mfv-*` network and the probe (`probe`, the same image) with a dynamic gRPC client (`protox` + `prost-reflect`) and a REST one; phases on their own, connected and with the `service` modules down; sends each container's logs to `myfactory-logs` |
+| `crates/myfactory-logs` | Logs of the projects' modules (validation and deployment), parsed from the `tracing` JSON, with their `trackingId`; query, flow of a `trackingId` (`GetFlow`), live view and retention |
+| `crates/myfactory-sandbox` | Sandbox client shared by `myfactory-code` and `myfactory-validation`: Docker through the proxy, copy of the worktree and commands per ecosystem |
+| `crates/myfactory-sandbox-proxy` | The only service with the Docker socket: it only allows creating unprivileged sandbox containers, with no network (except dependency installation with fixed commands, and the validations' internal `mfv-*` networks, with no outbound access) and with limits |
+| `crates/myfactory-distill` | Own models ([docs/llm-plan.md](docs/llm-plan.md)): examples the factory has already validated (secret filter, duplicates, benchmark set aside per operation), frozen datasets in `MODELS_DIR`, Student versions, activate and roll back, job queue (`train` and `serve` for the host trainer; `evaluate` and `teacher` for `myfactory-code`) and the continuous learning loop. See [Own models](#own-models-the-student) |
+| `trainer/` | Host trainer for the Student, in Python with MLX (the only component outside Rust): QLoRA with `mlx_lm.lora`, benchmark outputs and `mlx_lm.server` with the active version |
+| `crates/myfactory-api` | REST API (axum) for the frontend, with OpenAPI at `/api/openapi.json` and progress over SSE |
+| `crates/myfactory-proto`, `crates/myfactory-rpc` | gRPC contracts (`proto/`) and common gRPC utilities over UDS |
+| `frontend` | Vite, React and Tailwind, in the style of the MyGraph family |
 
-## Arrancar con Docker
+## Running with Docker
 
 ```sh
-./scripts/setup.sh            # .env, claves age e imágenes del sandbox
-# Pon la clave de Claude en CLAUDE_KEY del .env (sin ella, la extracción de reglas y Generar avisan)
+./scripts/setup.sh            # .env, age keys and sandbox images
+# Put the Claude key in CLAUDE_KEY in .env (without it, rule extraction and Generate warn)
 docker compose up -d --build
 ```
 
-La aplicación queda en <http://127.0.0.1:8080>. No hay autenticación: el puerto solo escucha en `127.0.0.1`.
+The application is available at <http://127.0.0.1:8080>. There is no authentication: the port only listens on `127.0.0.1`.
 
-Extracción de reglas (variables de `myfactory-analyzer`): `RULES_WORKERS` (módulos a la vez, 3 por defecto) y `RULES_PARALLEL_CHUNKS` (trozos de una misma fase que se preguntan a la vez al modelo, 2 por defecto; 1 = de uno en uno). Con la suscripción de Claude Code, cada llamada a la vez es una sesión de `claude`: el máximo a la vez es el producto de las dos.
+Rule extraction (`myfactory-analyzer` variables): `RULES_WORKERS` (modules at a time, 3 by default) and `RULES_PARALLEL_CHUNKS` (chunks of the same phase sent to the model at once, 2 by default; 1 = one at a time). With the Claude Code subscription, each concurrent call is a `claude` session: the maximum at once is the product of the two.
 
-Sandbox (`myfactory-code` y `myfactory-validation`): `SANDBOX_MEMORY_MB` es la memoria de cada contenedor de build y tests (6144 por defecto, el máximo que deja `myfactory-sandbox-proxy`). Los módulos Rust se compilan de uno en uno y sin información de depuración: un `service` generado grande no cabe de otra forma. Si un build se queda sin memoria (Docker lo para o rustc termina con SIGKILL), la tarea se bloquea con ese motivo en vez de volver al programador.
+Sandbox (`myfactory-code` and `myfactory-validation`): `SANDBOX_MEMORY_MB` is the memory of each build and test container (6144 by default, the maximum `myfactory-sandbox-proxy` allows). Rust modules are built one at a time and without debug info: a large generated `service` does not fit otherwise. If a build runs out of memory (Docker stops it or rustc ends with SIGKILL), the task is blocked with that reason instead of going back to the programmer.
 
-Antes de empezar una tarea, `myfactory-code` comprueba que en el disco de Docker queden `SANDBOX_MIN_DISK_GB` libres (10 por defecto) y en la máquina `SANDBOX_MEMORY_MB` de memoria. Si no, limpia: las copias del sandbox de tareas que ya no están en marcha, la caché de build y las imágenes colgantes de Docker (como mucho cada 10 minutos; qué se borra lo fija `myfactory-sandbox-proxy`, nunca imágenes etiquetadas ni volúmenes). Si no basta, las tareas esperan en la cola con «esperando recursos: …» y arrancan solas cuando hay sitio. Si el disco se llena a media tarea, la tarea vuelve a la cola en vez de gastar ciclos.
+Before starting a task, `myfactory-code` checks that `SANDBOX_MIN_DISK_GB` (10 by default) are free on the Docker disk and `SANDBOX_MEMORY_MB` of memory on the machine. If not, it cleans up: the sandbox copies of tasks that are no longer running, the build cache and Docker's dangling images (at most every 10 minutes; what gets deleted is decided by `myfactory-sandbox-proxy`, never tagged images or volumes). If that is not enough, tasks wait in the queue with "waiting for resources: …" and start on their own when there is room. If the disk fills up mid-task, the task goes back to the queue instead of wasting cycles.
 
-Además, cada `HYGIENE_MINUTES` (30 por defecto) `myfactory-code` borra las copias del sandbox de tareas que ya no están en marcha y, si el disco libre baja del doble de `SANDBOX_MIN_DISK_GB`, limpia también Docker, antes de que las tareas tengan que esperar. Los builds van de uno en uno o de varios a la vez según la memoria de la máquina de Docker: los que caben en ella menos 2 GB, a `SANDBOX_MEMORY_MB` cada uno (como poco uno; `SANDBOX_MAX_BUILDS` lo fija a mano). Las tareas siguen escribiendo código en paralelo; lo que espera es la compilación. Los contenedores del sandbox y de la validación se borran con sus volúmenes anónimos (los que declaran las imágenes de Postgres y Redis), que antes se quedaban huérfanos.
+In addition, every `HYGIENE_MINUTES` (30 by default) `myfactory-code` deletes the sandbox copies of tasks that are no longer running and, if free disk drops below twice `SANDBOX_MIN_DISK_GB`, also cleans up Docker, before tasks have to wait. Builds run one at a time or several at once depending on the Docker machine's memory: as many as fit in it minus 2 GB, at `SANDBOX_MEMORY_MB` each (at least one; `SANDBOX_MAX_BUILDS` sets it by hand). Tasks keep writing code in parallel; what waits is the build. Sandbox and validation containers are removed with their anonymous volumes (the ones declared by the Postgres and Redis images), which used to be left orphaned.
 
-Salud de la fábrica: `GET /api/code/health` da el disco y la memoria libres, los builds en marcha, las tareas que esperan recursos y desde cuándo, las bloqueadas en las últimas 24 h por la máquina (sin memoria o con el sandbox caído), la última limpieza y el pico de memoria de los últimos builds por ecosistema (se lee cada 2 s mientras corren; se pierde al reiniciar `myfactory-code`), para ajustar `SANDBOX_MEMORY_MB` con datos. Mientras un plan genera, el panel del plan avisa con una franja si una tarea lleva más de 30 minutos esperando recursos, si alguna se bloqueó por la máquina o si queda menos de 1,5 veces el disco o la memoria que hacen falta o si el pico de los builds de algún ecosistema pasa del 90 % de `SANDBOX_MEMORY_MB`.
+Factory health: `GET /api/code/health` returns free disk and memory, running builds, tasks waiting for resources and since when, tasks blocked in the last 24 h because of the machine (out of memory or sandbox down), the last cleanup and the peak memory of the latest builds per ecosystem (read every 2 s while they run; lost when `myfactory-code` restarts), so `SANDBOX_MEMORY_MB` can be tuned with data. While a plan is generating, the plan panel shows a warning banner if a task has been waiting for resources for more than 30 minutes, if any was blocked because of the machine, if less than 1.5 times the required disk or memory is left, or if the build peak of any ecosystem goes above 90% of `SANDBOX_MEMORY_MB`.
 
-Datos reales del legacy: una copia `pg_dump -Fc` (o `-Ft`) con datos subida en Bases de datos se guarda fuera de git (`<workspaces>/data/<proyecto>/`) y la validación la usa en la fase `legacy`: la restaura en la base de datos de cada servicio, ejecuta su `migration/<módulo>.sql`, compara las filas y repite las peticiones que leen datos. Tamaño máximo de la copia: `DATABASE_DUMP_MAX_BYTES` (en `myfactory-api` y `myfactory-memory`, 5 GiB por defecto); tiempo máximo de la restauración: `VALIDATION_LEGACY_TIMEOUT_SECS` (`myfactory-validation`, 3600 s). Los datos no se anonimizan.
+Real legacy data: a `pg_dump -Fc` (or `-Ft`) copy with data uploaded in Database is stored outside git (`<workspaces>/data/<project>/`) and the validation uses it in the `legacy` phase: it restores it into each service's database, runs its `migration/<module>.sql`, compares the rows and replays the requests that read data. Maximum dump size: `DATABASE_DUMP_MAX_BYTES` (in `myfactory-api` and `myfactory-memory`, 5 GiB by default); maximum restore time: `VALIDATION_LEGACY_TIMEOUT_SECS` (`myfactory-validation`, 3600 s). The data is not anonymized.
 
-## Modelos propios (el Student)
+## Own models (the Student)
 
-Un modelo pequeño y local (el Student) aprende de Claude con las tareas que la fábrica ya validó, y programa las tareas sencillas. Plan completo en [docs/llm-plan.md](docs/llm-plan.md). Hay un solo Student para toda la fábrica: cada proyecto decide si sus tareas entrenan y si el Student programa las suyas.
+A small local model (the Student) learns from Claude using the tasks the factory has already validated, and codes the simple tasks. Full plan in [docs/llm-plan.md](docs/llm-plan.md). There is a single Student for the whole factory: each project decides whether its tasks are used for training and whether the Student codes its tasks.
 
-**Primera vez** (instalaciones que ya existían antes de `myfactory-distill`):
+**First time** (installations that existed before `myfactory-distill`):
 
 ```sh
-./scripts/setup.sh                    # añade DISTILL_DB_PASSWORD al .env
+./scripts/setup.sh                    # adds DISTILL_DB_PASSWORD to .env
 docker compose up -d postgres
-docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh   # rol y esquema distill
+docker compose exec postgres sh /docker-entrypoint-initdb.d/01-schemas.sh   # distill role and schema
 docker compose up -d --build
 ```
 
-**El entrenador**, en el Mac (Apple Silicon), fuera de Docker: Docker en macOS no ve la GPU. Detalles en [trainer/README.md](trainer/README.md).
+**The trainer**, on the Mac (Apple Silicon), outside Docker: Docker on macOS cannot see the GPU. Details in [trainer/README.md](trainer/README.md).
 
 ```sh
 python3 -m venv .venv-trainer
@@ -153,43 +159,43 @@ python3 -m venv .venv-trainer
 .venv-trainer/bin/python trainer/trainer.py --serve
 ```
 
-Pide sus trabajos a `myfactory-api` cada 15 s, entrena con MLX y, con `--serve`, mantiene `mlx_lm.server` en `127.0.0.1:8090` con la versión activa. Los datasets y los adaptadores van en `models/` (`MODELS_DIR`), la misma carpeta que monta `myfactory-distill`.
+It asks `myfactory-api` for jobs every 15 s, trains with MLX and, with `--serve`, keeps `mlx_lm.server` running on `127.0.0.1:8090` with the active version. Datasets and adapters go in `models/` (`MODELS_DIR`), the same folder `myfactory-distill` mounts.
 
-**Pasos, en la página Models del proyecto:**
+**Steps, on the project's Models page:**
 
-1. **«Sus tareas entrenan»** (`distill.collect`): cada tarea integrada que toca solo ficheros de `src/ops/` (y sus tests) se guarda como ejemplo, uno por operación. Nunca entra código de `legacy/` ni datos.
-2. **«Guardar las tareas ya integradas»**: el mismo proceso para lo ya hecho (el resultado sale en Tracking, `distill.backfill`).
-3. **«Congelar dataset»**: los ejemplos aprobados pasan a `models/datasets/dNNNN/` (entrenamiento, validación y benchmark; el benchmark se aparta por operación).
-4. **«Probar sin entrenar»**: el modelo base contesta el benchmark y `myfactory-code` lo comprueba en el sandbox (build, tests y test por regla, sin IA). Es el punto de partida.
-5. **«Entrenar»**: QLoRA sobre el modelo base; el adaptador queda en `models/adapters/mNNNN/`. Después se evalúa igual.
-6. **«Activar»** la versión que mejora a la anterior en el benchmark. Volver atrás es activar otra: los adaptadores no se borran.
-7. Para que el Student programe: `LOCAL_LLM_URL=http://host.docker.internal:8090` en el `.env`, `docker compose up -d myfactory-code` y **«El Student programa sus tareas bajas»** (`distill.use_student`). Solo toma tareas `code_low` de un único fichero de `src/ops/`; si el revisor lo rechaza dos veces, sube a Claude. La revisión del diff sigue en Claude.
+1. **Use tasks for training** (`distill.collect`): each integrated task that only touches files in `src/ops/` (and their tests) is saved as an example, one per operation. Code from `legacy/` and data never go in.
+2. **Save integrated tasks**: the same process for work already done (the result shows up in Tracking, `distill.backfill`).
+3. **Freeze dataset**: the approved examples go to `models/datasets/dNNNN/` (training, validation and benchmark; the benchmark is set aside per operation).
+4. **Test without training**: the base model answers the benchmark and `myfactory-code` checks it in the sandbox (build, tests and a test per rule, without AI). This is the baseline.
+5. **Train**: QLoRA on the base model; the adapter is stored in `models/adapters/mNNNN/`. Then it is evaluated the same way.
+6. **Activate** the version that beats the previous one on the benchmark. Rolling back means activating another one: adapters are not deleted.
+7. For the Student to code: `LOCAL_LLM_URL=http://host.docker.internal:8090` in `.env`, `docker compose up -d myfactory-code` and **Student codes low tasks** (`distill.use_student`). It only takes `code_low` tasks on a single file in `src/ops/`; if the reviewer rejects it twice, it escalates to Claude. Diff review stays with Claude.
 
-Debajo de las tareas de cada plan, el panel «Teacher y Student» muestra qué parte hace cada uno y con qué modelo. El conocimiento del Student está en su adaptador LoRA: solo aprende cuando se entrena una versión nueva con un dataset nuevo.
+Below each plan's tasks, the **Teacher and Student** panel shows which part each one does and with which model. The Student's knowledge lives in its LoRA adapter: it only learns when a new version is trained on a new dataset.
 
-Aprendizaje continuo (variables de `myfactory-distill`): `DISTILL_MIN_NEW_EXAMPLES` (aprobados nuevos para entrenar solo; 0 = nunca), `DISTILL_CHECK_MINUTES` (60) y `DISTILL_AUTO_PROMOTE` (`false`: activa una persona).
+Continuous learning (`myfactory-distill` variables): `DISTILL_MIN_NEW_EXAMPLES` (new approved examples needed to train automatically; 0 = never), `DISTILL_CHECK_MINUTES` (60) and `DISTILL_AUTO_PROMOTE` (`false`: a person activates).
 
-## Desarrollo
+## Development
 
 ```sh
-# Postgres y MyGraph para las pruebas
+# Postgres and MyGraph for the tests
 docker run -d --name mf-pg-test -e POSTGRES_PASSWORD=admin -e POSTGRES_DB=myfactory -p 127.0.0.1:55432:5432 postgres:17
 docker run -d --name mf-graph-test -p 127.0.0.1:56660:6660 julioacontreras/mygraph:0.4.0
 
-# Rust: las pruebas de integración se saltan sin estas variables
+# Rust: integration tests are skipped without these variables
 export TEST_DATABASE_URL=postgres://postgres:admin@127.0.0.1:55432/myfactory
 export TEST_MYGRAPH_ADDR=127.0.0.1:56660
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-# Compilan y arrancan módulos generados (tarda): el generador y la sonda de la validación
+# Build and start generated modules (slow): the generator and the validation probe
 TEST_CARGO_BUILD=1 cargo test -p myfactory-codegen-rust -p myfactory-validation
 
-# Frontend (con la API en 127.0.0.1:8000)
+# Frontend (with the API at 127.0.0.1:8000)
 cd frontend && npm install && npm run dev
-npm run gen:api    # regenera los tipos a partir del OpenAPI de myfactory-api
+npm run gen:api    # regenerates the types from myfactory-api's OpenAPI
 npm test
 ```
 
 ## Branding
 
-Logotipo en [branding/](branding/): `logo.png` (silueta y nombre) y `logo-mark.png` (solo la silueta), con el degradado azul → violeta. Los iconos de la app (favicon, apple-touch-icon y la marca de la cabecera) están en [frontend/public/](frontend/public/) y salen de `logo-mark.png`.
+Logo in [branding/](branding/): `logo.png` (silhouette and name) and `logo-mark.png` (silhouette only), with the blue → violet gradient. The app icons (favicon, apple-touch-icon and the header mark) are in [frontend/public/](frontend/public/) and are derived from `logo-mark.png`.

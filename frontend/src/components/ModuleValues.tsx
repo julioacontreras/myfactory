@@ -1,6 +1,6 @@
-// Variables de entorno de un módulo: las suyas, que mandan sobre las
-// compartidas del proyecto (Settings → Valores) cuando se despliega. Cada
-// módulo se despliega por separado con las suyas.
+// A module's environment variables: its own, which override the project's
+// shared ones (Settings → Values) on deployment. Each module is deployed
+// separately with its own.
 import {
   useCallback,
   useEffect,
@@ -14,13 +14,13 @@ import { api, type Value } from "../api/client";
 import { formatDate } from "../lib/format";
 import { Button, Card, ErrorText, inputClass } from "./ui";
 
-/** Nombre de variable de entorno: letras, números y _, sin empezar por número. */
+/** Environment variable name: letters, digits and _, not starting with a digit. */
 export function envNameError(name: string): string {
   if (!name) return "";
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
-    return "Solo letras, números y _, sin empezar por número";
+    return "Only letters, digits and _, not starting with a digit";
   if (name.startsWith("DEPLOY_"))
-    return "Los DEPLOY_* (el servidor) son del proyecto: van en Settings";
+    return "DEPLOY_* (the server) belong to the project: set them in Settings";
   return "";
 }
 
@@ -34,7 +34,7 @@ export function ModuleValuesCard({
   const [values, setValues] = useState<Value[]>([]);
   const [shared, setShared] = useState<Value[]>([]);
   const [form, setForm] = useState({ name: "", value: "", is_secret: false });
-  /** Variable que se está editando (su nombre no cambia). */
+  /** Variable being edited (its name does not change). */
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,7 +71,7 @@ export function ModuleValuesCard({
     }
   };
   const remove = async (name: string) => {
-    if (!confirm(`¿Borrar la variable ${name} de este módulo?`)) return;
+    if (!confirm(`Delete the variable ${name} from this module?`)) return;
     try {
       await api.deleteModuleValue(moduleId, name);
       await load();
@@ -82,7 +82,7 @@ export function ModuleValuesCard({
   const overridden = new Set(values.map((v) => v.name));
   const edit = (v: Value) => {
     setEditing(v.name);
-    // El valor de un secreto no vuelve: se escribe uno nuevo.
+    // A secret's value is never returned: a new one is typed.
     setForm({
       name: v.name,
       value: v.is_secret ? "" : (v.value ?? ""),
@@ -95,27 +95,27 @@ export function ModuleValuesCard({
   };
 
   return (
-    <Card title="Variables de entorno">
+    <Card title="Environment variables">
       <p className="mb-3 text-sm text-muted">
-        Las de este módulo. Al desplegarlo recibe también las compartidas del
-        proyecto (
+        This module's own. On deployment it also gets the project's shared
+        ones (
         <Link
           to={`/p/${projectId}/settings`}
           className="text-link hover:underline"
         >
-          Settings → Valores
+          Settings → Values
         </Link>
-        , destino <code>deploy</code>); si una se llama igual, manda la del
-        módulo.
+        , destination <code>deploy</code>); if one has the same name, the
+        module's wins.
       </p>
       {values.length > 0 && (
         <table className="w-full text-left text-sm">
           <thead className="text-xs text-muted">
             <tr>
-              <th className="py-2">Nombre</th>
-              <th>Tipo</th>
-              <th>Valor</th>
-              <th>Cambiado</th>
+              <th className="py-2">Name</th>
+              <th>Type</th>
+              <th>Value</th>
+              <th>Changed</th>
               <th />
             </tr>
           </thead>
@@ -127,12 +127,12 @@ export function ModuleValuesCard({
                   <span
                     className={`rounded px-1.5 py-0.5 text-xs ${v.is_secret ? "bg-warn/15 text-warn" : "bg-elevated text-muted"}`}
                   >
-                    {v.is_secret ? "secreto" : "variable"}
+                    {v.is_secret ? "secret" : "variable"}
                   </span>
                 </td>
                 <td className="max-w-xs truncate">
                   {v.is_secret ? (
-                    <span className="text-muted/60">•••••• (secreto)</span>
+                    <span className="text-muted/60">•••••• (secret)</span>
                   ) : (
                     v.value
                   )}
@@ -142,10 +142,10 @@ export function ModuleValuesCard({
                 </td>
                 <td className="space-x-2 text-right">
                   <Button variant="secondary" onClick={() => edit(v)}>
-                    Editar
+                    Edit
                   </Button>
                   <Button variant="secondary" onClick={() => remove(v.name)}>
-                    Borrar
+                    Delete
                   </Button>
                 </td>
               </tr>
@@ -160,12 +160,12 @@ export function ModuleValuesCard({
         <div>
           <input
             className={`${inputClass} font-mono ${nameError ? "border-danger" : ""}`}
-            placeholder="NOMBRE"
+            placeholder="NAME"
             value={form.name}
             disabled={editing !== null}
             title={
               editing
-                ? "El nombre no cambia: para otro nombre, crea una variable nueva"
+                ? "The name cannot change: for another name, create a new variable"
                 : undefined
             }
             onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -177,8 +177,8 @@ export function ModuleValuesCard({
           rows={form.value.includes("\n") ? 4 : 1}
           placeholder={
             editing && form.is_secret
-              ? "Valor nuevo (el actual no se muestra)"
-              : "Valor"
+              ? "New value (the current one is not shown)"
+              : "Value"
           }
           autoComplete="off"
           spellCheck={false}
@@ -196,25 +196,25 @@ export function ModuleValuesCard({
             checked={form.is_secret}
             onChange={(e) => setForm({ ...form, is_secret: e.target.checked })}
           />
-          Secreto
+          Secret
         </label>
         <span className="flex gap-2">
           <Button
             type="submit"
             disabled={!form.name || !form.value || nameError !== ""}
           >
-            {editing ? "Guardar cambios" : "Añadir"}
+            {editing ? "Save changes" : "Add"}
           </Button>
           {editing && (
             <Button type="button" variant="secondary" onClick={cancel}>
-              Cancelar
+              Cancel
             </Button>
           )}
         </span>
       </form>
       {shared.length > 0 && (
         <p className="mt-3 text-xs text-muted">
-          Compartidas que también recibe:{" "}
+          Shared ones it also gets:{" "}
           {shared.map((v, i) => (
             <span key={v.name}>
               {i > 0 && ", "}
@@ -223,7 +223,7 @@ export function ModuleValuesCard({
               </code>
             </span>
           ))}
-          {overridden.size > 0 && " (tachadas: las sustituye la del módulo)"}
+          {overridden.size > 0 && " (struck through: overridden by the module's)"}
         </p>
       )}
       <ErrorText error={error} />

@@ -6,7 +6,7 @@ import { toElements } from "./CodeGraph";
 const node = (id: string, kind: string) => ({ id, kind, label: id, path: "", detail: "", line: 0 });
 
 describe("toElements", () => {
-  it("quita los nodos ocultos y sus relaciones", () => {
+  it("removes hidden nodes and their relations", () => {
     const graph: Graph = {
       commit: "c",
       analyzed_commit: "c",

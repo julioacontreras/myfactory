@@ -1,10 +1,10 @@
-// Modelos propios: lo que la página Models calcula de las métricas de
-// myfactory-distill, sin depender de React.
+// Own models: what the Models page computes from the myfactory-distill
+// metrics, without depending on React.
 
-/** Resumen del benchmark de una versión (lo que guarda `metrics.benchmark`). */
+/** Benchmark summary of a version (what `metrics.benchmark` stores). */
 export type Benchmark = {
   cases: number;
-  /** Casos que no dejan el `NotImplemented`. `null` en evaluaciones anteriores. */
+  /** Cases that do not leave the `NotImplemented`. `null` in older evaluations. */
   implemented: number | null;
   compiled: number;
   tests_passed: number;
@@ -27,18 +27,18 @@ export function benchmarkOf(metrics: unknown): Benchmark | null {
   };
 }
 
-/** «12 de 20 pasan (60 %) · 14 implementan · 18 compilan · 1,2 s por caso». */
+/** "12 of 20 pass (60 %) · 14 implement · 18 compile · 1.2 s per case". */
 export function benchmarkText(metrics: unknown): string {
   const b = benchmarkOf(metrics);
   if (!b) return "";
-  if (b.cases === 0) return "sin casos de benchmark";
+  if (b.cases === 0) return "no benchmark cases";
   const pct = Math.round((b.passed / b.cases) * 100);
-  const secs = (b.latency_ms_avg / 1000).toFixed(1).replace(".", ",");
-  const impl = b.implemented === null ? "" : ` · ${b.implemented} implementan`;
-  return `${b.passed} de ${b.cases} pasan (${pct} %)${impl} · ${b.compiled} compilan · ${secs} s por caso`;
+  const secs = (b.latency_ms_avg / 1000).toFixed(1);
+  const impl = b.implemented === null ? "" : ` · ${b.implemented} implement`;
+  return `${b.passed} of ${b.cases} pass (${pct} %)${impl} · ${b.compiled} compile · ${secs} s per case`;
 }
 
-/** Un punto del gráfico de evolución: una versión con benchmark. */
+/** A point of the evolution chart: a version with a benchmark. */
 export type EvolutionPoint = {
   version: string;
   trained: boolean;
@@ -46,13 +46,13 @@ export type EvolutionPoint = {
   cases: number;
   passed: number;
   compiled: number;
-  /** Porcentajes sobre los casos del benchmark (0–100). */
+  /** Percentages over the benchmark cases (0–100). */
   passedPct: number;
   compiledPct: number;
 };
 
-/** Las versiones con benchmark, de la más antigua a la más nueva. Las que
- * no llegaron a evaluarse (fallidas, en curso) no tienen punto. */
+/** Versions with a benchmark, oldest to newest. Those that were never
+ * evaluated (failed, in progress) have no point. */
 export function evolutionOf(
   versions: { version: string; status: string; trained: boolean; metrics: unknown }[],
 ): EvolutionPoint[] {
@@ -76,7 +76,7 @@ export function evolutionOf(
     .sort((a, b) => a.version.localeCompare(b.version));
 }
 
-/** Pérdida de entrenamiento y validación, si las hay. */
+/** Training and validation loss, if any. */
 export function lossText(metrics: unknown): string {
   const t = (metrics as { train?: { train_loss?: number; valid_loss?: number } } | null)?.train;
   if (!t) return "";
@@ -86,62 +86,62 @@ export function lossText(metrics: unknown): string {
   return parts.join(" · ");
 }
 
-/** Recuento de una clave en una lista de recuentos. */
+/** Count of a key in a list of counts. */
 export function countOf(counts: { key: string; count: number }[], key: string): number {
   return counts.find((c) => c.key === key)?.count ?? 0;
 }
 
-/** Se puede activar: evaluada o retirada (volver atrás). */
+/** Can be activated: evaluated or retired (roll back). */
 export const canActivate = (status: string) => status === "evaluated" || status === "retired";
 
 export const VERSION_STATUS_LABEL: Record<string, string> = {
-  training: "Entrenando",
-  evaluating: "Evaluando",
-  evaluated: "Evaluada",
-  active: "Activa",
-  retired: "Retirada",
-  failed: "Fallida",
+  training: "Training",
+  evaluating: "Evaluating",
+  evaluated: "Evaluated",
+  active: "Active",
+  retired: "Retired",
+  failed: "Failed",
 };
 
 export const ORIGIN_LABEL: Record<string, string> = {
   teacher: "Claude",
   student: "Student",
-  teacher_correction: "Claude corrige al Student",
+  teacher_correction: "Claude corrects the Student",
 };
 
 export const EXAMPLE_STATUS_LABEL: Record<string, string> = {
-  candidate: "Candidato",
-  approved: "Aprobado",
-  quarantined: "Cuarentena",
-  rejected: "Rechazado",
+  candidate: "Candidate",
+  approved: "Approved",
+  quarantined: "Quarantined",
+  rejected: "Rejected",
 };
 
-/** Ajustes de distill del proyecto (apagados si no están). */
+/** The project's distill settings (off if missing). */
 export function distillSettings(effective: unknown): { collect: boolean; use_student: boolean; supervise: boolean } {
   const d = (effective as { distill?: { collect?: boolean; use_student?: boolean; supervise?: boolean } } | null)
     ?.distill;
-  // Supervisado salvo que se apague.
+  // Supervised unless turned off.
   return { collect: d?.collect === true, use_student: d?.use_student === true, supervise: d?.supervise !== false };
 }
 
-/** Lo mínimo de una tarea para repartirla entre el Teacher y el Student. */
+/** The minimum of a task needed to split it between the Teacher and the Student. */
 type TaskModel = { status: string; profile: string; model: string; student_tried?: boolean };
 
 export type ModelShare = {
-  /** Tareas que ya tienen modelo (en marcha o terminadas). */
+  /** Tasks that already have a model (running or finished). */
   total: number;
   student: number;
-  /** El Student lo intentó y la terminó Claude tras subir de perfil. */
+  /** The Student tried it and Claude finished it after escalating the profile. */
   escalated: number;
   teacher: number;
-  /** Lo mismo, solo de las integradas. */
+  /** The same, only for integrated ones. */
   integrated: number;
   integratedByStudent: number;
-  /** Modelos y cuántas tareas lleva cada uno, de más a menos. */
+  /** Models and how many tasks each one has, most to fewest. */
   models: { model: string; student: boolean; count: number }[];
 };
 
-/** Reparto de las tareas de un plan entre el Student (perfil local) y Claude. */
+/** Split of a plan's tasks between the Student (local profile) and Claude. */
 export function modelShare(tasks: TaskModel[]): ModelShare {
   const started = tasks.filter((t) => t.profile && t.status !== "proposed");
   const isStudent = (t: TaskModel) => t.profile === "local";
@@ -164,5 +164,5 @@ export function modelShare(tasks: TaskModel[]): ModelShare {
   };
 }
 
-/** Porcentaje entero (0 si no hay total). */
+/** Integer percentage (0 if there is no total). */
 export const pct = (part: number, total: number) => (total > 0 ? Math.round((part / total) * 100) : 0);

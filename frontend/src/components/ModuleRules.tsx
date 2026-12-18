@@ -1,6 +1,6 @@
-// Reglas de un módulo: lo que hace el código legacy, sin código, del que se
-// escribe el módulo nuevo. Se extraen solas al crear el módulo desde un
-// análisis; una persona las revisa y las aprueba antes de generar.
+// A module's rules: what the legacy code does, without code, from which the
+// new module is written. They are extracted automatically when the module is
+// created from an analysis; a person reviews and approves them before generating.
 import { useState } from "react";
 import { Link } from "react-router";
 
@@ -23,16 +23,16 @@ import {
 import { ProgressBar, useNow } from "./ProgressBar";
 import { Button, Card, ErrorText, inputClass } from "./ui";
 
-/** Nombre de cada fichero de reglas para la persona. */
+/** Display name of each rules file. */
 const FILE_NAMES: Record<string, string> = {
-  vocabulary: "Vocabulario",
-  rules: "Reglas",
-  decisions: "Decisiones",
-  operations: "Operaciones",
-  screens: "Pantallas",
+  vocabulary: "Vocabulary",
+  rules: "Rules",
+  decisions: "Decisions",
+  operations: "Operations",
+  screens: "Screens",
 };
 
-/** Editor del JSON de un fichero de reglas. */
+/** JSON editor for a rules file. */
 function RulesEditor({
   files,
   busy,
@@ -58,7 +58,7 @@ function RulesEditor({
     try {
       value = JSON.parse(text);
     } catch (e) {
-      setError(`No es JSON válido: ${(e as Error).message}`);
+      setError(`Not valid JSON: ${(e as Error).message}`);
       return;
     }
     setError(null);
@@ -83,9 +83,9 @@ function RulesEditor({
         ))}
       </div>
       <p className="mb-2 text-xs text-muted">
-        Formato rules/v1. Al guardar se valida todo (sin código, referencias, FEEL en las condiciones); si no pasa, no se
-        guarda nada. Marca con <code>&quot;status&quot;: &quot;edited&quot;</code> lo que corriges. Después hay que volver a
-        aprobarlas.
+        rules/v1 format. Saving validates everything (no code, references, FEEL in conditions); if it fails, nothing is
+        saved. Mark what you correct with <code>&quot;status&quot;: &quot;edited&quot;</code>. Afterwards they must be
+        approved again.
       </p>
       <textarea
         className={`${inputClass} h-[50vh] font-mono text-xs`}
@@ -98,10 +98,10 @@ function RulesEditor({
       </div>
       <div className="mt-2 flex justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>
-          Cerrar
+          Close
         </Button>
         <Button onClick={save} disabled={busy}>
-          Guardar {FILE_NAMES[file]?.toLowerCase() ?? file}
+          Save {FILE_NAMES[file]?.toLowerCase() ?? file}
         </Button>
       </div>
     </div>
@@ -110,7 +110,7 @@ function RulesEditor({
 
 function Review({ status }: { status: string }) {
   if (status !== "needs_review") return null;
-  return <span className="ml-2 rounded bg-warn/15 px-1.5 py-0.5 text-xs font-medium text-warn">revisar</span>;
+  return <span className="ml-2 rounded bg-warn/15 px-1.5 py-0.5 text-xs font-medium text-warn">review</span>;
 }
 
 function Origin({ projectId, trace }: { projectId: string; trace: Trace[] }) {
@@ -122,7 +122,7 @@ function Origin({ projectId, trace }: { projectId: string; trace: Trace[] }) {
           key={`${t.file}:${t.line}:${i}`}
           to={`/p/${projectId}/code/workspace?file=${encodeURIComponent(t.file)}`}
           className="mr-2 font-mono text-link hover:underline"
-          title={t.fact ? `hecho ${t.fact}` : undefined}
+          title={t.fact ? `fact ${t.fact}` : undefined}
         >
           {t.file.split("/").pop()}:{t.line}
         </Link>
@@ -144,15 +144,15 @@ function Section({ title, count, children }: { title: string; count: number; chi
 }
 
 const DEPENDENCY_LABEL: Record<string, string> = {
-  module: "módulo",
-  pending: "pendiente",
-  external: "externo",
+  module: "module",
+  pending: "pending",
+  external: "external",
 };
 
 const DEPENDENCY_HELP: Record<string, string> = {
-  module: "Otro módulo del proyecto: se le llama por gRPC",
-  pending: "Un servicio interno que aún no existe en el proyecto: queda un stub para implementarlo después",
-  external: "Un sistema de fuera (una API pública, correo, colas)",
+  module: "Another module in the project: called over gRPC",
+  pending: "An internal service that does not exist in the project yet: a stub is left to implement later",
+  external: "An outside system (a public API, email, queues)",
 };
 
 export function ModuleRulesCard({
@@ -167,16 +167,16 @@ export function ModuleRulesCard({
   progressStep = null,
 }: {
   projectId: string;
-  /** Último paso de progreso de la extracción en marcha (fase y estimación). */
+  /** Latest progress step of the running extraction (phase and estimate). */
   progressStep?: Step | null;
-  /** De dónde salen las reglas: el legacy (módulo migrado) o el plan (nuevo). */
+  /** Where the rules come from: legacy (migrated module) or the plan (new). */
   source?: "legacy" | "plan";
   rules: Rules | null;
   error: string | null;
   busy: boolean;
   onExtract: () => void;
   onApprove: () => void;
-  /** Guarda un fichero editado; lanza el error del validador si no pasa. */
+  /** Saves an edited file; throws the validator error if it fails. */
   onSave: (file: string, value: unknown) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -197,16 +197,16 @@ export function ModuleRulesCard({
 
   return (
     <Card
-      title="Reglas"
+      title="Rules"
       actions={
         <div className="flex gap-2">
           <Button
             variant="secondary"
             onClick={() => setEditing(!editing)}
             disabled={busy || running || !hasRules}
-            title="Corrige las reglas a mano"
+            title="Correct the rules by hand"
           >
-            Editar
+            Edit
           </Button>
           <Button
             variant="secondary"
@@ -214,35 +214,35 @@ export function ModuleRulesCard({
             disabled={busy || running}
             title={
               source === "plan"
-                ? "Vuelve a escribir las reglas desde el plan: sustituye las actuales y quita la aprobación"
-                : "Vuelve a extraer las reglas de los hechos del análisis (con las instrucciones del plan): sustituye las actuales y quita la aprobación"
+                ? "Rewrites the rules from the plan: replaces the current ones and removes the approval"
+                : "Re-extracts the rules from the analysis facts (with the plan's instructions): replaces the current ones and removes the approval"
             }
           >
             {source === "plan"
               ? hasRules
-                ? "Escribir de nuevo"
-                : "Escribir desde el plan"
+                ? "Rewrite"
+                : "Write from plan"
               : hasRules
-                ? "Extraer de nuevo"
-                : "Extraer"}
+                ? "Re-extract"
+                : "Extract"}
           </Button>
           <Button
             onClick={onApprove}
             disabled={busy || running || !hasRules || rules?.approved}
-            title="Las reglas pasan el validador y quedan aprobadas: ya se puede generar"
+            title="The rules pass the validator and get approved: code can be generated"
           >
-            Aprobar reglas
+            Approve rules
           </Button>
         </div>
       }
     >
       <p className="text-sm text-muted">
         {source === "plan"
-          ? "Las reglas salen del plan del módulo; de ellas sale su código, con su stack. Revísalas y apruébalas antes de generar."
-          : "El módulo no copia el código legacy: se escribe desde cero con su stack a partir de estas reglas. Revísalas y apruébalas antes de generar."}
+          ? "The rules come from the module plan; its code comes from them, with its stack. Review and approve them before generating."
+          : "The module does not copy the legacy code: it is written from scratch with its stack from these rules. Review and approve them before generating."}
       </p>
       <p className="mt-3 text-sm">
-        <span className="font-semibold">{source === "plan" ? "Escritura: " : "Extracción: "}</span>
+        <span className="font-semibold">{source === "plan" ? "Writing: " : "Extraction: "}</span>
         <span className={rules?.extraction?.status === "failed" || rules?.extraction?.status === "blocked" ? "text-danger" : ""}>
           {extractionSummary(rules?.extraction)}
         </span>
@@ -251,9 +251,9 @@ export function ModuleRulesCard({
       {timings && (
         <details className="mt-3 rounded-lg border border-line">
           <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">
-            Tiempos de la extracción{" "}
+            Extraction timings{" "}
             <span className="font-normal text-muted">
-              ({formatSpan(timings.total)}; el paso más lento: {timings.slowest})
+              ({formatSpan(timings.total)}; slowest step: {timings.slowest})
             </span>
           </summary>
           <div className="border-t border-line px-3 py-2">
@@ -263,13 +263,13 @@ export function ModuleRulesCard({
       )}
       {hasRules && (
         <p className="mt-1 text-sm">
-          <span className="font-semibold">Estado: </span>
+          <span className="font-semibold">Status: </span>
           {rules?.approved ? (
             <span className="text-ok">
-              Aprobadas por {rules.rules_approved_by} el {approvedAt} ({rules.rules_commit?.slice(0, 8)})
+              Approved by {rules.rules_approved_by} on {approvedAt} ({rules.rules_commit?.slice(0, 8)})
             </span>
           ) : (
-            <span className="text-warn">Sin aprobar: hay que aprobarlas para poder generar.</span>
+            <span className="text-warn">Not approved: approve them to be able to generate.</span>
           )}
         </p>
       )}
@@ -284,7 +284,7 @@ export function ModuleRulesCard({
         />
       )}
 
-      <Section title="Vocabulario" count={ts.length}>
+      <Section title="Vocabulary" count={ts.length}>
         <ul className="space-y-2 text-sm">
           {ts.map((t) => (
             <li key={t.id}>
@@ -304,7 +304,7 @@ export function ModuleRulesCard({
         </ul>
       </Section>
 
-      <Section title="Operaciones" count={os.length}>
+      <Section title="Operations" count={os.length}>
         <ul className="space-y-2 text-sm">
           {os.map((o) => (
             <li key={o.id}>
@@ -315,16 +315,16 @@ export function ModuleRulesCard({
               <p className="text-muted">{o.description}</p>
               <p className="text-xs text-muted">
                 {o.flow.length === 0
-                  ? "Sin flujo: su código lo escribe el programador."
-                  : `Flujo: ${o.flow.join(" → ")}. ` +
+                  ? "No flow: the coder writes its code."
+                  : `Flow: ${o.flow.join(" → ")}. ` +
                     (o.calls.length === 0
-                      ? "Su código se genera entero."
-                      : `Se genera; el programador escribe ${o.calls.join(", ")}.`)}
+                      ? "Its code is fully generated."
+                      : `Generated; the coder writes ${o.calls.join(", ")}.`)}
               </p>
               {(o.rules.length > 0 || o.decisions.length > 0 || o.errors.length > 0) && (
                 <p className="text-xs text-muted">
                   {[...o.rules, ...o.decisions].join(", ")}
-                  {o.errors.length > 0 && ` · errores: ${o.errors.map((e) => e.id).join(", ")}`}
+                  {o.errors.length > 0 && ` · errors: ${o.errors.map((e) => e.id).join(", ")}`}
                 </p>
               )}
             </li>
@@ -333,7 +333,7 @@ export function ModuleRulesCard({
       </Section>
 
       {deps.length > 0 && (
-        <Section title="Dependencias" count={deps.length}>
+        <Section title="Dependencies" count={deps.length}>
           <ul className="space-y-2 text-sm">
             {deps.map((d) => (
               <li key={d.id}>
@@ -351,14 +351,14 @@ export function ModuleRulesCard({
                 <p className="text-muted">
                   {d.kind === "module" && d.module ? `${d.module}${d.operation ? ` / ${d.operation}` : ""}` : d.target}
                 </p>
-                {d.used_by.length > 0 && <p className="text-xs text-muted">la usan {d.used_by.join(", ")}</p>}
+                {d.used_by.length > 0 && <p className="text-xs text-muted">used by {d.used_by.join(", ")}</p>}
               </li>
             ))}
           </ul>
         </Section>
       )}
 
-      <Section title="Reglas de negocio" count={rs.length}>
+      <Section title="Business rules" count={rs.length}>
         <ul className="space-y-3 text-sm">
           {rs.map((r) => (
             <li key={r.id}>
@@ -372,13 +372,13 @@ export function ModuleRulesCard({
                   {r.condition ?? `${r.target} = ${r.value}`}
                 </code>
               )}
-              {r.applies_to.length > 0 && <p className="text-xs text-muted">en {r.applies_to.join(", ")}</p>}
+              {r.applies_to.length > 0 && <p className="text-xs text-muted">in {r.applies_to.join(", ")}</p>}
             </li>
           ))}
         </ul>
       </Section>
 
-      <Section title="Decisiones" count={ds.length}>
+      <Section title="Decisions" count={ds.length}>
         {ds.map((d) => (
           <div key={d.id} className="mb-4">
             <p className="text-sm">
@@ -425,7 +425,7 @@ export function ModuleRulesCard({
         ))}
       </Section>
 
-      <Section title="Pantallas" count={ss.length}>
+      <Section title="Screens" count={ss.length}>
         <ul className="space-y-3 text-sm">
           {ss.map((sc) => (
             <li key={sc.id}>
@@ -436,13 +436,13 @@ export function ModuleRulesCard({
               {sc.description && <p className="text-muted">{sc.description}</p>}
               {sc.fields.length > 0 && (
                 <p className="text-xs text-muted">
-                  campos:{" "}
+                  fields:{" "}
                   {sc.fields.map((f) => `${f.label}${f.rules.length ? ` [${f.rules.join(", ")}]` : ""}`).join(", ")}
                 </p>
               )}
               {sc.actions.length > 0 && (
                 <p className="text-xs text-muted">
-                  acciones:{" "}
+                  actions:{" "}
                   {sc.actions
                     .map((a) => [a.label, a.operation && `→ ${a.operation}`, a.navigates_to && `→ ${a.navigates_to}`].filter(Boolean).join(" "))
                     .join("; ")}
@@ -453,10 +453,10 @@ export function ModuleRulesCard({
         </ul>
       </Section>
 
-      <Section title="Lógica sin cubrir" count={missing.length}>
+      <Section title="Uncovered logic" count={missing.length}>
         <p className="mb-2 text-xs text-muted">
-          Condiciones, validaciones y constantes del legacy que no acabaron en ninguna regla. Decide si falta una regla
-          (extrae de nuevo) o si no importa.
+          Legacy conditions, validations and constants that did not end up in any rule. Decide whether a rule is missing
+          (re-extract) or it does not matter.
         </p>
         <ul className="space-y-1 font-mono text-xs">
           {missing.map((u) => (

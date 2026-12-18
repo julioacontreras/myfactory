@@ -1,6 +1,6 @@
-// Lógica de la página Verifier (sin React): qué módulos se validan, el
-// estado de cada uno según la última validación que lo incluyó y los casos
-// agrupados por fase.
+// Verifier page logic (no React): which modules are validated, the state of
+// each one according to the latest validation that included it, and the cases
+// grouped by phase.
 import type { Module, Validation, ValidationCase } from "../api/client";
 
 export const ACTIVE_VALIDATION = new Set(["queued", "running"]);
@@ -9,12 +9,12 @@ export const VALIDATION_STATUS: Record<
   string,
   { label: string; style: string }
 > = {
-  queued: { label: "En cola", style: "bg-elevated text-muted" },
-  running: { label: "Verificando", style: "bg-violet/20 text-[#c4a1ff]" },
-  passed: { label: "Pasa", style: "bg-ok/15 text-ok" },
-  failed: { label: "Falla", style: "bg-danger/15 text-danger" },
+  queued: { label: "Queued", style: "bg-elevated text-muted" },
+  running: { label: "Verifying", style: "bg-violet/20 text-[#c4a1ff]" },
+  passed: { label: "Passes", style: "bg-ok/15 text-ok" },
+  failed: { label: "Fails", style: "bg-danger/15 text-danger" },
   error: { label: "Error", style: "bg-warn/15 text-warn" },
-  cancelled: { label: "Parada", style: "bg-elevated text-muted" },
+  cancelled: { label: "Stopped", style: "bg-elevated text-muted" },
 };
 
 const UNKNOWN = { label: "Error", style: "bg-warn/15 text-warn" };
@@ -23,74 +23,74 @@ export const PHASES: { id: string; label: string; help: string }[] = [
   {
     id: "schema",
     label: "Schema",
-    help: "Las tablas de cada servicio (su IR y su vocabulario) contra el reparto aprobado de cada base de datos. Los avisos no hacen fallar.",
+    help: "Each service's tables (its IR and vocabulary) against the approved split of each database. Warnings do not fail.",
   },
   {
     id: "isolated",
-    label: "Por separado",
-    help: "Cada módulo solo, sin conocer a los demás.",
+    label: "Isolated",
+    help: "Each module alone, without knowing the others.",
   },
   {
     id: "connected",
-    label: "Conectados",
-    help: "Las API con la dirección de sus servicios internos.",
+    label: "Connected",
+    help: "The APIs with the address of their internal services.",
   },
   {
     id: "service_down",
-    label: "Servicio caído",
-    help: "Las API con sus servicios internos parados: deben responder con un error limpio.",
+    label: "Service down",
+    help: "The APIs with their internal services stopped: they must answer with a clean error.",
   },
   {
     id: "stack",
-    label: "Con base de datos",
-    help: "Como en el compose de Ship: cada módulo con su Postgres y myfactory-logs, y los escenarios de rules/scenarios.json.",
+    label: "With database",
+    help: "As in the Ship compose: each module with its Postgres and myfactory-logs, and the scenarios in rules/scenarios.json.",
   },
   {
     id: "legacy",
-    label: "Con datos reales",
-    help: "La copia con datos del legacy en la base de datos de cada servicio, su migración, que no se pierda ninguna fila y las peticiones que leen datos sobre lo migrado.",
+    label: "With real data",
+    help: "The legacy data copy in each service's database, its migration, that no row is lost, and the requests that read data over what was migrated.",
   },
 ];
 
 export const STAGE_LABEL: Record<string, string> = {
-  copy: "Copiando el repositorio",
-  schema: "Comprobando el schema contra el reparto aprobado",
-  build: "Compilando",
-  isolated: "Probando cada módulo por separado",
-  connected: "Probando las API con sus servicios",
-  service_down: "Probando las API con sus servicios caídos",
-  stack: "Probando con sus bases de datos (compose de Ship)",
-  dumps: "Copiando los datos del legacy",
-  legacy: "Probando con los datos reales del legacy",
+  copy: "Copying the repository",
+  schema: "Checking the schema against the approved split",
+  build: "Building",
+  isolated: "Testing each module in isolation",
+  connected: "Testing the APIs with their services",
+  service_down: "Testing the APIs with their services down",
+  stack: "Testing with their databases (Ship compose)",
+  dumps: "Copying the legacy data",
+  legacy: "Testing with the real legacy data",
 };
 
 export const KIND_LABEL: Record<string, string> = {
-  contract: "Contrato",
-  minimal: "Petición mínima",
-  invalid: "Entrada no válida",
-  not_found: "No encontrado",
-  rule: "Regla",
-  service_down: "Servicio caído",
-  scenario: "Escenario",
-  legacy_restore: "Carga de la copia",
-  legacy_migration: "Migración",
-  legacy_rows: "Filas migradas",
+  contract: "Contract",
+  minimal: "Minimal request",
+  invalid: "Invalid input",
+  not_found: "Not found",
+  rule: "Rule",
+  service_down: "Service down",
+  scenario: "Scenario",
+  legacy_restore: "Copy load",
+  legacy_migration: "Migration",
+  legacy_rows: "Migrated rows",
   schema_check: "Schema",
-  schema_warning: "Aviso de schema",
-  deploy_files: "Ficheros de Ship",
+  schema_warning: "Schema warning",
+  deploy_files: "Ship files",
 };
 
-/** Módulos que se pueden verificar: los api y service. */
+/** Modules that can be verified: the api and service ones. */
 export function verifiable(modules: Module[]): Module[] {
   return modules.filter((m) => m.kind === "api" || m.kind === "service");
 }
 
-/** Incluye al módulo: lo pidió por su id o pidió todos. */
+/** Includes the module: it asked for it by id or asked for all. */
 export function includes(v: Validation, moduleId: string): boolean {
   return v.module_ids.length === 0 || v.module_ids.includes(moduleId);
 }
 
-/** La validación más reciente que incluye al módulo (las listas vienen de la más reciente a la más antigua). */
+/** The most recent validation that includes the module (lists come newest first). */
 export function latestFor(
   validations: Validation[],
   moduleId: string,
@@ -104,14 +104,14 @@ export type ModuleState = {
   detail: string;
 };
 
-/** Estado de un módulo según una validación (ya con sus módulos). */
+/** State of a module according to a validation (with its modules loaded). */
 export function moduleState(
   v: Validation | undefined,
   moduleName: string,
 ): ModuleState {
   if (!v)
     return {
-      label: "Sin verificar",
+      label: "Not verified",
       style: "bg-elevated text-muted",
       detail: "",
     };
@@ -126,26 +126,26 @@ export function moduleState(
   }
   if (!m.built)
     return {
-      label: "No compila",
+      label: "Does not build",
       style: "bg-danger/15 text-danger",
       detail: firstLine(m.build_output),
     };
   if (!m.started)
     return {
-      label: "No arranca",
+      label: "Does not start",
       style: "bg-danger/15 text-danger",
       detail: firstLine(m.start_output),
     };
   if (m.failed > 0)
     return {
-      label: `${m.failed} fallan`,
+      label: `${m.failed} failing`,
       style: "bg-danger/15 text-danger",
-      detail: `${m.passed} pasan${m.skipped ? `, ${m.skipped} sin ejecutar` : ""}`,
+      detail: `${m.passed} passing${m.skipped ? `, ${m.skipped} not run` : ""}`,
     };
   return {
-    label: "Pasa",
+    label: "Passes",
     style: "bg-ok/15 text-ok",
-    detail: `${m.passed} casos${m.skipped ? `, ${m.skipped} sin ejecutar` : ""}`,
+    detail: `${m.passed} cases${m.skipped ? `, ${m.skipped} not run` : ""}`,
   };
 }
 
@@ -154,13 +154,13 @@ function firstLine(s: string): string {
     s
       .split("\n")
       .map((l) => l.trim())
-      .find((l) => /error|failed|panicked|no escucha|no arrancó/i.test(l)) ??
+      .find((l) => /error|failed|panicked|not listening|did not start|no escucha|no arrancó/i.test(l)) ??
     s.split("\n").find((l) => l.trim()) ??
     ""
   ).slice(0, 200);
 }
 
-/** Casos de un módulo por fase, en el orden de las fases. Los fallos primero. */
+/** A module's cases by phase, in phase order. Failures first. */
 export function casesByPhase(
   cases: ValidationCase[],
   moduleName: string,

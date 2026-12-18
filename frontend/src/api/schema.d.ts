@@ -955,6 +955,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/board/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * «Send to production»: pasa lo que hay en `develop` a `main` y despliega en
+         *     prod, con todo lo que está en «Done». Lo ejecuta myfactory-runner.
+         */
+        post: operations["request_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/board/sync": {
         parameters: {
             query?: never;
@@ -2432,10 +2452,17 @@ export interface components {
             finished_at?: string | null;
             id: string;
             issue_key: string;
+            /** @description task (un issue de Jira) o release («Send to production»). */
+            kind: string;
             labels: string[];
             /** @description internal: el plan de myfactory-code. */
             plan_id?: string | null;
             project_id: string;
+            /**
+             * Format: date-time
+             * @description task: cuándo se envió a producción.
+             */
+            released_at?: string | null;
             /** @description internal o external ('' hasta que empieza). */
             resolve_in: string;
             /** @description Resumen al terminar. */
@@ -4555,7 +4582,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Eventos step */
+            /** @description Step events */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6014,6 +6041,35 @@ export interface operations {
             };
         };
     };
+    request_release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardTask"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     sync_board: {
         parameters: {
             query?: never;
@@ -7205,7 +7261,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Eventos step */
+            /** @description Step events */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7714,7 +7770,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Eventos log */
+            /** @description Log events */
             200: {
                 headers: {
                     [name: string]: unknown;

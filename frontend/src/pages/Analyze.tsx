@@ -1,10 +1,10 @@
-// Analyze: del código legacy a los primeros módulos, en tres pestañas (rutas
-// hijas de `analyze`), con el progreso dibujado encima:
-// - Source: importar el código (zip) o traerlo de un repositorio git.
-// - Analyze: analizarlo, para preparar el legacy antes de codificar.
-// - Code: crear los módulos que propone el análisis (el nombre lo pone la persona).
-// El contenedor guarda lo que comparten: el último análisis, su informe, su
-// progreso y lo importado.
+// Analyze: from legacy code to the first modules, in three tabs (child routes
+// of `analyze`), with the progress drawn on top:
+// - Source: import the code (zip) or fetch it from a git repository.
+// - Analyze: analyze it, to prepare the legacy before coding.
+// - Code: create the modules the analysis proposes (the person picks the name).
+// The container holds what they share: the latest analysis, its report, its
+// progress and what was imported.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate, useOutletContext } from "react-router";
 
@@ -17,19 +17,19 @@ import { analyzeFlow, type AnalyzeStageId } from "../lib/analyzeFlow";
 import { ANALYSIS_STATUS, type Report } from "../lib/report";
 
 const ACTIVE = new Set(["queued", "running"]);
-/** Análisis de una importación (los de la carpeta de un módulo no se muestran aquí). */
+/** Analyses of an import (those of a module's folder are not shown here). */
 const isImport = (a: Analysis) => a.path === "legacy" || a.path.startsWith("legacy/");
 
 export type AnalyzeContext = ProjectContext & {
-  /** Último análisis de legacy/ (puede estar en marcha) y último informe terminado. */
+  /** Latest analysis of legacy/ (may be running) and latest finished report. */
   latest: Analysis | null;
   report: Report | null;
-  /** Pasos del análisis en curso, en orden. */
+  /** Steps of the running analysis, in order. */
   progress: Step[];
   running: boolean;
-  /** Encola el análisis de una carpeta de legacy/. */
+  /** Queues the analysis of a legacy/ folder. */
   analyze: (path: string) => Promise<Analysis | null>;
-  /** Carpetas de legacy/ y repositorios git guardados. */
+  /** legacy/ folders and saved git repositories. */
   imports: string[];
   repos: GitRepo[];
   reloadSource: () => Promise<void>;
@@ -37,7 +37,7 @@ export type AnalyzeContext = ProjectContext & {
   setImporting: (v: "zip" | "git" | null) => void;
   error: string | null;
   setError: (e: string | null) => void;
-  /** Ruta de una pestaña ("" = Source). */
+  /** Path of a tab ("" = Source). */
   tabUrl: (tab: "" | "analysis" | "code") => string;
 };
 
@@ -86,7 +86,7 @@ export function Analyze() {
     reloadSource().catch((e: Error) => setError(e.message));
   }, [load, reloadSource]);
 
-  // Pasos del análisis en curso, en orden; al terminar se recarga.
+  // Steps of the running analysis, in order; reloads when it finishes.
   const progress = useMemo(
     () => (latest ? steps.filter((s) => s.job_id === latest.id).sort((a, b) => a.id - b.id) : []),
     [steps, latest],
@@ -114,7 +114,7 @@ export function Analyze() {
     [project.id],
   );
 
-  // Progreso de las tres pestañas.
+  // Progress of the three tabs.
   const proposed = report?.proposed_modules ?? [];
   const sources = useMemo(() => new Set(modules.map((m) => m.source_path)), [modules]);
   const flow = analyzeFlow({
@@ -137,10 +137,10 @@ export function Analyze() {
   const action: FlowAction | null = (() => {
     switch (flow.current) {
       case "source":
-        return shown === "source" ? null : { label: "Importar código", onClick: () => navigate(tabUrl("")) };
+        return shown === "source" ? null : { label: "Import code", onClick: () => navigate(tabUrl("")) };
       case "analysis":
         return {
-          label: running ? "Analizando…" : latest ? "Analizar de nuevo" : "Analizar",
+          label: running ? "Analyzing…" : latest ? "Analyze again" : "Analyze",
           disabled: running || importing !== null,
           onClick: () => {
             navigate(tabUrl("analysis"));
@@ -149,8 +149,8 @@ export function Analyze() {
         };
       case "code":
         if (flow.stages[2]!.state === "done")
-          return { label: "Ir a Modules", variant: "secondary", onClick: () => navigate(`/p/${project.id}/code/modules`) };
-        return shown === "code" ? null : { label: "Crear módulos", onClick: () => navigate(tabUrl("code")) };
+          return { label: "Go to Modules", variant: "secondary", onClick: () => navigate(`/p/${project.id}/code/modules`) };
+        return shown === "code" ? null : { label: "Create modules", onClick: () => navigate(tabUrl("code")) };
     }
   })();
 
@@ -176,7 +176,7 @@ export function Analyze() {
     <>
       <PageHeader
         title="Analyze"
-        description="Trae el código legacy (zip o repositorio git), analízalo y crea los módulos que propone el análisis."
+        description="Bring in the legacy code (zip or git repository), analyze it and create the modules the analysis proposes."
       />
       <div className="mb-6">
         <ModuleFlow
@@ -184,10 +184,10 @@ export function Analyze() {
           selected={shown}
           onSelect={(id) => navigate(tabUrl(TAB_OF[id]))}
           action={action}
-          label="Progreso de Analyze"
+          label="Analyze progress"
         />
       </div>
-      <nav className="mb-6 flex items-center gap-1 border-b border-line/60" aria-label="Pestañas de Analyze">
+      <nav className="mb-6 flex items-center gap-1 border-b border-line/60" aria-label="Analyze tabs">
         {TABS.map((t) => (
           <NavLink
             key={t.label}

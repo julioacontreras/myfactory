@@ -12,22 +12,22 @@ import {
 } from "./distill";
 
 describe("distill", () => {
-  it("resume el benchmark", () => {
+  it("summarizes the benchmark", () => {
     const m = { benchmark: { cases: 20, compiled: 18, tests_passed: 13, rules_tested: 12, passed: 12, latency_ms_avg: 1234 } };
-    expect(benchmarkText(m)).toBe("12 de 20 pasan (60 %) · 18 compilan · 1,2 s por caso");
+    expect(benchmarkText(m)).toBe("12 of 20 pass (60 %) · 18 compile · 1.2 s per case");
     const withImpl = { benchmark: { ...m.benchmark, implemented: 14 } };
-    expect(benchmarkText(withImpl)).toBe("12 de 20 pasan (60 %) · 14 implementan · 18 compilan · 1,2 s por caso");
-    expect(benchmarkText({ benchmark: { cases: 0 } })).toBe("sin casos de benchmark");
+    expect(benchmarkText(withImpl)).toBe("12 of 20 pass (60 %) · 14 implement · 18 compile · 1.2 s per case");
+    expect(benchmarkText({ benchmark: { cases: 0 } })).toBe("no benchmark cases");
     expect(benchmarkText({})).toBe("");
     expect(benchmarkText(null)).toBe("");
   });
 
-  it("muestra las pérdidas", () => {
+  it("shows the losses", () => {
     expect(lossText({ train: { train_loss: 0.5, valid_loss: 0.71234 } })).toBe("train 0.500 · valid 0.712");
     expect(lossText({ train: {} })).toBe("");
   });
 
-  it("cuenta y decide qué se puede activar", () => {
+  it("counts and decides what can be activated", () => {
     expect(countOf([{ key: "approved", count: 3 }], "approved")).toBe(3);
     expect(countOf([], "approved")).toBe(0);
     expect(canActivate("evaluated")).toBe(true);
@@ -35,7 +35,7 @@ describe("distill", () => {
     expect(canActivate("training")).toBe(false);
   });
 
-  it("lee los permisos del proyecto, apagados por defecto", () => {
+  it("reads the project permissions, off by default", () => {
     expect(distillSettings({})).toEqual({ collect: false, use_student: false, supervise: true });
     expect(distillSettings({ distill: { collect: true } })).toEqual({
       collect: true,
@@ -45,7 +45,7 @@ describe("distill", () => {
     expect(distillSettings({ distill: { supervise: false } }).supervise).toBe(false);
   });
 
-  it("ordena la evolución y salta las versiones sin benchmark", () => {
+  it("orders the evolution and skips versions without a benchmark", () => {
     const bench = (passed: number, compiled: number) => ({ benchmark: { cases: 20, passed, compiled } });
     const points = evolutionOf([
       { version: "m0003", status: "evaluated", trained: true, metrics: bench(5, 10) },
@@ -60,7 +60,7 @@ describe("distill", () => {
 });
 
 describe("modelShare", () => {
-  it("reparte las tareas entre el Student y Claude", () => {
+  it("splits the tasks between the Student and Claude", () => {
     const s = modelShare([
       { status: "integrated", profile: "local", model: "student" },
       { status: "running", profile: "local", model: "student" },

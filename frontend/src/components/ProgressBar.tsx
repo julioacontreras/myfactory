@@ -1,10 +1,10 @@
-// Barra de progreso de un trabajo largo, con lo que lleva y lo que queda.
-// Se refresca cada segundo para que el tiempo avance entre pasos.
+// Progress bar for a long job, with time elapsed and time left.
+// Refreshes every second so the time moves between steps.
 import { useEffect, useState } from "react";
 
 import { formatDuration, remainingText, type Progress } from "../lib/progress";
 
-/** La hora actual, cada segundo mientras `active`. */
+/** The current time, every second while `active`. */
 export function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

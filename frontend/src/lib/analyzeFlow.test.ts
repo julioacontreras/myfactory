@@ -21,46 +21,46 @@ const input = (o: Partial<AnalyzeInput> = {}): AnalyzeInput => ({
 const states = (i: AnalyzeInput) => analyzeFlow(i).stages.map((s) => s.state);
 
 describe("analyzeFlow", () => {
-  it("sin código, toca importar", () => {
+  it("with no code, importing is due", () => {
     const f = analyzeFlow(input());
     expect(states(input())).toEqual(["todo", "pending", "pending"]);
     expect(f.current).toBe("source");
   });
 
-  it("importando, Source está en marcha", () => {
+  it("while importing, Source is running", () => {
     const f = analyzeFlow(input({ importing: "git" }));
-    expect(f.stages[0]).toMatchObject({ state: "running", detail: "Trayendo el repositorio…" });
+    expect(f.stages[0]).toMatchObject({ state: "running", detail: "Fetching the repository…" });
   });
 
-  it("con código y sin análisis, toca analizar", () => {
+  it("with code and no analysis, analyzing is due", () => {
     const f = analyzeFlow(input({ imports: ["web"] }));
     expect(f.stages.map((s) => s.state)).toEqual(["done", "todo", "pending"]);
     expect(f.current).toBe("analysis");
   });
 
-  it("el análisis en marcha enseña su último paso", () => {
-    const f = analyzeFlow(input({ imports: ["web"], latest: analysis("running"), running: true, progress: "Leyendo rutas" }));
-    expect(f.stages[1]).toMatchObject({ state: "running", detail: "Leyendo rutas" });
+  it("a running analysis shows its latest step", () => {
+    const f = analyzeFlow(input({ imports: ["web"], latest: analysis("running"), running: true, progress: "Reading routes" }));
+    expect(f.stages[1]).toMatchObject({ state: "running", detail: "Reading routes" });
   });
 
-  it("un análisis fallido es un error", () => {
+  it("a failed analysis is an error", () => {
     expect(states(input({ imports: ["web"], latest: analysis("failed") }))).toEqual(["done", "error", "pending"]);
   });
 
-  it("con propuestas, toca crear los módulos", () => {
+  it("with proposals, creating the modules is due", () => {
     const f = analyzeFlow(
       input({ imports: ["web"], latest: analysis("succeeded"), hasReport: true, proposed: 3, created: 1 }),
     );
     expect(f.stages.map((s) => s.state)).toEqual(["done", "done", "todo"]);
-    expect(f.stages[2]!.detail).toBe("1 de 3 módulos creados");
+    expect(f.stages[2]!.detail).toBe("1 of 3 modules created");
     expect(f.current).toBe("code");
   });
 
-  it("todo hecho cuando las propuestas ya son módulos", () => {
+  it("all done when the proposals are already modules", () => {
     const f = analyzeFlow(
       input({ imports: ["web"], latest: analysis("succeeded"), hasReport: true, proposed: 2, created: 2 }),
     );
     expect(f.stages.map((s) => s.state)).toEqual(["done", "done", "done"]);
-    expect(f.stages[1]!.detail).toBe("Analizado · abcdef12");
+    expect(f.stages[1]!.detail).toBe("Analyzed · abcdef12");
   });
 });

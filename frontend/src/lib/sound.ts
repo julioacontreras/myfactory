@@ -1,12 +1,12 @@
-// Aviso sonoro al terminar un paso largo (planificar, generar el código,
-// extraer las reglas): unas notas cortas con Web Audio, sin ficheros. Si el
-// navegador no deja sonar (sin interacción con la página), no pasa nada.
+// Sound alert when a long step finishes (planning, generating the code,
+// extracting the rules): a few short notes with Web Audio, no files. If the
+// browser does not allow sound (no interaction with the page), nothing happens.
 
 export type Chime = "done" | "failed";
 
 let ctx: AudioContext | null = null;
 
-/** Notas (Hz) de cada aviso: sube si fue bien, baja si falló. */
+/** Notes (Hz) of each alert: rising if it went well, falling if it failed. */
 const NOTES: Record<Chime, number[]> = {
   done: [660, 880, 1320],
   failed: [520, 390],
@@ -31,14 +31,14 @@ export function playChime(kind: Chime = "done"): void {
       osc.stop(at + 0.4);
     });
   } catch {
-    // Sin Web Audio: sin sonido.
+    // No Web Audio: no sound.
   }
 }
 
 /**
- * Aviso al cambiar el estado de un plan: al terminar de planificar y al
- * terminar de generar el código. No al pararlo (eso lo hace una persona) ni
- * al cargar la página con uno ya terminado.
+ * Alert when a plan's status changes: when planning finishes and when code
+ * generation finishes. Not when it is stopped (a person does that) nor when
+ * loading the page with one already finished.
  */
 export function planChime(previous: string | undefined, current: string | undefined): Chime | null {
   if (previous === "planning" && current === "proposed") return "done";
@@ -47,7 +47,7 @@ export function planChime(previous: string | undefined, current: string | undefi
   return null;
 }
 
-/** Aviso al terminar una extracción de reglas (no al pararla). */
+/** Alert when a rules extraction finishes (not when it is stopped). */
 export function extractionChime(previous: string | undefined, current: string | undefined): Chime | null {
   if (previous !== "queued" && previous !== "running") return null;
   if (current === "succeeded") return "done";

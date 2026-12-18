@@ -40,7 +40,7 @@ const shop = rules({
       {
         id: "R-001",
         kind: "prohibition",
-        statement: "No por debajo del mínimo.",
+        statement: "Not below the minimum.",
         condition: "order.total < settings.min",
         applies_to: ["ConfirmOrder"],
         status: "needs_review",
@@ -65,16 +65,16 @@ const shop = rules({
 });
 
 describe("rules", () => {
-  it("lee los ficheros aunque falten campos", () => {
+  it("reads the files even with missing fields", () => {
     expect(terms(shop)[0]!.attributes[1]).toEqual({ id: "lines", type: "ref", ref: "order_line", values: [], many: true });
     expect(rulesOf(shop)[0]!.condition).toBe("order.total < settings.min");
     expect(decisions(shop)[0]!.rows[0]!.inputs).toEqual(['"gold"']);
     expect(operations(shop)[0]!.decisions).toEqual([]);
     expect(terms(rules({}))).toEqual([]);
-    expect(rulesOf(rules({ rules: "no es JSON" }))).toEqual([]);
+    expect(rulesOf(rules({ rules: "not JSON" }))).toEqual([]);
   });
 
-  it("lee las pantallas", () => {
+  it("reads the screens", () => {
     const web = rules({
       screens: {
         screens: [
@@ -92,16 +92,16 @@ describe("rules", () => {
     expect(screens(rules({}))).toEqual([]);
   });
 
-  it("resume la extracción", () => {
-    expect(extractionSummary(null)).toBe("Sin extraer todavía.");
-    expect(extractionSummary(extraction("blocked", null, "sin clave"))).toBe("Bloqueada para revisión: sin clave");
+  it("summarizes the extraction", () => {
+    expect(extractionSummary(null)).toBe("Not extracted yet.");
+    expect(extractionSummary(extraction("blocked", null, "no key"))).toBe("Blocked for review: no key");
     const done = extraction("succeeded", {
       counts: { terms: 3, operations: 2, rules: 5, decisions: 1 },
       needs_review: 2,
       coverage: { percent: 87.5, uncovered: [{ id: "branch:9", file: "legacy/a.php", line: 3, kind: "branch", summary: "if x" }] },
     });
     expect(extractionSummary(done)).toBe(
-      "3 términos, 2 operaciones, 5 reglas, 1 decisiones. 2 para revisar. Cobertura de la lógica: 87.5 %. Uso: 1,2 M tokens (43 k escritos).",
+      "3 terms, 2 operations, 5 rules, 1 decisions. 2 to review. Logic coverage: 87.5 %. Usage: 1.2 M tokens (43 k written).",
     );
     expect(uncovered(done)).toEqual([{ id: "branch:9", file: "legacy/a.php", line: 3, kind: "branch", summary: "if x" }]);
     const withTables = extraction("succeeded", {
@@ -110,10 +110,10 @@ describe("rules", () => {
       coverage: { percent: 100 },
       legacy_tables: { total: 3, with_term: 2, missing: ["public.audit"], dropped: [] },
     });
-    expect(extractionSummary(withTables)).toContain("Tablas legacy: 2 de 3 con término (faltan public.audit).");
+    expect(extractionSummary(withTables)).toContain("Legacy tables: 2 of 3 with a term (missing public.audit).");
   });
 
-  it("sabe si hay que aprobar o si sigue extrayendo", () => {
+  it("knows whether approval is needed or extraction is still running", () => {
     expect(needsApproval(shop)).toBe(true);
     expect(needsApproval(rules(shop.files as Record<string, unknown>, true))).toBe(false);
     expect(needsApproval(rules({}))).toBe(false);
@@ -122,8 +122,8 @@ describe("rules", () => {
   });
 });
 
-describe("dependencias", () => {
-  it("lee las de operations.json", () => {
+describe("dependencies", () => {
+  it("reads those from operations.json", () => {
     const r = rules({
       operations: {
         operations: [],

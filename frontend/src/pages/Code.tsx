@@ -1,5 +1,5 @@
-// Code: pestañas Modules (los módulos del proyecto y la página de cada uno),
-// Ticket y Workspace (árbol de ficheros y visor).
+// Code: tabs Modules (the project's modules and each one's page),
+// Ticket and Workspace (file tree and viewer).
 import { useCallback, useEffect, useState } from "react";
 import { NavLink, Outlet, useOutletContext, useSearchParams } from "react-router";
 
@@ -69,14 +69,14 @@ const TABS = [
   { to: "workspace", label: "Workspace" },
 ];
 
-/** Contenedor de las pestañas; cada pestaña es una ruta hija de `code`. */
+/** Tab container; each tab is a child route of `code`. */
 export function Code() {
   const ctx = useOutletContext<ProjectContext>();
   const base = `/p/${ctx.project.id}/code`;
   return (
     <>
       <PageHeader title="Code" />
-      <nav className="mb-6 flex gap-1 border-b border-line/60" aria-label="Pestañas de Code">
+      <nav className="mb-6 flex gap-1 border-b border-line/60" aria-label="Code tabs">
         {TABS.map((t) => (
           <NavLink
             key={t.label}
@@ -94,7 +94,7 @@ export function Code() {
   );
 }
 
-/** Pestaña Workspace: árbol de ficheros y visor. El fichero abierto va en `?file=`. */
+/** Workspace tab: file tree and viewer. The open file goes in `?file=`. */
 export function CodeWorkspace() {
   const { project } = useOutletContext<ProjectContext>();
   const commit = project.head_commit;
@@ -123,30 +123,30 @@ export function CodeWorkspace() {
 
   return (
     <>
-      <p className="mb-4 text-sm text-muted">Workspace en el commit {shortCommit(commit)}.</p>
+      <p className="mb-4 text-sm text-muted">Workspace at commit {shortCommit(commit)}.</p>
       <div className="grid grid-cols-[18rem_1fr] gap-6">
-        <Card title="Ficheros">
+        <Card title="Files">
           <div className="max-h-[70vh] overflow-auto">
             <Dir projectId={project.id} commit={commit} prefix="" depth={0} selected={selected} onSelect={open} />
           </div>
         </Card>
-        <Card title={file?.path ?? "Visor"}>
+        <Card title={file?.path ?? "Viewer"}>
           <ErrorText error={error} />
           {file ? (
             file.encoding === "base64" ? (
-              <p className="text-sm text-muted">Fichero binario ({formatBytes(atob(file.content).length)}).</p>
+              <p className="text-sm text-muted">Binary file ({formatBytes(atob(file.content).length)}).</p>
             ) : (
               <>
                 <pre className="max-h-[70vh] overflow-auto rounded-lg border border-line bg-bg p-4 font-mono text-xs leading-relaxed text-fg/90">
                   {file.content}
                 </pre>
                 {file.truncated && (
-                  <p className="mt-2 text-xs text-warn">Se muestra solo el principio: el fichero es demasiado grande.</p>
+                  <p className="mt-2 text-xs text-warn">Showing only the beginning: the file is too large.</p>
                 )}
               </>
             )
           ) : (
-            <p className="text-sm text-muted">Elige un fichero.</p>
+            <p className="text-sm text-muted">Choose a file.</p>
           )}
         </Card>
       </div>

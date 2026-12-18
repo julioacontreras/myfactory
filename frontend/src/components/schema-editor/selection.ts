@@ -1,4 +1,4 @@
-// Qué está seleccionado en el editor del schema.
+// What is selected in the schema editor.
 export type Selection =
   | { kind: "table"; table: string }
   | { kind: "column"; table: string; column: string }

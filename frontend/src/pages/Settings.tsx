@@ -1,4 +1,4 @@
-// Settings: ajustes de IA del proyecto y valores (incluidos los secretos).
+// Settings: the project's AI settings and values (including secrets).
 import { useEffect, useMemo, useState, type FormEvent, type CSSProperties } from "react";
 import { Link, useOutletContext } from "react-router";
 
@@ -17,42 +17,42 @@ type Settings = {
 };
 
 const PURPOSE_LABEL: Record<string, string> = {
-  summarize_file: "Resumir un fichero para el grafo",
-  commit_message: "Mensaje de commit",
-  ticket_comment: "Comentario de Jira",
-  classify: "Clasificar un ticket o hallazgo",
-  code_low: "Programar (complejidad baja)",
-  code_medium: "Programar (complejidad media)",
-  code_high: "Programar (complejidad alta)",
-  review: "Revisar un diff",
-  plan: "Planificar",
-  split_monolith: "Decidir si un monolito se divide",
-  extract_rules: "Extraer reglas: reglas, decisiones, flujos y pantallas",
-  extract_rules_light: "Extraer reglas: vocabulario, operaciones y reparación",
-  split_tables: "Base de datos: dueño de las tablas dudosas",
-  link_tables: "Base de datos: enlace de tablas y columnas legacy",
-  ship: "Completar los Dockerfile (Ship)",
+  summarize_file: "Summarize a file for the graph",
+  commit_message: "Commit message",
+  ticket_comment: "Jira comment",
+  classify: "Classify a ticket or finding",
+  code_low: "Code (low complexity)",
+  code_medium: "Code (medium complexity)",
+  code_high: "Code (high complexity)",
+  review: "Review a diff",
+  plan: "Plan",
+  split_monolith: "Decide whether to split a monolith",
+  extract_rules: "Extract rules: rules, decisions, flows and screens",
+  extract_rules_light: "Extract rules: vocabulary, operations and repair",
+  split_tables: "Database: owner of ambiguous tables",
+  link_tables: "Database: linking legacy tables and columns",
+  ship: "Complete the Dockerfiles (Ship)",
 };
 
 const LIMIT_LABEL: Record<string, string> = {
-  tool_turns_per_attempt: "Turnos de herramientas por intento",
-  cycles_per_task: "Ciclos programador → verificador por tarea",
-  task_cost_usd: "Coste máximo por tarea (USD)",
-  project_budget_usd: "Presupuesto del proyecto (USD)",
-  budget_warning_ratio: "Aviso de presupuesto (proporción)",
-  task_timeout_minutes: "Tiempo máximo por tarea (min)",
-  parallel_tasks: "Tareas en paralelo",
-  allow_escalation: "Permitir subir de perfil",
+  tool_turns_per_attempt: "Tool turns per attempt",
+  cycles_per_task: "Coder → verifier cycles per task",
+  task_cost_usd: "Max cost per task (USD)",
+  project_budget_usd: "Project budget (USD)",
+  budget_warning_ratio: "Budget warning (ratio)",
+  task_timeout_minutes: "Max time per task (min)",
+  parallel_tasks: "Parallel tasks",
+  allow_escalation: "Allow profile escalation",
 };
 
-/** Perfiles de más rápido a más capaz (local es el Student); los añadidos por el proyecto, al final. */
+/** Profiles from fastest to most capable (local is the Student); those added by the project go last. */
 const PROFILE_ORDER = ["local", "fast", "standard", "deep"];
 function sortProfiles<T>(entries: [string, T][]): [string, T][] {
   const rank = (n: string) => (PROFILE_ORDER.includes(n) ? PROFILE_ORDER.indexOf(n) : PROFILE_ORDER.length);
   return [...entries].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
-/** Lo que el usuario ha cambiado respecto a lo que se cargó. */
+/** What the user has changed compared to what was loaded. */
 function diff(base: Settings, edited: Settings): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {};
   for (const section of ["profiles", "purposes", "limits"] as const) {
@@ -63,7 +63,7 @@ function diff(base: Settings, edited: Settings): Record<string, Record<string, u
   return out;
 }
 
-/** Cambios del proyecto: los que ya tenía, más los nuevos encima. */
+/** Project overrides: the existing ones, with the new ones on top. */
 function mergeOverrides(current: Record<string, unknown>, changes: Record<string, Record<string, unknown>>) {
   const out: Record<string, Record<string, unknown>> = {};
   for (const [section, entries] of Object.entries(current)) out[section] = { ...(entries as Record<string, unknown>) };
@@ -71,7 +71,7 @@ function mergeOverrides(current: Record<string, unknown>, changes: Record<string
   return out;
 }
 
-/** Gasto real frente al presupuesto: proporción entre 0 y 1 (0 si no hay presupuesto). */
+/** Actual spend against the budget: a ratio between 0 and 1 (0 if there is no budget). */
 export function budgetRatio(spentUsd: number, budgetUsd: number): number {
   if (!(budgetUsd > 0)) return 0;
   return Math.min(1, Math.max(0, spentUsd / budgetUsd));
@@ -80,8 +80,8 @@ export function budgetRatio(spentUsd: number, budgetUsd: number): number {
 function UsageBar({ usage, budget, warnAt }: { usage: LlmUsage; budget: number; warnAt: number }) {
   const ratio = budgetRatio(usage.cost_usd, budget);
   const color = ratio >= 1 ? "bg-danger" : ratio >= warnAt ? "bg-warn" : "bg-primary";
-  // Con la suscripción el coste es 0: lo que cuenta son los tokens. El
-  // presupuesto (en dólares) solo se muestra si hay gasto por tokens de API.
+  // With the subscription the cost is 0: what counts are the tokens. The
+  // budget (in dollars) is only shown if there is API token spend.
   const paid = usage.cost_usd > 0;
   const services = usage.by_service
     .map((s) => `${s.service.replace("myfactory-", "")} ${formatTokens(s.tokens_read + s.tokens_written)}`)
@@ -89,14 +89,14 @@ function UsageBar({ usage, budget, warnAt }: { usage: LlmUsage; budget: number; 
   return (
     <div className="rounded-lg border border-line bg-bg/40 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <span className="font-semibold">Uso de IA del proyecto</span>
+        <span className="font-semibold">Project AI usage</span>
         <span className="tabular-nums">
           {formatTokenUse(usage) || "0 tokens"}
           {paid && (
             <span className="text-muted">
               {" "}
               · ${usage.cost_usd.toFixed(2)}
-              {budget > 0 && ` de $${budget.toFixed(2)}`}
+              {budget > 0 && ` of $${budget.toFixed(2)}`}
             </span>
           )}
         </span>
@@ -107,9 +107,9 @@ function UsageBar({ usage, budget, warnAt }: { usage: LlmUsage; budget: number; 
         </div>
       )}
       <p className="mt-2 text-xs text-muted">
-        {usage.calls} llamadas a modelos{services && ` · tokens por servicio: ${services}`}. Los leídos incluyen la
-        caché.
-        {paid && " Cuenta el gasto de todos los servicios: al llegar al presupuesto, ninguno llama más al modelo."}
+        {usage.calls} model calls{services && ` · tokens per service: ${services}`}. Read tokens include the
+        cache.
+        {paid && " Counts the spend of all services: once the budget is reached, none of them calls the model again."}
       </p>
     </div>
   );
@@ -146,7 +146,7 @@ function LlmCard({ projectId }: { projectId: string }) {
     [edited],
   );
 
-  if (!edited || !data) return <Card title="IA">{error ?? "Cargando…"}</Card>;
+  if (!edited || !data) return <Card title="AI">{error ?? "Loading…"}</Card>;
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -165,7 +165,7 @@ function LlmCard({ projectId }: { projectId: string }) {
     setEdited({ ...edited, [section]: { ...edited[section], [key]: value } });
 
   return (
-    <Card title="IA" actions={<span className="text-xs text-muted">Solo se guarda lo que cambia respecto a los valores por defecto.</span>}>
+    <Card title="AI" actions={<span className="text-xs text-muted">Only changes from the defaults are saved.</span>}>
       <form onSubmit={save} className="space-y-6">
         {usage && (
           <UsageBar
@@ -175,7 +175,7 @@ function LlmCard({ projectId }: { projectId: string }) {
           />
         )}
         <div>
-          <h3 className="mb-2 text-sm font-semibold">Perfiles</h3>
+          <h3 className="mb-2 text-sm font-semibold">Profiles</h3>
           <div className="grid gap-2 sm:grid-cols-3">
             {sortProfiles(Object.entries(edited.profiles)).map(([name, p]) => (
               <label key={name} className="text-sm">
@@ -199,7 +199,7 @@ function LlmCard({ projectId }: { projectId: string }) {
           </div>
         </div>
         <div>
-          <h3 className="mb-2 text-sm font-semibold">Propósitos</h3>
+          <h3 className="mb-2 text-sm font-semibold">Purposes</h3>
           <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
             {Object.entries(edited.purposes).map(([purpose, profile]) => (
               <label key={purpose} className="grid grid-cols-[minmax(0,1fr)_10rem] items-center gap-3 text-sm">
@@ -218,7 +218,7 @@ function LlmCard({ projectId }: { projectId: string }) {
           </div>
         </div>
         <div>
-          <h3 className="mb-2 text-sm font-semibold">Límites</h3>
+          <h3 className="mb-2 text-sm font-semibold">Limits</h3>
           <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
             {Object.entries(edited.limits).map(([key, value]) => (
               <label key={key} className="grid grid-cols-[minmax(0,1fr)_10rem] items-center gap-3 text-sm">
@@ -245,8 +245,8 @@ function LlmCard({ projectId }: { projectId: string }) {
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <Button type="submit">Guardar</Button>
-          {saved && <span className="text-sm text-ok">Guardado</span>}
+          <Button type="submit">Save</Button>
+          {saved && <span className="text-sm text-ok">Saved</span>}
         </div>
         <ErrorText error={error} />
       </form>
@@ -286,7 +286,7 @@ function ValuesCard({ projectId, onValues }: { projectId: string; onValues: (v: 
   };
 
   const remove = async (name: string) => {
-    if (!confirm(`¿Borrar ${name}?`)) return;
+    if (!confirm(`Delete ${name}?`)) return;
     try {
       await api.deleteValue(projectId, name);
       await load();
@@ -296,15 +296,15 @@ function ValuesCard({ projectId, onValues }: { projectId: string; onValues: (v: 
   };
 
   return (
-    <Card title="Valores del proyecto">
+    <Card title="Project values">
       <table className="w-full text-left text-sm">
         <thead className="text-xs text-muted">
           <tr>
-            <th className="py-2">Nombre</th>
-            <th>Valor</th>
-            <th>Destino</th>
+            <th className="py-2">Name</th>
+            <th>Value</th>
+            <th>Destination</th>
             <th>Environment</th>
-            <th>Cambiado</th>
+            <th>Changed</th>
             <th />
           </tr>
         </thead>
@@ -313,14 +313,14 @@ function ValuesCard({ projectId, onValues }: { projectId: string; onValues: (v: 
             <tr key={v.name}>
               <td className="py-2 font-mono">{v.name}</td>
               <td className="max-w-xs truncate">
-                {v.is_secret ? <span className="text-muted/60">•••••• (secreto)</span> : v.value}
+                {v.is_secret ? <span className="text-muted/60">•••••• (secret)</span> : v.value}
               </td>
               <td>{v.destination}</td>
               <td>{v.environment}</td>
               <td className="text-xs text-muted">{formatDate(v.updated_at)}</td>
               <td className="text-right">
                 <Button variant="secondary" onClick={() => remove(v.name)}>
-                  Borrar
+                  Delete
                 </Button>
               </td>
             </tr>
@@ -328,33 +328,33 @@ function ValuesCard({ projectId, onValues }: { projectId: string; onValues: (v: 
         </tbody>
       </table>
       <form onSubmit={save} className="mt-4 grid items-start gap-2 sm:grid-cols-[1fr_1.5fr_1fr_1fr_auto_auto]">
-        <input className={inputClass} placeholder="NOMBRE" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        {/* Área de texto: una clave SSH o la salida de ssh-keyscan tienen varias líneas.
-            Si es secreto, el texto se oculta mientras se escribe. */}
+        <input className={inputClass} placeholder="NAME" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        {/* Text area: an SSH key or the output of ssh-keyscan spans several lines.
+            If it is a secret, the text is hidden while typing. */}
         <textarea
           className={`${inputClass} min-h-9 font-mono`}
           rows={form.value.includes("\n") ? 4 : 1}
-          placeholder="Valor"
+          placeholder="Value"
           autoComplete="off"
           spellCheck={false}
           style={form.is_secret ? ({ WebkitTextSecurity: "disc" } as CSSProperties) : undefined}
           value={form.value}
           onChange={(e) => setForm({ ...form, value: e.target.value })}
         />
-        <input className={inputClass} placeholder="Destino (github…)" value={form.destination} onChange={(e) => setForm({ ...form, destination: e.target.value })} />
+        <input className={inputClass} placeholder="Destination (github…)" value={form.destination} onChange={(e) => setForm({ ...form, destination: e.target.value })} />
         <input className={inputClass} placeholder="Environment" value={form.environment} onChange={(e) => setForm({ ...form, environment: e.target.value })} />
         <label className="flex items-center gap-1 text-sm">
           <input type="checkbox" checked={form.is_secret} onChange={(e) => setForm({ ...form, is_secret: e.target.checked })} />
-          Secreto
+          Secret
         </label>
         <Button type="submit" disabled={!form.name || !form.value}>
-          Guardar
+          Save
         </Button>
       </form>
       <p className="mt-2 text-xs text-muted">
-        Los secretos se cifran en el servidor con la clave pública y su valor no se vuelve a mostrar. Estos valores son
-        del proyecto: los de destino <code>deploy</code> los reciben todos sus módulos al desplegarse. Las variables de
-        un solo módulo van en su página (Variables de entorno) y mandan sobre estas.
+        Secrets are encrypted on the server with the public key and their value is never shown again. These are
+        project values: those with destination <code>deploy</code> are passed to all its modules on deployment. Variables
+        for a single module go on its page (Environment variables) and take precedence over these.
       </p>
       <ErrorText error={error} />
     </Card>
@@ -366,17 +366,17 @@ export function Settings() {
   const [values, setValues] = useState<Value[]>([]);
   return (
     <>
-      <PageHeader title="Settings" description="Ajustes del proyecto." />
+      <PageHeader title="Settings" description="Project settings." />
       <div className="space-y-6">
         <LlmCard projectId={project.id} />
         <ValuesCard projectId={project.id} onValues={setValues} />
         <JiraCard projectId={project.id} values={values} />
         <p className="text-xs text-muted">
-          Jira también se configura en{" "}
+          Jira can also be configured in{" "}
           <Link to={`/p/${project.id}/code/ticket/settings`} className="text-link hover:underline">
             Code → Ticket → Settings
           </Link>
-          , donde se piden los cambios con un prompt.
+          , where you request changes with a prompt.
         </p>
       </div>
     </>

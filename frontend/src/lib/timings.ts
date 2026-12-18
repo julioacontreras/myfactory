@@ -1,29 +1,29 @@
-// Tiempo de cada paso de un análisis (`timings` del informe) o de una
-// extracción de reglas (`passes` de su informe), para ver dónde se va.
+// Time of each step of an analysis (the report's `timings`) or of a rules
+// extraction (its report's `passes`), to see where it goes.
 import type { RulesExtraction } from "../api/client";
 
 export interface TimingRow {
   name: string;
-  /** Tiempo de reloj del paso. */
+  /** Wall-clock time of the step. */
   seconds: number;
-  /** Parte del total (0..1). */
+  /** Share of the total (0..1). */
   share: number;
-  /** Solo en la extracción: lo que estuvo el modelo trabajando (sumando las llamadas a la vez). */
+  /** Extraction only: how long the model was working (summing concurrent calls). */
   modelSeconds?: number;
   calls?: number;
   outputTokens?: number;
-  /** Tokens de salida por segundo de modelo. */
+  /** Output tokens per model second. */
   tokensPerSecond?: number;
   retries?: number;
-  /** Lo perdido en llamadas que fallaron y en las esperas antes de repetirlas. */
+  /** Time lost in failed calls and in the waits before retrying them. */
   lostSeconds?: number;
 }
 
 export interface Timings {
-  /** Tiempo total (de reloj). */
+  /** Total (wall-clock) time. */
   total: number;
   rows: TimingRow[];
-  /** El paso que más tardó. */
+  /** The slowest step. */
   slowest: string;
 }
 
@@ -51,7 +51,7 @@ function finish(rows: Omit<TimingRow, "share">[], total: number): Timings | null
   };
 }
 
-/** Etapas de un análisis; `null` si el informe es de antes de medirlas. */
+/** Stages of an analysis; `null` if the report predates measuring them. */
 export function analysisTimings(report: unknown): Timings | null {
   const t = obj(obj(report).timings);
   const rows = arr(t.stages).map((s) => {
@@ -61,19 +61,20 @@ export function analysisTimings(report: unknown): Timings | null {
   return finish(rows, num(t.total_seconds));
 }
 
+// Keys are the pass names the backend writes in the report.
 const PASS_LABEL: Record<string, string> = {
-  preparación: "Preparación",
-  vocabulario: "Vocabulario",
-  operaciones: "Operaciones",
-  "reglas y decisiones": "Reglas y decisiones",
-  flujos: "Flujos de las operaciones",
-  pantallas: "Pantallas",
-  "validación y reparación": "Validación y reparación",
-  cobertura: "Cobertura",
-  "escritura y commit": "Escritura y commit",
+  preparación: "Preparation",
+  vocabulario: "Vocabulary",
+  operaciones: "Operations",
+  "reglas y decisiones": "Rules and decisions",
+  flujos: "Operation flows",
+  pantallas: "Screens",
+  "validación y reparación": "Validation and repair",
+  cobertura: "Coverage",
+  "escritura y commit": "Write and commit",
 };
 
-/** Fases de una extracción terminada; `null` si no las midió. */
+/** Phases of a finished extraction; `null` if it did not measure them. */
 export function extractionTimings(e: RulesExtraction | null | undefined): Timings | null {
   const r = obj(e?.report);
   const rows = arr(r.passes).map((p) => {
@@ -92,15 +93,15 @@ export function extractionTimings(e: RulesExtraction | null | undefined): Timing
       lostSeconds: num(o.lost_seconds),
     };
   });
-  // Sin `total_seconds` (informes de antes): lo que va de empezar a terminar.
+  // Without `total_seconds` (older reports): the time from start to finish.
   const span =
     e?.started_at && e?.finished_at ? (Date.parse(e.finished_at) - Date.parse(e.started_at)) / 1000 : 0;
   return finish(rows, num(r.total_seconds) || span);
 }
 
-/** 1.5 → "1,5 s", 42 → "42 s", 372 → "6 min 12 s", 3840 → "1 h 4 min". */
+/** 1.5 → "1.5 s", 42 → "42 s", 372 → "6 min 12 s", 3840 → "1 h 4 min". */
 export function formatSpan(s: number): string {
-  if (s < 10) return `${(Math.round(s * 10) / 10).toLocaleString("es")} s`;
+  if (s < 10) return `${(Math.round(s * 10) / 10).toLocaleString("en")} s`;
   const total = Math.round(s);
   if (total < 60) return `${total} s`;
   if (total < 3600) {

@@ -18,29 +18,29 @@ const extraction = (report: Record<string, unknown>, extra: Partial<RulesExtract
 });
 
 describe("timings", () => {
-  it("lee las etapas del análisis y marca la más lenta", () => {
+  it("reads the analysis stages and marks the slowest", () => {
     const t = analysisTimings({
       timings: {
         total_seconds: 10,
         stages: [
-          { stage: "Leyendo ficheros", seconds: 1 },
-          { stage: "Grafo", seconds: 7 },
+          { stage: "Reading files", seconds: 1 },
+          { stage: "Graph", seconds: 7 },
           { stage: "Plan", seconds: 2 },
         ],
       },
     });
     expect(t?.total).toBe(10);
-    expect(t?.slowest).toBe("Grafo");
+    expect(t?.slowest).toBe("Graph");
     expect(t?.rows.map((r) => r.share)).toEqual([0.1, 0.7, 0.2]);
   });
 
-  it("sin medidas (informes antiguos) no hay tabla", () => {
+  it("without measurements (old reports) there is no table", () => {
     expect(analysisTimings({})).toBeNull();
     expect(extractionTimings(extraction({}))).toBeNull();
     expect(extractionTimings(null)).toBeNull();
   });
 
-  it("lee las fases de la extracción con el modelo, los tokens por segundo y lo perdido", () => {
+  it("reads the extraction phases with model time, tokens per second and time lost", () => {
     const t = extractionTimings(
       extraction({
         total_seconds: 1000,
@@ -51,14 +51,14 @@ describe("timings", () => {
         ],
       }),
     );
-    expect(t?.slowest).toBe("Flujos de las operaciones");
-    expect(t?.rows[0]?.name).toBe("Preparación");
+    expect(t?.slowest).toBe("Operation flows");
+    expect(t?.rows[0]?.name).toBe("Preparation");
     expect(t?.rows[1]?.tokensPerSecond).toBe(150);
     expect(t?.rows[2]?.lostSeconds).toBe(930);
     expect(t?.rows[0]?.tokensPerSecond).toBeUndefined();
   });
 
-  it("sin total, el de empezar a terminar", () => {
+  it("without a total, start to finish", () => {
     const t = extractionTimings(
       extraction(
         { passes: [{ pass: "vocabulario", seconds: 30 }] },
@@ -69,8 +69,8 @@ describe("timings", () => {
     expect(t?.rows[0]?.share).toBe(0.5);
   });
 
-  it("escribe los tiempos", () => {
-    expect(formatSpan(1.5)).toBe("1,5 s");
+  it("formats times", () => {
+    expect(formatSpan(1.5)).toBe("1.5 s");
     expect(formatSpan(42)).toBe("42 s");
     expect(formatSpan(372)).toBe("6 min 12 s");
     expect(formatSpan(120)).toBe("2 min");

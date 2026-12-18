@@ -1,4 +1,4 @@
-// Lista de proyectos y creación de uno nuevo.
+// Project list and creation of a new one.
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 
@@ -39,7 +39,7 @@ export function Projects() {
   };
 
   const remove = async (p: Project) => {
-    if (!confirm(`¿Borrar el proyecto ${p.name}? Se borran su workspace, sus valores y su grafo.`)) return;
+    if (!confirm(`Delete project ${p.name}? Its workspace, values and graph will be deleted.`)) return;
     try {
       await api.deleteProject(p.id);
       await load();
@@ -57,30 +57,30 @@ export function Projects() {
             <span className="text-fg">My</span>
             <span className="gradient-text-light">Factory</span>
           </h1>
-          <p className="mt-1 text-sm text-muted">Fábrica de software: analiza, planifica, genera y publica.</p>
+          <p className="mt-1 text-sm text-muted">Software factory: analyze, plan, generate and ship.</p>
         </div>
       </header>
       <div className="space-y-6">
-        <Card title="Nuevo proyecto">
+        <Card title="New project">
           <form onSubmit={create} className="flex gap-3">
             <input
               className={inputClass}
-              placeholder="Nombre del proyecto"
+              placeholder="Project name"
               value={name}
               maxLength={100}
               onChange={(e) => setName(e.target.value)}
             />
             <Button type="submit" disabled={busy || !name.trim()}>
-              Crear
+              Create
             </Button>
           </form>
           <ErrorText error={error} />
         </Card>
-        <Card title="Proyectos">
+        <Card title="Projects">
           {projects === null ? (
-            <p className="text-sm text-muted">Cargando…</p>
+            <p className="text-sm text-muted">Loading…</p>
           ) : projects.length === 0 ? (
-            <p className="text-sm text-muted">Todavía no hay proyectos.</p>
+            <p className="text-sm text-muted">No projects yet.</p>
           ) : (
             <ul className="divide-y divide-line/60">
               {projects.map((p) => (
@@ -88,12 +88,12 @@ export function Projects() {
                   <Link to={`/p/${p.id}`} className="group">
                     <p className="font-medium group-hover:text-link">{p.name}</p>
                     <p className="text-xs text-muted">
-                      <span className="font-mono">{shortCommit(p.head_commit)}</span> · actualizado{" "}
+                      <span className="font-mono">{shortCommit(p.head_commit)}</span> · updated{" "}
                       {formatDate(p.updated_at)}
                     </p>
                   </Link>
                   <Button variant="secondary" onClick={() => remove(p)}>
-                    Borrar
+                    Delete
                   </Button>
                 </li>
               ))}

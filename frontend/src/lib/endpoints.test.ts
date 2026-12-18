@@ -30,7 +30,7 @@ const all = [
 ];
 
 describe("endpoints", () => {
-  it("agrupa por el primer tramo de la ruta", () => {
+  it("groups by the first path segment", () => {
     expect(endpointGroup("/auth/login")).toBe("/auth");
     expect(endpointGroup("/")).toBe("/");
     expect(groupEndpoints(all).map((g) => [g.prefix, g.endpoints.map((e) => e.operation)])).toEqual([
@@ -40,13 +40,13 @@ describe("endpoints", () => {
     ]);
   });
 
-  it("filtra por método, ruta u operación", () => {
+  it("filters by method, path or operation", () => {
     expect(filterEndpoints(all, "auth").map((e) => e.operation)).toEqual(["Login", "Logout"]);
     expect(filterEndpoints(all, "get ").map((e) => e.operation)).toEqual(["ListPatients", "Health"]);
     expect(filterEndpoints(all, "  ")).toHaveLength(4);
   });
 
-  it("los nuevos son los elegidos sin implementar", () => {
+  it("new ones are the chosen ones not implemented", () => {
     const saved = savedSelection(all);
     expect(sameSet(saved, ["Logout", "Login"])).toBe(true);
     expect(sameSet(saved, ["Login"])).toBe(false);

@@ -1,6 +1,6 @@
-// Plan de un módulo: cada módulo tiene su página, con su plan en markdown, y
-// genera su código por separado de los demás. Uno importado tal cual no tiene
-// plan ni reglas: conserva su código y solo se despliega.
+// A module's plan: each module has its own page, with its plan in markdown, and
+// generates its code separately from the others. One imported as is has no
+// plan or rules: it keeps its code and is only deployed.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -34,14 +34,14 @@ import { moduleFlow, planMatchesRules, type StageId } from "../lib/moduleFlow";
 import { extracting, needsApproval } from "../lib/rules";
 import { extractionChime, planChime, playChime, type Chime } from "../lib/sound";
 
-/** Ruta antigua `plan`: lleva al plan del módulo elegido, o a la lista si no hay. */
+/** Old `plan` route: goes to the selected module's plan, or to the list if there is none. */
 export function PlanRedirect() {
   const { project, module } = useOutletContext<ProjectContext>();
   const list = `/p/${project.id}/code/modules`;
   return <Navigate to={module ? `${list}/${module.id}` : list} replace />;
 }
 
-/** Rutas antiguas `modules` y `modules/:moduleId`: ahora son la pestaña Modules de Code. */
+/** Old `modules` and `modules/:moduleId` routes: now Code's Modules tab. */
 export function ModulesRedirect() {
   const { moduleId } = useParams();
   const { project } = useOutletContext<ProjectContext>();
@@ -59,7 +59,7 @@ export function ModulePage() {
   } = useOutletContext<ProjectContext>();
   const module = modules.find((m) => m.id === moduleId) ?? null;
 
-  // Entrar en un módulo lo elige también para Code, Ship y Tracking.
+  // Opening a module also selects it for Code, Ship and Tracking.
   useEffect(() => {
     if (module && selected?.id !== module.id) selectModule(module.id);
   }, [module, selected?.id, selectModule]);
@@ -67,14 +67,14 @@ export function ModulePage() {
   if (!module) {
     return (
       <>
-        <h2 className="mb-4 text-xl font-semibold">Módulo</h2>
+        <h2 className="mb-4 text-xl font-semibold">Module</h2>
         <Card>
           <p className="text-sm text-muted">
             {modulesLoaded
-              ? "Este módulo no existe o se ha borrado."
-              : "Cargando…"}{" "}
+              ? "This module does not exist or has been deleted."
+              : "Loading…"}{" "}
             <Link to=".." relative="path" className="text-link hover:underline">
-              Ver los módulos
+              See the modules
             </Link>
           </p>
         </Card>
@@ -82,14 +82,14 @@ export function ModulePage() {
     );
   }
   if (module.imported) return <ImportedModule module={module} />;
-  // La clave reinicia el estado al cambiar de módulo.
+  // The key resets the state when the module changes.
   return <ModulePlan key={module.id} module={module} />;
 }
 
 const linkButton =
   "inline-flex min-h-9 items-center justify-center rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-fg transition-colors hover:border-muted hover:bg-elevated";
 
-/** Módulo importado sin migrar: su código es el del legacy; solo Docker y Ship. */
+/** Module imported without migrating: its code is the legacy's; only Docker and Ship. */
 function ImportedModule({ module }: { module: Module }) {
   const { project } = useOutletContext<ProjectContext>();
   return (
@@ -108,39 +108,39 @@ function ImportedModule({ module }: { module: Module }) {
           <p className="mt-1 text-sm text-muted">
             {module.source_path ? (
               <>
-                Importado tal cual desde <span className="font-mono">{module.source_path}/</span>, sin migrar.
+                Imported as is from <span className="font-mono">{module.source_path}/</span>, not migrated.
               </>
             ) : (
-              "Importado tal cual de un zip, sin migrar."
+              "Imported as is from a zip, not migrated."
             )}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link to="details" className={linkButton} title="Análisis de su legacy, variables de entorno y Docker">
-            Detalles
+          <Link to="details" className={linkButton} title="Legacy analysis, environment variables and Docker">
+            Details
           </Link>
           <a
             href={api.moduleZipUrl(module.id)}
             download
             className={linkButton}
-            title={`Descarga ${module.path}/ tal como está en main`}
+            title={`Download ${module.path}/ as it is on main`}
           >
-            Descargar código (.zip)
+            Download code (.zip)
           </a>
         </div>
       </div>
-      <Card title="Código">
+      <Card title="Code">
         <p className="text-sm">
-          {module.path}/ tiene el código que se importó{module.source_path ? ` de ${module.source_path}/` : ""} y se
-          queda con él: no se extraen reglas ni se genera código nuevo.
-          Su análisis está en Detalles.
+          {module.path}/ has the code that was imported{module.source_path ? ` from ${module.source_path}/` : ""} and
+          keeps it: no rules are extracted and no new code is generated.
+          Its analysis is in Details.
         </p>
         <p className="mt-2 text-sm text-muted">
-          Su Dockerfile y su compose se preparan solos al crearlo; puedes revisarlos en{" "}
+          Its Dockerfile and compose are prepared automatically when it is created; you can review them in{" "}
           <Link to="details" className="text-link hover:underline">
-            Detalles
+            Details
           </Link>{" "}
-          y desplegarlo desde{" "}
+          and deploy it from{" "}
           <Link to={`/p/${project.id}/ship`} className="text-link hover:underline">
             Ship
           </Link>
@@ -159,9 +159,9 @@ function ModulePlan({ module }: { module: Module }) {
   const [busy, setBusy] = useState(false);
   const [flowError, setFlowError] = useState<string | null>(null);
 
-  // Último plan de generación y sus tareas, al día con los pasos en vivo.
+  // Latest generation plan and its tasks, kept up to date with the live steps.
   const [codePlan, setCodePlan] = useState<CodePlan | null>(null);
-  // Lo que tardó en planificarse cada plan anterior: para estimar el actual.
+  // How long each previous plan took to plan: to estimate the current one.
   const [previousPlanning, setPreviousPlanning] = useState<number[]>([]);
   const { steps } = useSteps(project.id);
   const lastCodeStep = useMemo(
@@ -177,12 +177,12 @@ function ModulePlan({ module }: { module: Module }) {
     loadCodePlan().catch((e: Error) => setError(e.message));
   }, [loadCodePlan, lastCodeStep]);
 
-  // Reglas del módulo: se recargan con cada paso de la extracción
-  // (myfactory-analyzer) o de la aprobación (myfactory-memory).
+  // Module rules: reloaded on each step of the extraction
+  // (myfactory-analyzer) or of the approval (myfactory-memory).
   const [rules, setRules] = useState<ModuleRules | null>(null);
 
-  // Aviso sonoro al terminar un paso largo: planificar, generar el código o
-  // extraer las reglas. Compara con el estado anterior del mismo trabajo.
+  // Sound alert when a long step finishes: planning, generating the code or
+  // extracting the rules. Compares with the previous status of the same job.
   useChime(codePlan?.id, codePlan?.status, planChime);
   useChime(rules?.extraction?.id, rules?.extraction?.status, extractionChime);
   const [rulesError, setRulesError] = useState<string | null>(null);
@@ -197,7 +197,7 @@ function ModulePlan({ module }: { module: Module }) {
       )?.id ?? 0,
     [steps],
   );
-  // Último paso de progreso de la extracción en marcha: su fase y lo que queda.
+  // Latest progress step of the running extraction: its phase and what is left.
   const extractionId = rules?.extraction?.id;
   const rulesProgress = useMemo(
     () =>
@@ -215,8 +215,8 @@ function ModulePlan({ module }: { module: Module }) {
   useEffect(() => {
     loadRules().catch((e: Error) => setRulesError(e.message));
   }, [loadRules, lastRulesStep]);
-  // Una api elige en el paso Plan qué endpoints implementa: los guardados en
-  // rules/endpoints.json y los marcados ahora (sin guardar hasta planificar).
+  // An api chooses in the Plan step which endpoints it implements: those saved in
+  // rules/endpoints.json and those checked now (not saved until planning).
   const isApi = module.kind === "api";
   const [endpoints, setEndpoints] = useState<ModuleEndpoint[] | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -234,14 +234,14 @@ function ModulePlan({ module }: { module: Module }) {
     if (!rulesApproved) return;
     loadEndpoints().catch((e: Error) => setEndpointsError(e.message));
   }, [loadEndpoints, rulesApproved, rules?.commit, lastCodeStep]);
-  // El estado del módulo (y su paso en curso) sigue a los pasos en vivo.
+  // The module status (and its current step) follows the live steps.
   useEffect(() => {
     if (lastRulesStep) void reloadModules().catch(() => {});
   }, [lastRulesStep, reloadModules]);
   const stopRules = () => {
     if (
       !confirm(
-        `¿Parar la escritura de las reglas de ${module.name}? Se corta el trabajo en curso y no se escribe nada.`,
+        `Stop writing the rules of ${module.name}? The running job is cut off and nothing is written.`,
       )
     )
       return;
@@ -263,26 +263,26 @@ function ModulePlan({ module }: { module: Module }) {
     if (needsApproval(rules) || rules?.approved) {
       if (
         !confirm(
-          `Se sustituirán las reglas de ${module.name} y habrá que aprobarlas otra vez. ¿Seguir?`,
+          `The rules of ${module.name} will be replaced and will need to be approved again. Continue?`,
         )
       )
         return;
     }
     void rulesAction(() => api.extractModuleRules(module.id));
   };
-  // Todo módulo se genera desde sus reglas aprobadas: salen de su legacy (si
-  // es migrado) o de su plan.
+  // Every module is generated from its approved rules: they come from its legacy (if
+  // migrated) or from its plan.
   const migrated = !!module.source_path;
   const hasRules = Object.keys(rules?.files ?? {}).length > 0;
   const blockedByRules =
     !rules?.approved || needsApproval(rules) || extracting(rules);
   const blockedReason = extracting(rules)
-    ? "Sus reglas se están escribiendo"
+    ? "Its rules are being written"
     : !hasRules
       ? migrated
-        ? "Extrae sus reglas del legacy y apruébalas antes de generar"
-        : "Escribe el plan: de él salen sus reglas, que apruebas antes de generar"
-      : "Aprueba las reglas del módulo antes de generar";
+        ? "Extract its rules from the legacy and approve them before generating"
+        : "Write the plan: its rules come from it, and you approve them before generating"
+      : "Approve the module's rules before generating";
 
   const generate = async () => {
     if (
@@ -291,14 +291,14 @@ function ModulePlan({ module }: { module: Module }) {
     ) {
       if (
         !confirm(
-          `Ya hay un plan en curso para ${module.name}. ¿Planificar de nuevo con el plan actual?`,
+          `There is already a plan in progress for ${module.name}. Plan again with the current plan?`,
         )
       )
         return;
     }
     if (isApi && chosen.size === 0) {
-      setFlowError("Marca en el paso Plan al menos un endpoint para implementar.");
-      setEndpointsError("Marca al menos un endpoint para implementar.");
+      setFlowError("Check at least one endpoint to implement in the Plan step.");
+      setEndpointsError("Check at least one endpoint to implement.");
       setPicked("plan");
       return;
     }
@@ -306,7 +306,7 @@ function ModulePlan({ module }: { module: Module }) {
     setEndpointsError(null);
     setPlanBusy(true);
     try {
-      // La selección se guarda antes de planificar: el plan la lee de main.
+      // The selection is saved before planning: the plan reads it from main.
       if (isApi && saved && !sameSet(saved, chosen))
         await api.saveModuleEndpoints(module.id, [...chosen]);
       await api.createCodePlan(module.id);
@@ -320,13 +320,13 @@ function ModulePlan({ module }: { module: Module }) {
   };
 
   const save = async () => {
-    // Un plan nuevo vuelve a escribir las reglas y quita su aprobación.
+    // A new plan rewrites the rules and removes their approval.
     const rewrites =
       draft !== module.plan_markdown && (migrated || !planIsBlank(draft));
     if (
       rewrites &&
       !confirm(
-        `Al guardar el plan se volverán a escribir las reglas de ${module.name}${migrated ? " (del legacy, con estas instrucciones)" : ""} y habrá que aprobarlas otra vez. ¿Seguir?`,
+        `Saving the plan will rewrite the rules of ${module.name}${migrated ? " (from the legacy, with these instructions)" : ""} and they will need to be approved again. Continue?`,
       )
     )
       return;
@@ -343,10 +343,10 @@ function ModulePlan({ module }: { module: Module }) {
     }
   };
 
-  // Flujo Rules → Plan → Code: el paso en curso y el elegido para ver sus
-  // detalles (vuelve al paso en curso cada vez que este avanza).
+  // Rules → Plan → Code flow: the current step and the one chosen to see its
+  // details (goes back to the current step each time it advances).
   const flow = moduleFlow(rules, codePlan, isApi ? saved : null);
-  // Endpoints marcados que no son los del último plan: toca planificar.
+  // Checked endpoints that differ from the latest plan's: time to plan.
   const selectionChanged = isApi && !!codePlan && !sameSet(chosen, codePlan.endpoints ?? []);
   const [picked, setPicked] = useState<StageId | null>(null);
   useEffect(() => setPicked(null), [flow.current]);
@@ -361,37 +361,37 @@ function ModulePlan({ module }: { module: Module }) {
   const action: FlowAction | null = (() => {
     if (flow.current === "rules") {
       if (stage.state === "running")
-        return { label: "Parar", variant: "secondary", onClick: stopRules, disabled: rulesBusy };
+        return { label: "Stop", variant: "secondary", onClick: stopRules, disabled: rulesBusy };
       if (needsApproval(rules))
         return {
-          label: "Aprobar reglas",
+          label: "Approve rules",
           onClick: () => void rulesAction(() => api.approveModuleRules(module.id)),
           disabled: rulesBusy,
-          title: "Revisa las reglas (abajo) y apruébalas para planificar el código",
+          title: "Review the rules (below) and approve them to plan the code",
         };
       return {
-        label: stage.state === "error" ? "Reintentar" : "Generar",
+        label: stage.state === "error" ? "Retry" : "Generate",
         onClick: extractRules,
         disabled: rulesBusy || noPlanText,
-        title: noPlanText ? blockedReason : migrated ? "Extrae sus reglas del legacy" : "Escribe sus reglas desde el plan",
+        title: noPlanText ? blockedReason : migrated ? "Extract its rules from the legacy" : "Write its rules from the plan",
       };
     }
     if (flow.current === "plan") {
       if (stage.state === "running") return null;
       if (codePlan?.status === "proposed" && flow.planIsCurrent && !selectionChanged)
-        return { label: "Revisar y aprobar", onClick: () => showDetails("plan") };
+        return { label: "Review and approve", onClick: () => showDetails("plan") };
       const none = isApi && chosen.size === 0;
       return {
-        label: stage.state === "error" ? "Reintentar" : "Generar",
+        label: stage.state === "error" ? "Retry" : "Generate",
         onClick: () => void generate(),
         disabled: none || planBusy,
         title: none
-          ? "Marca abajo los endpoints que quieres implementar"
-          : "Planifica el código desde sus reglas aprobadas: propone tareas que apruebas",
+          ? "Check below the endpoints you want to implement"
+          : "Plans the code from its approved rules: proposes tasks for you to approve",
       };
     }
     if (stage.state === "error")
-      return { label: "Ver tareas", variant: "secondary", onClick: () => showDetails("code") };
+      return { label: "See tasks", variant: "secondary", onClick: () => showDetails("code") };
     return null;
   })();
 
@@ -401,8 +401,8 @@ function ModulePlan({ module }: { module: Module }) {
         {!flow.planIsCurrent && (
           <p className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
             {planMatchesRules(codePlan, rules)
-              ? "Este plan es de otros endpoints. Pulsa Generar en Plan para planificar con los elegidos ahora."
-              : "Este plan es anterior a las reglas aprobadas ahora. Pulsa Generar en Plan para planificar con las actuales."}
+              ? "This plan is for other endpoints. Click Generate in Plan to plan with the ones chosen now."
+              : "This plan predates the currently approved rules. Click Generate in Plan to plan with the current ones."}
           </p>
         )}
         <CodePlanPanel
@@ -432,7 +432,7 @@ function ModulePlan({ module }: { module: Module }) {
               void rulesAction(() => api.approveModuleRules(module.id))
             }
             onSave={async (file, value) => {
-              // Los errores del validador vuelven al editor (no se guarda nada).
+              // Validator errors go back to the editor (nothing is saved).
               setRulesBusy(true);
               try {
                 await api.saveModuleRules(module.id, { [file]: value });
@@ -444,17 +444,17 @@ function ModulePlan({ module }: { module: Module }) {
           />
         );
       return (
-        <Card title="Reglas">
+        <Card title="Rules">
           <p className="text-sm text-muted">
             {noPlanText
-              ? "Este módulo aún no tiene reglas. Escribe su plan (abajo): de él salen sus reglas, que revisas y apruebas aquí."
-              : "Este módulo aún no tiene reglas. Pulsa Generar para escribirlas desde su plan."}
+              ? "This module has no rules yet. Write its plan (below): its rules come from it, and you review and approve them here."
+              : "This module has no rules yet. Click Generate to write them from its plan."}
           </p>
           <ErrorText error={rulesError} />
         </Card>
       );
     }
-    const title = shown === "plan" ? "Plan de generación" : "Generación de código";
+    const title = shown === "plan" ? "Generation plan" : "Code generation";
     const picker = shown === "plan" && isApi && !blockedByRules && (
       <EndpointPicker
         endpoints={endpoints}
@@ -480,8 +480,8 @@ function ModulePlan({ module }: { module: Module }) {
             {blockedByRules
               ? `${blockedReason}.`
               : shown === "plan"
-                ? "Sin planificar todavía. Pulsa Generar: se proponen las tareas que apruebas antes de escribir el código."
-                : "Aprueba el plan de generación para empezar a escribir el código."}
+                ? "Not planned yet. Click Generate: it proposes the tasks you approve before writing the code."
+                : "Approve the generation plan to start writing the code."}
           </p>
         </Card>
       )
@@ -507,25 +507,25 @@ function ModulePlan({ module }: { module: Module }) {
             />
           </div>
           <p className="mt-1 text-sm text-muted">
-            Plan del módulo. Se genera por separado de los demás módulos y sus
-            tareas solo escriben en {module.path}/.
+            Module plan. It is generated separately from the other modules and its
+            tasks only write to {module.path}/.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link
             to="details"
             className="inline-flex min-h-9 items-center justify-center rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-fg transition-colors hover:border-muted hover:bg-elevated"
-            title="Análisis de su legacy, variables de entorno y Docker"
+            title="Legacy analysis, environment variables and Docker"
           >
-            Detalles
+            Details
           </Link>
           <a
             href={api.moduleZipUrl(module.id)}
             download
             className="inline-flex min-h-9 items-center justify-center rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-fg transition-colors hover:border-muted hover:bg-elevated"
-            title={`Descarga ${module.path}/ tal como está en main: el código generado, sus reglas y su contrato`}
+            title={`Download ${module.path}/ as it is on main: the generated code, its rules and its contract`}
           >
-            Descargar código (.zip)
+            Download code (.zip)
           </a>
         </div>
       </div>
@@ -554,10 +554,10 @@ function ModulePlan({ module }: { module: Module }) {
             {editing ? (
               <>
                 <Button variant="secondary" onClick={() => setEditing(false)}>
-                  Cancelar
+                  Cancel
                 </Button>
                 <Button onClick={save} disabled={busy}>
-                  Guardar
+                  Save
                 </Button>
               </>
             ) : (
@@ -565,7 +565,7 @@ function ModulePlan({ module }: { module: Module }) {
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    // Sin plan, se empieza por la plantilla de su tipo.
+                    // Without a plan, start from its kind's template.
                     setDraft(
                       module.plan_markdown ||
                         planTemplate(module.kind as ModuleKind, module.name),
@@ -573,7 +573,7 @@ function ModulePlan({ module }: { module: Module }) {
                     setEditing(true);
                   }}
                 >
-                  Editar
+                  Edit
                 </Button>
               </>
             )}
@@ -590,9 +590,9 @@ function ModulePlan({ module }: { module: Module }) {
             />
             <p className="mt-1 text-xs text-muted">
               {migrated
-                ? "Instrucciones para extraer sus reglas del legacy: mandan sobre él (qué añadir, cambiar o dejar fuera)."
-                : "De este plan salen las reglas del módulo."}{" "}
-              Los comentarios <code>&lt;!-- --&gt;</code> no forman parte del
+                ? "Instructions for extracting its rules from the legacy: they take precedence over it (what to add, change or leave out)."
+                : "The module's rules come from this plan."}{" "}
+              <code>&lt;!-- --&gt;</code> comments are not part of the
               plan.
             </p>
           </>
@@ -605,8 +605,8 @@ function ModulePlan({ module }: { module: Module }) {
         ) : (
           <p className="text-sm text-muted">
             {migrated
-              ? "Sin instrucciones: sus reglas salen solo del legacy. Pulsa Editar para añadir qué cambiar al migrarlo."
-              : "Este módulo todavía no tiene plan. Pulsa Editar para escribirlo con la plantilla de su tipo: de él salen sus reglas."}
+              ? "No instructions: its rules come only from the legacy. Click Edit to add what to change when migrating it."
+              : "This module has no plan yet. Click Edit to write it with its kind's template: its rules come from it."}
           </p>
         )}
         <ErrorText error={error} />
@@ -615,7 +615,7 @@ function ModulePlan({ module }: { module: Module }) {
   );
 }
 
-/** Suena al cambiar de estado un trabajo (mismo id), según `rule`. */
+/** Plays a sound when a job (same id) changes status, according to `rule`. */
 function useChime(
   id: string | undefined,
   status: string | undefined,

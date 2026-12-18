@@ -1,7 +1,7 @@
-// Models: los modelos propios (docs/llm-plan.md). Un modelo local (el
-// Student) aprende de Claude con los ejemplos que la fábrica ya validó.
-// Aquí: los permisos del proyecto, el dataset, las versiones, la activa y
-// volver atrás.
+// Models: our own models (docs/llm-plan.md). A local model (the
+// Student) learns from Claude with the examples the factory already validated.
+// Here: the project's permissions, the dataset, the versions, the active one and
+// rolling back.
 import { useCallback, useEffect, useState } from "react";
 import { useOutletContext } from "react-router";
 
@@ -62,7 +62,7 @@ function Stat({ label, value }: { label: string; value: number | string }) {
   );
 }
 
-/** Permisos del proyecto: que sus tareas entrenen y que el Student programe. */
+/** Project permissions: whether its tasks train and whether the Student codes. */
 function ProjectCard({ projectId }: { projectId: string }) {
   const [settings, setSettings] = useState<LlmSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +75,7 @@ function ProjectCard({ projectId }: { projectId: string }) {
       .catch((e: Error) => setError(e.message));
   }, [projectId]);
 
-  if (!settings) return <Card title="Este proyecto">{error ?? "Cargando…"}</Card>;
+  if (!settings) return <Card title="This project">{error ?? "Loading…"}</Card>;
   const current = distillSettings(settings.effective);
 
   const toggle = async (key: "collect" | "use_student" | "supervise", value: boolean) => {
@@ -96,7 +96,7 @@ function ProjectCard({ projectId }: { projectId: string }) {
     try {
       const r = await api.backfillExamples(projectId);
       setNote(
-        `Mirando ${r.tasks} tareas integradas en segundo plano. El resultado sale en Tracking (distill.backfill).`,
+        `Checking ${r.tasks} integrated tasks in the background. The result shows in Tracking (distill.backfill).`,
       );
     } catch (e) {
       setError((e as Error).message);
@@ -104,7 +104,7 @@ function ProjectCard({ projectId }: { projectId: string }) {
   };
 
   return (
-    <Card title="Este proyecto">
+    <Card title="This project">
       <div className="space-y-3 text-sm">
         <label className="flex items-start gap-3">
           <input
@@ -114,10 +114,10 @@ function ProjectCard({ projectId }: { projectId: string }) {
             onChange={(e) => toggle("collect", e.target.checked)}
           />
           <span>
-            <span className="font-medium">Sus tareas entrenan</span>
+            <span className="font-medium">Its tasks train</span>
             <span className="block text-muted">
-              Cada tarea integrada que toca solo un fichero de <code>src/ops/</code> se guarda como ejemplo. La
-              entrada lleva reglas y código generado; nunca <code>legacy/</code> ni datos.
+              Each integrated task that touches only one file in <code>src/ops/</code> is saved as an example. The
+              input carries rules and generated code; never <code>legacy/</code> or data.
             </span>
           </span>
         </label>
@@ -129,10 +129,10 @@ function ProjectCard({ projectId }: { projectId: string }) {
             onChange={(e) => toggle("use_student", e.target.checked)}
           />
           <span>
-            <span className="font-medium">El Student programa sus tareas bajas</span>
+            <span className="font-medium">The Student codes its low tasks</span>
             <span className="block text-muted">
-              Solo si hay una versión activa y el modelo local está arrancado (<code>LOCAL_LLM_URL</code>). Si el
-              revisor lo rechaza dos veces, sube a Claude. La revisión del diff sigue en Claude.
+              Only if there is an active version and the local model is running (<code>LOCAL_LLM_URL</code>). If the
+              reviewer rejects it twice, it escalates to Claude. The diff review stays with Claude.
             </span>
           </span>
         </label>
@@ -145,18 +145,18 @@ function ProjectCard({ projectId }: { projectId: string }) {
             onChange={(e) => toggle("supervise", e.target.checked)}
           />
           <span>
-            <span className="font-medium">Revisar al Student antes de integrar</span>
+            <span className="font-medium">Review the Student before integrating</span>
             <span className="block text-muted">
-              Lo que el verificador le aprueba espera en el plan («Espera tu revisión») con su diff. Si lo apruebas, se
-              integra; si lo rechazas, la programa Claude y verás las dos versiones.
+              What the verifier approves waits in the plan ("Awaiting your review") with its diff. If you approve it, it
+              is integrated; if you reject it, Claude codes the task and you will see both versions.
             </span>
           </span>
         </label>
         <div className="flex items-center gap-3">
           <Button variant="secondary" disabled={!current.collect} onClick={backfill}>
-            Guardar las tareas ya integradas
+            Save the already integrated tasks
           </Button>
-          {!current.collect && <span className="text-xs text-muted">Activa antes «Sus tareas entrenan».</span>}
+          {!current.collect && <span className="text-xs text-muted">Enable "Its tasks train" first.</span>}
         </div>
         {note && <p className="text-xs text-muted">{note}</p>}
         <ErrorText error={error} />
@@ -186,7 +186,7 @@ function VersionRow({ v, onChange }: { v: DistillVersion; onChange: () => void }
       <td className="py-2 pr-3">
         <div className="break-all text-xs">{v.base_model}</div>
         <div className="text-xs text-muted">
-          {v.trained ? `adaptador sobre ${v.dataset_version}` : "sin entrenar (Checker)"}
+          {v.trained ? `adapter on ${v.dataset_version}` : "untrained (Checker)"}
         </div>
       </td>
       <td className="py-2 pr-3 text-xs">
@@ -198,12 +198,12 @@ function VersionRow({ v, onChange }: { v: DistillVersion; onChange: () => void }
         <div className="flex justify-end gap-2">
           {canActivate(v.status) && (
             <Button variant="secondary" onClick={() => act(() => api.activateDistillVersion(v.id))}>
-              Activar
+              Activate
             </Button>
           )}
           {v.status !== "retired" && v.status !== "training" && v.status !== "evaluating" && (
             <Button variant="secondary" onClick={() => act(() => api.retireDistillVersion(v.id))}>
-              Retirar
+              Retire
             </Button>
           )}
         </div>
@@ -222,10 +222,10 @@ function ExampleDetail({ id, onChange }: { id: string; onChange: () => void }) {
       .then(setE)
       .catch((err: Error) => setError(err.message));
   }, [id]);
-  if (!e) return <div className="p-3 text-sm text-muted">{error ?? "Cargando…"}</div>;
+  if (!e) return <div className="p-3 text-sm text-muted">{error ?? "Loading…"}</div>;
   const set = async (status: string) => {
     try {
-      setE(await api.setDistillExampleStatus(id, status, "a mano"));
+      setE(await api.setDistillExampleStatus(id, status, "manual"));
       onChange();
     } catch (err) {
       setError((err as Error).message);
@@ -235,25 +235,25 @@ function ExampleDetail({ id, onChange }: { id: string; onChange: () => void }) {
     <div className="space-y-3 p-3">
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" onClick={() => set("approved")}>
-          Aprobar
+          Approve
         </Button>
         <Button variant="secondary" onClick={() => set("rejected")}>
-          Rechazar
+          Reject
         </Button>
         <Button variant="secondary" onClick={() => set("quarantined")}>
-          Cuarentena
+          Quarantine
         </Button>
       </div>
       {e.status_reason && <p className="text-xs text-warn">{e.status_reason}</p>}
       <div className="grid gap-3 lg:grid-cols-2">
         <div>
-          <h4 className="mb-1 text-xs font-semibold text-muted">Entrada</h4>
+          <h4 className="mb-1 text-xs font-semibold text-muted">Input</h4>
           <pre className="max-h-96 overflow-auto rounded-lg bg-bg p-3 font-mono text-xs whitespace-pre-wrap">
             {e.input}
           </pre>
         </div>
         <div>
-          <h4 className="mb-1 text-xs font-semibold text-muted">Salida</h4>
+          <h4 className="mb-1 text-xs font-semibold text-muted">Output</h4>
           <pre className="max-h-96 overflow-auto rounded-lg bg-bg p-3 font-mono text-xs whitespace-pre-wrap">
             {e.output}
           </pre>
@@ -285,15 +285,15 @@ function ExamplesCard({ projectId, onChange }: { projectId: string; onChange: ()
 
   return (
     <Card
-      title={`Ejemplos (${total})`}
+      title={`Examples (${total})`}
       actions={
         <div className="flex items-center gap-3 text-sm">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={onlyProject} onChange={(e) => setOnlyProject(e.target.checked)} />
-            Solo este proyecto
+            Only this project
           </label>
           <select className={inputClass} value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">Todos</option>
+            <option value="">All</option>
             {Object.entries(EXAMPLE_STATUS_LABEL).map(([k, l]) => (
               <option key={k} value={k}>
                 {l}
@@ -306,7 +306,7 @@ function ExamplesCard({ projectId, onChange }: { projectId: string; onChange: ()
       <ErrorText error={error} />
       {rows.length === 0 ? (
         <p className="text-sm text-muted">
-          Aún no hay ejemplos. Salen de las tareas integradas de los proyectos que dejan entrenar.
+          No examples yet. They come from the integrated tasks of projects that allow training.
         </p>
       ) : (
         <ul className="divide-y divide-line text-sm">
@@ -352,7 +352,7 @@ function FailuresCard({ projectId }: { projectId: string }) {
   }, [projectId]);
   if (rows.length === 0) return null;
   return (
-    <Card title="Intentos del Student que no pasaron">
+    <Card title="Student attempts that did not pass">
       <ul className="divide-y divide-line text-sm">
         {rows.map((f) => (
           <li key={f.id} className="py-2">
@@ -361,7 +361,7 @@ function FailuresCard({ projectId }: { projectId: string }) {
                 {f.module}/{f.operation}
               </span>
               <span className="text-xs text-muted">{formatDate(f.created_at)}</span>
-              {f.corrected_by && <Badge status="done" label="corregido por Claude" />}
+              {f.corrected_by && <Badge status="done" label="corrected by Claude" />}
             </div>
             <p className="mt-1 line-clamp-2 text-xs text-muted">{f.errors}</p>
           </li>
@@ -413,39 +413,39 @@ export function Models() {
     <div className="space-y-6">
       <PageHeader
         title="Models"
-        description="El Student: un modelo local que aprende de Claude con lo que la fábrica ya validó. El verificador decide qué es correcto: solo entra en el dataset lo que pasó build, tests, test por regla y revisión."
+        description="The Student: a local model that learns from Claude with what the factory already validated. The verifier decides what is correct: only what passed build, tests, per-rule tests and review goes into the dataset."
       />
       <ProjectCard projectId={project.id} />
       <ErrorText error={error} />
       {data && (
         <>
-          <Card title="Versión activa">
+          <Card title="Active version">
             {data.active ? (
               <div className="space-y-1 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-base font-semibold">{data.active.version}</span>
-                  <Badge status="active" label="Activa" />
-                  <span className="text-muted">desde {formatDate(data.active.activated_at)}</span>
+                  <Badge status="active" label="Active" />
+                  <span className="text-muted">since {formatDate(data.active.activated_at)}</span>
                 </div>
                 <div className="break-all text-muted">
                   {data.active.base_model}
-                  {data.active.trained && ` + adaptador ${data.active.adapter_path} (${data.active.dataset_version})`}
+                  {data.active.trained && ` + adapter ${data.active.adapter_path} (${data.active.dataset_version})`}
                 </div>
                 <div>{benchmarkText(data.active.metrics)}</div>
               </div>
             ) : (
               <p className="text-sm text-muted">
-                No hay versión activa: el Student no programa. Entrena una versión (o prueba un modelo base) y
-                actívala cuando la evaluación diga que sirve.
+                No active version: the Student does not code. Train a version (or try a base model) and
+                activate it when the evaluation says it is good enough.
               </p>
             )}
           </Card>
 
-          <Card title="Evolución">
+          <Card title="Evolution">
             <EvolutionChart points={evolutionOf(data.versions)} />
             <p className="mt-2 text-xs text-muted">
-              Pasan: build, tests y test por regla en el sandbox. Los números de cada versión están en la tabla de
-              versiones.
+              Pass: build, tests and per-rule tests in the sandbox. Each version's numbers are in the versions
+              table.
             </p>
           </Card>
 
@@ -453,22 +453,22 @@ export function Models() {
             title="Dataset"
             actions={
               <Button disabled={busy || approved === 0} onClick={() => run(api.freezeDataset)}>
-                Congelar dataset
+                Freeze dataset
               </Button>
             }
           >
             <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
-              <Stat label="Aprobados" value={approved} />
-              <Stat label="Nuevos desde el último" value={data.approved_since_last_dataset} />
-              <Stat label="Cuarentena" value={countOf(data.by_status, "quarantined")} />
-              <Stat label="Rechazados" value={countOf(data.by_status, "rejected")} />
+              <Stat label="Approved" value={approved} />
+              <Stat label="New since the last one" value={data.approved_since_last_dataset} />
+              <Stat label="Quarantined" value={countOf(data.by_status, "quarantined")} />
+              <Stat label="Rejected" value={countOf(data.by_status, "rejected")} />
               <Stat label="Benchmark" value={countOf(data.by_split, "benchmark")} />
-              <Stat label="Intentos fallidos" value={data.failures} />
+              <Stat label="Failed attempts" value={data.failures} />
             </div>
             <p className="mt-3 text-xs text-muted">
-              Por origen: {countOf(data.by_origin, "teacher")} de Claude · {countOf(data.by_origin, "student")} del
-              Student · {countOf(data.by_origin, "teacher_correction")} de Claude corrigiendo al Student. El
-              benchmark se aparta por operación y no cambia entre versiones.
+              By origin: {countOf(data.by_origin, "teacher")} from Claude · {countOf(data.by_origin, "student")} from the
+              Student · {countOf(data.by_origin, "teacher_correction")} from Claude correcting the Student. The
+              benchmark is set aside per operation and does not change between versions.
             </p>
             {data.datasets.length > 0 && (
               <ul className="mt-3 space-y-1 text-sm">
@@ -476,8 +476,8 @@ export function Models() {
                   <li key={d.id} className="flex flex-wrap gap-2">
                     <span className="font-mono">{d.version}</span>
                     <span className="text-muted">
-                      {d.train} de entrenamiento · {d.valid} de validación · {d.benchmark} de benchmark ·{" "}
-                      {d.projects.length} proyectos · {formatDate(d.created_at)}
+                      {d.train} training · {d.valid} validation · {d.benchmark} benchmark ·{" "}
+                      {d.projects.length} projects · {formatDate(d.created_at)}
                     </span>
                   </li>
                 ))}
@@ -486,47 +486,47 @@ export function Models() {
           </Card>
 
           <Card
-            title="Versiones"
+            title="Versions"
             actions={
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   className={`${inputClass} w-72`}
-                  placeholder="Modelo base (vacío: el de por defecto)"
+                  placeholder="Base model (empty: the default)"
                   value={baseModel}
                   onChange={(e) => setBaseModel(e.target.value)}
                 />
                 <Button
                   variant="secondary"
                   disabled={busy || !latest}
-                  title="Genera el benchmark con el modelo base, sin entrenar"
+                  title="Generates the benchmark with the base model, without training"
                   onClick={() => run(() => api.createDistillVersion({ train: false, base_model: baseModel }))}
                 >
-                  Probar sin entrenar
+                  Try without training
                 </Button>
                 <Button
                   disabled={busy || !latest || latest.train === 0}
                   onClick={() => run(() => api.createDistillVersion({ train: true, base_model: baseModel }))}
                 >
-                  Entrenar con {latest?.version ?? "el último dataset"}
+                  Train with {latest?.version ?? "the latest dataset"}
                 </Button>
               </div>
             }
           >
             {data.versions.length === 0 ? (
               <p className="text-sm text-muted">
-                Aún no hay versiones. El entrenador corre en el host (<code>python trainer/trainer.py --serve</code>):
-                entrena con MLX, genera el benchmark y myfactory-code lo comprueba en el sandbox.
+                No versions yet. The trainer runs on the host (<code>python trainer/trainer.py --serve</code>):
+                it trains with MLX, generates the benchmark and myfactory-code checks it in the sandbox.
               </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="text-left text-xs text-muted">
                     <tr>
-                      <th className="pb-2 font-medium">Versión</th>
-                      <th className="pb-2 font-medium">Estado</th>
-                      <th className="pb-2 font-medium">Modelo</th>
+                      <th className="pb-2 font-medium">Version</th>
+                      <th className="pb-2 font-medium">Status</th>
+                      <th className="pb-2 font-medium">Model</th>
                       <th className="pb-2 font-medium">Benchmark</th>
-                      <th className="pb-2 font-medium">Creada</th>
+                      <th className="pb-2 font-medium">Created</th>
                       <th />
                     </tr>
                   </thead>
@@ -539,13 +539,13 @@ export function Models() {
               </div>
             )}
             <p className="mt-3 text-xs text-muted">
-              Una versión solo debe activarse si mejora a la activa en el benchmark; que baje la pérdida de
-              entrenamiento no cuenta. Volver atrás es activar otra: los adaptadores no se borran.
+              Only activate a version if it beats the active one on the benchmark; a lower training loss
+              does not count. Rolling back means activating another one: adapters are not deleted.
             </p>
           </Card>
 
           {data.jobs.length > 0 && (
-            <Card title="Trabajos">
+            <Card title="Jobs">
               <ul className="space-y-1 text-sm">
                 {data.jobs.map((j) => (
                   <li key={j.id} className="flex flex-wrap items-center gap-2">

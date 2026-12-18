@@ -1,6 +1,6 @@
-# Entrenador del Student
+# Student trainer
 
-Proceso del host (Apple Silicon), fuera de Docker: Docker en macOS no ve la GPU. Es la única pieza de MyFactory en Python. Plan completo en [docs/llm-plan.md](../docs/llm-plan.md).
+Host process (Apple Silicon), outside Docker: Docker on macOS cannot see the GPU. It is the only part of MyFactory written in Python. Full plan in [docs/llm-plan.md](../docs/llm-plan.md).
 
 ```sh
 python3 -m venv .venv-trainer
@@ -8,15 +8,15 @@ python3 -m venv .venv-trainer
 .venv-trainer/bin/python trainer/trainer.py --serve
 ```
 
-Pide sus trabajos a `myfactory-api` (`--api`, por defecto `http://127.0.0.1:8080`) cada 15 s:
+It asks `myfactory-api` (`--api`, `http://127.0.0.1:8080` by default) for jobs every 15 s:
 
-- `train`: QLoRA con `mlx_lm lora` sobre el modelo base a 4 bits (pesos congelados; solo se entrena el adaptador) con `MODELS_DIR/datasets/<versión>/`, y deja el adaptador en `MODELS_DIR/adapters/<versión>/` (con `train.log` y `hyperparams.json`). Después genera la salida de cada caso del benchmark y la devuelve con su latencia; la evaluación (build y tests en el sandbox, sin IA) la hace `myfactory-code`. Una versión creada sin entrenar (`train: false`) solo genera el benchmark con el modelo base: es el Checker, para elegir el modelo base.
-- `serve`: apunta `MODELS_DIR/active` al adaptador de la versión activa y escribe `MODELS_DIR/active.env` (su modelo base). Con `--serve`, reinicia `mlx_lm.server` en `127.0.0.1:8090` (`--port`). Sin versión activa, lo para.
+- `train`: QLoRA with `mlx_lm lora` on the 4-bit base model (frozen weights; only the adapter is trained) with `MODELS_DIR/datasets/<version>/`, and leaves the adapter in `MODELS_DIR/adapters/<version>/` (with `train.log` and `hyperparams.json`). Then it generates the output for each benchmark case and returns it with its latency; the evaluation (build and tests in the sandbox, without AI) is done by `myfactory-code`. A version created without training (`train: false`) only runs the benchmark with the base model: this is the Checker, used to choose the base model.
+- `serve`: points `MODELS_DIR/active` at the active version's adapter and writes `MODELS_DIR/active.env` (its base model). With `--serve`, it restarts `mlx_lm.server` on `127.0.0.1:8090` (`--port`). With no active version, it stops it.
 
-`MODELS_DIR` (por defecto `models/` del repositorio) es la misma carpeta que monta `myfactory-distill`. El modelo base nunca se modifica y los adaptadores no se borran: volver atrás es activar otra versión.
+`MODELS_DIR` (the repository's `models/` by default) is the same folder `myfactory-distill` mounts. The base model is never modified and adapters are not deleted: rolling back means activating another version.
 
-En `.env`, para que `myfactory-code` llame al Student: `LOCAL_LLM_URL=http://host.docker.internal:8090`.
+In `.env`, so that `myfactory-code` calls the Student: `LOCAL_LLM_URL=http://host.docker.internal:8090`.
 
-Las órdenes de `mlx-lm` (`mlx_lm lora`, `mlx_lm server`, `load`, `generate`) están por comprobar con la versión que se instale; la versión queda en cada versión del modelo.
+The `mlx-lm` commands (`mlx_lm lora`, `mlx_lm server`, `load`, `generate`) still need to be checked against the installed version; the version is recorded in each model version.
 
-Pruebas (sin MLX): `python3 -m unittest trainer/test_trainer.py`.
+Tests (without MLX): `python3 -m unittest trainer/test_trainer.py`.

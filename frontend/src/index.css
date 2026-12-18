@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Tokens de la familia MyGraph (julioacontreras.github.io/my-graph). */
+/* Tokens from the MyGraph family (julioacontreras.github.io/my-graph). */
 @theme {
   --color-primary: #006cfc;
   --color-primary-hover: #1a7dff;
@@ -53,7 +53,7 @@
     background-clip: text;
     color: transparent;
   }
-  /* Markdown del plan. */
+  /* Plan markdown. */
   .prose-plan {
     @apply space-y-3 text-sm leading-relaxed text-fg/90;
   }
@@ -69,7 +69,7 @@
   .prose-plan ul {
     @apply ml-5 list-disc space-y-1;
   }
-  /* Listas de tareas (- [ ] ...) */
+  /* Task lists (- [ ] ...) */
   .prose-plan ul.contains-task-list {
     @apply ml-0 list-none;
   }

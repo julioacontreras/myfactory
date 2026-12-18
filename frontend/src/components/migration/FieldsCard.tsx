@@ -1,6 +1,6 @@
-// Campos: de qué columna legacy sale cada atributo (columna del servicio) de
-// una tabla enlazada. Dos listas, como en el mockup: se elige una columna a
-// la izquierda y un atributo a la derecha para emparejarlos.
+// Fields: which legacy column each attribute (service column) of a linked
+// table comes from. Two lists, as in the mockup: pick a column on the left
+// and an attribute on the right to pair them.
 import { useState } from "react";
 
 import { legacyKey, type LinkPair } from "./keys";
@@ -28,7 +28,7 @@ export function FieldsCard({
   setLink: (l: Link) => void;
   selected: LinkPair | null;
   onSelect: (p: LinkPair) => void;
-  /** Problemas del enlace: los de la tabla elegida se marcan en rojo. */
+  /** Link problems: those of the chosen table are marked in red. */
   issues?: LinkIssue[];
 }) {
   const [column, setColumn] = useState<string | null>(null);
@@ -38,8 +38,8 @@ export function FieldsCard({
     ) ?? link.tables[0];
   if (!pair)
     return (
-      <Card title="Campos">
-        <p className="text-sm text-muted">Enlaza antes una tabla legacy con una del servicio.</p>
+      <Card title="Fields">
+        <p className="text-sm text-muted">First link a legacy table to a service table.</p>
       </Card>
     );
   const db = pair.legacy_db ?? "";
@@ -61,10 +61,10 @@ export function FieldsCard({
   const tableIssues = here.filter((i) => !i.column && !i.attribute);
   const hasIssue = (d: string, t: string) => issues.some((i) => i.db === d && i.table === t);
   return (
-    <Card title="Campos">
+    <Card title="Fields">
       <div className="grid gap-3 sm:grid-cols-[1fr_3rem_1fr]">
         <select
-          aria-label="Tabla legacy enlazada"
+          aria-label="Linked legacy table"
           className={`${inputClass} font-mono`}
           value={legacyKey(db, pair.legacy_table)}
           onChange={(e) => {
@@ -82,7 +82,7 @@ export function FieldsCard({
         </select>
         <span />
         <select
-          aria-label="Tabla del servicio"
+          aria-label="Service table"
           className={`${inputClass} font-mono`}
           value={pair.term}
           onChange={(e) => setLink(setModuleTable(mig, link, db, pair.legacy_table, e.target.value))}
@@ -95,7 +95,7 @@ export function FieldsCard({
         </select>
 
         <ul className="min-h-40 rounded-lg border border-line p-2">
-          {!legacy && <li className="text-sm text-danger">La tabla ya no está en el schema de {db}.</li>}
+          {!legacy && <li className="text-sm text-danger">The table is no longer in the schema of {db}.</li>}
           {legacy?.columns.map((c) => {
             const linked = byColumn.get(c.name);
             return (
@@ -148,8 +148,8 @@ export function FieldsCard({
       ))}
       <p className="mt-2 text-xs text-muted">
         {column
-          ? `Elige el campo de ${mig.module}.${pair.term} que sale de ${column}.`
-          : "Elige una columna legacy y luego el campo del servicio."}
+          ? `Pick the field of ${mig.module}.${pair.term} that comes from ${column}.`
+          : "Pick a legacy column and then the service field."}
       </p>
       {columns.length > 0 && (
         <table className="mt-3 w-full text-sm">
@@ -181,7 +181,7 @@ export function FieldsCard({
                     <button
                       type="button"
                       className={bad.length ? "font-bold text-danger" : "text-muted hover:text-danger"}
-                      aria-label={`Soltar ${c.legacy_column}`}
+                      aria-label={`Unlink ${c.legacy_column}`}
                       onClick={() => setLink(setModuleColumn(link, db, pair.legacy_table, c.legacy_column, null))}
                     >
                       ✕
@@ -195,8 +195,8 @@ export function FieldsCard({
       )}
       {term && (
         <p className="mt-2 text-xs text-muted">
-          Sin columna: {term.attributes.filter((a) => !byAttribute.has(a.id)).map((a) => a.id).join(", ") || "ninguno"}.
-          Toman el valor por defecto al migrar.
+          No column: {term.attributes.filter((a) => !byAttribute.has(a.id)).map((a) => a.id).join(", ") || "none"}.
+          They take the default value when migrating.
         </p>
       )}
     </Card>

@@ -1,7 +1,6 @@
-// Docker de los módulos: los servicios de apoyo que van en el compose de
-// cada uno (bases de datos, caché) y los servicios del compose del proyecto,
-// que lo junta todo (deploy/compose.yaml). Igual que las plantillas de
-// myfactory-ship.
+// Module Docker: the backing services in each module's compose (databases,
+// cache) and the services of the project compose, which puts it all together
+// (deploy/compose.yaml). Same as the myfactory-ship templates.
 import type { ShipModule } from "../api/client";
 
 export const BACKING: Record<
@@ -45,17 +44,18 @@ export const BACKING: Record<
 export const GATEWAY_IMAGE = "nginxinc/nginx-unprivileged:1.27-alpine";
 
 export type ComposeService = {
-  /** Nombre del servicio en el compose. */
+  /** Service name in the compose. */
   service: string;
   image: string;
-  /** Módulo al que pertenece ('' = del proyecto: la pasarela). */
+  /** Module it belongs to ('' = the project's: the gateway). */
   module: string;
+  /** Role ids (module, backing, gateway); pages compare against them, they are not shown. */
   role: "módulo" | "apoyo" | "pasarela";
-  /** Puerto publicado o ruta en la pasarela. */
+  /** Published port or route in the gateway. */
   detail: string;
 };
 
-/** Los servicios del compose del proyecto: cada módulo con los suyos de apoyo, y la pasarela. */
+/** The project compose services: each module with its backing services, and the gateway. */
 export function composeServices(
   project: string,
   modules: ShipModule[],
@@ -69,8 +69,8 @@ export function composeServices(
       module: m.name,
       role: "módulo",
       detail: m.route
-        ? `${m.route} (puerto ${m.port})`
-        : `red interna, puerto ${m.port}`,
+        ? `${m.route} (port ${m.port})`
+        : `internal network, port ${m.port}`,
     });
     for (const b of m.backing) {
       const info = BACKING[b];
@@ -90,13 +90,13 @@ export function composeServices(
       image: GATEWAY_IMAGE,
       module: "",
       role: "pasarela",
-      detail: "puerto 8080",
+      detail: "port 8080",
     });
   }
   return out;
 }
 
-/** Nombre del proyecto en Docker (como lo calcula myfactory-ship): `Mi Tienda` → `mi-tienda`. */
+/** Project name in Docker (as myfactory-ship computes it): `My Shop` → `my-shop`. The "proyecto" fallback matches the backend. */
 export function projectSlug(name: string): string {
   const s = name
     .toLowerCase()
@@ -110,9 +110,9 @@ export function projectSlug(name: string): string {
 }
 
 /**
- * URL de la vista previa de un frontend (`host` = `<módulo>.<proyecto>`): un
- * subdominio de `localhost` (el navegador lo resuelve sin DNS) en el puerto
- * de la fábrica, que solo escucha en local.
+ * Preview URL of a frontend (`host` = `<module>.<project>`): a subdomain of
+ * `localhost` (the browser resolves it without DNS) on the factory port, which
+ * only listens locally.
  */
 export function previewUrl(
   host: string,

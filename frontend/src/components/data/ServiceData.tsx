@@ -1,8 +1,8 @@
-// Data: las tablas de la base de datos de cada servicio, leídas en vivo y en
-// solo lectura, por entorno: develop (por defecto) = la que dejó la última
-// validación en el sandbox; production = la del módulo desplegado (por SSH,
-// desde ship) o la de su conector de servicio si tiene. A la izquierda sus tablas; a la
-// derecha, la estructura de la elegida y sus filas, por páginas.
+// Data: the database tables of each service, read live and
+// read-only, per environment: develop (default) = the one left by the latest
+// validation in the sandbox; production = the deployed module's (over SSH,
+// from ship) or its service connector's if it has one. On the left its tables; on the
+// right, the structure of the chosen one and its rows, paged.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
@@ -47,7 +47,7 @@ function cell(v: unknown): string {
 }
 
 function count(n: number): string {
-  return n < 0 ? "?" : n.toLocaleString("es-ES");
+  return n < 0 ? "?" : n.toLocaleString("en");
 }
 
 export function ServiceData({
@@ -138,14 +138,14 @@ export function ServiceData({
   if (modules.length === 0)
     return (
       <Card title="Data">
-        <p className="text-sm text-muted">El proyecto aún no tiene módulos.</p>
+        <p className="text-sm text-muted">The project has no modules yet.</p>
       </Card>
     );
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
         <select
-          aria-label="Servicio"
+          aria-label="Service"
           className={`${inputClass} w-72 font-semibold`}
           value={module}
           onChange={(e) => setModule(e.target.value)}
@@ -158,7 +158,7 @@ export function ServiceData({
         </select>
         <select
           aria-label="Environment"
-          title="develop: la base de datos de la última validación (sandbox) · production: la del servidor"
+          title="develop: the database from the latest validation (sandbox) · production: the server's"
           className={`${inputClass} w-40`}
           value={env}
           onChange={(e) => setEnv(e.target.value as DataEnv)}
@@ -169,11 +169,11 @@ export function ServiceData({
         {info && (
           <span className="text-sm text-muted">
             <span className="font-mono">{info.connector.name}</span> ·{" "}
-            <span className="font-mono">{info.connector.url_hint.replace("@", ":****@")}</span> · solo lectura
+            <span className="font-mono">{info.connector.url_hint.replace("@", ":****@")}</span> · read-only
           </span>
         )}
         <Button className="ml-auto" variant="secondary" disabled={loading !== null} onClick={loadInfo}>
-          {loading === "tables" ? "Leyendo…" : "Volver a leer"}
+          {loading === "tables" ? "Reading…" : "Reload"}
         </Button>
       </div>
       <ErrorText error={error} />
@@ -187,12 +187,12 @@ export function ServiceData({
           {info.tables.length === 0 ? (
             <Card>
               <p className="text-sm text-muted">
-                La base de datos no tiene tablas: ¿ha arrancado ya el servicio (crea las suyas al empezar)?
+                The database has no tables: has the service started yet (it creates its own on startup)?
               </p>
             </Card>
           ) : (
             <select
-              aria-label="Tabla"
+              aria-label="Table"
               className={`${inputClass} w-full max-w-xl font-mono`}
               value={table ?? ""}
               onChange={(e) => {
@@ -203,13 +203,13 @@ export function ServiceData({
               }}
             >
               <option value="" disabled>
-                Elige una tabla ({info.tables.length})…
+                Choose a table ({info.tables.length})…
               </option>
               {bySchema.map(([schema, tables]) => (
                 <optgroup key={schema} label={schema}>
                   {tables.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.name} · {count(t.rows_estimate)} filas · {t.columns} columnas
+                      {t.name} · {count(t.rows_estimate)} rows · {t.columns} columns
                     </option>
                   ))}
                 </optgroup>
@@ -219,12 +219,12 @@ export function ServiceData({
           <div className="min-w-0 space-y-6">
             {!table && info.tables.length > 0 && (
               <Card>
-                <p className="text-sm text-muted">Elige una tabla para ver su estructura y sus filas.</p>
+                <p className="text-sm text-muted">Choose a table to see its structure and rows.</p>
               </Card>
             )}
             {table && page && page.table === table && (
               <Card
-                title={`Filas (${count(page.total)})`}
+                title={`Rows (${count(page.total)})`}
                 actions={
                   <div className="flex items-center gap-2 text-sm">
                     <span className="text-muted">
@@ -252,7 +252,7 @@ export function ServiceData({
                 }
               >
                 {page.rows.length === 0 ? (
-                  <p className="text-sm text-muted">Sin filas.</p>
+                  <p className="text-sm text-muted">No rows.</p>
                 ) : (
                   <div className="max-h-[36rem] overflow-auto">
                     <table className="text-sm">
@@ -287,22 +287,22 @@ export function ServiceData({
                 )}
               </Card>
             )}
-            {table && loading === "rows" && !page && <p className="text-sm text-muted">Leyendo…</p>}
+            {table && loading === "rows" && !page && <p className="text-sm text-muted">Reading…</p>}
           </div>
         </div>
       )}
-      {/* La estructura, debajo y a todo el ancho. */}
+      {/* The structure, below and full width. */}
       {info && table && page && page.table === table && (
-        <Card title={`Estructura de ${table}`}>
+        <Card title={`Structure of ${table}`}>
           {page.structure.comment && <p className="mb-2 text-sm text-muted">{page.structure.comment}</p>}
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-muted">
               <tr>
-                <th className="py-1">columna</th>
-                <th>tipo</th>
-                <th>nulo</th>
-                <th>por defecto</th>
-                <th>clave</th>
+                <th className="py-1">column</th>
+                <th>type</th>
+                <th>null</th>
+                <th>default</th>
+                <th>key</th>
               </tr>
             </thead>
             <tbody>
@@ -312,7 +312,7 @@ export function ServiceData({
                   <tr key={c.name} className="border-t border-line/60">
                     <td className="py-1 font-mono">{c.name}</td>
                     <td className="font-mono text-muted">{c.type}</td>
-                    <td>{c.nullable ? "sí" : "no"}</td>
+                    <td>{c.nullable ? "yes" : "no"}</td>
                     <td className="font-mono text-xs text-muted">{c.default ?? ""}</td>
                     <td className="text-xs">
                       {pk.has(c.name) && <span className="mr-1 rounded bg-primary/15 px-1 text-primary">PK</span>}

@@ -1,6 +1,6 @@
-// Forma del informe de myfactory-analyzer (campo `result` de un análisis).
-// La API lo devuelve como JSON libre; estos tipos siguen
-// crates/myfactory-analyzer/src/analysis/mod.rs (versión 1 del informe).
+// Shape of the myfactory-analyzer report (the `result` field of an analysis).
+// The API returns it as free-form JSON; these types follow
+// crates/myfactory-analyzer/src/analysis/mod.rs (report version 1).
 
 export interface LanguageStat {
   name: string;
@@ -123,14 +123,14 @@ export interface Security {
 }
 
 export const SEVERITIES: { key: Severity; label: string; style: string }[] = [
-  { key: "CRITICAL", label: "Crítica", style: "bg-danger/20 text-danger" },
-  { key: "HIGH", label: "Alta", style: "bg-[#ea580c]/20 text-[#fb923c]" },
-  { key: "MEDIUM", label: "Media", style: "bg-warn/15 text-warn" },
-  { key: "LOW", label: "Baja", style: "bg-link/15 text-link" },
-  { key: "UNKNOWN", label: "Desconocida", style: "bg-elevated text-muted" },
+  { key: "CRITICAL", label: "Critical", style: "bg-danger/20 text-danger" },
+  { key: "HIGH", label: "High", style: "bg-[#ea580c]/20 text-[#fb923c]" },
+  { key: "MEDIUM", label: "Medium", style: "bg-warn/15 text-warn" },
+  { key: "LOW", label: "Low", style: "bg-link/15 text-link" },
+  { key: "UNKNOWN", label: "Unknown", style: "bg-elevated text-muted" },
 ];
 
-const UNKNOWN = { key: "UNKNOWN" as Severity, label: "Desconocida", style: "bg-elevated text-muted" };
+const UNKNOWN = { key: "UNKNOWN" as Severity, label: "Unknown", style: "bg-elevated text-muted" };
 export const severityOf = (s: string) => SEVERITIES.find((x) => x.key === s) ?? UNKNOWN;
 
 export interface Report {
@@ -159,20 +159,20 @@ export interface Report {
   accessibility: Accessibility;
   most_imported: { file: string; imported_by: number }[];
   graph: { symbols: number; imports: number; packages: number; endpoints: number };
-  /** Desde la versión con Trivy; los informes antiguos no lo tienen. */
+  /** Since the Trivy version; older reports do not have it. */
   security?: Security;
   plan_markdown?: string;
   has_pdf?: boolean;
-  /** Un módulo propuesto por cada parte detectada (solo al analizar una importación). */
+  /** One proposed module per detected part (only when analyzing an import). */
   proposed_modules?: ProposedModule[];
 }
 
-/** Módulo que propone el análisis. No trae nombre: lo pone la persona. */
+/** Module proposed by the analysis. It has no name: the person sets it. */
 export interface ProposedModule {
-  /** Carpeta de legacy/ de la que saldrá. */
+  /** Folder in legacy/ it will come from. */
   source_path: string;
   detected_name: string;
-  /** Sugerencia para el nombre (puede ir vacía). */
+  /** Suggested name (may be empty). */
   suggested_name: string;
   kind: "frontend" | "api" | "service";
   detected_kind: string;
@@ -181,49 +181,49 @@ export interface ProposedModule {
   files: number;
   lines: number;
   endpoints: number;
-  /** Decisiones pendientes para quien escriba su plan (código compartido...). */
+  /** Pending decisions for whoever writes its plan (shared code...). */
   notes?: string[];
 }
 
 export const MODULE_KIND_LABEL: Record<string, string> = {
   frontend: "Frontend",
   api: "API",
-  service: "Servicio interno",
+  service: "Internal service",
 };
 
-/** Motivo por el que un nombre de módulo no vale ("" si vale). Igual que myfactory-memory. */
+/** Why a module name is not valid ("" if it is). Same as myfactory-memory. */
 export function moduleNameError(name: string, taken: string[] = []): string {
-  if (!name) return "Escribe un nombre";
-  if (!/^[a-z][a-z0-9-]{0,39}$/.test(name)) return "Minúsculas, números y guiones; empieza por una letra";
-  if (name === "legacy") return "legacy está reservado para el código importado";
-  if (taken.includes(name)) return "Ya hay un módulo con ese nombre";
+  if (!name) return "Enter a name";
+  if (!/^[a-z][a-z0-9-]{0,39}$/.test(name)) return "Lowercase letters, digits and hyphens; must start with a letter";
+  if (name === "legacy") return "legacy is reserved for the imported code";
+  if (taken.includes(name)) return "A module with that name already exists";
   return "";
 }
 
 export const STYLE_LABEL: Record<string, string> = {
-  monolith: "Monolito",
-  monolith_with_frontend: "Monolito con frontend separado",
-  services: "Servicios",
-  frontend_only: "Solo frontend",
-  library: "Librería o scripts",
+  monolith: "Monolith",
+  monolith_with_frontend: "Monolith with separate frontend",
+  services: "Services",
+  frontend_only: "Frontend only",
+  library: "Library or scripts",
 };
 
 export const KIND_LABEL: Record<string, string> = {
   frontend: "Frontend",
   backend: "Backend",
   fullstack: "Full stack",
-  gateway: "Pasarela",
-  library: "Librería",
+  gateway: "Gateway",
+  library: "Library",
 };
 
 export const ANALYSIS_STATUS: Record<string, { label: string; style: string }> = {
-  queued: { label: "En cola", style: "bg-link/15 text-link" },
-  running: { label: "Analizando", style: "bg-violet/20 text-[#c4a1ff]" },
-  succeeded: { label: "Terminado", style: "bg-ok/15 text-ok" },
-  failed: { label: "Fallido", style: "bg-danger/15 text-danger" },
+  queued: { label: "Queued", style: "bg-link/15 text-link" },
+  running: { label: "Analyzing", style: "bg-violet/20 text-[#c4a1ff]" },
+  succeeded: { label: "Finished", style: "bg-ok/15 text-ok" },
+  failed: { label: "Failed", style: "bg-danger/15 text-danger" },
 };
 
-/** Dependencias por ecosistema, de más a menos. */
+/** Dependencies by ecosystem, most to fewest. */
 export function countByEcosystem(deps: Dependency[]): [string, number][] {
   const m = new Map<string, number>();
   for (const d of deps) m.set(d.ecosystem, (m.get(d.ecosystem) ?? 0) + 1);

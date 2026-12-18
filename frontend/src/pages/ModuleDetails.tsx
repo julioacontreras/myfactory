@@ -1,6 +1,6 @@
-// Detalles de un módulo: el análisis de su legacy (lenguajes, tamaño,
-// endpoints, bases de datos, seguridad), sus variables de entorno (crear,
-// editar y borrar; secreto o variable) y su Docker.
+// Module details: the analysis of its legacy (languages, size,
+// endpoints, databases, security), its environment variables (create,
+// edit and delete; secret or variable) and its Docker.
 import { useEffect } from "react";
 import { Link, useOutletContext, useParams } from "react-router";
 
@@ -31,7 +31,7 @@ const DB_LABEL: Record<string, string> = {
   oracle: "Oracle",
 };
 
-/** Una cifra con su etiqueta. */
+/** A figure with its label. */
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="rounded-lg border border-line px-3 py-2">
@@ -41,14 +41,14 @@ function Stat({ label, value }: { label: string; value: string | number }) {
   );
 }
 
-/** El análisis del legacy del que sale el módulo. */
+/** The analysis of the legacy the module comes from. */
 export function ModuleAnalysisCard({ module }: { module: Module }) {
   if (!module.source_path && !module.imported) {
     return (
-      <Card title="Análisis">
+      <Card title="Analysis">
         <p className="text-sm text-muted">
-          Módulo nuevo, sin legacy: sus reglas salen de su plan. No hay
-          análisis.
+          New module, no legacy: its rules come from its plan. There is no
+          analysis.
         </p>
       </Card>
     );
@@ -63,7 +63,7 @@ export function ModuleAnalysisCard({ module }: { module: Module }) {
   const serverSide = module.kind !== "frontend";
   return (
     <Card
-      title={module.source_path ? "Análisis del legacy" : "Análisis"}
+      title={module.source_path ? "Legacy analysis" : "Analysis"}
       actions={
         module.analysis_id ? (
           <a
@@ -72,7 +72,7 @@ export function ModuleAnalysisCard({ module }: { module: Module }) {
             rel="noreferrer"
             className="text-sm text-link hover:underline"
           >
-            Informe PDF
+            PDF report
           </a>
         ) : undefined
       }
@@ -80,11 +80,11 @@ export function ModuleAnalysisCard({ module }: { module: Module }) {
       <p className="text-sm">
         {!module.source_path ? (
           <>
-            Importado de un zip en <span className="font-mono">{module.path}/</span>, sin migrar
+            Imported from a zip into <span className="font-mono">{module.path}/</span>, not migrated
           </>
         ) : (
           <>
-            {module.imported ? "Importado tal cual desde " : "Sale de "}
+            {module.imported ? "Imported as is from " : "Comes from "}
             <span className="font-mono">{module.source_path}/</span>
           </>
         )}
@@ -98,23 +98,23 @@ export function ModuleAnalysisCard({ module }: { module: Module }) {
       {Object.keys(a).length === 0 ? (
         <p className="mt-3 text-sm text-muted">
           {module.source_path
-            ? "El análisis no guardó su resumen."
-            : "El análisis de su carpeta aún no ha terminado (se ve en Analyze)."}
+            ? "The analysis did not save its summary."
+            : "The analysis of its folder has not finished yet (see Analyze)."}
         </p>
       ) : (
         <>
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Stat label="Ficheros" value={num(totals.files)} />
-            <Stat label="Líneas" value={num(totals.lines)} />
+            <Stat label="Files" value={num(totals.files)} />
+            <Stat label="Lines" value={num(totals.lines)} />
             <Stat label="Endpoints" value={num(totals.endpoints)} />
             <Stat
-              label="Código duplicado"
+              label="Duplicated code"
               value={`${num(a.duplication_percent)} %`}
             />
           </div>
           {languages.length > 0 && (
             <p className="mt-3 text-sm">
-              <span className="font-semibold">Lenguajes:</span>{" "}
+              <span className="font-semibold">Languages:</span>{" "}
               {languages
                 .map(
                   (l) =>
@@ -124,10 +124,10 @@ export function ModuleAnalysisCard({ module }: { module: Module }) {
             </p>
           )}
           <p className="mt-1 text-sm">
-            <span className="font-semibold">Base de datos:</span>{" "}
+            <span className="font-semibold">Database:</span>{" "}
             {databases.length === 0 ? (
               <span className="text-muted">
-                no usa ninguna (por sus dependencias)
+                uses none (based on its dependencies)
               </span>
             ) : (
               <>
@@ -135,9 +135,9 @@ export function ModuleAnalysisCard({ module }: { module: Module }) {
                 {serverSide && (
                   <span className="text-muted">
                     {" "}
-                    → el módulo tiene la suya,{" "}
+                    → the module has its own,{" "}
                     <span className="font-mono">{db}</span> (
-                    {BACKING.postgres?.label}), en su compose
+                    {BACKING.postgres?.label}), in its compose
                   </span>
                 )}
               </>
@@ -145,28 +145,28 @@ export function ModuleAnalysisCard({ module }: { module: Module }) {
           </p>
           {security.available === true ? (
             <p className="mt-1 text-sm">
-              <span className="font-semibold">Seguridad:</span>{" "}
+              <span className="font-semibold">Security:</span>{" "}
               <span
                 className={
                   num(sev.CRITICAL) + num(sev.HIGH) > 0 ? "text-danger" : ""
                 }
               >
-                críticas {num(sev.CRITICAL)} · altas {num(sev.HIGH)}
+                critical {num(sev.CRITICAL)} · high {num(sev.HIGH)}
               </span>{" "}
-              · medias {num(sev.MEDIUM)} · bajas {num(sev.LOW)} ·{" "}
+              · medium {num(sev.MEDIUM)} · low {num(sev.LOW)} ·{" "}
               <span className={num(security.secrets) > 0 ? "text-danger" : ""}>
-                secretos en el código {num(security.secrets)}
+                secrets in code {num(security.secrets)}
               </span>
             </p>
           ) : (
             <p className="mt-1 text-sm text-muted">
-              Sin análisis de vulnerabilidades.
+              No vulnerability analysis.
             </p>
           )}
           {num(a.accessibility_issues) > 0 && (
             <p className="mt-1 text-sm">
-              <span className="font-semibold">Accesibilidad:</span>{" "}
-              {num(a.accessibility_issues)} problemas
+              <span className="font-semibold">Accessibility:</span>{" "}
+              {num(a.accessibility_issues)} issues
             </p>
           )}
         </>
@@ -193,7 +193,7 @@ export function ModuleDetails() {
   if (!module) {
     return (
       <p className="text-sm text-muted">
-        {modulesLoaded ? "Este módulo no existe o se ha borrado." : "Cargando…"}{" "}
+        {modulesLoaded ? "This module does not exist or has been deleted." : "Loading…"}{" "}
         <Link to=".." relative="path" className="text-link hover:underline">
           ← Modules
         </Link>

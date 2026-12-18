@@ -1,4 +1,4 @@
-// Tracking: evolución del proyecto, en vivo, con rollback a un commit anterior.
+// Tracking: the project's history, live, with rollback to an earlier commit.
 import { useMemo, useState } from "react";
 import { useOutletContext } from "react-router";
 
@@ -9,23 +9,23 @@ import { useSteps } from "../hooks/useSteps";
 import { formatSpan } from "../lib/timings";
 import { formatDate, formatTokenUse, shortCommit, stepTokens, STATUS_LABEL, STATUS_STYLE, stepDurations } from "../lib/format";
 
-/** Pasos que dejan main en un commit al que se puede volver. */
+/** Steps that leave main at a commit you can go back to. */
 const HEAD_ACTIONS = new Set(["workspace.import", "workspace.integrate", "workspace.rollback"]);
 
 export function Tracking() {
   const { project, reload, modules, module } = useOutletContext<ProjectContext>();
   const { steps: all, live, error, hasMore, loadMore } = useSteps(project.id);
-  // Todo el proyecto, o solo los pasos del módulo elegido.
+  // The whole project, or only the steps of the selected module.
   const [onlyModule, setOnlyModule] = useState(false);
   const steps = onlyModule && module ? all.filter((s) => s.module_id === module.id) : all;
-  // Sobre todos los pasos cargados: el inicio de un trabajo puede no ser del módulo.
+  // Over all loaded steps: the start of a job may not belong to the module.
   const durations = useMemo(() => stepDurations(all), [all]);
   const moduleName = (id?: string | null) => modules.find((m) => m.id === id)?.name;
   const [actionError, setActionError] = useState<string | null>(null);
 
   const rollback = async (step: Step) => {
     if (!step.commit) return;
-    const reason = prompt(`Volver al commit ${shortCommit(step.commit)}. Motivo:`);
+    const reason = prompt(`Go back to commit ${shortCommit(step.commit)}. Reason:`);
     if (reason === null) return;
     setActionError(null);
     try {
@@ -38,26 +38,26 @@ export function Tracking() {
 
   return (
     <>
-      <PageHeader title="Tracking" description="Todo lo que ha pasado en el proyecto." />
+      <PageHeader title="Tracking" description="Everything that has happened in the project." />
       <Card
         actions={
           <div className="flex items-center gap-4">
             {module && (
               <label className="flex items-center gap-2 text-xs text-muted">
                 <input type="checkbox" checked={onlyModule} onChange={(e) => setOnlyModule(e.target.checked)} />
-                Solo el módulo {module.name}
+                Only module {module.name}
               </label>
             )}
             <span className={`flex items-center gap-2 text-xs ${live ? "text-ok" : "text-muted"}`}>
               <span className={`h-2 w-2 rounded-full ${live ? "bg-ok" : "bg-muted/50"}`} />
-              {live ? "En vivo" : "Reconectando…"}
+              {live ? "Live" : "Reconnecting…"}
             </span>
           </div>
         }
       >
         <ErrorText error={error ?? actionError} />
         {steps.length === 0 ? (
-          <p className="text-sm text-muted">Todavía no hay pasos.</p>
+          <p className="text-sm text-muted">No steps yet.</p>
         ) : (
           <ol className="divide-y divide-line/60">
             {steps.map((s) => (
@@ -82,7 +82,7 @@ export function Tracking() {
                         <span className="font-mono">{shortCommit(s.commit)}</span>
                       </>
                     )}
-                    {durations.has(s.id) && ` · Duración: ${formatSpan(durations.get(s.id)! / 1000)}`}
+                    {durations.has(s.id) && ` · Duration: ${formatSpan(durations.get(s.id)! / 1000)}`}
                     {s.llm_usage && ` · ${s.llm_usage.model} · ${formatTokenUse(stepTokens(s.llm_usage)) || "0 tokens"}`}
                   </p>
                 </div>
@@ -91,7 +91,7 @@ export function Tracking() {
                   HEAD_ACTIONS.has(s.action) &&
                   s.commit !== project.head_commit && (
                     <Button variant="secondary" onClick={() => rollback(s)}>
-                      Volver aquí
+                      Go back here
                     </Button>
                   )}
               </li>
@@ -101,7 +101,7 @@ export function Tracking() {
         {hasMore && (
           <div className="mt-4 text-center">
             <Button variant="secondary" onClick={() => void loadMore()}>
-              Cargar más
+              Load more
             </Button>
           </div>
         )}

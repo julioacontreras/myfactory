@@ -61,7 +61,7 @@ const router = createBrowserRouter([
           { path: "workspace", element: <CodeWorkspace /> },
         ],
       },
-      // Rutas antiguas: Modules ahora es una pestaña de Code y el plan vive dentro de cada módulo.
+      // Old routes: Modules is now a tab of Code and the plan lives inside each module.
       { path: "modules", element: <ModulesRedirect /> },
       { path: "modules/:moduleId", element: <ModulesRedirect /> },
       { path: "plan", element: <PlanRedirect /> },

@@ -1,6 +1,6 @@
-// Lectura de las reglas de un módulo (formato rules/v1) para mostrarlas.
-// Los ficheros llegan como JSON sin tipar: aquí se convierten en listas
-// seguras de usar aunque falte algún campo.
+// Reading a module's rules (rules/v1 format) to show them.
+// The files arrive as untyped JSON: here they become lists that are safe to
+// use even if some field is missing.
 import type { ModuleRules, RulesExtraction } from "../api/client";
 import { formatTokenUse } from "./format";
 
@@ -51,16 +51,16 @@ export type Operation = {
   rules: string[];
   decisions: string[];
   errors: { id: string; description: string }[];
-  /** Pasos de su flujo (`step` de cada uno). Vacío: sin flujo. */
+  /** Steps of its flow (`step` of each one). Empty: no flow. */
   flow: string[];
-  /** Nombres de sus pasos `call` (los escribe el programador). */
+  /** Names of its `call` steps (written by the coder). */
   calls: string[];
   status: string;
   trace: Trace[];
 };
 
-/** Algo de fuera que usa el módulo: otro módulo, un servicio que aún no
- * existe (pendiente) o un sistema externo. */
+/** Something outside that the module uses: another module, a service that
+ * does not exist yet (pending) or an external system. */
 export type Dependency = {
   id: string;
   kind: "module" | "pending" | "external" | string;
@@ -110,7 +110,7 @@ const traces = (v: unknown): Trace[] =>
     fact: str(obj(t).fact) || undefined,
   }));
 
-/** Lista `key` de un fichero de reglas (`terms` de vocabulary...). */
+/** The `key` list of a rules file (`terms` of vocabulary...). */
 function list(rules: ModuleRules, file: string, key: string): Obj[] {
   return arr(obj(obj(rules.files)[file])[key]).map(obj);
 }
@@ -232,7 +232,7 @@ export function screens(rules: ModuleRules): Screen[] {
   }));
 }
 
-/** Hechos de lógica del legacy que no acabaron en ninguna regla. */
+/** Legacy logic facts that did not end up in any rule. */
 export function uncovered(
   extraction: RulesExtraction | null | undefined,
 ): Uncovered[] {
@@ -248,56 +248,56 @@ export function uncovered(
   });
 }
 
-/** Resumen de una extracción en una línea. */
+/** One-line summary of an extraction. */
 export function extractionSummary(
   e: RulesExtraction | null | undefined,
 ): string {
-  if (!e) return "Sin extraer todavía.";
+  if (!e) return "Not extracted yet.";
   switch (e.status) {
     case "queued":
-      return "En cola…";
+      return "Queued…";
     case "running":
-      return "Extrayendo las reglas del código legacy…";
+      return "Extracting the rules from the legacy code…";
     case "failed":
-      return `Falló: ${e.error}`;
+      return `Failed: ${e.error}`;
     case "blocked":
-      return `Bloqueada para revisión: ${e.error}`;
+      return `Blocked for review: ${e.error}`;
     case "stopped":
-      return `${e.error || "Parada"}. Puedes lanzarla de nuevo.`;
+      return `${e.error || "Stopped"}. You can start it again.`;
     case "succeeded": {
       const r = obj(e.report);
       const c = obj(r.counts);
       const cov = obj(r.coverage);
       const n = (v: unknown) => Number(v) || 0;
       const parts = [
-        `${n(c.terms)} términos`,
-        `${n(c.operations)} operaciones`,
-        `${n(c.rules)} reglas`,
-        `${n(c.decisions)} decisiones`,
+        `${n(c.terms)} terms`,
+        `${n(c.operations)} operations`,
+        `${n(c.rules)} rules`,
+        `${n(c.decisions)} decisions`,
       ];
-      if (n(c.screens) > 0) parts.push(`${n(c.screens)} pantallas`);
+      if (n(c.screens) > 0) parts.push(`${n(c.screens)} screens`);
       const review = n(r.needs_review);
       const tokens = formatTokenUse(e);
-      // Con tablas de la base de datos legacy (reparto aprobado).
+      // With tables from the legacy database (approved split).
       const lt = obj(r.legacy_tables);
       const missing = arr(lt.missing).map(str);
       const tables =
         n(lt.total) > 0
-          ? ` Tablas legacy: ${n(lt.with_term)} de ${n(lt.total)} con término${missing.length ? ` (faltan ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? "…" : ""})` : ""}.`
+          ? ` Legacy tables: ${n(lt.with_term)} of ${n(lt.total)} with a term${missing.length ? ` (missing ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? "…" : ""})` : ""}.`
           : "";
-      return `${parts.join(", ")}. ${review} para revisar. Cobertura de la lógica: ${n(cov.percent)} %.${tables}${tokens ? ` Uso: ${tokens}.` : ""}`;
+      return `${parts.join(", ")}. ${review} to review. Logic coverage: ${n(cov.percent)} %.${tables}${tokens ? ` Usage: ${tokens}.` : ""}`;
     }
     default:
       return e.status;
   }
 }
 
-/** Hay reglas que aprobar (existen y no están aprobadas). */
+/** There are rules to approve (they exist and are not approved). */
 export function needsApproval(rules: ModuleRules | null): boolean {
   return !!rules && Object.keys(obj(rules.files)).length > 0 && !rules.approved;
 }
 
-/** La extracción sigue en marcha. */
+/** The extraction is still running. */
 export function extracting(rules: ModuleRules | null): boolean {
   return ["queued", "running"].includes(rules?.extraction?.status ?? "");
 }

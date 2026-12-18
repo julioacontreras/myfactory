@@ -1,30 +1,30 @@
-// Flujo de un módulo en tres pasos: reglas (escribirlas y aprobarlas), plan de
-// generación (planificar y aprobar sus tareas) y código (generarlo). Aquí se
-// decide en qué punto está cada paso; ModuleFlow lo dibuja.
+// A module's flow in three steps: rules (write and approve them), generation
+// plan (plan and approve its tasks) and code (generate it). This decides where
+// each step stands; ModuleFlow draws it.
 import type { CodePlan, ModuleRules } from "../api/client";
 import { sameSet } from "./endpoints";
 import { extracting, needsApproval } from "./rules";
 
 export type StageId = "rules" | "plan" | "code";
 
-/** pending: aún no toca · todo: le toca a la persona · running: trabajando · done · error. */
+/** pending: not due yet · todo: the person's turn · running: working · done · error. */
 export type StageState = "pending" | "todo" | "running" | "done" | "error";
 
 export type Stage<Id extends string = StageId> = { id: Id; label: string; state: StageState; detail: string };
 
 export type Flow = {
   stages: Stage[];
-  /** El primer paso sin terminar (el último si todo está hecho). */
+  /** The first unfinished step (the last one if everything is done). */
   current: StageId;
-  /** El plan de generación es de las reglas aprobadas ahora (no de unas anteriores)
-   * y, en una api, de los endpoints elegidos ahora. */
+  /** The generation plan is from the currently approved rules (not earlier ones)
+   * and, in an api, from the currently selected endpoints. */
   planIsCurrent: boolean;
 };
 
 const STARTED = (t: { started_at?: string | null }) => !!t.started_at;
 const OUT = new Set(["proposed", "skipped", "cancelled", "split"]);
 
-/** El plan es posterior a la última aprobación de las reglas. */
+/** The plan is newer than the last approval of the rules. */
 export function planMatchesRules(plan: CodePlan | null, rules: ModuleRules | null): boolean {
   if (!plan) return false;
   const approvedAt = rules?.rules_approved_at;
@@ -37,48 +37,48 @@ function rulesStage(rules: ModuleRules | null): Stage {
   const hasFiles = Object.keys(rules?.files ?? {}).length > 0;
   const status = rules?.extraction?.status ?? "";
   if (extracting(rules))
-    return { ...base, state: "running", detail: status === "queued" ? "En cola…" : "Escribiendo las reglas…" };
+    return { ...base, state: "running", detail: status === "queued" ? "Queued…" : "Writing the rules…" };
   if (!hasFiles && ["failed", "blocked", "stopped"].includes(status))
-    return { ...base, state: "error", detail: status === "stopped" ? "Parada" : "Falló la escritura" };
-  if (!hasFiles) return { ...base, state: "todo", detail: "Sin reglas todavía" };
-  if (needsApproval(rules)) return { ...base, state: "todo", detail: "Pendientes de aprobar" };
-  return { ...base, state: "done", detail: "Aprobadas" };
+    return { ...base, state: "error", detail: status === "stopped" ? "Stopped" : "Writing failed" };
+  if (!hasFiles) return { ...base, state: "todo", detail: "No rules yet" };
+  if (needsApproval(rules)) return { ...base, state: "todo", detail: "Pending approval" };
+  return { ...base, state: "done", detail: "Approved" };
 }
 
 function planStage(plan: CodePlan | null, ready: boolean): Stage {
   const base = { id: "plan" as const, label: "Plan" };
-  if (!ready) return { ...base, state: "pending", detail: "Tras aprobar las reglas" };
-  if (!plan) return { ...base, state: "todo", detail: "Sin planificar" };
+  if (!ready) return { ...base, state: "pending", detail: "After approving the rules" };
+  if (!plan) return { ...base, state: "todo", detail: "Not planned" };
   switch (plan.status) {
     case "planning":
-      return { ...base, state: "running", detail: "Planificando…" };
+      return { ...base, state: "running", detail: "Planning…" };
     case "proposed": {
       const n = plan.tasks.filter((t) => t.status === "proposed").length;
-      return { ...base, state: "todo", detail: `${n} ${n === 1 ? "tarea" : "tareas"} por aprobar` };
+      return { ...base, state: "todo", detail: `${n} ${n === 1 ? "task" : "tasks"} to approve` };
     }
     case "failed":
-      if (!plan.tasks.some(STARTED)) return { ...base, state: "error", detail: "Falló la planificación" };
-      return { ...base, state: "done", detail: "Aprobado" };
+      if (!plan.tasks.some(STARTED)) return { ...base, state: "error", detail: "Planning failed" };
+      return { ...base, state: "done", detail: "Approved" };
     default:
-      return { ...base, state: "done", detail: "Aprobado" };
+      return { ...base, state: "done", detail: "Approved" };
   }
 }
 
 function codeStage(plan: CodePlan | null, ready: boolean): Stage {
   const base = { id: "code" as const, label: "Code" };
-  if (!ready || !plan) return { ...base, state: "pending", detail: "Tras aprobar el plan" };
+  if (!ready || !plan) return { ...base, state: "pending", detail: "After approving the plan" };
   const counted = plan.tasks.filter((t) => !OUT.has(t.status));
   const integrated = counted.filter((t) => t.status === "integrated").length;
   const broken = counted.filter((t) => ["failed", "blocked"].includes(t.status)).length;
-  const of = `${integrated} de ${counted.length} ${counted.length === 1 ? "tarea" : "tareas"}`;
-  if (plan.status === "running") return { ...base, state: "running", detail: `Generando · ${of}` };
-  if (plan.status === "paused") return { ...base, state: "todo", detail: `Pausado · ${of}` };
+  const of = `${integrated} of ${counted.length} ${counted.length === 1 ? "task" : "tasks"}`;
+  if (plan.status === "running") return { ...base, state: "running", detail: `Generating · ${of}` };
+  if (plan.status === "paused") return { ...base, state: "todo", detail: `Paused · ${of}` };
   if (broken > 0 || plan.status === "failed")
-    return { ...base, state: "error", detail: `${broken || "Alguna"} con fallo · ${of}` };
-  return { ...base, state: "done", detail: `Generado · ${of}` };
+    return { ...base, state: "error", detail: `${broken || "Some"} failed · ${of}` };
+  return { ...base, state: "done", detail: `Generated · ${of}` };
 }
 
-/** El plan es de los endpoints elegidos ahora (`null`: no es una api). */
+/** The plan is from the currently selected endpoints (`null`: not an api). */
 export function planMatchesEndpoints(plan: CodePlan | null, selection: Set<string> | null): boolean {
   if (!plan || !selection) return true;
   return sameSet(selection, plan.endpoints ?? []);

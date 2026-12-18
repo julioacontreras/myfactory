@@ -42,31 +42,31 @@ const table = (legacy_table: string, term: string, columns: [string, string][]):
 const link = (...tables: TableLink[]): Link => ({ version: "1", tables });
 
 describe("linkIssues", () => {
-  it("un enlace bien no tiene problemas", () => {
+  it("a correct link has no problems", () => {
     const l = link(table("public.auth_user_audit_events", "user_audit_event", [["user_id", "user"], ["action", "action"]]));
     expect(linkIssues(mig, l)).toEqual([]);
   });
 
-  it("un campo que ya no existe en el servicio señala la tabla, la columna y cómo arreglarlo", () => {
+  it("a field that no longer exists in the service points at the table, the column and how to fix it", () => {
     const l = link(table("public.auth_user_audit_events", "user_audit_event", [["user_id", "user_id"]]));
     const [i, ...rest] = linkIssues(mig, l);
     expect(rest).toEqual([]);
     expect(i).toMatchObject({ db: "maia", table: "public.auth_user_audit_events", column: "user_id", attribute: "user_id" });
-    expect(i!.message).toContain("no es un campo de auth.user_audit_event");
-    expect(i!.fix).toContain("Suelta el par");
+    expect(i!.message).toContain("is not a field of auth.user_audit_event");
+    expect(i!.fix).toContain("Remove the pair");
   });
 
-  it("una columna legacy que ya no está y una tabla del servicio que ya no existe", () => {
+  it("a legacy column that is gone and a service table that no longer exists", () => {
     const l = link(
       table("public.auth_users", "auth_user", [["mail", "email"]]),
       table("public.users", "user", []),
     );
     const msgs = linkIssues(mig, l).map((i) => i.message);
-    expect(msgs).toContain("la columna mail ya no existe");
-    expect(msgs.some((m) => m.includes("(user) ya no existe en auth"))).toBe(true);
+    expect(msgs).toContain("the column mail no longer exists");
+    expect(msgs.some((m) => m.includes("(user) no longer exists in auth"))).toBe(true);
   });
 
-  it("dos tablas legacy para la misma del servicio: las dos se señalan", () => {
+  it("two legacy tables for the same service table: both are flagged", () => {
     const l = link(table("public.auth_users", "auth_user", []), table("public.users", "auth_user", []));
     const tables = linkIssues(mig, l).map((i) => i.table);
     expect(tables).toEqual(["public.auth_users", "public.users"]);

@@ -31,11 +31,11 @@ const blocked = (seq: number, reason: string) => ({
 });
 
 describe("healthAlerts", () => {
-  it("no avisa si todo va bien", () => {
+  it("does not alert if all is well", () => {
     expect(healthAlerts(ok, now)).toEqual([]);
   });
 
-  it("avisa de las tareas bloqueadas por memoria y por el sandbox caído", () => {
+  it("alerts on tasks blocked by memory and by a down sandbox", () => {
     const a = healthAlerts(
       {
         ...ok,
@@ -47,12 +47,12 @@ describe("healthAlerts", () => {
       now,
     );
     expect(a.map((x) => x.level)).toEqual(["danger", "danger"]);
-    expect(a[0]!.text).toContain("1 tarea bloqueada por falta de memoria");
+    expect(a[0]!.text).toContain("1 task blocked by lack of memory");
     expect(a[0]!.text).toContain("#3");
-    expect(a[1]!.text).toContain("sandbox no pudo ejecutarse");
+    expect(a[1]!.text).toContain("sandbox could not run");
   });
 
-  it("avisa de la espera solo pasada media hora", () => {
+  it("alerts on waiting only after half an hour", () => {
     const waiting = {
       ...ok,
       waiting_tasks: 2,
@@ -60,19 +60,19 @@ describe("healthAlerts", () => {
     };
     expect(healthAlerts({ ...waiting, waiting_since: "2026-11-30T11:45:00Z" }, now)).toEqual([]);
     const [a] = healthAlerts({ ...waiting, waiting_since: "2026-11-30T10:50:00Z" }, now);
-    expect(a!.text).toBe("2 tareas esperan recursos desde hace 1 h 10 min: 3,1 GB de disco libres de 10,0 GB (SANDBOX_MIN_DISK_GB).");
+    expect(a!.text).toBe("2 tasks have been waiting for resources for 1 h 10 min: 3,1 GB de disco libres de 10,0 GB (SANDBOX_MIN_DISK_GB).");
   });
 
-  it("avisa de los recursos justos y no de lo que no se pudo medir", () => {
+  it("alerts on low resources and not on what could not be measured", () => {
     const [a] = healthAlerts({ ...ok, disk_free_bytes: 12 * GB, mem_free_bytes: 5 * GB }, now);
     expect(a!.level).toBe("warn");
-    expect(a!.text).toContain("disco 12 GB libres");
-    expect(a!.text).toContain("memoria 5.0 GB libres");
+    expect(a!.text).toContain("disk 12 GB free");
+    expect(a!.text).toContain("memory 5.0 GB free");
     expect(healthAlerts({ ...ok, disk_free_bytes: 0, mem_free_bytes: 0 }, now)).toEqual([]);
     expect(healthAlerts({ ...ok, measured: false, disk_free_bytes: 1 }, now)).toEqual([]);
   });
 
-  it("ofrece liberar memoria solo con un aviso de memoria", () => {
+  it("offers freeing memory only with a memory alert", () => {
     expect(offersFreeMemory(healthAlerts({ ...ok, disk_free_bytes: 11 * GB }, now))).toBe(false);
     expect(offersFreeMemory(healthAlerts({ ...ok, mem_free_bytes: 5 * GB }, now))).toBe(true);
     expect(
@@ -86,26 +86,26 @@ describe("healthAlerts", () => {
   });
 });
 
-describe("memoria justa según el pico real", () => {
+describe("low memory according to the real peak", () => {
   const rust = (peak: number) => [{ ecosystem: "Rust", builds: 12, peak_max_bytes: peak, oom_killed: 0 }];
 
-  it("no avisa si cabe otro build con margen sobre el pico real", () => {
-    // 5 GB libres, límite 4 GB, pico 3 GB: 5 ≥ 4,5.
+  it("does not alert if another build fits with margin over the real peak", () => {
+    // 5 GB free, 4 GB limit, 3 GB peak: 5 ≥ 4.5.
     expect(healthAlerts({ ...ok, mem_free_bytes: 5 * GB, build_memory: rust(3 * GB) }, now)).toEqual([]);
   });
 
-  it("avisa si el margen sobre el pico real no llega", () => {
+  it("alerts if the margin over the real peak is not enough", () => {
     const [a] = healthAlerts({ ...ok, mem_free_bytes: 4.2 * GB, build_memory: rust(3 * GB) }, now);
     expect(a!.memory).toBe(true);
   });
 
-  it("avisa siempre si no llega a SANDBOX_MEMORY_MB, aunque el pico sea bajo", () => {
+  it("always alerts below SANDBOX_MEMORY_MB, even with a low peak", () => {
     const [a] = healthAlerts({ ...ok, mem_free_bytes: 3.5 * GB, build_memory: rust(1 * GB) }, now);
-    expect(a!.text).toContain("memoria 3.5 GB libres");
+    expect(a!.text).toContain("memory 3.5 GB free");
   });
 });
 
-describe("memoria de los builds", () => {
+describe("build memory", () => {
   const mem = (ecosystem: string, peak: number, builds = 3, oom_killed = 0) => ({
     ecosystem,
     builds,
@@ -113,20 +113,20 @@ describe("memoria de los builds", () => {
     oom_killed,
   });
 
-  it("avisa si un ecosistema llega cerca de SANDBOX_MEMORY_MB", () => {
+  it("alerts if an ecosystem gets close to SANDBOX_MEMORY_MB", () => {
     const h = { ...ok, mem_need_bytes: 3 * GB, build_memory: [mem("Node", 1 * GB), mem("Rust", 2.8 * GB)] };
     const a = healthAlerts(h, now);
     expect(a).toHaveLength(1);
-    expect(a[0]?.text).toContain("Rust llega a");
+    expect(a[0]?.text).toContain("Rust reaches");
     expect(a[0]?.text).not.toContain("Node");
     expect(healthAlerts({ ...h, build_memory: [mem("Rust", 2 * GB)] }, now)).toEqual([]);
   });
 
-  it("resume el pico por ecosistema", () => {
+  it("summarizes the peak per ecosystem", () => {
     expect(buildMemoryLine(ok)).toBe("");
     const line = buildMemoryLine({ ...ok, build_memory: [mem("Node", 1 * GB, 1), mem("Rust", 2 * GB, 4, 1)] });
     expect(line).toContain("Node");
     expect(line).toContain("(1 build)");
-    expect(line).toContain("(4 builds, 1 sin memoria)");
+    expect(line).toContain("(4 builds, 1 out of memory)");
   });
 });

@@ -1,9 +1,9 @@
-// Base de datos: subir el DDL de una base de datos grande del legacy
-// (databases/<nombre>/schema.sql), ver sus tablas y repartirlas por módulo.
-// El reparto propuesto sale del código que usa cada tabla y de las FKs (sin
-// IA); la persona lo revisa, lo guarda y lo aprueba, y entonces se escribe el
-// DDL de cada servicio (databases/<nombre>/split/<módulo>.sql). También
-// compara dos bases de datos del proyecto y da el SQL de una a otra.
+// Database: upload the DDL of a large legacy database
+// (databases/<name>/schema.sql), see its tables and split them by module.
+// The proposed split comes from the code that uses each table and from the FKs (no
+// AI); the person reviews it, saves it and approves it, and then the DDL of
+// each service is written (databases/<name>/split/<module>.sql). It also
+// compares two of the project's databases and gives the SQL from one to the other.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router";
 
@@ -97,19 +97,19 @@ function Upload({
     }
   };
   return (
-    <Card title="Subir el DDL">
+    <Card title="Upload the DDL">
       <p className="mb-3 text-sm text-muted">
-        Solo la estructura, de PostgreSQL:{" "}
+        Structure only, from PostgreSQL:{" "}
         <span className="font-mono">
-          pg_dump --schema-only --no-owner --no-privileges &lt;bd&gt; &gt;
+          pg_dump --schema-only --no-owner --no-privileges &lt;db&gt; &gt;
           schema.sql
         </span>
-        , o una copia <span className="font-mono">.dump</span> de{" "}
-        <span className="font-mono">pg_dump -Fc</span> (o{" "}
-        <span className="font-mono">-Ft</span>). La estructura se guarda en
-        databases/&lt;nombre&gt;/schema.sql y se analiza. Si la copia trae
-        datos, se guarda también entera, fuera de git, y la validación prueba
-        cada servicio con ellos (migración incluida).
+        , or a <span className="font-mono">.dump</span> backup from{" "}
+        <span className="font-mono">pg_dump -Fc</span> (or{" "}
+        <span className="font-mono">-Ft</span>). The structure is saved in
+        databases/&lt;name&gt;/schema.sql and analyzed. If the backup includes
+        data, it is also saved in full, outside git, and validation tests
+        each service with it (migration included).
       </p>
       <div className="grid items-start gap-3 sm:grid-cols-[1fr_14rem_auto]">
         <input
@@ -130,21 +130,21 @@ function Upload({
         />
         <div>
           <input
-            aria-label="Nombre de la base de datos"
+            aria-label="Database name"
             className={`${inputClass} font-mono ${name && !ok ? "border-danger" : ""}`}
-            placeholder="nombre"
+            placeholder="name"
             value={name}
             maxLength={40}
             onChange={(e) => setName(e.target.value.toLowerCase())}
           />
           {name && !ok && (
             <p className="mt-1 text-xs text-danger">
-              Minúsculas, números y guiones
+              Lowercase letters, numbers and hyphens
             </p>
           )}
         </div>
         <Button onClick={upload} disabled={!file || !ok || busy}>
-          {busy ? "Subiendo…" : "Subir y analizar"}
+          {busy ? "Uploading…" : "Upload and analyze"}
         </Button>
       </div>
       {file && (
@@ -159,11 +159,11 @@ function Upload({
 
 const KIND_LABEL: Record<string, string> = {
   prisma: "schema.prisma",
-  migrations: "migraciones SQL",
-  sql: "fichero SQL",
+  migrations: "SQL migrations",
+  sql: "SQL file",
 };
 
-/** Lo que se puede leer del código importado (schema.prisma, migraciones, .sql). */
+/** What can be read from the imported code (schema.prisma, migrations, .sql). */
 function LegacyCard({
   projectId,
   known,
@@ -204,11 +204,11 @@ function LegacyCard({
     }
   };
   return (
-    <Card title="Detectado en el legacy">
+    <Card title="Detected in the legacy">
       <p className="mb-3 text-sm text-muted">
-        Esquemas de base de datos en el código importado. Si hay schema.prisma y
-        migraciones, las migraciones dicen lo que hay de verdad en la base de
-        datos.
+        Database schemas in the imported code. If there are both schema.prisma and
+        migrations, the migrations tell what is really in the
+        database.
       </p>
       <ul className="divide-y divide-line/50 text-sm">
         {found.map((d) => {
@@ -219,8 +219,8 @@ function LegacyCard({
               <div className="min-w-0 flex-1">
                 <span className="font-mono">{d.path}</span>
                 <div className="text-xs text-muted">
-                  {KIND_LABEL[d.kind] ?? d.kind} · {d.tables} tablas
-                  {d.files > 1 ? ` · ${d.files} ficheros` : ""}
+                  {KIND_LABEL[d.kind] ?? d.kind} · {d.tables} tables
+                  {d.files > 1 ? ` · ${d.files} files` : ""}
                 </div>
                 {d.warnings.slice(0, 3).map((w) => (
                   <div key={w} className="text-xs text-warn">
@@ -229,7 +229,7 @@ function LegacyCard({
                 ))}
               </div>
               <input
-                aria-label={`Nombre para ${d.path}`}
+                aria-label={`Name for ${d.path}`}
                 className={`${inputClass} w-44 font-mono ${ok ? "" : "border-danger"}`}
                 value={name}
                 onChange={(e) =>
@@ -242,10 +242,10 @@ function LegacyCard({
                 onClick={() => use(d)}
               >
                 {busy === key(d)
-                  ? "Leyendo…"
+                  ? "Reading…"
                   : known.includes(name)
-                    ? "Sustituir"
-                    : "Usar"}
+                    ? "Replace"
+                    : "Use"}
               </Button>
             </li>
           );
@@ -259,7 +259,7 @@ function TablesCard({ report }: { report: DbReport }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set());
   const needle = q.trim().toLowerCase();
-  // Una tabla sale si su nombre o el de alguna columna tiene el texto.
+  // A table is shown if its name or one of its columns' names contains the text.
   const tables = report.schema.tables.filter(
     (t) =>
       !needle ||
@@ -277,7 +277,7 @@ function TablesCard({ report }: { report: DbReport }) {
     });
   return (
     <Card
-      title={`Tablas (${report.schema.tables.length})`}
+      title={`Tables (${report.schema.tables.length})`}
       actions={
         <Button
           variant="secondary"
@@ -285,18 +285,18 @@ function TablesCard({ report }: { report: DbReport }) {
             setOpen(allOpen ? new Set() : new Set(tables.map(tableId)))
           }
         >
-          {allOpen ? "Cerrar todas" : "Abrir todas"}
+          {allOpen ? "Collapse all" : "Expand all"}
         </Button>
       }
     >
       <input
         className={`${inputClass} mb-3`}
-        placeholder="Buscar tabla o columna"
+        placeholder="Search table or column"
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
       {tables.length === 0 && (
-        <p className="text-sm text-muted">Ninguna tabla ni columna coincide.</p>
+        <p className="text-sm text-muted">No table or column matches.</p>
       )}
       <ul className="divide-y divide-line/50 text-sm">
         {tables.map((t) => {
@@ -312,11 +312,11 @@ function TablesCard({ report }: { report: DbReport }) {
                   {open.has(id) ? "▾" : "▸"} {id}
                 </span>
                 <span className="text-xs text-muted">
-                  {t.columns.length} columnas
+                  {t.columns.length} columns
                   {t.foreign_keys?.length
                     ? ` · ${t.foreign_keys.length} FK`
                     : ""}
-                  {t.indexes?.length ? ` · ${t.indexes.length} índices` : ""}
+                  {t.indexes?.length ? ` · ${t.indexes.length} indexes` : ""}
                 </span>
               </button>
               {open.has(id) && (
@@ -325,10 +325,10 @@ function TablesCard({ report }: { report: DbReport }) {
                   <table className="w-full">
                     <thead className="text-left text-muted">
                       <tr>
-                        <th className="pb-1 pr-2 font-medium">Columna</th>
-                        <th className="pb-1 pr-2 font-medium">Tipo</th>
-                        <th className="pb-1 pr-2 font-medium">Nulos</th>
-                        <th className="pb-1 font-medium">Por defecto</th>
+                        <th className="pb-1 pr-2 font-medium">Column</th>
+                        <th className="pb-1 pr-2 font-medium">Type</th>
+                        <th className="pb-1 pr-2 font-medium">Nullable</th>
+                        <th className="pb-1 font-medium">Default</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line/40">
@@ -355,7 +355,7 @@ function TablesCard({ report }: { report: DbReport }) {
                             {c.type}
                           </td>
                           <td className="pr-2 text-muted">
-                            {c.nullable ? "sí" : "NOT NULL"}
+                            {c.nullable ? "yes" : "NOT NULL"}
                           </td>
                           <td className="font-mono text-muted">
                             {c.default ?? ""}
@@ -399,23 +399,23 @@ function TablesCard({ report }: { report: DbReport }) {
 
 const SEVERITY = {
   error: {
-    label: "Errores",
+    label: "Errors",
     style: "text-danger",
     badge: "bg-danger/15 text-danger",
   },
   warning: {
-    label: "Avisos",
+    label: "Warnings",
     style: "text-warn",
     badge: "bg-warn/15 text-warn",
   },
   info: {
-    label: "Información",
+    label: "Info",
     style: "text-muted",
     badge: "bg-elevated text-muted",
   },
 } as const;
 
-/** Resultado de verificar el reparto con la IR de cada servicio. */
+/** Result of verifying the split against each service's IR. */
 function VerifyPanel({ check, stale }: { check: SplitCheck; stale: boolean }) {
   const [show, setShow] = useState<SplitIssue["severity"] | "all">("all");
   const issues = check.issues.filter(
@@ -426,36 +426,36 @@ function VerifyPanel({ check, stale }: { check: SplitCheck; stale: boolean }) {
   return (
     <div className="mb-4 rounded-lg border border-line px-3 py-3 text-sm">
       <div className="mb-2 flex flex-wrap items-center gap-3">
-        <span className="font-semibold">Verificación con la IR</span>
+        <span className="font-semibold">Verification against the IR</span>
         {check.errors === 0 && check.warnings === 0 ? (
-          <span className="text-ok">Sin errores ni avisos</span>
+          <span className="text-ok">No errors or warnings</span>
         ) : (
           <span>
-            <span className="text-danger">{check.errors} errores</span> ·{" "}
-            <span className="text-warn">{check.warnings} avisos</span>
+            <span className="text-danger">{check.errors} errors</span> ·{" "}
+            <span className="text-warn">{check.warnings} warnings</span>
           </span>
         )}
         {stale && (
           <span className="text-xs text-warn">
-            El reparto ha cambiado desde la verificación: vuelve a verificar.
+            The split has changed since the verification: verify again.
           </span>
         )}
       </div>
       {check.modules.length === 0 ? (
         <p className="text-muted">
-          Ningún servicio tiene tablas de esta base de datos, ni en el reparto
-          ni en su vocabulario.
+          No service has tables from this database, either in the split
+          or in its vocabulary.
         </p>
       ) : (
         <table className="mb-3 w-full text-left text-xs">
           <thead className="text-muted">
             <tr>
-              <th className="py-1">Servicio</th>
-              <th>Suyas en el reparto</th>
-              <th>Su IR lee</th>
-              <th>Su IR escribe</th>
-              <th>Términos con tabla</th>
-              <th>Estado</th>
+              <th className="py-1">Service</th>
+              <th>Owned in the split</th>
+              <th>Its IR reads</th>
+              <th>Its IR writes</th>
+              <th>Terms with a table</th>
+              <th>Status</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line/50">
@@ -481,25 +481,25 @@ function VerifyPanel({ check, stale }: { check: SplitCheck; stale: boolean }) {
                     <span
                       className={`mr-1 rounded px-1 ${SEVERITY.info.badge}`}
                     >
-                      sin IR
+                      no IR
                     </span>
                   )}
                   {m.errors > 0 && (
                     <span
                       className={`mr-1 rounded px-1 ${SEVERITY.error.badge}`}
                     >
-                      {m.errors} errores
+                      {m.errors} errors
                     </span>
                   )}
                   {m.warnings > 0 && (
                     <span
                       className={`mr-1 rounded px-1 ${SEVERITY.warning.badge}`}
                     >
-                      {m.warnings} avisos
+                      {m.warnings} warnings
                     </span>
                   )}
                   {m.has_ir && m.errors === 0 && m.warnings === 0 && (
-                    <span className="text-ok">bien</span>
+                    <span className="text-ok">ok</span>
                   )}
                 </td>
               </tr>
@@ -517,7 +517,7 @@ function VerifyPanel({ check, stale }: { check: SplitCheck; stale: boolean }) {
                 onClick={() => setShow(s)}
               >
                 {s === "all"
-                  ? `Todas (${check.issues.length})`
+                  ? `All (${check.issues.length})`
                   : `${SEVERITY[s].label} (${count(s)})`}
               </button>
             ))}
@@ -544,12 +544,12 @@ function VerifyPanel({ check, stale }: { check: SplitCheck; stale: boolean }) {
 }
 
 const ROLE_LABEL: Record<TableLinks["tables"][number]["role"], string> = {
-  own: "escribe",
-  read: "lee",
-  child: "hija",
+  own: "writes",
+  read: "reads",
+  child: "child",
 };
 
-/** El `id` de la fila de una tabla en el reparto, para ir hasta ella. */
+/** The `id` of a table's row in the split, to scroll to it. */
 const splitRowId = (table: string) => `split-row-${table}`;
 
 function goToSplitRow(table: string) {
@@ -558,7 +558,7 @@ function goToSplitRow(table: string) {
     ?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
-/** Lo que encontró «Linkar tablas» para un servicio. */
+/** What "Link tables" found for a service. */
 function LinkSummary({ links }: { links: TableLinks }) {
   const conflicts = links.tables.filter(
     (t) => t.current_owner && t.current_owner !== links.module,
@@ -570,17 +570,17 @@ function LinkSummary({ links }: { links: TableLinks }) {
       <p>
         <span className="font-medium">{links.module}</span>:{" "}
         {links.tables.length === 0
-          ? "ninguna tabla de esta base de datos encaja con sus términos."
-          : `${links.tables.length - mine.length} tablas propuestas`}
+          ? "no table in this database matches its terms."
+          : `${links.tables.length - mine.length} tables proposed`}
         {conflicts.length > 0 &&
-          ` (${conflicts.length} hoy de otro servicio: ${conflicts
-            .map((t) => `${t.table} de ${t.current_owner}`)
+          ` (${conflicts.length} currently owned by another service: ${conflicts
+            .map((t) => `${t.table} of ${t.current_owner}`)
             .join(", ")})`}
-        {mine.length > 0 && `, ${mine.length} ya suyas`}.
+        {mine.length > 0 && `, ${mine.length} already its own`}.
         {assigned > 0 &&
-          ` ${assigned} quedan asignadas a ${links.module} abajo: revísalas y guarda.`}
+          ` ${assigned} are assigned to ${links.module} below: review them and save.`}
         {conflicts.length > 0 &&
-          " Las de otro servicio no cambian hasta que pulses «Aceptar»."}
+          " Those of another service do not change until you click \"Accept\"."}
       </p>
       {links.tables.length > mine.length && (
         <p className="text-muted">
@@ -592,7 +592,7 @@ function LinkSummary({ links }: { links: TableLinks }) {
                 <button
                   type="button"
                   className="hover:text-link hover:underline"
-                  title="Ir a su fila"
+                  title="Go to its row"
                   onClick={() => goToSplitRow(t.table)}
                 >
                   {t.table}
@@ -604,19 +604,19 @@ function LinkSummary({ links }: { links: TableLinks }) {
       )}
       {!links.has_ir && (
         <p className="text-warn">
-          Sus reglas no bajan a IR: no se sabe qué escribe y todo cuenta como
-          lectura.
+          Its rules are not lowered to IR: it is unknown what it writes and everything counts as a
+          read.
         </p>
       )}
       {links.cross_reads.length > 0 && (
         <p className="text-muted">
-          Lee de otros servicios (por su contrato):{" "}
-          {links.cross_reads.map((c) => `${c.table} de ${c.owner}`).join(", ")}
+          Reads from other services (through their contract):{" "}
+          {links.cross_reads.map((c) => `${c.table} of ${c.owner}`).join(", ")}
         </p>
       )}
       {links.unmatched_terms.length > 0 && (
         <p className="text-muted">
-          Términos sin tabla aquí: {links.unmatched_terms.join(", ")}
+          Terms with no table here: {links.unmatched_terms.join(", ")}
         </p>
       )}
     </div>
@@ -635,7 +635,7 @@ function SplitCard({
   report: DbReport;
   db: Database;
   modules: string[];
-  /** El módulo elegido arriba en Migrate: «Linkar tablas» propone las suyas. */
+  /** The module selected above in Migrate: "Link tables" proposes its tables. */
   linkModule: string;
   onSaved: (d: Database) => void;
 }) {
@@ -649,16 +649,16 @@ function SplitCard({
     tables: string;
   } | null>(null);
   const [linked, setLinkedState] = useState<TableLinks | null>(null);
-  // La propuesta de «Linkar tablas» vigente, también para el efecto de abajo.
+  // The current "Link tables" proposal, also for the effect below.
   const linkedRef = useRef<TableLinks | null>(null);
   const setLinked = (l: TableLinks | null) => {
     linkedRef.current = l;
     setLinkedState(l);
   };
   useEffect(() => setLinked(null), [db.name, linkModule]);
-  // Si el reparto se recarga (acaba un análisis, se guarda) con una propuesta
-  // de «Linkar tablas» a la vista, se vuelve a poner sobre lo recargado: si
-  // no, el resumen diría que hay tablas propuestas y las filas no.
+  // If the split reloads (an analysis finishes, it is saved) while a "Link
+  // tables" proposal is shown, it is reapplied on top of the reloaded one:
+  // otherwise the summary would say there are proposed tables and the rows would not.
   useEffect(() => {
     const base = initialSplit(report, saved);
     setSplit(linkedRef.current ? applyLink(base, linkedRef.current) : base);
@@ -672,20 +672,20 @@ function SplitCard({
   const todo = pending(split);
   const aiPending = split.tables.filter(hasPendingSuggestion).length;
   const owners = byOwner(split);
-  // Sin ningún dueño no hay nada que aprobar.
+  // With no owner at all there is nothing to approve.
   const affectedNone = todo.unowned === split.tables.length;
   const dirty =
     JSON.stringify(split.tables) !==
     JSON.stringify(initialSplit(report, saved).tables);
-  // Módulos del proyecto y los propuestos que aún no existen.
+  // The project's modules and the proposed ones that do not exist yet.
   const choices = useMemo(() => {
     const set = new Set(modules);
     for (const t of split.tables) if (t.owner) set.add(t.owner);
     return [...set].sort();
   }, [modules, split.tables]);
   const missing = choices.filter((m) => !modules.includes(m));
-  // Las tablas de la propuesta de «Linkar tablas»: se resaltan y siguen a la
-  // vista en «Por decidir» aunque ya tengan dueño, para poder revisarlas.
+  // The tables of the "Link tables" proposal: highlighted and kept visible
+  // under "To decide" even if they already have an owner, so they can be reviewed.
   const linkedTables = useMemo(
     () => new Set(linked?.tables.map((t) => t.table)),
     [linked],
@@ -698,11 +698,11 @@ function SplitCard({
       hasPendingSuggestion(t) ||
       linkedTables.has(t.table),
   );
-  // Al llegar una propuesta, la vista va hasta su primera fila.
+  // When a proposal arrives, the view scrolls to its first row.
   useEffect(() => {
     const first = split.tables.find((t) => linkedTables.has(t.table));
     if (first) goToSplitRow(first.table);
-    // Solo al cambiar la propuesta, no con cada cambio del reparto.
+    // Only when the proposal changes, not on every split change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linked]);
 
@@ -751,8 +751,8 @@ function SplitCard({
       });
       setLinked(r);
       setSplit(applyLink(split, r));
-      // La verificación anterior era de otro reparto (y quizá de otro
-      // servicio): dejarla junto a la propuesta la confunde con ella.
+      // The previous verification was for another split (and maybe another
+      // service): leaving it next to the proposal would confuse the two.
       setCheck(null);
       setFilter("todo");
     } catch (e) {
@@ -771,12 +771,12 @@ function SplitCard({
     const affected = Object.keys(owners).filter((m) => m);
     const left =
       todo.unowned > 0
-        ? ` ${todo.unowned} tablas sin dueño se quedan fuera del DDL y de la migración hasta que les asignes uno y vuelvas a aprobar.`
+        ? ` ${todo.unowned} tables with no owner are left out of the DDL and the migration until you assign one and approve again.`
         : "";
     if (
       affected.length > 0 &&
       !confirm(
-        `Al aprobar se volverán a extraer las reglas de ${affected.join(", ")} (los que tengan legacy o plan), para que la IA anote de qué tabla y columna sale cada término. Sus reglas se sustituyen y pierden su aprobación.${left} ¿Aprobar el reparto?`,
+        `Approving will re-extract the rules of ${affected.join(", ")} (those with a legacy or plan), so the AI notes which table and column each term comes from. Their rules are replaced and lose their approval.${left} Approve the split?`,
       )
     )
       return;
@@ -795,62 +795,62 @@ function SplitCard({
 
   return (
     <Card
-      title="Reparto por servicio"
+      title="Split by service"
       actions={
         <div className="flex items-center gap-2">
           {db.split_commit ? (
             <span className="rounded bg-ok/15 px-1.5 py-0.5 text-xs font-medium text-ok">
-              Aprobado por {db.approved_by} · {shortCommit(db.split_commit)}
+              Approved by {db.approved_by} · {shortCommit(db.split_commit)}
             </span>
           ) : saved ? (
             <span className="rounded bg-warn/15 px-1.5 py-0.5 text-xs font-medium text-warn">
-              Guardado sin aprobar
+              Saved, not approved
             </span>
           ) : (
             <span className="rounded bg-elevated px-1.5 py-0.5 text-xs text-muted">
-              Propuesta
+              Proposal
             </span>
           )}
           <Button variant="secondary" onClick={verify} disabled={busy}>
-            Verificar con la IR
+            Verify against the IR
           </Button>
           <Button
             variant="secondary"
             onClick={save}
             disabled={busy || missing.length > 0}
           >
-            Guardar
+            Save
           </Button>
           <Button
             onClick={approve}
             disabled={busy || dirty || !saved || affectedNone}
             title={
               db.split_commit
-                ? "Vuelve a escribir el DDL y a extraer las reglas de los dueños con el reparto"
+                ? "Rewrites the DDL and re-extracts the owners' rules with the split"
                 : undefined
             }
           >
-            {db.split_commit ? "Aprobar otra vez" : "Aprobar"}
+            {db.split_commit ? "Approve again" : "Approve"}
           </Button>
         </div>
       }
     >
       <p className="mb-3 text-sm text-muted">
-        Cada tabla va al módulo que la escribe en el código; si nadie la usa,
-        con sus vecinas por FK. Las que escriben varios módulos son un
-        conflicto: elige un dueño, y los demás la pedirán por su contrato. En
-        las dudosas, la IA propone un dueño con su motivo («Aceptar»). Al
-        aprobar se escribe el DDL de cada servicio y se vuelven a extraer sus
-        reglas; las tablas sin dueño se quedan fuera hasta que se lo asignes.
-        Puedes aprobar otra vez cuando quieras para corregir lo que quede.
-        «Verificar con la IR» contrasta el reparto con lo que lee y escribe
-        cada servicio según sus reglas.
+        Each table goes to the module that writes it in the code; if nobody uses it,
+        with its FK neighbors. Tables written by several modules are a
+        conflict: choose an owner, and the others will request it through its contract. For
+        ambiguous ones, the AI proposes an owner with its reason ("Accept"). On
+        approval, each service's DDL is written and its rules are re-extracted;
+        tables with no owner are left out until you assign one.
+        You can approve again whenever you want to fix what is left.
+        "Verify against the IR" checks the split against what each service
+        reads and writes according to its rules.
       </p>
       {requeued && (
         <p className="mb-3 rounded bg-elevated px-3 py-2 text-sm text-muted">
           {requeued.length > 0
-            ? `Extrayendo otra vez las reglas de ${requeued.join(", ")}. Cuando terminen, revisa y aprueba sus reglas y prepara la migración de datos.`
-            : "Ningún módulo tenía de dónde volver a extraer sus reglas."}
+            ? `Re-extracting the rules of ${requeued.join(", ")}. When they finish, review and approve their rules and prepare the data migration.`
+            : "No module had a source to re-extract its rules from."}
         </p>
       )}
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
@@ -858,9 +858,9 @@ function SplitCard({
           variant="secondary"
           onClick={linkTables}
           disabled={busy || !linkModule}
-          title={`Mira qué términos lee y escribe la IR de ${linkModule} y propone las tablas de esta base de datos de las que salen`}
+          title={`Looks at which terms the IR of ${linkModule} reads and writes and proposes the tables of this database they come from`}
         >
-          Linkar tablas de {linkModule}
+          Link tables of {linkModule}
         </Button>
       </div>
       {linked && <LinkSummary links={linked} />}
@@ -874,16 +874,16 @@ function SplitCard({
         {Object.entries(owners)
           .filter(([m]) => m)
           .map(([m, n]) => (
-            <Stat key={m} label={m} value={`${n} tablas`} />
+            <Stat key={m} label={m} value={`${n} tables`} />
           ))}
-        <Stat label="sin dueño" value={todo.unowned} />
-        <Stat label="compartidas" value={todo.shared} />
-        <Stat label="FKs que cruzan" value={cross.length} />
+        <Stat label="no owner" value={todo.unowned} />
+        <Stat label="shared" value={todo.shared} />
+        <Stat label="Crossing FKs" value={cross.length} />
       </div>
       {missing.length > 0 && (
         <p className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
-          Módulos propuestos que aún no existen: {missing.join(", ")}. Créalos
-          en Analyze o reasigna sus tablas antes de guardar.
+          Proposed modules that do not exist yet: {missing.join(", ")}. Create them
+          in Analyze or reassign their tables before saving.
         </p>
       )}
       <ErrorText error={error} />
@@ -892,30 +892,30 @@ function SplitCard({
           className={filter === "todo" ? "text-link" : "text-muted"}
           onClick={() => setFilter("todo")}
         >
-          Por decidir ({todo.unowned + todo.shared})
+          To decide ({todo.unowned + todo.shared})
         </button>
         <button
           className={filter === "all" ? "text-link" : "text-muted"}
           onClick={() => setFilter("all")}
         >
-          Todas ({split.tables.length})
+          All ({split.tables.length})
         </button>
         {aiPending > 0 && (
           <button
             className="ml-auto text-link"
             onClick={() => setSplit(acceptSuggestion(split))}
           >
-            Aceptar todas las propuestas ({aiPending})
+            Accept all proposals ({aiPending})
           </button>
         )}
       </div>
       <table className="w-full text-left text-xs">
         <thead className="text-muted">
           <tr>
-            <th className="py-1">Tabla</th>
-            <th>Uso en el código</th>
-            <th>Por qué</th>
-            <th>Dueño</th>
+            <th className="py-1">Table</th>
+            <th>Usage in code</th>
+            <th>Why</th>
+            <th>Owner</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-line/50">
@@ -937,7 +937,7 @@ function SplitCard({
                           ? SEVERITY.error.badge
                           : SEVERITY.warning.badge
                       }`}
-                      title="Incidencias de la verificación con la IR"
+                      title="Issues from the verification against the IR"
                     >
                       {ti.errors + ti.warnings}
                     </span>
@@ -946,7 +946,7 @@ function SplitCard({
                 <td className="pr-2 text-muted">
                   {Object.entries(t.usage ?? {}).map(([m, c]) => (
                     <div key={m}>
-                      {m}: {c.writes} escrituras, {c.reads} lecturas
+                      {m}: {c.writes} writes, {c.reads} reads
                     </div>
                   ))}
                 </td>
@@ -958,7 +958,7 @@ function SplitCard({
                   {t.suggestion && hasPendingSuggestion(t) && (
                     <div className="mt-1 flex items-start gap-2">
                       <span className="rounded bg-violet/20 px-1 py-0.5 text-[#c4a1ff]">
-                        {t.suggestion.by === "ir" ? "IR" : "IA"} →{" "}
+                        {t.suggestion.by === "ir" ? "IR" : "AI"} →{" "}
                         {t.suggestion.owner}
                       </span>
                       <span className="text-muted">{t.suggestion.reason}</span>
@@ -969,21 +969,21 @@ function SplitCard({
                           setSplit(acceptSuggestion(split, t.table))
                         }
                       >
-                        Aceptar
+                        Accept
                       </button>
                     </div>
                   )}
                 </td>
                 <td>
                   <select
-                    aria-label={`Dueño de ${t.table}`}
+                    aria-label={`Owner of ${t.table}`}
                     className={inputClass}
                     value={t.owner ?? ""}
                     onChange={(e) =>
                       setSplit(setOwner(split, t.table, e.target.value || null))
                     }
                   >
-                    <option value="">— sin dueño —</option>
+                    <option value="">— no owner —</option>
                     {choices.map((m) => (
                       <option key={m} value={m}>
                         {m}
@@ -999,11 +999,11 @@ function SplitCard({
       {cross.length > 0 && (
         <details className="mt-4 text-xs">
           <summary className="cursor-pointer text-sm font-semibold">
-            FKs que cruzan servicios ({cross.length})
+            FKs crossing services ({cross.length})
           </summary>
           <p className="my-1 text-muted">
-            En bases de datos separadas no puede haber FK: cada servicio guarda
-            el id y pide el resto por el contrato del otro.
+            Separate databases cannot have FKs: each service stores
+            the id and requests the rest through the other's contract.
           </p>
           <ul className="space-y-0.5 font-mono">
             {cross.map((c, i) => (
@@ -1017,15 +1017,15 @@ function SplitCard({
       )}
       {db.ddl_files.length > 0 && (
         <p className="mt-3 text-xs text-muted">
-          DDL por servicio:{" "}
+          DDL per service:{" "}
           <span className="font-mono">{db.ddl_files.join(", ")}</span>
         </p>
       )}
       {report.proposal.unmatched && report.proposal.unmatched.length > 0 && (
         <details className="mt-3 text-xs">
           <summary className="cursor-pointer text-muted">
-            El código nombra {report.proposal.unmatched.length} entidades que no
-            están en el schema
+            The code names {report.proposal.unmatched.length} entities that are not
+            in the schema
           </summary>
           <ul className="mt-1 font-mono text-muted">
             {report.proposal.unmatched.map((u) => (
@@ -1070,8 +1070,8 @@ function DiffList({
   );
 }
 
-/** Compara la base de datos elegida con otra del proyecto: qué cambia y el
- * SQL para pasar de una a otra (no se aplica en ningún sitio). */
+/** Compares the selected database with another one in the project: what changes and the
+ * SQL to go from one to the other (it is not applied anywhere). */
 function CompareCard({
   projectId,
   from,
@@ -1111,23 +1111,23 @@ function CompareCard({
     );
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${result.from}-a-${result.to}.sql`;
+    a.download = `${result.from}-to-${result.to}.sql`;
     a.click();
     URL.revokeObjectURL(url);
   };
   return (
-    <Card title="Comparar con otra base de datos">
+    <Card title="Compare with another database">
       <p className="mb-3 text-sm text-muted">
-        Qué cambia de <span className="font-mono">{from}</span> a la otra
-        (tablas, columnas, claves, índices y enums) y el SQL para pasar de una a
-        otra. Lo que borra datos va comentado. No se aplica en ninguna base de
-        datos.
+        What changes from <span className="font-mono">{from}</span> to the other one
+        (tables, columns, keys, indexes and enums) and the SQL to go from one to
+        the other. Statements that delete data are commented out. It is not applied to any
+        database.
       </p>
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span className="font-mono">{from}</span>
         <span className="text-muted">→</span>
         <select
-          aria-label="Comparar con"
+          aria-label="Compare with"
           className={`${inputClass} w-56`}
           value={to}
           onChange={(e) => {
@@ -1142,28 +1142,28 @@ function CompareCard({
           ))}
         </select>
         <Button onClick={compare} disabled={!to || busy}>
-          {busy ? "Comparando…" : "Comparar"}
+          {busy ? "Comparing…" : "Compare"}
         </Button>
       </div>
       <ErrorText error={error} />
       {result && diff && (
         <div className="mt-4 space-y-4">
           {diffIsEmpty(diff) ? (
-            <p className="text-sm text-ok">Los dos schemas son iguales.</p>
+            <p className="text-sm text-ok">Both schemas are identical.</p>
           ) : (
             <>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <Stat label="tablas nuevas" value={diff.tables_added.length} />
+                <Stat label="new tables" value={diff.tables_added.length} />
                 <Stat
-                  label="tablas que ya no están"
+                  label="removed tables"
                   value={diff.tables_removed.length}
                 />
                 <Stat
-                  label="tablas que cambian"
+                  label="changed tables"
                   value={diff.tables_changed.length}
                 />
                 <Stat
-                  label="enums que cambian"
+                  label="changed enums"
                   value={
                     diff.enums_added.length +
                     diff.enums_removed.length +
@@ -1173,27 +1173,27 @@ function CompareCard({
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <DiffList
-                  title="Tablas nuevas"
+                  title="New tables"
                   items={diff.tables_added}
                   sign="+"
                 />
                 <DiffList
-                  title="Tablas que ya no están"
+                  title="Removed tables"
                   items={diff.tables_removed}
                   sign="-"
                 />
                 <DiffList
-                  title="Enums nuevos"
+                  title="New enums"
                   items={diff.enums_added}
                   sign="+"
                 />
                 <DiffList
-                  title="Enums que ya no están"
+                  title="Removed enums"
                   items={diff.enums_removed}
                   sign="-"
                 />
                 <DiffList
-                  title="Enums que cambian"
+                  title="Changed enums"
                   items={diff.enums_changed.map(
                     (e) =>
                       `${e.enum}: ${[
@@ -1204,12 +1204,12 @@ function CompareCard({
                   sign="~"
                 />
                 <DiffList
-                  title="Vistas nuevas"
+                  title="New views"
                   items={diff.views_added}
                   sign="+"
                 />
                 <DiffList
-                  title="Vistas que ya no están"
+                  title="Removed views"
                   items={diff.views_removed}
                   sign="-"
                 />
@@ -1217,7 +1217,7 @@ function CompareCard({
               {diff.tables_changed.length > 0 && (
                 <div>
                   <h4 className="mb-1 text-xs font-medium text-muted">
-                    Tablas que cambian ({diff.tables_changed.length})
+                    Changed tables ({diff.tables_changed.length})
                   </h4>
                   <ul className="divide-y divide-line/50">
                     {diff.tables_changed.map((t) => (
@@ -1240,7 +1240,7 @@ function CompareCard({
           <div>
             <div className="mb-1 flex items-center justify-between">
               <h4 className="text-xs font-medium text-muted">
-                Migración de {result.from} a {result.to}
+                Migration from {result.from} to {result.to}
               </h4>
               <div className="flex gap-2">
                 <Button
@@ -1255,10 +1255,10 @@ function CompareCard({
                       .catch((e: Error) => setError(e.message))
                   }
                 >
-                  {copied ? "Copiado" : "Copiar"}
+                  {copied ? "Copied" : "Copy"}
                 </Button>
                 <Button variant="secondary" onClick={download}>
-                  Descargar .sql
+                  Download .sql
                 </Button>
               </div>
             </div>
@@ -1279,13 +1279,13 @@ export function Databases() {
     module,
     reloadModules,
   } = useOutletContext<ProjectContext>();
-  // Los módulos frontend no tienen base de datos: ni Data ni Migrate.
+  // Frontend modules have no database: neither Data nor Migrate.
   const modules = useMemo(() => allModules.filter((m) => m.kind !== "frontend"), [allModules]);
   const [dbs, setDbs] = useState<Database[]>([]);
-  // Servicios internos cuyas tablas salen de sus reglas: se editan en Edit.
+  // Internal services whose tables come from their rules: edited in Edit.
   const services = useMemo(() => modules.filter((m) => !m.imported), [modules]);
   const [editServiceId, setEditServiceId] = useState<string | null>(null);
-  // Sin bases de datos, el primer servicio.
+  // With no databases, the first service.
   const editService =
     services.find((m) => m.id === editServiceId) ?? (dbs.length === 0 ? (services[0] ?? null) : null);
   const [selected, setSelected] = useState<string>("");
@@ -1346,8 +1346,8 @@ export function Databases() {
   );
   const status = latest ? ANALYSIS_STATUS[latest.status] : null;
 
-  // Pestañas: Import (traer el schema y verlo) y Migrate (conectar a la BD
-  // legacy en vivo, repartir, enlazar con los servicios y migrar).
+  // Tabs: Import (bring in the schema and view it) and Migrate (connect to the live
+  // legacy DB, split, link with the services and migrate).
   const [params, setParams] = useSearchParams();
   const tab: Tab = TABS.some((t) => t.id === params.get("tab"))
     ? (params.get("tab") as Tab)
@@ -1366,7 +1366,7 @@ export function Databases() {
 
   const dbPanel = dbs.length > 0 && (
       <Card
-        title="Base de datos"
+        title="Database"
         actions={
           <div className="flex items-center gap-3">
             {status && (
@@ -1387,21 +1387,21 @@ export function Databases() {
                   .catch((e: Error) => setError(e.message))
               }
             >
-              {running ? "Analizando…" : "Analizar de nuevo"}
+              {running ? "Analyzing…" : "Analyze again"}
             </Button>
           </div>
         }
       >
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <select
-            aria-label="Base de datos"
+            aria-label="Database"
             className={`${inputClass} w-56`}
             value={selected}
             onChange={(e) => setSelected(e.target.value)}
           >
             {dbs.map((d) => (
               <option key={d.name} value={d.name}>
-                {d.name} ({d.tables} tablas)
+                {d.name} ({d.tables} tables)
               </option>
             ))}
           </select>
@@ -1414,20 +1414,20 @@ export function Databases() {
               </span>{" "}
               · {formatDate(db.updated_at)} ·{" "}
               {db.dump_bytes > 0
-                ? `con datos (${formatBytes(db.dump_bytes)})`
-                : "solo la estructura"}
+                ? `with data (${formatBytes(db.dump_bytes)})`
+                : "structure only"}
             </span>
           )}
         </div>
         {latest?.status === "failed" && (
           <p className="mt-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
-            {latest.error || "El análisis falló."}
+            {latest.error || "The analysis failed."}
           </p>
         )}
         {running && (
           <ol className="mt-3 space-y-1 text-sm">
             {progress.length === 0 && (
-              <li className="text-muted">En cola…</li>
+              <li className="text-muted">Queued…</li>
             )}
             {progress.map((s) => (
               <li key={s.id} className="text-muted">
@@ -1439,18 +1439,18 @@ export function Databases() {
         {report && (
           <>
             <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-6">
-              <Stat label="tablas" value={report.stats.tables} />
-              <Stat label="columnas" value={report.stats.columns} />
+              <Stat label="tables" value={report.stats.tables} />
+              <Stat label="columns" value={report.stats.columns} />
               <Stat label="FKs" value={report.stats.foreign_keys} />
-              <Stat label="índices" value={report.stats.indexes} />
+              <Stat label="indexes" value={report.stats.indexes} />
               <Stat label="enums" value={report.stats.enums} />
-              <Stat label="vistas" value={report.stats.views} />
+              <Stat label="views" value={report.stats.views} />
             </div>
             {report.usage.length === 0 && (
               <p className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
-                No hay análisis de código del legacy: sin él no se sabe qué
-                módulo usa cada tabla. Importa y analiza el código en
-                Analyze y vuelve a analizar esta base de datos.
+                There is no code analysis of the legacy: without it, it is unknown which
+                module uses each table. Import and analyze the code in
+                Analyze and analyze this database again.
               </p>
             )}
             {report.warnings.length > 0 && (
@@ -1463,8 +1463,8 @@ export function Databases() {
             {report.ignored.length > 0 && (
               <details className="mt-3 text-xs">
                 <summary className="cursor-pointer text-muted">
-                  Sentencias que no se modelan (
-                  {report.ignored.reduce((n, i) => n + i.count, 0)} de{" "}
+                  Statements that are not modeled (
+                  {report.ignored.reduce((n, i) => n + i.count, 0)} of{" "}
                   {report.stats.statements})
                 </summary>
                 <ul className="mt-1 space-y-0.5">
@@ -1474,7 +1474,7 @@ export function Databases() {
                       className={i.unparsed ? "text-warn" : "text-muted"}
                     >
                       {i.kind} × {i.count}
-                      {i.unparsed ? " (no se entendió)" : ""} ·{" "}
+                      {i.unparsed ? " (not understood)" : ""} ·{" "}
                       <span className="font-mono">{i.sample}</span>
                     </li>
                   ))}
@@ -1490,7 +1490,7 @@ export function Databases() {
     <>
       <PageHeader
         title="Database"
-        description="Import: trae el schema de una base de datos del legacy y revísalo. Edit: cambia su schema en un diagrama (tablas, columnas, claves, FKs, índices, enums); al guardar se escribe schema.sql y la migración SQL en databases/<nombre>/changes/, sin tocar ninguna base de datos. También las tablas de cada servicio interno: salen de su vocabulario y al guardar se escribe <servicio>/rules/vocabulary.json. Migrate: por servicio, sus conectores, qué tablas legacy (de una o varias bases de datos) llenan las suyas y de qué columna sale cada campo; queda guardado para generar la migración cuantas veces haga falta. Data: las tablas de la base de datos de cada servicio, en vivo y en solo lectura: develop, la de la última validación en el sandbox; production, la del servidor del proyecto (o la de su conector de servicio)."
+        description="Import: bring in the schema of a legacy database and review it. Edit: change its schema in a diagram (tables, columns, keys, FKs, indexes, enums); saving writes schema.sql and the SQL migration in databases/<name>/changes/, without touching any database. Also the tables of each internal service: they come from its vocabulary and saving writes <service>/rules/vocabulary.json. Migrate: per service, its connectors, which legacy tables (from one or more databases) fill its own and which column each field comes from; it is saved so the migration can be generated as many times as needed. Data: the tables of each service's database, live and read-only: develop, the one from the latest validation in the sandbox; production, the one on the project's server (or its service connector's)."
       />
       <nav className="mb-6 flex gap-1 border-b border-line/60" role="tablist">
         {TABS.map((t) => (
@@ -1534,13 +1534,13 @@ export function Databases() {
         {tab === "edit" &&
           (dbs.length === 0 && services.length === 0 ? (
             <p className="text-sm text-muted">
-              Aún no hay ninguna base de datos: tráela primero en Import.
+              No database yet: bring one in first in Import.
             </p>
           ) : (
             <>
               <div className="flex items-center gap-3 text-sm">
                 <select
-                  aria-label="Base de datos"
+                  aria-label="Database"
                   className={`${inputClass} w-64`}
                   value={editService ? `svc:${editService.id}` : selected}
                   onChange={(e) => {
@@ -1553,16 +1553,16 @@ export function Databases() {
                   }}
                 >
                   {dbs.length > 0 && (
-                    <optgroup label="Bases de datos">
+                    <optgroup label="Databases">
                       {dbs.map((d) => (
                         <option key={d.name} value={d.name}>
-                          {d.name} ({d.tables} tablas)
+                          {d.name} ({d.tables} tables)
                         </option>
                       ))}
                     </optgroup>
                   )}
                   {services.length > 0 && (
-                    <optgroup label="Servicios internos">
+                    <optgroup label="Internal services">
                       {services.map((m) => (
                         <option key={m.id} value={`svc:${m.id}`}>
                           {m.name}
@@ -1574,7 +1574,7 @@ export function Databases() {
                 {editService ? (
                   <span className="text-muted">
                     <span className="font-mono">{editService.path}/rules/vocabulary.json</span> ·{" "}
-                    {editService.rules_commit ? "reglas aprobadas" : "reglas sin aprobar"}
+                    {editService.rules_commit ? "rules approved" : "rules not approved"}
                   </span>
                 ) : (
                   db && (
@@ -1629,10 +1629,10 @@ export function Databases() {
             onDatabasesChanged={() => loadList().catch((e: Error) => setError(e.message))}
             reparto={(selectedModule) => (
               <>
-                <h2 className="pt-4 text-lg font-semibold">Reparto de cada base de datos legacy</h2>
+                <h2 className="pt-4 text-lg font-semibold">Split of each legacy database</h2>
                 <p className="-mt-4 text-sm text-muted">
-                  Qué servicio es dueño de cada tabla legacy. Hay que aprobarlo para
-                  linkar y generar la migración de esa base de datos.
+                  Which service owns each legacy table. It must be approved to
+                  link and generate the migration of that database.
                 </p>
                 <ErrorText error={error} />
                 {dbPanel}

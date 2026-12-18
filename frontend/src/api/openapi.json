@@ -857,7 +857,7 @@
         "operationId": "all_events",
         "responses": {
           "200": {
-            "description": "Eventos step",
+            "description": "Step events",
             "content": {
               "text/event-stream": {}
             }
@@ -2830,6 +2830,45 @@
         }
       }
     },
+    "/api/projects/{project_id}/board/release": {
+      "post": {
+        "tags": [
+          "board"
+        ],
+        "summary": "«Send to production»: pasa lo que hay en `develop` a `main` y despliega en\nprod, con todo lo que está en «Done». Lo ejecuta myfactory-runner.",
+        "operationId": "request_release",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardTask"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/board/sync": {
       "post": {
         "tags": [
@@ -4631,7 +4670,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Eventos step",
+            "description": "Step events",
             "content": {
               "text/event-stream": {}
             }
@@ -5466,7 +5505,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Eventos log",
+            "description": "Log events",
             "content": {
               "text/event-stream": {}
             }
@@ -7411,7 +7450,8 @@
           "commit",
           "result",
           "error",
-          "ship_pending"
+          "ship_pending",
+          "kind"
         ],
         "properties": {
           "branch": {
@@ -7455,6 +7495,10 @@
           "issue_key": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "description": "task (un issue de Jira) o release («Send to production»)."
+          },
           "labels": {
             "type": "array",
             "items": {
@@ -7470,6 +7514,14 @@
           },
           "project_id": {
             "type": "string"
+          },
+          "released_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "task: cuándo se envió a producción."
           },
           "resolve_in": {
             "type": "string",

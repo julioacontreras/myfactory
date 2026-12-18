@@ -1,8 +1,7 @@
-// El modelo genérico del módulo (la IR): lo que queda del legacy después de
-// convertirlo a reglas genéricas y tiparlas, independiente de cualquier
-// lenguaje. De aquí sale el código (Rust hoy). Muestra el recorrido entero
-// (legacy → hechos → reglas → IR → código) y el detalle de la IR, con el
-// origen en el legacy de cada elemento.
+// The module's generic model (the IR): what remains of legacy after turning it
+// into generic, typed rules, independent of any language. The code (Rust
+// today) comes from here. Shows the whole pipeline (legacy → facts → rules →
+// IR → code) and the IR details, with each element's origin in legacy.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { api, type ModuleIr } from "../api/client";
@@ -26,7 +25,7 @@ const fields = (v: unknown): Field[] =>
 const fieldText = (fs: Field[]) =>
   fs.map((f) => `${f.name}${f.optional ? "?" : ""}: ${f.type}`).join(", ");
 
-/** Una etapa del recorrido. */
+/** One stage of the pipeline. */
 function Stage({
   title,
   children,
@@ -110,12 +109,12 @@ export function ModuleIrCard({
     .slice(0, 3);
 
   return (
-    <Card title="Modelo genérico (IR)">
+    <Card title="Generic model (IR)">
       <p className="text-sm text-muted">
-        El legacy convertido a un modelo genérico, sin lenguaje: sus reglas
-        (rules/v1) ya tipadas y comprobadas. De aquí sale el código del módulo
-        sin LLM; el LLM solo escribe lo que la IR no dice (los pasos{" "}
-        <span className="font-mono">call</span> y las operaciones sin flujo).
+        Legacy turned into a generic, language-free model: its rules (rules/v1)
+        typed and checked. The module's code comes from here without an LLM;
+        the LLM only writes what the IR does not say (the{" "}
+        <span className="font-mono">call</span> steps and operations without a flow).
       </p>
       <ErrorText error={error} />
       {data && (
@@ -126,21 +125,21 @@ export function ModuleIrCard({
                 <p className="font-mono text-xs">{str(legacy.source)}/</p>
                 {languages.length > 0 && <p>{languages.join(", ")}</p>}
                 <p className="text-muted">
-                  {num(legacy.files)} ficheros · {num(legacy.endpoints)}{" "}
+                  {num(legacy.files)} files · {num(legacy.endpoints)}{" "}
                   endpoints
                 </p>
               </>
             ) : (
-              <p className="text-muted">Módulo nuevo: sale de su plan.</p>
+              <p className="text-muted">New module: it comes from its plan.</p>
             )}
           </Stage>
           <Arrow />
-          <Stage title="Hechos (AST)" empty={!facts.logic}>
+          <Stage title="Facts (AST)" empty={!facts.logic}>
             {facts.logic ? (
               <>
-                <p>{num(facts.logic)} de lógica</p>
+                <p>{num(facts.logic)} logic</p>
                 <p className="text-muted">
-                  {num(facts.covered)} en reglas ({num(facts.percent)} %)
+                  {num(facts.covered)} in rules ({num(facts.percent)} %)
                 </p>
               </>
             ) : (
@@ -149,40 +148,40 @@ export function ModuleIrCard({
           </Stage>
           <Arrow />
           <Stage
-            title="Reglas (rules/v1)"
+            title="Rules (rules/v1)"
             empty={arr(rules.files).length === 0}
           >
             {arr(rules.files).length > 0 ? (
               <>
                 <p>
-                  {num(ruleCounts.terms)} términos ·{" "}
-                  {num(ruleCounts.operations)} operaciones
+                  {num(ruleCounts.terms)} terms ·{" "}
+                  {num(ruleCounts.operations)} operations
                 </p>
                 <p>
-                  {num(ruleCounts.rules)} reglas · {num(ruleCounts.decisions)}{" "}
-                  decisiones
+                  {num(ruleCounts.rules)} rules · {num(ruleCounts.decisions)}{" "}
+                  decisions
                 </p>
                 <p className={rules.approved ? "text-ok" : "text-warn"}>
-                  {rules.approved ? "Aprobadas" : "Sin aprobar"}
+                  {rules.approved ? "Approved" : "Not approved"}
                 </p>
               </>
             ) : (
-              <p className="text-muted">Todavía no hay.</p>
+              <p className="text-muted">None yet.</p>
             )}
           </Stage>
           <Arrow />
-          <Stage title="IR (tipada)" empty={!irCounts}>
+          <Stage title="IR (typed)" empty={!irCounts}>
             {irCounts ? (
               <>
                 <p>
-                  {num(irCounts.types)} tipos · {num(irCounts.enums)} enums
+                  {num(irCounts.types)} types · {num(irCounts.enums)} enums
                 </p>
                 <p>
-                  {num(irCounts.operations)} operaciones,{" "}
-                  {num(irCounts.generated)} enteras
+                  {num(irCounts.operations)} operations,{" "}
+                  {num(irCounts.generated)} complete
                 </p>
                 <p className="text-muted">
-                  {num(irCounts.tests)} casos de prueba
+                  {num(irCounts.tests)} test cases
                 </p>
               </>
             ) : (
@@ -191,33 +190,33 @@ export function ModuleIrCard({
                   data.problems.length > 0 ? "text-danger" : "text-muted"
                 }
               >
-                {data.problems.length > 0 ? "No pasa los tipos" : "—"}
+                {data.problems.length > 0 ? "Fails type checking" : "—"}
               </p>
             )}
           </Stage>
           <Arrow />
           <Stage
-            title="Código"
+            title="Code"
             empty={
               arr(code.generated).length + arr(code.hand_written).length === 0
             }
           >
             {code.from_ir === false && arr(code.hand_written).length > 0 ? (
               <>
-                <p>{arr(code.hand_written).length} ficheros escritos</p>
+                <p>{arr(code.hand_written).length} files written</p>
                 <p className="text-muted">
-                  Un frontend no sale de la IR: lo escriben los programadores.
+                  A frontend does not come from the IR: the coders write it.
                 </p>
               </>
             ) : arr(code.generated).length > 0 ? (
               <>
-                <p>{arr(code.generated).length} ficheros generados</p>
+                <p>{arr(code.generated).length} files generated</p>
                 <p className="text-muted">
-                  {arr(code.hand_written).length} escritos a mano
+                  {arr(code.hand_written).length} hand-written
                 </p>
               </>
             ) : (
-              <p className="text-muted">Sin generar.</p>
+              <p className="text-muted">Not generated.</p>
             )}
           </Stage>
         </div>
@@ -238,7 +237,7 @@ export function ModuleIrCard({
 
       {ir && (
         <>
-          <Section title="Tipos" count={arr(ir.types).length}>
+          <Section title="Types" count={arr(ir.types).length}>
             <ul className="space-y-1 text-sm">
               {arr(ir.types).map((t) => {
                 const o = obj(t);
@@ -265,7 +264,7 @@ export function ModuleIrCard({
             </ul>
           </Section>
 
-          <Section title="Operaciones" count={arr(ir.operations).length}>
+          <Section title="Operations" count={arr(ir.operations).length}>
             <ul className="space-y-3 text-sm">
               {arr(ir.operations).map((op) => {
                 const o = obj(op);
@@ -289,16 +288,16 @@ export function ModuleIrCard({
                         className={`ml-2 rounded px-1.5 py-0.5 text-xs ${o.generated ? "bg-ok/15 text-ok" : flow ? "bg-primary/15 text-link" : "bg-elevated text-muted"}`}
                       >
                         {o.generated
-                          ? "código entero desde la IR"
+                          ? "full code from the IR"
                           : flow
-                            ? "con pasos call"
-                            : "sin flujo: a mano"}
+                            ? "with call steps"
+                            : "no flow: by hand"}
                       </span>
                       <Origin origin={o.origin} />
                     </p>
                     {arr(o.errors).length > 0 && (
                       <p className="text-xs text-muted">
-                        errores:{" "}
+                        errors:{" "}
                         {arr(o.errors)
                           .map(
                             (e) =>
@@ -320,7 +319,7 @@ export function ModuleIrCard({
             </ul>
           </Section>
 
-          <Section title="Reglas" count={arr(ir.rules).length}>
+          <Section title="Rules" count={arr(ir.rules).length}>
             <ul className="space-y-2 text-sm">
               {arr(ir.rules).map((r) => {
                 const o = obj(r);
@@ -344,7 +343,7 @@ export function ModuleIrCard({
             </ul>
           </Section>
 
-          <Section title="Decisiones" count={arr(ir.decisions).length}>
+          <Section title="Decisions" count={arr(ir.decisions).length}>
             <ul className="space-y-2 text-sm">
               {arr(ir.decisions).map((d) => {
                 const o = obj(d);
@@ -353,7 +352,7 @@ export function ModuleIrCard({
                     <span className="font-mono font-semibold">{str(o.id)}</span>{" "}
                     {str(o.name)}
                     <span className="ml-2 text-xs text-muted">
-                      {str(o.hit_policy)} · {num(o.rows)} filas
+                      {str(o.hit_policy)} · {num(o.rows)} rows
                     </span>
                     <Origin origin={o.origin} />
                     <p className="font-mono text-xs text-muted">
@@ -368,7 +367,7 @@ export function ModuleIrCard({
             </ul>
           </Section>
 
-          <Section title="Errores de negocio" count={arr(ir.errors).length}>
+          <Section title="Business errors" count={arr(ir.errors).length}>
             <ul className="space-y-1 text-sm">
               {arr(ir.errors).map((e) => {
                 const o = obj(e);

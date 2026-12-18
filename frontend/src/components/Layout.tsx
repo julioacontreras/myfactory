@@ -1,4 +1,4 @@
-// Barra lateral con las páginas del proyecto y el selector de módulo.
+// Sidebar with the project pages and the module selector.
 import { useCallback, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useParams } from "react-router";
 
@@ -22,11 +22,11 @@ const PAGES = [
 export type ProjectContext = {
   project: Project;
   reload: () => Promise<void>;
-  /** Módulos del proyecto, por orden de creación. */
+  /** Project modules, in creation order. */
   modules: Module[];
-  /** Si la lista de módulos ya se ha cargado al menos una vez. */
+  /** Whether the module list has been loaded at least once. */
   modulesLoaded: boolean;
-  /** Módulo elegido en el selector (null si el proyecto no tiene módulos). */
+  /** Module chosen in the selector (null if the project has no modules). */
   module: Module | null;
   selectModule: (id: string) => void;
   reloadModules: () => Promise<Module[]>;
@@ -79,13 +79,13 @@ export function Layout() {
     [projectId],
   );
 
-  // Si el elegido ya no existe, el primero.
+  // If the chosen one no longer exists, the first one.
   const module = modules.find((m) => m.id === moduleId) ?? modules[0] ?? null;
 
   return (
     <div className="flex min-h-screen">
       <aside className="flex w-60 shrink-0 flex-col border-r border-line/60 bg-bg">
-        <Link to="/" className="px-5 py-5" aria-label="MyFactory: proyectos">
+        <Link to="/" className="px-5 py-5" aria-label="MyFactory: projects">
           <Logo />
         </Link>
         <div className="border-y border-line/60 px-5 py-3">
@@ -94,13 +94,13 @@ export function Layout() {
         </div>
         <div className="border-b border-line/60 px-5 py-3">
           <label htmlFor="module-select" className="mb-1 block text-xs text-muted">
-            Módulo
+            Module
           </label>
           {modules.length === 0 ? (
             <p className="text-xs text-muted/80">
-              Sin módulos.{" "}
+              No modules.{" "}
               <Link to="code/modules" className="text-link hover:underline">
-                Crear uno
+                Create one
               </Link>
             </p>
           ) : (

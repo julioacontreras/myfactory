@@ -1,5 +1,5 @@
-// Pasos de un proyecto: historial inicial y progreso en vivo por SSE.
-// EventSource reconecta solo y envía Last-Event-ID, así no se pierden pasos.
+// A project's steps: initial history and live progress over SSE.
+// EventSource reconnects on its own and sends Last-Event-ID, so no steps are lost.
 import { useCallback, useEffect, useState } from "react";
 
 import { api, type Step } from "../api/client";

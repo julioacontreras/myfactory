@@ -1,4 +1,4 @@
-// Piezas de interfaz comunes.
+// Shared UI pieces.
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 export function Button({

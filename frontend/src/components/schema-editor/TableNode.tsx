@@ -1,6 +1,6 @@
-// Una tabla en el lienzo del editor: cabecera, una fila por columna con un
-// conector a cada lado (izquierda: le llegan FKs; derecha: salen) y, al pie,
-// sus índices.
+// A table on the editor canvas: header, one row per column with a handle on
+// each side (left: incoming FKs; right: outgoing) and, at the bottom, its
+// indexes.
 import { createContext, memo, useContext } from "react";
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 
@@ -18,7 +18,7 @@ import type { Selection } from "./selection";
 
 export type TableFlowNode = Node<TableNodeData, "table">;
 
-/** Lo que el nodo necesita del editor. */
+/** What the node needs from the editor. */
 export const EditorContext = createContext<{
   selection: Selection;
   select: (s: Selection) => void;
@@ -124,7 +124,7 @@ function TableNodeView({ id, data, selected }: NodeProps<TableFlowNode>) {
                 }`}
               >
                 <span className="text-warn">⚡</span>
-                <span className="truncate text-muted">{ix.name ?? "índice"}</span>
+                <span className="truncate text-muted">{ix.name ?? "index"}</span>
                 <span className="ml-auto truncate font-mono text-fg/80">
                   ({ix.columns.map((c) => (isDesc(c) ? `${indexColumn(c)}↓` : c)).join(", ")})
                 </span>

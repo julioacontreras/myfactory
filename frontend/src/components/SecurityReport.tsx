@@ -1,4 +1,4 @@
-// Seguridad (Trivy) y borrador de plan de un análisis.
+// Security (Trivy) and draft plan of an analysis.
 import { useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -22,16 +22,16 @@ export function SecuritySection({ security }: { security?: Security }) {
   const [all, setAll] = useState(false);
   if (!security) {
     return (
-      <Card title="Seguridad">
-        <p className="text-sm text-muted">Este análisis es anterior al escaneo de vulnerabilidades. Analiza de nuevo.</p>
+      <Card title="Security">
+        <p className="text-sm text-muted">This analysis predates vulnerability scanning. Analyze again.</p>
       </Card>
     );
   }
   if (!security.available) {
     return (
-      <Card title="Seguridad">
+      <Card title="Security">
         <p className="rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
-          No se pudo analizar la seguridad: {security.error}
+          Security could not be analyzed: {security.error}
         </p>
       </Card>
     );
@@ -40,8 +40,8 @@ export function SecuritySection({ security }: { security?: Security }) {
   const vulns = all ? security.vulnerabilities : security.vulnerabilities.slice(0, 12);
   return (
     <Card
-      title={`Seguridad (${total})`}
-      actions={<span className="text-xs text-muted">Trivy · dependencias, secretos y configuración</span>}
+      title={`Security (${total})`}
+      actions={<span className="text-xs text-muted">Trivy · dependencies, secrets and configuration</span>}
     >
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {SEVERITIES.slice(0, 4).map((s) => (
@@ -51,12 +51,12 @@ export function SecuritySection({ security }: { security?: Security }) {
           </div>
         ))}
       </div>
-      {total === 0 && <p className="mt-4 text-sm text-ok">Sin vulnerabilidades, secretos ni errores de configuración conocidos.</p>}
+      {total === 0 && <p className="mt-4 text-sm text-ok">No known vulnerabilities, secrets or misconfigurations.</p>}
 
       {security.secret_count > 0 && (
         <div className="mt-5">
-          <h3 className="mb-1 text-sm font-semibold">Secretos en el código ({security.secret_count})</h3>
-          <p className="mb-2 text-xs text-muted">Hay que darlos por expuestos: rotarlos y sacarlos del código. No se guarda su valor.</p>
+          <h3 className="mb-1 text-sm font-semibold">Secrets in the code ({security.secret_count})</h3>
+          <p className="mb-2 text-xs text-muted">Treat them as exposed: rotate them and remove them from the code. Their values are not stored.</p>
           <ul className="space-y-1">
             {security.secrets.map((s, i) => (
               <li key={i} className="flex flex-wrap items-center gap-2 text-sm">
@@ -69,15 +69,15 @@ export function SecuritySection({ security }: { security?: Security }) {
 
       {security.vulnerability_count > 0 && (
         <div className="mt-5">
-          <h3 className="mb-2 text-sm font-semibold">Dependencias con vulnerabilidades ({security.vulnerability_count})</h3>
+          <h3 className="mb-2 text-sm font-semibold">Vulnerable dependencies ({security.vulnerability_count})</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="text-xs text-muted">
                 <tr>
-                  <th className="py-1.5 pr-4 font-medium">Gravedad</th>
-                  <th className="py-1.5 pr-4 font-medium">Paquete</th>
-                  <th className="py-1.5 pr-4 font-medium">Corregida en</th>
-                  <th className="py-1.5 font-medium">Vulnerabilidad</th>
+                  <th className="py-1.5 pr-4 font-medium">Severity</th>
+                  <th className="py-1.5 pr-4 font-medium">Package</th>
+                  <th className="py-1.5 pr-4 font-medium">Fixed in</th>
+                  <th className="py-1.5 font-medium">Vulnerability</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line/60">
@@ -107,7 +107,7 @@ export function SecuritySection({ security }: { security?: Security }) {
           </div>
           {security.vulnerabilities.length > 12 && (
             <button onClick={() => setAll(!all)} className="mt-2 text-xs text-link hover:underline">
-              {all ? "Ver menos" : `Ver las ${security.vulnerabilities.length}`}
+              {all ? "Show less" : `Show all ${security.vulnerabilities.length}`}
             </button>
           )}
         </div>
@@ -115,7 +115,7 @@ export function SecuritySection({ security }: { security?: Security }) {
 
       {security.misconfiguration_count > 0 && (
         <div className="mt-5">
-          <h3 className="mb-2 text-sm font-semibold">Configuración ({security.misconfiguration_count})</h3>
+          <h3 className="mb-2 text-sm font-semibold">Configuration ({security.misconfiguration_count})</h3>
           <ul className="space-y-2">
             {security.misconfigurations.slice(0, 20).map((m, i) => (
               <li key={i} className="text-sm">
@@ -147,13 +147,13 @@ export function PlanSection({ markdown, onUse }: { markdown?: string; onUse: () 
   };
   return (
     <Card
-      title="Borrador de plan"
+      title="Draft plan"
       actions={
         <div className="flex items-center gap-3">
-          {state === "saved" && <span className="text-xs text-ok">Guardado como plan del proyecto</span>}
+          {state === "saved" && <span className="text-xs text-ok">Saved as the project plan</span>}
           {!["idle", "saving", "saved"].includes(state) && <span className="text-xs text-danger">{state}</span>}
           <Button variant="secondary" onClick={use} disabled={state === "saving"}>
-            Usar como plan
+            Use as plan
           </Button>
         </div>
       }

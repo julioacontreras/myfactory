@@ -1,5 +1,5 @@
-// Panel lateral del editor: los detalles de lo seleccionado (tabla, columna,
-// FK, índice o enum) y los cambios que no se hacen en el lienzo.
+// Editor side panel: the details of the selection (table, column, FK, index
+// or enum) and the changes that are not made on the canvas.
 import { useEffect, useState, type ReactNode } from "react";
 
 import type { Column, ForeignKey, Index, Schema, Table } from "../../lib/dbschema";
@@ -20,13 +20,13 @@ type Props = {
   schema: Schema;
   selection: Selection;
   select: (s: Selection) => void;
-  /** Aplica una operación; devuelve el error o null. */
+  /** Applies an operation; returns the error or null. */
   run: (op: Op) => string | null;
-  /** Tipos que se proponen para las columnas (los de un servicio son menos, y con listas). */
+  /** Types offered for columns (a service has fewer, plus lists). */
   types?: readonly string[];
 };
 
-/** Un campo de texto que se aplica al salir o con Enter (Escape lo deshace). */
+/** A text field applied on blur or Enter (Escape reverts it). */
 function Field({
   value,
   onCommit,
@@ -97,7 +97,7 @@ function Section({ title, children, actions }: { title: string; children: ReactN
 
 const small = "min-h-7 px-2 text-xs";
 
-/** Elegir varias columnas de una tabla, en orden. */
+/** Pick several columns of a table, in order. */
 function ColumnPicker({
   table,
   value,
@@ -107,7 +107,7 @@ function ColumnPicker({
   table: Table;
   value: string[];
   onChange: (cols: string[]) => void;
-  /** Con orden ascendente/descendente (índices). */
+  /** With ascending/descending order (indexes). */
   ordered?: boolean;
 }) {
   const plain = value.map(indexColumn);
@@ -129,7 +129,7 @@ function ColumnPicker({
             <button
               type="button"
               className="rounded px-1 text-muted hover:text-fg"
-              title="Orden"
+              title="Order"
               onClick={() =>
                 onChange(value.map((x, k) => (k === i ? (isDesc(x) ? indexColumn(x) : `${indexColumn(x)} DESC`) : x)))
               }
@@ -158,7 +158,7 @@ function ColumnPicker({
           value=""
           onChange={(e) => e.target.value && onChange([...value, e.target.value])}
         >
-          <option value="">+ añadir columna…</option>
+          <option value="">+ add column…</option>
           {free.map((c) => (
             <option key={c} value={c}>
               {c}
@@ -179,7 +179,7 @@ export function Inspector({ schema, selection, select, run, types = COMMON_TYPES
     return e === null;
   };
   const enums = schema.enums ?? [];
-  // En un servicio un enum también puede ser una lista de valores.
+  // In a service an enum can also be a list of values.
   const lists = types !== COMMON_TYPES;
   const enumTypes = enums.flatMap((e) => (lists ? [enumId(e), `${enumId(e)}[]`] : [enumId(e)]));
   const typeList = (
@@ -197,14 +197,14 @@ export function Inspector({ schema, selection, select, run, types = COMMON_TYPES
   if (!selection) {
     body = (
       <div className="space-y-3 text-sm text-muted">
-        <p>Selecciona una tabla, una columna, una FK (un cable) o un índice para editarlo.</p>
+        <p>Select a table, a column, an FK (a wire) or an index to edit it.</p>
         <ul className="list-disc space-y-1 pl-5 text-xs">
-          <li>Arrastra desde el conector de una columna hasta el de otra para crear una FK.</li>
-          <li>Doble clic en el lienzo vacío: tabla nueva.</li>
-          <li>Supr: borra lo seleccionado. ⌘Z / ⇧⌘Z: deshacer y rehacer.</li>
+          <li>Drag from one column's handle to another's to create an FK.</li>
+          <li>Double-click on the empty canvas: new table.</li>
+          <li>Delete: removes the selection. ⌘Z / ⇧⌘Z: undo and redo.</li>
         </ul>
         <p className="text-xs">
-          {schema.tables.length} tablas · {enums.length} enums
+          {schema.tables.length} tables · {enums.length} enums
         </p>
         <Button variant="secondary" className={small} onClick={() => select({ kind: "enums" })}>
           Enums…
@@ -214,7 +214,7 @@ export function Inspector({ schema, selection, select, run, types = COMMON_TYPES
   } else if (selection.kind === "enums" || selection.kind === "enum") {
     body = <EnumsPanel schema={schema} selection={selection} select={select} exec={exec} />;
   } else if (!table) {
-    body = <p className="text-sm text-muted">Ya no existe.</p>;
+    body = <p className="text-sm text-muted">No longer exists.</p>;
   } else if (selection.kind === "table") {
     body = <TablePanel schema={schema} table={table} select={select} exec={exec} />;
   } else if (selection.kind === "column") {
@@ -222,21 +222,21 @@ export function Inspector({ schema, selection, select, run, types = COMMON_TYPES
     body = c ? (
       <ColumnPanel table={table} column={c} select={select} exec={exec} />
     ) : (
-      <p className="text-sm text-muted">Ya no existe.</p>
+      <p className="text-sm text-muted">No longer exists.</p>
     );
   } else if (selection.kind === "fk") {
     const fk = table.foreign_keys?.[selection.fk];
     body = fk ? (
       <FkPanel schema={schema} table={table} fk={fk} at={selection.fk} select={select} exec={exec} />
     ) : (
-      <p className="text-sm text-muted">Ya no existe.</p>
+      <p className="text-sm text-muted">No longer exists.</p>
     );
   } else {
     const ix = table.indexes?.[selection.at];
     body = ix ? (
       <IndexPanel table={table} index={ix} at={selection.at} select={select} exec={exec} />
     ) : (
-      <p className="text-sm text-muted">Ya no existe.</p>
+      <p className="text-sm text-muted">No longer exists.</p>
     );
   }
 
@@ -261,16 +261,16 @@ function TablePanel({ schema, table, select, exec }: PanelProps & { schema: Sche
   );
   return (
     <div className="space-y-3">
-      <h3 className="text-sm font-semibold">Tabla</h3>
+      <h3 className="text-sm font-semibold">Table</h3>
       <div className="grid grid-cols-3 gap-2">
-        <Row label="Esquema">
+        <Row label="Schema">
           <Field
             value={table.schema}
             onCommit={(v) => exec({ kind: "renameTable", table: id, name: table.name, schema: v }) && select({ kind: "table", table: `${v}.${table.name}` })}
           />
         </Row>
         <div className="col-span-2">
-          <Row label="Nombre">
+          <Row label="Name">
             <Field
               value={table.name}
               onCommit={(v) =>
@@ -281,11 +281,11 @@ function TablePanel({ schema, table, select, exec }: PanelProps & { schema: Sche
           </Row>
         </div>
       </div>
-      <Row label="Comentario">
+      <Row label="Comment">
         <Field value={table.comment ?? ""} multiline onCommit={(v) => exec({ kind: "setTableComment", table: id, comment: v })} />
       </Row>
 
-      <Section title={`Columnas (${table.columns.length})`}>
+      <Section title={`Columns (${table.columns.length})`}>
         <ul className="space-y-0.5 text-xs">
           {table.columns.map((c) => (
             <li key={c.name}>
@@ -310,14 +310,14 @@ function TablePanel({ schema, table, select, exec }: PanelProps & { schema: Sche
             }
           }}
         >
-          <input className={`${inputClass} flex-1 text-xs`} placeholder="columna nueva" value={newCol} onChange={(e) => setNewCol(e.target.value)} />
+          <input className={`${inputClass} flex-1 text-xs`} placeholder="new column" value={newCol} onChange={(e) => setNewCol(e.target.value)} />
           <Button variant="secondary" className={small} disabled={!newCol.trim()}>
-            + Columna
+            + Column
           </Button>
         </form>
       </Section>
 
-      <Section title="Clave primaria">
+      <Section title="Primary key">
         <ColumnPicker
           table={table}
           value={table.primary_key ?? []}
@@ -341,7 +341,7 @@ function TablePanel({ schema, table, select, exec }: PanelProps & { schema: Sche
             className={small}
             onClick={() => exec({ kind: "addUnique", table: id, columns: unique }) && setUnique([])}
           >
-            Añadir UNIQUE ({unique.join(", ")})
+            Add UNIQUE ({unique.join(", ")})
           </Button>
         )}
       </Section>
@@ -370,7 +370,7 @@ function TablePanel({ schema, table, select, exec }: PanelProps & { schema: Sche
       </Section>
 
       <Section
-        title="Índices"
+        title="Indexes"
         actions={
           <Button
             variant="secondary"
@@ -381,13 +381,13 @@ function TablePanel({ schema, table, select, exec }: PanelProps & { schema: Sche
                 select({ kind: "index", table: id, at: table.indexes?.length ?? 0 });
             }}
           >
-            + Índice
+            + Index
           </Button>
         }
       >
         {(table.indexes ?? []).map((ix, i) => (
           <button key={i} type="button" className="block w-full rounded px-1 py-0.5 text-left text-xs hover:bg-elevated" onClick={() => select({ kind: "index", table: id, at: i })}>
-            ⚡ {ix.name ?? "índice"} <span className="font-mono text-muted">({ix.columns.join(", ")})</span>
+            ⚡ {ix.name ?? "index"} <span className="font-mono text-muted">({ix.columns.join(", ")})</span>
           </button>
         ))}
       </Section>
@@ -400,10 +400,10 @@ function TablePanel({ schema, table, select, exec }: PanelProps & { schema: Sche
         ))}
         {incoming.length > 0 && (
           <p className="text-xs text-muted">
-            Apuntan aquí: {incoming.map((x) => `${tableId(x.t)} (${x.fk.columns.join(", ")})`).join(", ")}
+            Referenced by: {incoming.map((x) => `${tableId(x.t)} (${x.fk.columns.join(", ")})`).join(", ")}
           </p>
         )}
-        {!table.foreign_keys?.length && <p className="text-xs text-muted">Arrastra de una columna a otra para crear una.</p>}
+        {!table.foreign_keys?.length && <p className="text-xs text-muted">Drag from one column to another to create one.</p>}
       </Section>
 
       <div className="border-t border-line/60 pt-3">
@@ -411,11 +411,11 @@ function TablePanel({ schema, table, select, exec }: PanelProps & { schema: Sche
           variant="danger"
           className={small}
           onClick={() => {
-            const extra = incoming.length ? ` y las ${incoming.length} FK que apuntan a ella` : "";
-            if (window.confirm(`¿Borrar la tabla ${id}${extra}?`) && exec({ kind: "dropTable", table: id })) select(null);
+            const extra = incoming.length ? ` and the ${incoming.length} FK${incoming.length === 1 ? "" : "s"} pointing to it` : "";
+            if (window.confirm(`Delete table ${id}${extra}?`) && exec({ kind: "dropTable", table: id })) select(null);
           }}
         >
-          Borrar tabla
+          Delete table
         </Button>
       </div>
     </div>
@@ -429,22 +429,22 @@ function ColumnPanel({ table, column, select, exec }: PanelProps & { table: Tabl
   return (
     <div className="space-y-3">
       <h3 className="text-sm font-semibold">
-        Columna de{" "}
+        Column of{" "}
         <button type="button" className="text-link hover:underline" onClick={() => select({ kind: "table", table: id })}>
           {id}
         </button>
       </h3>
-      <Row label="Nombre">
+      <Row label="Name">
         <Field
           value={column.name}
           onCommit={(v) => exec({ kind: "renameColumn", table: id, column: column.name, name: v }) && select({ kind: "column", table: id, column: v })}
         />
       </Row>
-      <Row label="Tipo">
+      <Row label="Type">
         <Field mono list="schema-editor-types" value={column.type} onCommit={(v) => patch({ type: v })} />
       </Row>
       <Row label="Default">
-        <Field mono placeholder="sin default" value={column.default ?? ""} onCommit={(v) => patch({ default: v })} />
+        <Field mono placeholder="no default" value={column.default ?? ""} onCommit={(v) => patch({ default: v })} />
       </Row>
       <div className="flex flex-wrap gap-4 text-sm">
         <label className="flex items-center gap-2">
@@ -465,25 +465,25 @@ function ColumnPanel({ table, column, select, exec }: PanelProps & { table: Tabl
               })
             }
           />
-          Clave primaria
+          Primary key
         </label>
       </div>
-      <Row label="Comentario">
+      <Row label="Comment">
         <Field multiline value={column.comment ?? ""} onCommit={(v) => patch({ comment: v })} />
       </Row>
       <div className="flex flex-wrap gap-2 border-t border-line/60 pt-3">
         <Button variant="secondary" className={small} onClick={() => exec({ kind: "moveColumn", table: id, column: column.name, delta: -1 })}>
-          ▲ Subir
+          ▲ Move up
         </Button>
         <Button variant="secondary" className={small} onClick={() => exec({ kind: "moveColumn", table: id, column: column.name, delta: 1 })}>
-          ▼ Bajar
+          ▼ Move down
         </Button>
         <Button
           variant="danger"
           className={small}
           onClick={() => exec({ kind: "dropColumn", table: id, column: column.name }) && select({ kind: "table", table: id })}
         >
-          Borrar columna
+          Delete column
         </Button>
       </div>
     </div>
@@ -504,18 +504,18 @@ function FkPanel({
   return (
     <div className="space-y-3">
       <h3 className="text-sm font-semibold">
-        Foreign key de{" "}
+        Foreign key of{" "}
         <button type="button" className="text-link hover:underline" onClick={() => select({ kind: "table", table: id })}>
           {id}
         </button>
       </h3>
-      <Row label="Nombre (opcional)">
+      <Row label="Name (optional)">
         <Field value={fk.name ?? ""} placeholder={`${table.name}_${fk.columns.join("_")}_fkey`} onCommit={(v) => update({ name: v })} />
       </Row>
-      <Section title="Columnas">
+      <Section title="Columns">
         <ColumnPicker table={table} value={fk.columns} onChange={(cols) => update({ columns: cols })} />
       </Section>
-      <Row label="Apunta a">
+      <Row label="Points to">
         <select
           className={`${inputClass} w-full`}
           value={fk.ref_table}
@@ -529,7 +529,7 @@ function FkPanel({
         </select>
       </Row>
       {target && (
-        <Section title={fk.ref_columns?.length ? "Columnas destino" : "Columnas destino (su clave primaria)"}>
+        <Section title={fk.ref_columns?.length ? "Target columns" : "Target columns (its primary key)"}>
           <ColumnPicker table={target} value={refColumns(schema, fk)} onChange={(cols) => update({ ref_columns: cols })} />
         </Section>
       )}
@@ -544,7 +544,7 @@ function FkPanel({
       </Row>
       <div className="border-t border-line/60 pt-3">
         <Button variant="danger" className={small} onClick={() => exec({ kind: "dropFk", table: id, index: at }) && select({ kind: "table", table: id })}>
-          Borrar FK
+          Delete FK
         </Button>
       </div>
     </div>
@@ -557,24 +557,24 @@ function IndexPanel({ table, index, at, select, exec }: PanelProps & { table: Ta
   return (
     <div className="space-y-3">
       <h3 className="text-sm font-semibold">
-        Índice de{" "}
+        Index of{" "}
         <button type="button" className="text-link hover:underline" onClick={() => select({ kind: "table", table: id })}>
           {id}
         </button>
       </h3>
-      <Row label="Nombre">
+      <Row label="Name">
         <Field value={index.name ?? ""} onCommit={(v) => update({ name: v.trim() || undefined })} />
       </Row>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={!!index.unique} onChange={(e) => update({ unique: e.target.checked })} />
-        Único
+        Unique
       </label>
-      <Section title="Columnas, en orden">
+      <Section title="Columns, in order">
         <ColumnPicker ordered table={table} value={index.columns} onChange={(cols) => update({ columns: cols })} />
       </Section>
       <div className="border-t border-line/60 pt-3">
         <Button variant="danger" className={small} onClick={() => exec({ kind: "dropIndex", table: id, at }) && select({ kind: "table", table: id })}>
-          Borrar índice
+          Delete index
         </Button>
       </div>
     </div>
@@ -605,20 +605,20 @@ function EnumsPanel({ schema, selection, select, exec }: PanelProps & { schema: 
         className="flex gap-1"
         onSubmit={(e) => {
           e.preventDefault();
-          if (exec({ kind: "addEnum", name: name.trim(), values: ["valor"] })) {
+          if (exec({ kind: "addEnum", name: name.trim(), values: ["value"] })) {
             select({ kind: "enum", id: `public.${name.trim()}` });
             setName("");
           }
         }}
       >
-        <input className={`${inputClass} flex-1 text-xs`} placeholder="enum nuevo" value={name} onChange={(e) => setName(e.target.value)} />
+        <input className={`${inputClass} flex-1 text-xs`} placeholder="new enum" value={name} onChange={(e) => setName(e.target.value)} />
         <Button variant="secondary" className={small} disabled={!name.trim()}>
           + Enum
         </Button>
       </form>
       {current && (
         <Section title={enumId(current)}>
-          <Row label="Nombre">
+          <Row label="Name">
             <Field
               value={current.name}
               onCommit={(v) =>
@@ -626,7 +626,7 @@ function EnumsPanel({ schema, selection, select, exec }: PanelProps & { schema: 
               }
             />
           </Row>
-          <Row label="Valores (uno por línea)">
+          <Row label="Values (one per line)">
             <Field
               multiline
               mono
@@ -641,10 +641,10 @@ function EnumsPanel({ schema, selection, select, exec }: PanelProps & { schema: 
             />
           </Row>
           <p className="text-xs text-muted">
-            PostgreSQL no puede quitar valores de un enum: la migración lo avisa.
+            PostgreSQL cannot remove values from an enum: the migration warns about it.
           </p>
           <Button variant="danger" className={small} onClick={() => exec({ kind: "dropEnum", enum: enumId(current) }) && select({ kind: "enums" })}>
-            Borrar enum
+            Delete enum
           </Button>
         </Section>
       )}

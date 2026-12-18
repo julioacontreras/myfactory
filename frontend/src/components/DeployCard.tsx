@@ -1,8 +1,8 @@
-// Despliegue en el servidor del proyecto (una EC2 con Docker Compose) por SSH.
-// Cada módulo se despliega por separado: su compose (con su base de datos),
-// sus releases y su vuelta atrás. Muestra qué valores del servidor faltan y,
-// por módulo, el botón Publish, el progreso y el último despliegue con su
-// registro.
+// Deployment to the project's server (an EC2 with Docker Compose) over SSH.
+// Each module is deployed separately: its compose (with its database),
+// its releases and its rollback. Shows which server values are missing and,
+// per module, the Publish button, the progress and the last deployment with its
+// log.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 
@@ -18,13 +18,13 @@ import { Button, Card, ErrorText } from "./ui";
 
 const ACTIVE = new Set(["queued", "running"]);
 const STATUS: Record<string, { label: string; style: string }> = {
-  queued: { label: "En cola", style: "bg-elevated text-muted" },
-  running: { label: "Desplegando", style: "bg-violet/20 text-[#c4a1ff]" },
-  succeeded: { label: "Desplegado", style: "bg-ok/15 text-ok" },
-  failed: { label: "Falló", style: "bg-danger/15 text-danger" },
+  queued: { label: "Queued", style: "bg-elevated text-muted" },
+  running: { label: "Deploying", style: "bg-violet/20 text-[#c4a1ff]" },
+  succeeded: { label: "Deployed", style: "bg-ok/15 text-ok" },
+  failed: { label: "Failed", style: "bg-danger/15 text-danger" },
 };
 
-/** Valores que usa el despliegue: nombre, si es obligatorio, si debe ser secreto y qué es. */
+/** Values used by the deployment: name, whether it is required, whether it must be secret and what it is. */
 export const DEPLOY_VALUES: {
   name: string;
   required: boolean;
@@ -35,53 +35,53 @@ export const DEPLOY_VALUES: {
     name: "DEPLOY_HOST",
     required: true,
     secret: false,
-    help: "IP o nombre público de la EC2",
+    help: "public IP or name of the EC2",
   },
   {
     name: "DEPLOY_SSH_KEY",
     required: true,
     secret: true,
-    help: "clave privada de SSH (secreto)",
+    help: "SSH private key (secret)",
   },
   {
     name: "DEPLOY_HOST_KEY",
     required: true,
     secret: false,
-    help: "salida de ssh-keyscan <servidor>: verifica que te conectas a tu EC2",
+    help: "output of ssh-keyscan <server>: verifies that you connect to your EC2",
   },
   {
     name: "DEPLOY_USER",
     required: false,
     secret: false,
-    help: "usuario (por defecto ubuntu)",
+    help: "user (default ubuntu)",
   },
   {
     name: "DEPLOY_PORT",
     required: false,
     secret: false,
-    help: "puerto de SSH (por defecto 22)",
+    help: "SSH port (default 22)",
   },
   {
     name: "DEPLOY_PATH",
     required: false,
     secret: false,
-    help: "carpeta en el servidor (por defecto myfactory/<proyecto>)",
+    help: "folder on the server (default myfactory/<project>)",
   },
   {
     name: "DEPLOY_DOMAIN",
     required: false,
     secret: false,
-    help: "dominio público (pruebas.ejemplo.com): HTTPS con Let's Encrypt en 80/443",
+    help: "public domain (test.example.com): HTTPS with Let's Encrypt on 80/443",
   },
   {
     name: "DEPLOY_BASIC_AUTH",
     required: false,
     secret: true,
-    help: "usuario:contraseña que pide el dominio (secreto)",
+    help: "user:password the domain asks for (secret)",
   },
 ];
 
-/** Dirección pública de la aplicación: el dominio con HTTPS o el puerto 8080. */
+/** Public address of the application: the domain with HTTPS or port 8080. */
 export function publicUrl(
   domain: string | undefined,
   host: string | undefined,
@@ -91,19 +91,19 @@ export function publicUrl(
   return undefined;
 }
 
-/** Release activa en el servidor: la del último despliegue que terminó bien
- *  (también si fue una vuelta atrás). `deploys` va del más reciente al más antiguo. */
+/** Active release on the server: the one from the last deployment that succeeded
+ *  (also if it was a rollback). `deploys` goes from newest to oldest. */
 export function currentRelease(deploys: Deploy[]): string {
   return deploys.find((d) => d.status === "succeeded")?.release ?? "";
 }
 
-/** Problema de un valor de despliegue ("" si está bien). */
+/** Problem with a deployment value ("" if it is fine). */
 export function deployValueProblem(
   def: (typeof DEPLOY_VALUES)[number],
   v: Value | undefined,
 ): string {
-  if (!v) return def.required ? "falta" : "";
-  if (def.secret && !v.is_secret) return "debe ser secreto";
+  if (!v) return def.required ? "missing" : "";
+  if (def.secret && !v.is_secret) return "must be secret";
   return "";
 }
 
@@ -116,7 +116,7 @@ export function DeployCard({
   projectId: string;
   modules: Module[];
   steps: Step[];
-  /** Hay ficheros de despliegue generados. */
+  /** Deployment files have been generated. */
   canDeploy: boolean;
 }) {
   const [values, setValues] = useState<Value[]>([]);
@@ -136,14 +136,14 @@ export function DeployCard({
   const ready = problems.every((p) => !p.problem);
   const host = byName.get("DEPLOY_HOST")?.value ?? undefined;
   const url = publicUrl(byName.get("DEPLOY_DOMAIN")?.value ?? undefined, host);
-  // Cada "Desplegar todo" hace que los módulos vuelvan a leer su despliegue.
+  // Each "Deploy all" makes the modules reload their deployment.
   const [round, setRound] = useState(0);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [startingAll, setStartingAll] = useState(false);
   const deployAll = async () => {
     if (
       !confirm(
-        `¿Desplegar todos los módulos (commit actual de main) en ${host ?? "el servidor"}? Van uno detrás de otro: servicios, APIs y frontends.`,
+        `Deploy all modules (current main commit) to ${host ?? "the server"}? They go one after another: services, APIs and frontends.`,
       )
     )
       return;
@@ -160,22 +160,22 @@ export function DeployCard({
     }
   };
   const disabledReason = !canDeploy
-    ? "Genera primero los ficheros de despliegue"
+    ? "Generate the deployment files first"
     : !ready
-      ? "Faltan valores de despliegue en Settings"
+      ? "Deployment values are missing in Settings"
       : undefined;
 
   return (
-    <Card title="Desplegar en el servidor">
+    <Card title="Deploy to the server">
       <p className="text-sm text-muted">
-        Cada módulo se despliega por separado en una EC2 con Docker y el plugin
-        compose: sube el commit actual de main de ese módulo y lo arranca con{" "}
-        <span className="font-mono">docker compose up -d --build</span>, con su
-        propia base de datos si la tiene. Cada despliegue es una release nueva
-        del módulo; si falla, la anterior sigue activa. La pasarela publica los
-        frontends y las APIs en el puerto 8080 del servidor; con{" "}
-        <span className="font-mono">DEPLOY_DOMAIN</span>, en ese dominio con
-        HTTPS (y con usuario y contraseña si pones{" "}
+        Each module is deployed separately to an EC2 with Docker and the compose
+        plugin: it uploads that module's current main commit and starts it with{" "}
+        <span className="font-mono">docker compose up -d --build</span>, with its
+        own database if it has one. Each deployment is a new release of the
+        module; if it fails, the previous one stays active. The gateway publishes the
+        frontends and APIs on port 8080 of the server; with{" "}
+        <span className="font-mono">DEPLOY_DOMAIN</span>, on that domain with
+        HTTPS (and with user and password if you set{" "}
         <span className="font-mono">DEPLOY_BASIC_AUTH</span>).
       </p>
 
@@ -185,11 +185,11 @@ export function DeployCard({
           disabled={startingAll || modules.length === 0 || !!disabledReason}
           title={disabledReason}
         >
-          {startingAll ? "Encolando…" : "Desplegar todo"}
+          {startingAll ? "Queuing…" : "Deploy all"}
         </Button>
         {url && (
           <span className="text-sm text-muted">
-            La aplicación:{" "}
+            The application:{" "}
             <a
               href={url}
               target="_blank"
@@ -204,7 +204,7 @@ export function DeployCard({
       {skipped.length > 0 && (
         <ul className="mt-2 space-y-0.5 text-xs text-warn">
           {skipped.map((s) => (
-            <li key={s}>No se despliega {s}</li>
+            <li key={s}>Not deployed: {s}</li>
           ))}
         </ul>
       )}
@@ -224,27 +224,27 @@ export function DeployCard({
         ))}
       </ul>
       <p className="mt-3 text-xs text-muted">
-        Variables de entorno: cada módulo recibe las compartidas del proyecto
-        (destino <span className="font-mono">deploy</span>) y las suyas, en su
-        página (Variables de entorno), que mandan. La clave de su base de datos
-        es su variable <span className="font-mono">POSTGRES_PASSWORD</span>.
+        Environment variables: each module gets the project's shared ones
+        (target <span className="font-mono">deploy</span>) and its own, on its
+        page (Environment variables), which take precedence. Its database password
+        is its <span className="font-mono">POSTGRES_PASSWORD</span> variable.
       </p>
       {!ready && (
         <p className="mt-3 text-sm">
-          Añádelos en{" "}
+          Add them in{" "}
           <Link to="../settings" className="text-link hover:underline">
-            Settings → Valores del proyecto
+            Settings → Project values
           </Link>
-          . El usuario de SSH debe poder usar Docker (grupo docker), y el
-          security group debe abrir el puerto 22 a MyFactory y, a quien vaya a
-          usar la aplicación, el 8080 o, con dominio, el 80 y el 443 (y el DNS
-          del dominio debe apuntar a la EC2).
+          . The SSH user must be able to use Docker (docker group), and the
+          security group must open port 22 to MyFactory and, to whoever will
+          use the application, 8080 or, with a domain, 80 and 443 (and the
+          domain's DNS must point to the EC2).
         </p>
       )}
       <ErrorText error={error} />
 
       {modules.length === 0 ? (
-        <p className="mt-4 text-sm text-muted">Todavía no hay módulos.</p>
+        <p className="mt-4 text-sm text-muted">No modules yet.</p>
       ) : (
         <ul className="mt-4 divide-y divide-line/60 border-t border-line/60">
           {modules.map((m) => (
@@ -263,7 +263,7 @@ export function DeployCard({
   );
 }
 
-/** Despliegue de un módulo: Publish, progreso, último despliegue e historial. */
+/** Deployment of a module: Publish, progress, last deployment and history. */
 function ModuleDeploy({
   module,
   steps,
@@ -275,7 +275,7 @@ function ModuleDeploy({
   steps: Step[];
   host?: string;
   disabledReason?: string;
-  /** Cambia con cada "Desplegar todo": vuelve a leer su despliegue. */
+  /** Changes with each "Deploy all": reloads its deployment. */
   round: number;
 }) {
   const [deploys, setDeploys] = useState<Deploy[]>([]);
@@ -313,7 +313,7 @@ function ModuleDeploy({
   const publish = async () => {
     if (
       !confirm(
-        `¿Desplegar ${module.name} (commit actual de main) en ${host ?? "el servidor"}?`,
+        `Deploy ${module.name} (current main commit) to ${host ?? "the server"}?`,
       )
     )
       return;
@@ -327,7 +327,7 @@ function ModuleDeploy({
   const rollback = async (d: Deploy) => {
     if (
       !confirm(
-        `¿Volver ${module.name} a la release ${d.release} (commit ${shortCommit(d.commit)})? Se reconstruye y arranca con sus variables de entonces.`,
+        `Roll ${module.name} back to release ${d.release} (commit ${shortCommit(d.commit)})? It is rebuilt and started with the variables it had then.`,
       )
     )
       return;
@@ -353,7 +353,7 @@ function ModuleDeploy({
           )}
           {active && (
             <span className="ml-2 text-xs text-muted">
-              release activa <span className="font-mono">{active}</span>
+              active release <span className="font-mono">{active}</span>
             </span>
           )}
         </p>
@@ -362,14 +362,14 @@ function ModuleDeploy({
           disabled={running || !!disabledReason}
           title={disabledReason}
         >
-          {running ? "Desplegando…" : "Publish"}
+          {running ? "Deploying…" : "Publish"}
         </Button>
       </div>
       <ErrorText error={error} />
 
       {running && (
         <ol className="mt-3 space-y-1 text-sm">
-          {progress.length === 0 && <li className="text-muted">En cola…</li>}
+          {progress.length === 0 && <li className="text-muted">Queued…</li>}
           {progress.map((s, i) => {
             const current = i === progress.length - 1;
             return (
@@ -388,8 +388,8 @@ function ModuleDeploy({
         <div className="mt-3 rounded-lg border border-line p-4 text-sm">
           <p>
             {latest.status === "succeeded"
-              ? "Último despliegue"
-              : "Último intento"}
+              ? "Last deployment"
+              : "Last attempt"}
             : {formatDate(latest.finished_at ?? latest.created_at)}
             {latest.host && (
               <>
@@ -418,7 +418,7 @@ function ModuleDeploy({
           )}
           {latest.rollback_of && (
             <p className="mt-1 text-xs text-muted">
-              Vuelta a una release anterior.
+              Rollback to an earlier release.
             </p>
           )}
           {latest.env.length > 0 && (
@@ -431,7 +431,7 @@ function ModuleDeploy({
           )}
           {latest.status === "failed" && (
             <p className="mt-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-danger">
-              {latest.error || "El despliegue falló."}
+              {latest.error || "The deployment failed."}
             </p>
           )}
           {latest.warnings.length > 0 && (
@@ -449,7 +449,7 @@ function ModuleDeploy({
           {latest.log && (
             <details className="mt-2">
               <summary className="cursor-pointer text-xs text-link">
-                Ver el registro
+                Show the log
               </summary>
               <pre className="mt-2 max-h-96 overflow-auto rounded-lg border border-line bg-bg p-3 font-mono text-xs leading-relaxed text-fg/90">
                 {latest.log}
@@ -462,7 +462,7 @@ function ModuleDeploy({
       {deploys.length > 1 && (
         <details className="mt-3">
           <summary className="cursor-pointer text-sm text-link">
-            Historial de {module.name}
+            History of {module.name}
           </summary>
           <ul className="mt-2 divide-y divide-line/60 text-sm">
             {deploys.slice(0, 10).map((d) => {
@@ -488,11 +488,11 @@ function ModuleDeploy({
                       <span className="font-mono text-xs">{d.release}</span>
                     )}
                     {d.rollback_of && (
-                      <span className="text-xs text-muted">(vuelta atrás)</span>
+                      <span className="text-xs text-muted">(rollback)</span>
                     )}
                     {isActive && (
                       <span className="rounded bg-ok/15 px-1.5 py-0.5 text-xs font-medium text-ok">
-                        activa
+                        active
                       </span>
                     )}
                   </span>
@@ -502,7 +502,7 @@ function ModuleDeploy({
                       onClick={() => rollback(d)}
                       disabled={running}
                     >
-                      Volver a esta
+                      Roll back to this
                     </Button>
                   )}
                 </li>
@@ -510,8 +510,8 @@ function ModuleDeploy({
             })}
           </ul>
           <p className="mt-2 text-xs text-muted">
-            Solo se puede volver a las 5 últimas releases del módulo: las demás
-            se borran del servidor.
+            You can only roll back to the module's last 5 releases: the rest
+            are deleted from the server.
           </p>
         </details>
       )}

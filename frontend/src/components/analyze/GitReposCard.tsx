@@ -1,7 +1,7 @@
-// Repositorios git del proyecto: URL HTTPS, rama y, para uno privado, un
-// token de acceso (PAT). El token se guarda cifrado en myfactory-memory y no
-// vuelve: aquí solo se ve su principio y su final. Traer uno copia su rama
-// (sin historial) en legacy/<nombre>/, como un zip.
+// Project git repositories: HTTPS URL, branch and, for a private one, an
+// access token (PAT). The token is stored encrypted in myfactory-memory and never
+// comes back: only its start and end are shown here. Fetching one copies its branch
+// (without history) into legacy/<name>/, like a zip.
 import { useState } from "react";
 import { useOutletContext } from "react-router";
 
@@ -9,11 +9,11 @@ import { api, type GitRepo, type GitRepoIn, type Import } from "../../api/client
 import { formatDate, shortCommit } from "../../lib/format";
 import type { AnalyzeContext } from "../../pages/Analyze";
 import { Button, Card, ErrorText, inputClass } from "../ui";
-/** Nombre de importación: minúsculas, números y guiones; empieza por una letra. */
+/** Import name: lowercase letters, numbers and hyphens; starts with a letter. */
 export const IMPORT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const URL_OK = /^https:\/\/[^/@\s]+\/\S+$/;
 
-/** Nombre a partir de la URL: https://github.com/org/Mi_Repo.git → mi-repo. */
+/** Name from the URL: https://github.com/org/My_Repo.git → my-repo. */
 export function nameFromUrl(url: string): string {
   const last = url.trim().replace(/\/+$/, "").split("/").pop() ?? "";
   const slug = last
@@ -43,12 +43,12 @@ function Status({ r }: { r: GitRepo }) {
         {r.last_commit && (
           <>
             {" "}
-            · remoto <span className="font-mono">{shortCommit(r.last_commit)}</span>
+            · remote <span className="font-mono">{shortCommit(r.last_commit)}</span>
           </>
         )}
       </span>
     );
-  return <span className="text-muted">sin traer</span>;
+  return <span className="text-muted">not fetched</span>;
 }
 
 function RepoForm({
@@ -64,7 +64,7 @@ function RepoForm({
   onSave: () => void;
   onCancel: () => void;
   busy: boolean;
-  /** El repositorio que se edita, si es uno guardado. */
+  /** The repository being edited, if it is a saved one. */
   existing: GitRepo | null;
 }) {
   const nameOk = IMPORT_NAME.test(draft.name);
@@ -84,18 +84,18 @@ function RepoForm({
             value={draft.url}
             onChange={(e) => {
               const url = e.target.value;
-              // El nombre sigue a la URL mientras no se haya tocado.
+              // The name follows the URL as long as it has not been edited.
               const follow = !existing && (draft.name === "" || draft.name === nameFromUrl(draft.url));
               set({ url, ...(follow ? { name: nameFromUrl(url) } : {}) });
             }}
           />
           {draft.url && !urlOk && (
-            <p className="mt-1 text-xs text-danger">Solo https://, sin usuario ni clave en la URL</p>
+            <p className="mt-1 text-xs text-danger">Only https://, with no user or password in the URL</p>
           )}
         </div>
         <div>
           <label className="mb-1 block text-xs text-muted" htmlFor="git-name">
-            Nombre (carpeta legacy/&lt;nombre&gt;/)
+            Name (folder legacy/&lt;name&gt;/)
           </label>
           <input
             id="git-name"
@@ -110,19 +110,19 @@ function RepoForm({
       <div className="grid gap-3 sm:grid-cols-3">
         <div>
           <label className="mb-1 block text-xs text-muted" htmlFor="git-branch">
-            Rama (opcional)
+            Branch (optional)
           </label>
           <input
             id="git-branch"
             className={`${inputClass} font-mono`}
-            placeholder="la por defecto"
+            placeholder="the default one"
             value={draft.branch ?? ""}
             onChange={(e) => set({ branch: e.target.value })}
           />
         </div>
         <div>
           <label className="mb-1 block text-xs text-muted" htmlFor="git-user">
-            Usuario (opcional)
+            User (optional)
           </label>
           <input
             id="git-user"
@@ -135,14 +135,14 @@ function RepoForm({
         </div>
         <div>
           <label className="mb-1 block text-xs text-muted" htmlFor="git-token">
-            Token de acceso (PAT)
+            Access token (PAT)
           </label>
           <input
             id="git-token"
             type="password"
             className={`${inputClass} font-mono`}
             autoComplete="new-password"
-            placeholder={existing?.has_token ? `se queda ${existing.token_hint}` : "vacío = repositorio público"}
+            placeholder={existing?.has_token ? `keeps ${existing.token_hint}` : "empty = public repository"}
             value={draft.token ?? ""}
             onChange={(e) => set({ token: e.target.value, clear_token: false })}
           />
@@ -153,21 +153,21 @@ function RepoForm({
                 checked={!!draft.clear_token}
                 onChange={(e) => set({ clear_token: e.target.checked, token: "" })}
               />
-              Quitar el token guardado
+              Remove the saved token
             </label>
           )}
         </div>
       </div>
       <p className="text-xs text-muted">
-        El token se guarda cifrado y no se vuelve a enseñar. En GitHub basta un token de solo lectura del contenido del
-        repositorio (fine-grained: Contents → Read).
+        The token is stored encrypted and never shown again. On GitHub a read-only token for the repository
+        contents is enough (fine-grained: Contents → Read).
       </p>
       <div className="flex gap-2">
         <Button onClick={onSave} disabled={busy || !nameOk || !urlOk}>
-          {busy ? "Guardando…" : existing ? "Guardar cambios" : "Guardar repositorio"}
+          {busy ? "Saving…" : existing ? "Save changes" : "Save repository"}
         </Button>
         <Button variant="secondary" onClick={onCancel} disabled={busy}>
-          Cancelar
+          Cancel
         </Button>
       </div>
     </div>
@@ -178,9 +178,9 @@ export function GitReposCard({
   disabled,
   onSynced,
 }: {
-  /** Hay una importación o un análisis en marcha. */
+  /** An import or an analysis is running. */
   disabled: boolean;
-  /** El repositorio ya está en legacy/<nombre>/ (con su commit). */
+  /** The repository is now in legacy/<name>/ (with its commit). */
   onSynced: (done: Import) => Promise<void>;
 }) {
   const { project, repos, reloadSource, importing, setImporting } = useOutletContext<AnalyzeContext>();
@@ -224,7 +224,7 @@ export function GitReposCard({
     });
 
   const remove = (r: GitRepo) => {
-    if (!confirm(`¿Borrar el repositorio ${r.name}? Lo ya traído a legacy/${r.name}/ se queda.`)) return;
+    if (!confirm(`Delete the repository ${r.name}? What was already fetched into legacy/${r.name}/ stays.`)) return;
     void run(`delete:${r.name}`, () => api.deleteGitRepo(project.id, r.name));
   };
 
@@ -232,18 +232,18 @@ export function GitReposCard({
 
   return (
     <Card
-      title="Repositorios git"
+      title="Git repositories"
       actions={
         !draft && (
           <Button variant="secondary" onClick={() => setDraft(EMPTY)} disabled={busy !== null}>
-            Añadir repositorio
+            Add repository
           </Button>
         )
       }
     >
       {repos.length === 0 && !draft && (
         <p className="text-sm text-muted">
-          Guarda un repositorio (GitHub, GitLab, Bitbucket…) para traer su código directamente, sin zip.
+          Save a repository (GitHub, GitLab, Bitbucket…) to fetch its code directly, without a zip.
         </p>
       )}
       {repos.length > 0 && (
@@ -265,7 +265,7 @@ export function GitReposCard({
                           token <span className="font-mono">{r.token_hint}</span>
                         </>
                       ) : (
-                        "público"
+                        "public"
                       )}
                     </span>
                   </div>
@@ -275,14 +275,14 @@ export function GitReposCard({
                 </div>
                 <div className="flex gap-2">
                   <Button onClick={() => sync(r)} disabled={disabled || busy !== null || importing !== null}>
-                    {syncing ? "Trayendo…" : r.import_commit ? "Actualizar y analizar" : "Traer y analizar"}
+                    {syncing ? "Fetching…" : r.import_commit ? "Update and analyze" : "Fetch and analyze"}
                   </Button>
                   <Button
                     variant="secondary"
                     onClick={() => run(`test:${r.name}`, () => api.testGitRepo(project.id, r.name))}
                     disabled={busy !== null}
                   >
-                    {busy === `test:${r.name}` ? "Probando…" : "Probar"}
+                    {busy === `test:${r.name}` ? "Testing…" : "Test"}
                   </Button>
                   <Button
                     variant="secondary"
@@ -299,10 +299,10 @@ export function GitReposCard({
                     }
                     disabled={busy !== null}
                   >
-                    Editar
+                    Edit
                   </Button>
                   <Button variant="secondary" onClick={() => remove(r)} disabled={busy !== null}>
-                    Borrar
+                    Delete
                   </Button>
                 </div>
               </li>

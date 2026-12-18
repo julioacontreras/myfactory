@@ -1,5 +1,5 @@
-// Generación de código: tareas del plan (propuestas, en marcha y terminadas),
-// con la etapa en la que va cada una y dónde se fue el tiempo.
+// Code generation: plan tasks (proposed, running and finished),
+// with the stage each one is at and where the time went.
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
@@ -38,7 +38,7 @@ function Badge({ map, value }: { map: Record<string, { label: string; style: str
   return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${s.style}`}>{s.label}</span>;
 }
 
-/** Enlace al ticket de Jira de la tarea, o el error de crearlo. */
+/** Link to the task's Jira ticket, or the error creating it. */
 function TicketLink({ ticket }: { ticket?: Ticket }) {
   if (!ticket) return null;
   if (ticket.state === "created") {
@@ -47,7 +47,7 @@ function TicketLink({ ticket }: { ticket?: Ticket }) {
         href={ticket.url}
         target="_blank"
         rel="noreferrer"
-        title={ticket.error ? `Último error con Jira: ${ticket.error}` : "Ticket en Jira"}
+        title={ticket.error ? `Last Jira error: ${ticket.error}` : "Jira ticket"}
         className={`rounded px-1.5 py-0.5 font-mono text-xs hover:underline ${ticket.error ? "bg-warn/15 text-warn" : "bg-primary/15 text-link"}`}
       >
         {ticket.issue_key}
@@ -57,7 +57,7 @@ function TicketLink({ ticket }: { ticket?: Ticket }) {
   if (ticket.state === "deleted") {
     return (
       <span
-        title="Se borró en Jira"
+        title="Deleted in Jira"
         className="rounded bg-elevated px-1.5 py-0.5 font-mono text-xs text-muted line-through"
       >
         {ticket.issue_key}
@@ -66,12 +66,12 @@ function TicketLink({ ticket }: { ticket?: Ticket }) {
   }
   return (
     <span title={ticket.error} className="rounded bg-danger/15 px-1.5 py-0.5 text-xs text-danger">
-      Sin ticket de Jira
+      No Jira ticket
     </span>
   );
 }
 
-/** Ciclos programador → verificador de una tarea (al aprobar o al reintentar). */
+/** Coder → verifier cycles of a task (when approving or retrying). */
 function CyclesSelect({
   value,
   defaultCycles,
@@ -83,14 +83,14 @@ function CyclesSelect({
   onChange: (n: number) => void;
   label: string;
 }) {
-  // Hasta 10 en la lista; si ya tenía más (el servicio admite 20), también.
+  // Up to 10 in the list; more if it already had more (the service allows 20).
   const max = Math.max(10, value);
   return (
     <label
       className="flex items-center gap-1.5 text-xs text-muted"
-      title="Ciclos programador → verificador que puede gastar antes de bloquearse"
+      title="Coder → verifier cycles it can spend before getting blocked"
     >
-      Ciclos
+      Cycles
       <select
         className="rounded border border-line bg-surface px-1.5 py-1 text-sm text-fg"
         value={value}
@@ -100,7 +100,7 @@ function CyclesSelect({
         {Array.from({ length: max }, (_, i) => i + 1).map((n) => (
           <option key={n} value={n}>
             {n}
-            {n === defaultCycles ? " (proyecto)" : ""}
+            {n === defaultCycles ? " (project)" : ""}
           </option>
         ))}
       </select>
@@ -108,7 +108,7 @@ function CyclesSelect({
   );
 }
 
-/** Modelo (perfil) con el que se programa una tarea. */
+/** Model (profile) used to code a task. */
 function ProfileSelect({
   value,
   profiles,
@@ -120,21 +120,21 @@ function ProfileSelect({
   onChange: (profile: string) => void;
   label: string;
 }) {
-  // Si el perfil elegido ya no está en los ajustes, se sigue mostrando.
+  // If the chosen profile is no longer in the settings, it is still shown.
   const all = value && !profiles.some((p) => p.name === value) ? [...profiles, { name: value, model: "" }] : profiles;
   return (
     <label
       className="flex items-center gap-1.5 text-xs text-muted"
-      title="Modelo con el que se programa la tarea; si la tarea va en marcha, cuenta desde el ciclo siguiente"
+      title="Model used to code the task; if the task is running, it applies from the next cycle"
     >
-      Modelo
+      Model
       <select
         className="rounded border border-line bg-surface px-1.5 py-1 text-sm text-fg"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-label={label}
       >
-        <option value="">Según ajustes</option>
+        <option value="">From settings</option>
         {all.map((p) => (
           <option key={p.name} value={p.name}>
             {p.name}
@@ -162,12 +162,12 @@ function TaskRow({
   onCycles,
   profiles,
 }: {
-  /** Ciclos si no se eligen (el límite del proyecto). */
+  /** Cycles if none are chosen (the project limit). */
   defaultCycles: number;
-  /** Ciclos elegidos para esta tarea (al aprobar); undefined = los del proyecto. */
+  /** Cycles chosen for this task (when approving); undefined = the project's. */
   cycles?: number;
   onCycles?: (n: number) => void;
-  /** Perfiles del proyecto entre los que elegir el modelo. */
+  /** Project profiles to choose the model from. */
   profiles: { name: string; model: string }[];
   ticket?: Ticket;
   steps: Step[];
@@ -182,7 +182,7 @@ function TaskRow({
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Formulario de quebrar: abierto y la indicación opcional.
+  // Split form: open state and the optional hint.
   const [splitting, setSplitting] = useState(false);
   const [hint, setHint] = useState("");
   const inProgress = task.status === "running" || task.status === "verifying";
@@ -202,7 +202,7 @@ function TaskRow({
   return (
     <li className={`py-3 ${task.split_from != null ? "pl-6" : ""} ${task.status === "split" ? "opacity-60" : ""}`}>
       <div className="flex flex-col gap-2">
-        {/* 2 · título */}
+        {/* 2 · title */}
         <div className="flex items-start gap-3">
           {selectable && (
             <input
@@ -210,7 +210,7 @@ function TaskRow({
               className="mt-1 accent-primary"
               checked={selected}
               onChange={onToggle}
-              aria-label={`Aprobar la tarea ${task.seq}`}
+              aria-label={`Approve task ${task.seq}`}
             />
           )}
           <span className="mt-0.5 w-6 shrink-0 text-right font-mono text-xs text-muted">{task.seq}</span>
@@ -222,29 +222,29 @@ function TaskRow({
             {task.split_requested && (
               <span className="inline-flex items-center gap-1.5 rounded bg-violet/20 px-2 py-0.5 text-xs text-[#c4a1ff]">
                 <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-violet" />
-                {inProgress ? "Parando para quebrarla…" : "Quebrando…"}
+                {inProgress ? "Stopping to split it…" : "Splitting…"}
               </span>
             )}
           </div>
         </div>
-        {/* 3 · información de la tarea */}
+        {/* 3 · task information */}
         <div className={`min-w-0 space-y-0.5 ${selectable ? "pl-16" : "pl-9"}`}>
           <div className="flex flex-wrap items-center gap-2">
             <TicketLink ticket={ticket} />
             <span className="text-xs text-muted">
-              Complejidad {COMPLEXITY_LABEL[task.complexity] ?? task.complexity}
+              Complexity {COMPLEXITY_LABEL[task.complexity] ?? task.complexity}
             </span>
             {task.depends_on.length > 0 && (
-              <span className="text-xs text-muted">· depende de {task.depends_on.join(", ")}</span>
+              <span className="text-xs text-muted">· depends on {task.depends_on.join(", ")}</span>
             )}
             {task.split_from != null && (
-              <span className="text-xs text-muted">· sale de la tarea {task.split_from}</span>
+              <span className="text-xs text-muted">· split from task {task.split_from}</span>
             )}
           </div>
           <p className="mt-0.5 text-xs text-muted">
             {task.model && `${task.model} · `}
-            {task.status === "proposed" && task.started_at && "intento anterior: "}
-            {task.cycles > 0 && `ciclo ${task.cycles} de ${task.max_cycles || defaultCycles} · `}
+            {task.status === "proposed" && task.started_at && "previous attempt: "}
+            {task.cycles > 0 && `cycle ${task.cycles} of ${task.max_cycles || defaultCycles} · `}
             {formatTokenUse(task) && `${formatTokenUse(task)} · `}
             {task.commit && (
               <>
@@ -254,9 +254,9 @@ function TaskRow({
             {task.finished_at
               ? formatDate(task.finished_at)
               : task.started_at
-                ? `desde ${formatDate(task.started_at)}`
+                ? `since ${formatDate(task.started_at)}`
                 : ""}
-            {spent !== null && ` · ${task.finished_at ? "tardó" : "lleva"} ${formatSpan(spent)}`}
+            {spent !== null && ` · ${task.finished_at ? "took" : "running for"} ${formatSpan(spent)}`}
           </p>
           {stage && (
             <p className="mt-1 flex items-center gap-2 text-sm text-violet">
@@ -271,11 +271,11 @@ function TaskRow({
           )}
           {stages.length > 0 && (
             <p className="mt-0.5 text-xs text-muted">
-              {task.cycles > 0 && "todos los intentos: "}
+              {task.cycles > 0 && "all attempts: "}
               {stages.map(([name, s]) => `${name} ${formatSpan(s)}`).join(" · ")}
             </p>
           )}
-          {waiting.length > 0 && <p className="mt-1 text-xs text-muted">Espera a la tarea {waiting.join(", ")}.</p>}
+          {waiting.length > 0 && <p className="mt-1 text-xs text-muted">Waiting for task {waiting.join(", ")}.</p>}
           {task.status_reason && (
             <p
               className={`mt-1 text-sm ${task.status === "blocked" ? "text-warn" : task.status === "failed" ? "text-danger" : "text-muted"}`}
@@ -289,7 +289,7 @@ function TaskRow({
               {task.description && <p className="whitespace-pre-wrap text-fg/90">{task.description}</p>}
               {task.acceptance_criteria.length > 0 && (
                 <div>
-                  <p className="text-xs font-semibold text-muted">Criterios de aceptación</p>
+                  <p className="text-xs font-semibold text-muted">Acceptance criteria</p>
                   <ul className="ml-5 list-disc">
                     {task.acceptance_criteria.map((c, i) => (
                       <li key={i}>{c}</li>
@@ -300,7 +300,7 @@ function TaskRow({
               {(task.changed_paths.length > 0 ? task.changed_paths : task.files).length > 0 && (
                 <div>
                   <p className="text-xs font-semibold text-muted">
-                    {task.changed_paths.length > 0 ? "Ficheros cambiados" : "Ficheros previstos"}
+                    {task.changed_paths.length > 0 ? "Changed files" : "Planned files"}
                   </p>
                   <ul className="font-mono text-xs">
                     {(task.changed_paths.length > 0 ? task.changed_paths : task.files).map((f) => (
@@ -310,7 +310,7 @@ function TaskRow({
                 </div>
               )}
               <Link to={`/p/${projectId}/tracking`} className="text-xs text-link hover:underline">
-                Ver los pasos en Tracking →
+                See the steps in Tracking →
               </Link>
             </div>
           )}
@@ -318,18 +318,18 @@ function TaskRow({
             <div className="mt-2 space-y-2 rounded-lg border border-line bg-bg/40 p-3">
               <label className="block text-sm">
                 <span className="mb-1 block text-xs text-muted">
-                  ¿Cómo quebrarla? (opcional; si lo dejas vacío, decide la IA)
+                  How to split it? (optional; leave empty to let the AI decide)
                 </span>
                 <textarea
                   className={`${inputClass} h-20 text-sm`}
                   value={hint}
                   onChange={(e) => setHint(e.target.value)}
-                  placeholder="Por ejemplo: separa la configuración del hash de contraseñas"
-                  aria-label={`Cómo quebrar la tarea ${task.seq}`}
+                  placeholder="For example: separate the configuration from password hashing"
+                  aria-label={`How to split task ${task.seq}`}
                 />
               </label>
               {inProgress && (
-                <p className="text-xs text-warn">Se para la tarea y se descarta lo que lleva hecho en este intento.</p>
+                <p className="text-xs text-warn">The task is stopped and the work done in this attempt is discarded.</p>
               )}
               <div className="flex gap-2">
                 <Button
@@ -341,24 +341,24 @@ function TaskRow({
                     })
                   }
                 >
-                  Quebrar
+                  Split
                 </Button>
                 <Button variant="secondary" onClick={() => setSplitting(false)}>
-                  Cerrar
+                  Close
                 </Button>
               </div>
             </div>
           )}
           <ErrorText error={error} />
         </div>
-        {/* ajustes (abajo) */}
+        {/* settings (bottom) */}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {canSetProfile(task) && profiles.length > 0 && (
             <ProfileSelect
               value={task.profile_override}
               profiles={profiles}
               onChange={(p) => act(() => api.setTaskProfile(task.id, p))}
-              label={`Modelo de la tarea ${task.seq}`}
+              label={`Model for task ${task.seq}`}
             />
           )}
           {selectable && onCycles && (
@@ -366,7 +366,7 @@ function TaskRow({
               value={cycles ?? defaultCycles}
               defaultCycles={defaultCycles}
               onChange={onCycles}
-              label={`Ciclos de la tarea ${task.seq}`}
+              label={`Cycles for task ${task.seq}`}
             />
           )}
           {!selectable && canSetCycles(task) && (
@@ -374,7 +374,7 @@ function TaskRow({
               value={task.max_cycles || defaultCycles}
               defaultCycles={defaultCycles}
               onChange={(n) => act(() => api.setTaskCycles(task.id, n))}
-              label={`Ciclos de la tarea ${task.seq}`}
+              label={`Cycles for task ${task.seq}`}
             />
           )}
           {canStart(task) && !task.split_requested && (
@@ -383,8 +383,8 @@ function TaskRow({
               disabled={startBlockedBy(task, tasks).length > 0}
               title={
                 startBlockedBy(task, tasks).length > 0
-                  ? `Antes tiene que estar integrada o en marcha la tarea ${startBlockedBy(task, tasks).join(", ")}`
-                  : "Pone la tarea en cola para generar su código"
+                  ? `Task ${startBlockedBy(task, tasks).join(", ")} must be integrated or running first`
+                  : "Queues the task to generate its code"
               }
             >
               Start
@@ -392,21 +392,21 @@ function TaskRow({
           )}
           {canRetry(task) && !task.split_requested && (
             <Button variant="secondary" onClick={() => act(() => api.retryTask(task.id))}>
-              Reintentar
+              Retry
             </Button>
           )}
           {canSplit(task) && !splitting && (
             <Button
               variant="secondary"
               onClick={() => setSplitting(true)}
-              title="Divide la tarea en subtareas más pequeñas que la sustituyen"
+              title="Splits the task into smaller subtasks that replace it"
             >
-              Quebrar
+              Split
             </Button>
           )}
           {canCancel(task) && !task.split_requested && (
             <Button variant="secondary" onClick={() => act(() => api.cancelTask(task.id))}>
-              Cancelar
+              Cancel
             </Button>
           )}
         </div>
@@ -425,23 +425,23 @@ export function CodePlanPanel({
   plan: CodePlan;
   projectId: string;
   onChanged: () => void;
-  /** Pasos en vivo del proyecto: la etapa de cada tarea y de la planificación. */
+  /** Live project steps: the stage of each task and of planning. */
   steps?: Step[];
-  /** Lo que tardó en planificarse cada plan anterior (segundos), para estimar. */
+  /** How long each previous plan took to plan (seconds), for estimates. */
   previousPlanning?: number[];
 }) {
   const tasks = plan.tasks;
   const proposed = plan.status === "proposed";
   const [selected, setSelected] = useState<Set<number>>(() => new Set(approvable(tasks).map((t) => t.seq)));
-  // Ciclos elegidos por tarea (seq → ciclos); las demás, los del proyecto.
+  // Cycles chosen per task (seq → cycles); the rest use the project's.
   const defaultCycles = plan.default_cycles || 3;
   const [cycles, setCycles] = useState<Map<number, number>>(
     () => new Map(tasks.filter((t) => t.max_cycles > 0).map((t) => [t.seq, t.max_cycles])),
   );
-  // Las que se pueden aprobar, y si están todas elegidas.
+  // The ones that can be approved, and whether all are selected.
   const pending = approvable(tasks);
   const allSelected = pending.length > 0 && pending.every((t) => selected.has(t.seq));
-  // Tras parar el plan, las que estaban en marcha tardan en soltarse.
+  // After stopping the plan, the running ones take a while to let go.
   const stopping = proposed ? tasks.filter((t) => t.status === "running" || t.status === "verifying").length : 0;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -451,7 +451,7 @@ export function CodePlanPanel({
   const running = tasks.filter((t) => t.status === "running" || t.status === "verifying").length;
   const taskBar = generating ? tasksProgress(tasks, now) : null;
   const barLabel = (label: string) =>
-    [label, running > 0 && `${running} en curso`, paused && "pausado"].filter(Boolean).join(" · ");
+    [label, running > 0 && `${running} running`, paused && "paused"].filter(Boolean).join(" · ");
   const progress =
     planningProgress(plan, steps, previousPlanning, now) ?? (taskBar && { ...taskBar, label: barLabel(taskBar.label) });
   const timings = tasks.some((t) => t.finished_at) || plan.planning_seconds > 0 ? planTimings(plan) : null;
@@ -460,7 +460,7 @@ export function CodePlanPanel({
     {},
   );
 
-  // Perfiles del proyecto (sin el local, que es el Student) para elegir modelo.
+  // Project profiles (without local, which is the Student) to choose the model.
   const [profiles, setProfiles] = useState<{ name: string; model: string }[]>([]);
   useEffect(() => {
     api
@@ -478,7 +478,7 @@ export function CodePlanPanel({
       .catch(() => setProfiles([]));
   }, [projectId]);
 
-  // Tickets de Jira (si el proyecto lo usa). Se recargan cuando cambia el plan.
+  // Jira tickets (if the project uses it). Reloaded when the plan changes.
   const [tickets, setTickets] = useState<Map<string, Ticket>>(new Map());
   const [jiraError, setJiraError] = useState("");
   const stamp = tasks.map((t) => t.status).join();
@@ -497,9 +497,9 @@ export function CodePlanPanel({
     const running = tasks.filter((t) => t.status === "running" || t.status === "verifying").length;
     if (
       !confirm(
-        "¿Parar la generación y volver a elegir las tareas? Las que no están integradas vuelven a estar pendientes" +
-          (running ? ` (las ${running} en marcha, cuando se paren)` : "") +
-          ". El código ya integrado no se toca.",
+        "Stop generation and choose the tasks again? Tasks that are not integrated go back to pending" +
+          (running ? ` (the ${running} running, once they stop)` : "") +
+          ". Code already integrated is not touched.",
       )
     )
       return;
@@ -515,7 +515,7 @@ export function CodePlanPanel({
     }
   };
 
-  // Pausar o reanudar: la cola se queda como está, no se vuelve a elegir.
+  // Pause or resume: the queue stays as it is, no re-selection.
   const togglePause = async () => {
     setBusy(true);
     setError(null);
@@ -533,7 +533,7 @@ export function CodePlanPanel({
     setBusy(true);
     setError(null);
     try {
-      // Solo los ciclos que cambian respecto al proyecto, de las aprobadas.
+      // Only the cycles that differ from the project's, for the approved ones.
       const chosen = Object.fromEntries([...cycles].filter(([seq, n]) => selected.has(seq) && n !== defaultCycles));
       await api.approveCodePlan(plan.id, [...selected], chosen);
       onChanged();
@@ -549,7 +549,7 @@ export function CodePlanPanel({
       <FactoryHealth active={generating} />
       {plan.request && (
         <div className="mb-3 rounded-lg border border-line bg-elevated px-3 py-2 text-sm">
-          <span className="mb-1 block text-xs text-muted">Cambio pedido</span>
+          <span className="mb-1 block text-xs text-muted">Requested change</span>
           <p className="whitespace-pre-wrap">{plan.request}</p>
         </div>
       )}
@@ -561,8 +561,8 @@ export function CodePlanPanel({
         </span>
         {tasks.length > 0 && !proposed && (
           <span className="text-muted">
-            {counts.integrated ?? 0}/{tasks.filter((t) => !NOT_COUNTED.has(t.status)).length} integradas
-            {counts.blocked ? ` · ${counts.blocked} bloqueadas` : ""}
+            {counts.integrated ?? 0}/{tasks.filter((t) => !NOT_COUNTED.has(t.status)).length} integrated
+            {counts.blocked ? ` · ${counts.blocked} blocked` : ""}
           </span>
         )}
         {generating && (
@@ -573,11 +573,11 @@ export function CodePlanPanel({
             disabled={busy}
             title={
               paused
-                ? "Sigue generando las tareas en cola donde se quedó"
-                : "No lanza más tareas hasta que reanudes; las que están en marcha terminan. La cola no cambia"
+                ? "Continues generating the queued tasks where it left off"
+                : "Starts no more tasks until you resume; running ones finish. The queue does not change"
             }
           >
-            {paused ? "Reanudar" : "Pausar"}
+            {paused ? "Resume" : "Pause"}
           </Button>
         )}
         {canStop(plan) && (
@@ -586,9 +586,9 @@ export function CodePlanPanel({
             className={generating ? "" : "ml-auto"}
             onClick={() => void stop()}
             disabled={busy}
-            title="Para la generación y vuelve a las tareas propuestas, para elegir de nuevo cuáles aprobar"
+            title="Stops generation and goes back to the proposed tasks, to choose again which to approve"
           >
-            {generating ? "Parar y volver a elegir" : "Volver a elegir tareas"}
+            {generating ? "Stop and choose again" : "Choose tasks again"}
           </Button>
         )}
       </div>
@@ -600,12 +600,12 @@ export function CodePlanPanel({
       {paused && (
         <p className="mb-3 text-sm text-muted">
           {running > 0
-            ? `Pausado: no se lanzan tareas nuevas; ${running === 1 ? "la que está en marcha termina" : `las ${running} en marcha terminan`}.`
-            : "Pausado: no se lanzan tareas nuevas hasta que lo reanudes."}
+            ? `Paused: no new tasks are started; ${running === 1 ? "the running one finishes" : `the ${running} running ones finish`}.`
+            : "Paused: no new tasks are started until you resume."}
         </p>
       )}
       {plan.status === "planning" && !progress && (
-        <p className="text-sm text-muted">El planificador está dividiendo el plan en tareas…</p>
+        <p className="text-sm text-muted">The planner is splitting the plan into tasks…</p>
       )}
       {plan.status === "failed" && (
         <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{plan.error}</p>
@@ -613,14 +613,14 @@ export function CodePlanPanel({
       {proposed && (
         <div className="mb-2 flex items-center gap-3">
           <Button onClick={approve} disabled={busy || selected.size === 0 || stopping > 0}>
-            Aprobar {selected.size} {selected.size === 1 ? "tarea" : "tareas"}
+            Approve {selected.size} {selected.size === 1 ? "task" : "tasks"}
           </Button>
           <p className="text-xs text-muted">
             {stopping > 0
-              ? `Parando ${stopping} ${stopping === 1 ? "tarea" : "tareas"} en marcha: cuando se paren, podrás aprobar.`
+              ? `Stopping ${stopping} running ${stopping === 1 ? "task" : "tasks"}: once they stop, you can approve.`
               : (counts.integrated ?? 0) > 0
-                ? `Las ${counts.integrated} integradas ya están hechas. Elige cuáles de las pendientes se programan.`
-                : "Cada tarea aprobada se programa en su propia rama, se verifica (build, tests y revisión) y se integra en main."}
+                ? `The ${counts.integrated} integrated ones are already done. Choose which pending ones to code.`
+                : "Each approved task is coded on its own branch, verified (build, tests and review) and integrated into main."}
           </p>
         </div>
       )}
@@ -629,7 +629,7 @@ export function CodePlanPanel({
         <p className="mb-2 rounded border border-warn/30 bg-warn/10 px-2 py-1 text-xs text-warn">
           Jira: {jiraError}{" "}
           <Link to={`/p/${projectId}/settings`} className="text-link hover:underline">
-            Revisa Settings
+            Check Settings
           </Link>
         </p>
       )}
@@ -643,10 +643,10 @@ export function CodePlanPanel({
               if (el) el.indeterminate = selected.size > 0 && !allSelected;
             }}
             onChange={() => setSelected(allSelected ? new Set() : new Set(pending.map((t) => t.seq)))}
-            aria-label="Seleccionar o deseleccionar todas las tareas"
+            aria-label="Select or deselect all tasks"
           />
           <span className="text-muted">
-            {allSelected ? "Deseleccionar todas" : "Seleccionar todas"} ({selected.size} de {pending.length})
+            {allSelected ? "Deselect all" : "Select all"} ({selected.size} of {pending.length})
           </span>
         </label>
       )}
@@ -676,12 +676,12 @@ export function CodePlanPanel({
       <ModelSharePanel tasks={tasks} projectId={projectId} />
       {timings && (
         <details className="mt-4" open={plan.status === "done"}>
-          <summary className="cursor-pointer text-sm font-semibold">Dónde se va el tiempo</summary>
+          <summary className="cursor-pointer text-sm font-semibold">Where the time goes</summary>
           <div className="mt-2">
             <TimingsTable timings={timings} />
             <p className="mt-2 text-xs text-muted">
-              Cada etapa suma todas las tareas. Las tareas van en paralelo, así que el total puede pasar del tiempo
-              real. «Programar» incluye el modelo y sus herramientas.
+              Each stage adds up all tasks. Tasks run in parallel, so the total can exceed the real
+              time. “Coding” includes the model and its tools.
             </p>
           </div>
         </details>

@@ -1,5 +1,5 @@
-// Etiqueta del estado de un módulo (nuevo, procesando, listo, parado, error)
-// con el paso en curso o el motivo, y el botón para parar si se procesa.
+// Module status badge (new, processing, ready, stopped, error) with the
+// current step or the reason, and a stop button while processing.
 import { MODULE_STATUS, moduleStatus } from "../lib/moduleStatus";
 import { Button } from "./ui";
 
@@ -11,7 +11,7 @@ export function ModuleStatusBadge({
 }: {
   status?: string | null;
   detail?: string | null;
-  /** Si se da y el módulo se procesa, muestra «Parar». */
+  /** If given and the module is processing, shows "Stop". */
   onStop?: () => void;
   busy?: boolean;
 }) {
@@ -35,9 +35,9 @@ export function ModuleStatusBadge({
           variant="secondary"
           onClick={onStop}
           disabled={busy}
-          title="Para la escritura de sus reglas: se corta el trabajo en curso y no se escribe nada"
+          title="Stops writing its rules: the current work is cut off and nothing is written"
         >
-          Parar
+          Stop
         </Button>
       )}
     </span>

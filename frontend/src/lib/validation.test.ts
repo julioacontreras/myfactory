@@ -55,7 +55,7 @@ const kase = (c: Partial<ValidationCase>): ValidationCase =>
   }) as ValidationCase;
 
 describe("Verifier", () => {
-  it("solo se verifican los api y service", () => {
+  it("only api and service modules are verified", () => {
     const ms = [
       { id: "1", kind: "frontend" },
       { id: "2", kind: "api" },
@@ -64,23 +64,23 @@ describe("Verifier", () => {
     expect(verifiable(ms).map((m) => m.id)).toEqual(["2", "3"]);
   });
 
-  it("la última validación de un módulo: la suya o la de todos", () => {
+  it("a module's latest validation: its own or the all-modules one", () => {
     const vs = [val({ id: "a", module_ids: ["otro"] }), val({ id: "b", module_ids: [] }), val({ id: "c", module_ids: ["m1"] })];
     expect(latestFor(vs, "m1")?.id).toBe("b");
     expect(latestFor(vs, "otro")?.id).toBe("a");
   });
 
-  it("el estado de un módulo dice por qué falla", () => {
-    expect(moduleState(undefined, "pedidos").label).toBe("Sin verificar");
-    expect(moduleState(val({ status: "running", stage: "build" }), "pedidos").detail).toBe("Compilando");
+  it("a module's state says why it fails", () => {
+    expect(moduleState(undefined, "pedidos").label).toBe("Not verified");
+    expect(moduleState(val({ status: "running", stage: "build" }), "pedidos").detail).toBe("Building");
     const noBuild = val({ status: "failed", modules: [mod({ built: false, build_output: "Compiling\nerror[E0425]: cannot find value\nmore" })] });
-    expect(moduleState(noBuild, "pedidos")).toMatchObject({ label: "No compila", detail: "error[E0425]: cannot find value" });
-    expect(moduleState(val({ modules: [mod({ started: false, start_output: "pedidos no escucha en pedidos:50051" })] }), "pedidos").label).toBe("No arranca");
-    expect(moduleState(val({ modules: [mod({ failed: 2, passed: 1 })] }), "pedidos").label).toBe("2 fallan");
-    expect(moduleState(val({ modules: [mod({})] }), "pedidos")).toMatchObject({ label: "Pasa", detail: "3 casos" });
+    expect(moduleState(noBuild, "pedidos")).toMatchObject({ label: "Does not build", detail: "error[E0425]: cannot find value" });
+    expect(moduleState(val({ modules: [mod({ started: false, start_output: "pedidos no escucha en pedidos:50051" })] }), "pedidos").label).toBe("Does not start");
+    expect(moduleState(val({ modules: [mod({ failed: 2, passed: 1 })] }), "pedidos").label).toBe("2 failing");
+    expect(moduleState(val({ modules: [mod({})] }), "pedidos")).toMatchObject({ label: "Passes", detail: "3 cases" });
   });
 
-  it("casos por fase, los fallos primero", () => {
+  it("cases by phase, failures first", () => {
     const g = casesByPhase(
       [
         kase({ id: "c1", phase: "connected" }),

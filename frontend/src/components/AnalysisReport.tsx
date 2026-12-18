@@ -1,4 +1,4 @@
-// Informe de un análisis de myfactory-analyzer.
+// Report of a myfactory-analyzer analysis.
 import { useState, type ReactNode } from "react";
 
 import { formatBytes, formatDate, shortCommit } from "../lib/format";
@@ -29,7 +29,7 @@ function Tag({ children, tone = "default" }: { children: ReactNode; tone?: "defa
   return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${styles}`}>{children}</span>;
 }
 
-/** Tabla con los primeros `initial` elementos y un botón para ver el resto. */
+/** Table with the first `initial` items and a button to show the rest. */
 function Expandable<T>({
   items,
   initial = 10,
@@ -53,7 +53,7 @@ function Expandable<T>({
       </div>
       {items.length > initial && (
         <button onClick={() => setAll(!all)} className="mt-2 text-xs text-link hover:underline">
-          {all ? "Ver menos" : `Ver los ${items.length}`}
+          {all ? "Show less" : `Show all ${items.length}`}
         </button>
       )}
     </>
@@ -80,7 +80,7 @@ export function AnalysisReport({
   onUsePlan,
 }: {
   report: Report;
-  /** Sin esto no se muestra el borrador de plan (los planes van por módulo). */
+  /** Without this the draft plan is not shown (plans are per module). */
   onUsePlan?: (markdown: string) => Promise<void>;
 }) {
   const t = report.totals;
@@ -94,7 +94,7 @@ export function AnalysisReport({
   return (
     <div className="space-y-6">
       <Card
-        title="Resumen"
+        title="Summary"
         actions={
           <div className="flex items-center gap-4">
             <span className="text-xs text-muted">
@@ -106,21 +106,21 @@ export function AnalysisReport({
                 href={api.analysisPdfUrl(report.analysis_id)}
                 className="inline-flex min-h-9 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-primary-hover"
               >
-                Descargar PDF
+                Download PDF
               </a>
             )}
           </div>
         }
       >
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Stat label="Ficheros" value={t.files} hint={`${t.lines.toLocaleString("es-ES")} líneas · ${formatBytes(t.bytes)}`} />
-          <Stat label="Símbolos" value={t.symbols} hint={`${t.parsed_files} ficheros analizados`} />
-          <Stat label="Endpoints" value={t.endpoints} hint={`${a.route_groups.length} grupos de rutas`} />
-          <Stat label="Dependencias" value={report.dependencies.length} hint={`${t.external_packages} usadas en el código`} />
-          <Stat label="Código duplicado" value={`${dup.percent}%`} hint={`${dup.clone_count} bloques`} />
-          <Stat label="Accesibilidad" value={a11y.total} hint={`problemas en ${a11y.files_checked} plantillas`} />
-          <Stat label="Imports internos" value={t.internal_imports} />
-          <Stat label="Errores de sintaxis" value={t.files_with_syntax_errors} hint="ficheros que no se analizaron bien" />
+          <Stat label="Files" value={t.files} hint={`${t.lines.toLocaleString("en")} lines · ${formatBytes(t.bytes)}`} />
+          <Stat label="Symbols" value={t.symbols} hint={`${t.parsed_files} files parsed`} />
+          <Stat label="Endpoints" value={t.endpoints} hint={`${a.route_groups.length} route groups`} />
+          <Stat label="Dependencies" value={report.dependencies.length} hint={`${t.external_packages} used in the code`} />
+          <Stat label="Duplicated code" value={`${dup.percent}%`} hint={`${dup.clone_count} blocks`} />
+          <Stat label="Accessibility" value={a11y.total} hint={`issues in ${a11y.files_checked} templates`} />
+          <Stat label="Internal imports" value={t.internal_imports} />
+          <Stat label="Syntax errors" value={t.files_with_syntax_errors} hint="files that could not be parsed" />
         </div>
         <p className="mt-4 text-sm">
           <Tag tone="violet">{STYLE_LABEL[a.style] ?? a.style}</Tag> <span className="ml-1">{a.summary}</span>
@@ -128,7 +128,7 @@ export function AnalysisReport({
       </Card>
 
       {timings && (
-        <Card title="Tiempos del análisis">
+        <Card title="Analysis timings">
           <TimingsTable timings={timings} />
         </Card>
       )}
@@ -140,14 +140,14 @@ export function AnalysisReport({
       )}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="Lenguajes">
+        <Card title="Languages">
           <ul className="space-y-2">
             {langs.map((l) => (
               <li key={l.name}>
                 <div className="flex justify-between text-sm">
                   <span>{l.name}</span>
                   <span className="tabular-nums text-muted">
-                    {l.percent}% · {l.files} ficheros
+                    {l.percent}% · {l.files} files
                   </span>
                 </div>
                 <div className="mt-1 h-1.5 rounded bg-elevated">
@@ -155,14 +155,14 @@ export function AnalysisReport({
                 </div>
               </li>
             ))}
-            {langs.length === 0 && <p className="text-sm text-muted">No se detectó código.</p>}
+            {langs.length === 0 && <p className="text-sm text-muted">No code detected.</p>}
           </ul>
         </Card>
 
-        <Card title="Más importados">
-          <p className="mb-3 text-xs text-muted">Ficheros de los que dependen más ficheros: los más acoplados.</p>
+        <Card title="Most imported">
+          <p className="mb-3 text-xs text-muted">Files that the most files depend on: the most coupled ones.</p>
           {report.most_imported.length === 0 ? (
-            <p className="text-sm text-muted">Sin imports entre ficheros.</p>
+            <p className="text-sm text-muted">No imports between files.</p>
           ) : (
             <ul className="space-y-1">
               {report.most_imported.slice(0, 10).map((h) => (
@@ -176,16 +176,16 @@ export function AnalysisReport({
         </Card>
       </div>
 
-      <Card title="Arquitectura">
+      <Card title="Architecture">
         <Expandable
           items={report.modules}
           head={
             <tr>
-              <th className="py-1.5 pr-4 font-medium">Módulo</th>
-              <th className="py-1.5 pr-4 font-medium">Tipo</th>
+              <th className="py-1.5 pr-4 font-medium">Module</th>
+              <th className="py-1.5 pr-4 font-medium">Type</th>
               <th className="py-1.5 pr-4 font-medium">Frameworks</th>
-              <th className="py-1.5 pr-4 font-medium">Lenguajes</th>
-              <th className="py-1.5 pr-4 text-right font-medium">Ficheros</th>
+              <th className="py-1.5 pr-4 font-medium">Languages</th>
+              <th className="py-1.5 pr-4 text-right font-medium">Files</th>
               <th className="py-1.5 text-right font-medium">Endpoints</th>
             </tr>
           }
@@ -207,17 +207,17 @@ export function AnalysisReport({
         />
         <div className="mt-5 grid gap-6 md:grid-cols-2">
           <div>
-            <h3 className="mb-2 text-sm font-semibold">Grupos de rutas</h3>
-            <p className="mb-2 text-xs text-muted">Candidatos a dominio si se divide el backend.</p>
+            <h3 className="mb-2 text-sm font-semibold">Route groups</h3>
+            <p className="mb-2 text-xs text-muted">Domain candidates if the backend is split.</p>
             {a.route_groups.length === 0 ? (
-              <p className="text-sm text-muted">Sin endpoints.</p>
+              <p className="text-sm text-muted">No endpoints.</p>
             ) : (
               <ul className="space-y-1 text-sm">
                 {a.route_groups.map((g) => (
                   <li key={g.prefix} className="flex justify-between gap-4">
                     <span className="font-mono">{g.prefix}</span>
                     <span className="text-muted">
-                      {g.endpoints} endpoints · {g.files.length} ficheros
+                      {g.endpoints} endpoints · {g.files.length} files
                     </span>
                   </li>
                 ))}
@@ -226,8 +226,8 @@ export function AnalysisReport({
           </div>
           <div className="space-y-3 text-sm">
             <div>
-              <h3 className="mb-1 font-semibold">Pasarelas</h3>
-              {a.gateways.length ? a.gateways.map((g) => <p key={g} className="font-mono text-xs">{g}</p>) : <p className="text-muted">Ninguna detectada.</p>}
+              <h3 className="mb-1 font-semibold">Gateways</h3>
+              {a.gateways.length ? a.gateways.map((g) => <p key={g} className="font-mono text-xs">{g}</p>) : <p className="text-muted">None detected.</p>}
             </div>
             <div>
               <h3 className="mb-1 font-semibold">Docker</h3>
@@ -249,7 +249,7 @@ export function AnalysisReport({
                     <Tag key={x}>{x}</Tag>
                   ))}
                   {f.on_target_stack ? (
-                    <Tag tone="ok">Ya usa React + Tailwind CSS</Tag>
+                    <Tag tone="ok">Already uses React + Tailwind CSS</Tag>
                   ) : (
                     f.notes.map((n) => (
                       <Tag key={n} tone="warn">
@@ -266,17 +266,17 @@ export function AnalysisReport({
 
       <Card title={`Endpoints (${t.endpoints})`}>
         {report.endpoints.length === 0 ? (
-          <p className="text-sm text-muted">No se detectaron endpoints.</p>
+          <p className="text-sm text-muted">No endpoints detected.</p>
         ) : (
           <Expandable
             items={report.endpoints}
             initial={15}
             head={
               <tr>
-                <th className="py-1.5 pr-4 font-medium">Método</th>
-                <th className="py-1.5 pr-4 font-medium">Ruta</th>
+                <th className="py-1.5 pr-4 font-medium">Method</th>
+                <th className="py-1.5 pr-4 font-medium">Route</th>
                 <th className="py-1.5 pr-4 font-medium">Framework</th>
-                <th className="py-1.5 font-medium">Fichero</th>
+                <th className="py-1.5 font-medium">File</th>
               </tr>
             }
             render={(e, i) => (
@@ -292,21 +292,21 @@ export function AnalysisReport({
       </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card title={`Código duplicado (${dup.percent}%)`}>
+        <Card title={`Duplicated code (${dup.percent}%)`}>
           <p className="mb-3 text-xs text-muted">
-            {dup.duplicated_lines.toLocaleString("es-ES")} de {dup.total_lines.toLocaleString("es-ES")} líneas significativas
-            repiten código anterior (bloques de 6 líneas o más).
+            {dup.duplicated_lines.toLocaleString("en")} of {dup.total_lines.toLocaleString("en")} significant lines
+            repeat earlier code (blocks of 6 lines or more).
           </p>
           {dup.clones.length === 0 ? (
-            <p className="text-sm text-muted">Sin bloques duplicados.</p>
+            <p className="text-sm text-muted">No duplicated blocks.</p>
           ) : (
             <Expandable
               items={dup.clones}
               initial={8}
               head={
                 <tr>
-                  <th className="py-1.5 pr-3 text-right font-medium">Líneas</th>
-                  <th className="py-1.5 font-medium">Original y copia</th>
+                  <th className="py-1.5 pr-3 text-right font-medium">Lines</th>
+                  <th className="py-1.5 font-medium">Original and copy</th>
                 </tr>
               }
               render={(c, i) => (
@@ -322,11 +322,11 @@ export function AnalysisReport({
           )}
         </Card>
 
-        <Card title={`Accesibilidad (${a11y.total})`}>
+        <Card title={`Accessibility (${a11y.total})`}>
           {a11y.files_checked === 0 ? (
-            <p className="text-sm text-muted">No hay plantillas ni componentes de interfaz.</p>
+            <p className="text-sm text-muted">No templates or UI components.</p>
           ) : a11y.total === 0 ? (
-            <p className="text-sm text-ok">Sin problemas detectados en {a11y.files_checked} plantillas.</p>
+            <p className="text-sm text-ok">No issues found in {a11y.files_checked} templates.</p>
           ) : (
             <>
               <ul className="mb-3 space-y-1 text-sm">
@@ -353,7 +353,7 @@ export function AnalysisReport({
         </Card>
       </div>
 
-      <Card title={`Dependencias (${report.dependencies.length})`}>
+      <Card title={`Dependencies (${report.dependencies.length})`}>
         <p className="mb-3 flex flex-wrap gap-2">
           {ecosystems.map(([e, n]) => (
             <Tag key={e}>
@@ -367,9 +367,9 @@ export function AnalysisReport({
             initial={10}
             head={
               <tr>
-                <th className="py-1.5 pr-4 font-medium">Paquete</th>
-                <th className="py-1.5 pr-4 font-medium">Versión</th>
-                <th className="py-1.5 font-medium">Manifiesto</th>
+                <th className="py-1.5 pr-4 font-medium">Package</th>
+                <th className="py-1.5 pr-4 font-medium">Version</th>
+                <th className="py-1.5 font-medium">Manifest</th>
               </tr>
             }
             render={(d, i) => (

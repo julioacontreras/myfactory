@@ -45,7 +45,7 @@ const BASE: Schema = {
   enums: [{ schema: "public", name: "estado", values: ["nuevo", "pagado"] }],
 };
 
-/** Aplica las operaciones en orden; falla si alguna no se puede. */
+/** Applies the operations in order; fails if any cannot be applied. */
 function run(ops: Op[], st: EditorState = initEditor(BASE)): EditorState {
   for (const op of ops) {
     const r = apply(st, op);
@@ -58,13 +58,13 @@ function run(ops: Op[], st: EditorState = initEditor(BASE)): EditorState {
 const table = (st: EditorState, id: string) => st.schema.tables.find((t) => `${t.schema}.${t.name}` === id)!;
 
 describe("schemaEdit", () => {
-  it("ordena las tablas y empieza sin cambios", () => {
+  it("sorts the tables and starts without changes", () => {
     const st = initEditor(BASE);
     expect(st.schema.tables.map((t) => t.name)).toEqual(["customers", "orders"]);
     expect(isDirty(st)).toBe(false);
   });
 
-  it("renombrar una columna cambia la PK, los índices y las FKs, y se apunta", () => {
+  it("renaming a column changes the PK, indexes and FKs, and is recorded", () => {
     const st = run([
       { kind: "renameColumn", table: "public.orders", column: "starts_at", name: "placed_at" },
       { kind: "renameColumn", table: "public.customers", column: "id", name: "customer_id" },
@@ -78,7 +78,7 @@ describe("schemaEdit", () => {
     ]);
   });
 
-  it("encadena renombres y quita los que vuelven al nombre de antes", () => {
+  it("chains renames and drops those that return to the previous name", () => {
     let st = run([
       { kind: "renameColumn", table: "public.orders", column: "starts_at", name: "a" },
       { kind: "renameColumn", table: "public.orders", column: "a", name: "b" },
@@ -88,7 +88,7 @@ describe("schemaEdit", () => {
     expect(st.renames.columns).toEqual([]);
   });
 
-  it("renombrar una tabla cambia las FKs que apuntan a ella y los renombres de sus columnas", () => {
+  it("renaming a table changes the FKs pointing to it and its column renames", () => {
     const st = run([
       { kind: "renameColumn", table: "public.customers", column: "email", name: "correo" },
       { kind: "renameTable", table: "public.customers", name: "clientes" },
@@ -98,7 +98,7 @@ describe("schemaEdit", () => {
     expect(st.renames.columns).toEqual([{ table: "public.clientes", from: "email", to: "correo" }]);
   });
 
-  it("lo creado en el editor no cuenta como renombre", () => {
+  it("what was created in the editor does not count as a rename", () => {
     const st = run([
       { kind: "addTable", name: "payments" },
       { kind: "addColumn", table: "public.payments", column: { name: "amount", type: "numeric", nullable: true } },
@@ -112,13 +112,13 @@ describe("schemaEdit", () => {
     expect(table(st, "public.pagos").primary_key).toEqual(["id"]);
   });
 
-  it("borrar una tabla quita las FKs que apuntan a ella", () => {
+  it("dropping a table removes the FKs that point to it", () => {
     const st = run([{ kind: "dropTable", table: "public.customers" }]);
     expect(st.schema.tables.map((t) => t.name)).toEqual(["orders"]);
     expect(table(st, "public.orders").foreign_keys).toEqual([]);
   });
 
-  it("borrar una tabla renombrada la quita con su nombre de antes", () => {
+  it("dropping a renamed table drops it by its previous name", () => {
     const st = run([
       { kind: "renameTable", table: "public.customers", name: "clientes" },
       { kind: "dropTable", table: "public.clientes" },
@@ -126,7 +126,7 @@ describe("schemaEdit", () => {
     expect(st.renames.tables).toEqual([]);
   });
 
-  it("borrar una columna quita la PK, los índices, los UNIQUE y las FKs que la usan", () => {
+  it("dropping a column removes the PK, indexes, UNIQUEs and FKs that use it", () => {
     const st = run([
       { kind: "dropColumn", table: "public.orders", column: "starts_at" },
       { kind: "dropColumn", table: "public.customers", column: "id" },
@@ -139,21 +139,21 @@ describe("schemaEdit", () => {
     expect(customers.uniques).toEqual([["email"]]);
   });
 
-  it("no deja una tabla sin columnas", () => {
+  it("does not leave a table without columns", () => {
     const st = run([{ kind: "dropColumn", table: "public.customers", column: "email" }]);
-    expect(apply(st, { kind: "dropColumn", table: "public.customers", column: "id" })).toMatch(/al menos una/);
+    expect(apply(st, { kind: "dropColumn", table: "public.customers", column: "id" })).toMatch(/at least one/);
   });
 
-  it("rechaza nombres repetidos o no válidos", () => {
+  it("rejects repeated or invalid names", () => {
     const st = initEditor(BASE);
-    expect(apply(st, { kind: "addTable", name: "orders" })).toMatch(/ya hay/);
-    expect(apply(st, { kind: "addTable", name: "mal nombre" })).toMatch(/no es un nombre válido/);
+    expect(apply(st, { kind: "addTable", name: "orders" })).toMatch(/there is already/);
+    expect(apply(st, { kind: "addTable", name: "mal nombre" })).toMatch(/is not a valid name/);
     expect(apply(st, { kind: "renameColumn", table: "public.orders", column: "id", name: "estado" })).toMatch(
-      /ya hay/,
+      /there is already/,
     );
   });
 
-  it("una tabla nueva puede llevar su esquema y su clave (la de un servicio)", () => {
+  it("a new table can carry its schema and key (a service's)", () => {
     const st = run([
       {
         kind: "addTable",
@@ -168,23 +168,23 @@ describe("schemaEdit", () => {
     expect(t.primary_key).toEqual(["_key"]);
   });
 
-  it("la clave primaria pone NOT NULL", () => {
+  it("the primary key sets NOT NULL", () => {
     const st = run([{ kind: "setPrimaryKey", table: "public.orders", columns: ["id", "starts_at"] }]);
     expect(table(st, "public.orders").columns.find((c) => c.name === "starts_at")!.nullable).toBe(false);
   });
 
-  it("FKs: comprueba columnas y destino, y quita el NO ACTION", () => {
+  it("FKs: checks columns and target, and drops NO ACTION", () => {
     const st = initEditor(BASE);
     expect(
       apply(st, { kind: "addFk", table: "public.orders", fk: { columns: ["id"], ref_table: "public.nope" } }),
-    ).toMatch(/no existe/);
+    ).toMatch(/does not exist/);
     expect(
       apply(st, {
         kind: "addFk",
         table: "public.orders",
         fk: { columns: ["id", "customer_id"], ref_table: "public.customers" },
       }),
-    ).toMatch(/apunta a 1/);
+    ).toMatch(/points to 1/);
     const ok = run(
       [{ kind: "updateFk", table: "public.orders", index: 0, fk: { columns: ["customer_id"], ref_table: "public.customers", on_delete: "NO ACTION" } }],
       st,
@@ -192,7 +192,7 @@ describe("schemaEdit", () => {
     expect(table(ok, "public.orders").foreign_keys).toEqual([{ columns: ["customer_id"], ref_table: "public.customers" }]);
   });
 
-  it("índices, UNIQUE y CHECK", () => {
+  it("indexes, UNIQUE and CHECK", () => {
     const st = run([
       { kind: "addIndex", table: "public.orders", index: { name: "orders_estado", columns: ["estado", "starts_at DESC"] } },
       { kind: "addUnique", table: "public.orders", columns: ["customer_id", "starts_at"] },
@@ -205,24 +205,24 @@ describe("schemaEdit", () => {
     expect(t.checks).toEqual(["id > 0"]);
     expect(
       apply(st, { kind: "addIndex", table: "public.orders", index: { columns: ["ghost"] } }),
-    ).toMatch(/ghost no existe/);
+    ).toMatch(/ghost does not exist/);
   });
 
-  it("enums: renombrar cambia el tipo de sus columnas; no se borra si se usa", () => {
+  it("enums: renaming changes its columns' type; not dropped if in use", () => {
     const st = run([{ kind: "renameEnum", enum: "public.estado", name: "order_state" }]);
     expect(table(st, "public.orders").columns.find((c) => c.name === "estado")!.type).toBe("public.order_state");
     expect(st.renames.enums).toEqual([{ from: "public.estado", to: "public.order_state" }]);
-    expect(apply(st, { kind: "dropEnum", enum: "public.order_state" })).toMatch(/lo usan public.orders.estado/);
-    expect(apply(st, { kind: "updateEnum", enum: "public.order_state", values: ["a", "a"] })).toMatch(/repetidos/);
+    expect(apply(st, { kind: "dropEnum", enum: "public.order_state" })).toMatch(/used by public.orders.estado/);
+    expect(apply(st, { kind: "updateEnum", enum: "public.order_state", values: ["a", "a"] })).toMatch(/repeated/);
   });
 
-  it("retype reconoce el enum con y sin esquema y como array", () => {
+  it("retype recognizes the enum with and without schema and as an array", () => {
     expect(retype("estado", "public.estado", "public.e2")).toBe("public.e2");
     expect(retype('"public"."estado"[]', "public.estado", "public.e2")).toBe("public.e2[]");
     expect(retype("text", "public.estado", "public.e2")).toBeNull();
   });
 
-  it("deshacer y rehacer", () => {
+  it("undo and redo", () => {
     const st = run([
       { kind: "addTable", name: "a" },
       { kind: "renameTable", table: "public.a", name: "b" },
@@ -234,12 +234,12 @@ describe("schemaEdit", () => {
     expect(undo(u2)).toBe(u2);
     const r = redo(redo(u2));
     expect(r.schema.tables.some((t) => t.name === "b")).toBe(true);
-    // Una operación nueva borra lo que se podía rehacer.
+    // A new operation clears what could be redone.
     const n = run([{ kind: "addTable", name: "c" }], u1);
     expect(n.future).toEqual([]);
   });
 
-  it("toFlow: un nodo por tabla y una arista por columna de cada FK", () => {
+  it("toFlow: one node per table and one edge per column of each FK", () => {
     const st = initEditor(BASE);
     const { nodes, edges } = toFlow(st.schema, { "public.orders": { x: 5, y: 6 } });
     expect(nodes.map((n) => n.id)).toEqual(["public.customers", "public.orders"]);
@@ -257,7 +257,7 @@ describe("schemaEdit", () => {
     ]);
   });
 
-  it("unir dos columnas crea una FK en cualquier sentido", () => {
+  it("joining two columns creates an FK in either direction", () => {
     const s = initEditor(BASE).schema;
     const want = {
       kind: "addFk",
@@ -266,16 +266,16 @@ describe("schemaEdit", () => {
     };
     expect(fkFromConnection(s, "public.customers", "out:email", "public.orders", "in:id")).toEqual(want);
     expect(fkFromConnection(s, "public.orders", "in:id", "public.customers", "out:email")).toEqual(want);
-    expect(fkFromConnection(s, "public.orders", "out:customer_id", "public.customers", "in:id")).toMatch(/ya está/);
+    expect(fkFromConnection(s, "public.orders", "out:customer_id", "public.customers", "in:id")).toMatch(/already exists/);
   });
 
-  it("issues: FKs rotas y tablas sin PK", () => {
+  it("issues: broken FKs and tables without PK", () => {
     const s = structuredClone(BASE);
     s.tables[0]!.foreign_keys![0]!.ref_table = "public.nope";
     delete s.tables[1]!.primary_key;
     const found = issues(s).map((i) => `${i.level} ${i.at}: ${i.message}`);
-    expect(found).toContain("error public.orders: FK: la tabla public.nope no existe");
-    expect(found).toContain("warning public.customers: no tiene clave primaria");
+    expect(found).toContain("error public.orders: FK: table public.nope does not exist");
+    expect(found).toContain("warning public.customers: it has no primary key");
   });
 
   it("typeFamily", () => {

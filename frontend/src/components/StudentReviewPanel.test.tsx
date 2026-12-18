@@ -7,8 +7,8 @@ import { StudentReviewPanel } from "./StudentReviewPanel";
 
 const review = (decision = "", note = "") => ({
   path: "invoice/src/ops/get_tenant.rs",
-  diff: "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-viejo\n+// del Student",
-  review: "Cumple los criterios",
+  diff: "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+// by the Student",
+  review: "Meets the criteria",
   version: "m0001",
   decision,
   note,
@@ -24,32 +24,32 @@ afterEach(() => {
 });
 
 describe("StudentReviewPanel", () => {
-  it("no pinta nada si el Student no esperó revisión", () => {
+  it("renders nothing if the Student did not wait for review", () => {
     const { container } = render(<StudentReviewPanel task={task("integrated", null)} onChanged={() => {}} />);
     expect(container.innerHTML).toBe("");
   });
 
-  it("enseña el diff y rechaza con la nota para Claude", async () => {
+  it("shows the diff and rejects with the note for Claude", async () => {
     const spy = vi.spyOn(api, "reviewStudentTask").mockResolvedValue({} as CodeTask);
     const changed = vi.fn();
     render(<StudentReviewPanel task={task("awaiting_review", review())} onChanged={changed} />);
-    expect(screen.getByText("+// del Student")).toBeTruthy();
-    expect(screen.getByText("Cumple los criterios")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/Nota sobre el trabajo del Student/), {
-      target: { value: " falta validar el slug " },
+    expect(screen.getByText("+// by the Student")).toBeTruthy();
+    expect(screen.getByText("Meets the criteria")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Note on the Student's work/), {
+      target: { value: " slug validation missing " },
     });
-    fireEvent.click(screen.getByText("Rechazar: que la haga Claude"));
+    fireEvent.click(screen.getByText("Reject: let Claude do it"));
     await waitFor(() => expect(changed).toHaveBeenCalled());
-    expect(spy).toHaveBeenCalledWith("t1", false, "falta validar el slug");
+    expect(spy).toHaveBeenCalledWith("t1", false, "slug validation missing");
   });
 
-  it("una vez decidido, dice qué se decidió y no deja volver a decidir", () => {
-    render(<StudentReviewPanel task={task("queued", review("rejected", "mal"))} onChanged={() => {}} />);
-    expect(screen.getByText(/Rechazado: la programa Claude · web · «mal»/)).toBeTruthy();
-    expect(screen.queryByText("Aprobar e integrar")).toBeNull();
-    // El diff, plegado: se abre a mano para comparar con lo de Claude.
-    expect(screen.queryByText("+// del Student")).toBeNull();
-    fireEvent.click(screen.getByText("Ver el diff del Student"));
-    expect(screen.getByText("+// del Student")).toBeTruthy();
+  it("once decided, shows the decision and does not allow deciding again", () => {
+    render(<StudentReviewPanel task={task("queued", review("rejected", "bad"))} onChanged={() => {}} />);
+    expect(screen.getByText(/Rejected: Claude codes it · web · “bad”/)).toBeTruthy();
+    expect(screen.queryByText("Approve and integrate")).toBeNull();
+    // The diff is collapsed: opened by hand to compare with Claude's.
+    expect(screen.queryByText("+// by the Student")).toBeNull();
+    fireEvent.click(screen.getByText("View the Student's diff"));
+    expect(screen.getByText("+// by the Student")).toBeTruthy();
   });
 });

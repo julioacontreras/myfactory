@@ -1,16 +1,16 @@
-// Progreso de un trabajo largo (extraer reglas, generar el código): cuánto
-// lleva, en qué va y cuánto queda. Lo que queda es una estimación: sale de
-// lo que tardaron trabajos anteriores o de lo que va de este; sin datos no
-// se inventa.
+// Progress of a long job (extracting rules, generating the code): how long it
+// has run, where it is and how much is left. What is left is an estimate: it
+// comes from how long earlier jobs took or from this one so far; without data
+// nothing is made up.
 import type { CodeTask, Step } from "../api/client";
 
 export interface Progress {
-  /** "Fase 4 de 6: Flujos de las operaciones", "3 de 8 tareas". */
+  /** "Phase 4 of 6: Operation flows", "3 of 8 tasks". */
   label: string;
-  /** Entre 0 y 1. */
+  /** Between 0 and 1. */
   fraction: number;
   elapsedSeconds: number;
-  /** Lo que queda; null si no hay con qué estimarlo. */
+  /** What is left; null if there is nothing to estimate it with. */
   remainingSeconds: number | null;
 }
 
@@ -18,8 +18,8 @@ const seconds = (ms: number) => Math.max(0, ms / 1000);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /**
- * Progreso de una extracción de reglas: el último paso `rules.progress`
- * (con fase y estimación en `details`) y cuándo empezó.
+ * Progress of a rules extraction: the latest `rules.progress` step
+ * (with phase and estimate in `details`) and when it started.
  */
 export function extractionProgress(step: Step | null | undefined, startedAt: string | null | undefined, now: number): Progress | null {
   if (!startedAt) return null;
@@ -28,8 +28,13 @@ export function extractionProgress(step: Step | null | undefined, startedAt: str
   const phase = num(d.phase);
   const phases = num(d.phases);
   const label =
-    phase && phases ? `Fase ${phase} de ${phases}: ${String(d.label ?? "")}` : step ? step.message.replace(/^Reglas: /, "") : "Empezando…";
-  // Lo que quedaba al abrir la fase, menos lo que ha pasado desde entonces.
+    phase && phases
+      ? `Phase ${phase} of ${phases}: ${String(d.label ?? "")}`
+      : step
+        ? // The step message comes from the backend, prefixed with "Reglas: " (or "Rules: ").
+          step.message.replace(/^(Reglas|Rules): /, "")
+        : "Starting…";
+  // What was left when the phase opened, minus what has passed since then.
   const left = num(d.remaining_seconds);
   const since = step?.occurred_at ? seconds(now - Date.parse(step.occurred_at)) : 0;
   const remaining = left === null ? null : Math.max(0, left - since);
@@ -41,14 +46,14 @@ export function extractionProgress(step: Step | null | undefined, startedAt: str
   };
 }
 
-/** Estados en los que una tarea ya no avanza más. */
+/** States in which a task does not advance any further. */
 const DONE = new Set(["integrated", "failed"]);
 const OUT = new Set(["skipped", "cancelled", "split"]);
 
 /**
- * Progreso de la generación del código: tareas terminadas de las del plan.
- * Lo que queda sale del ritmo de las terminadas (así cuentan las que van en
- * paralelo); hasta que termine una, no se estima.
+ * Progress of the code generation: finished tasks out of the plan's tasks.
+ * What is left comes from the pace of the finished ones (so tasks running in
+ * parallel count); until one finishes, nothing is estimated.
  */
 export function tasksProgress(tasks: CodeTask[], now: number): Progress | null {
   const counted = tasks.filter((t) => !OUT.has(t.status));
@@ -59,14 +64,14 @@ export function tasksProgress(tasks: CodeTask[], now: number): Progress | null {
   const left = counted.length - done;
   const remaining = done > 0 ? (elapsed / done) * left : null;
   return {
-    label: `${done} de ${counted.length} ${counted.length === 1 ? "tarea" : "tareas"}`,
+    label: `${done} of ${counted.length} ${counted.length === 1 ? "task" : "tasks"}`,
     fraction: fraction(elapsed, remaining, done / counted.length),
     elapsedSeconds: elapsed,
     remainingSeconds: remaining,
   };
 }
 
-/** Con estimación, por tiempo; sin ella, por lo hecho. Nunca llega al 100 % en marcha. */
+/** With an estimate, by time; without it, by work done. Never reaches 100 % while running. */
 function fraction(elapsed: number, remaining: number | null, byWork: number): number {
   const f = remaining === null ? byWork : elapsed / (elapsed + remaining || 1);
   return Math.min(0.99, Math.max(0, f));
@@ -81,9 +86,9 @@ export function formatDuration(s: number): string {
   return `${Math.floor(min / 60)} h ${min % 60} min`;
 }
 
-/** "quedan ~4 min", "tarda más de lo habitual" o nada. */
+/** "~4 min left", "taking longer than usual" or nothing. */
 export function remainingText(p: Progress): string {
   if (p.remainingSeconds === null) return "";
-  if (p.remainingSeconds < 30) return "tarda más de lo habitual";
-  return `quedan ~${formatDuration(p.remainingSeconds)}`;
+  if (p.remainingSeconds < 30) return "taking longer than usual";
+  return `~${formatDuration(p.remainingSeconds)} left`;
 }

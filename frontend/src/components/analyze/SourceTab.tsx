@@ -1,5 +1,5 @@
-// Source: de dónde sale el código legacy. Un zip subido o un repositorio git
-// guardado; los dos acaban en legacy/<nombre>/ y, al terminar, se analizan.
+// Source: where the legacy code comes from. An uploaded zip or a saved git
+// repository; both end up in legacy/<name>/ and are analyzed when done.
 import { useState, type DragEvent } from "react";
 import { useNavigate, useOutletContext } from "react-router";
 
@@ -26,7 +26,7 @@ export function SourceTab() {
     if (f) setFile(f);
   };
 
-  /** Tras importar: recarga, analiza y se va a la pestaña Analyze. */
+  /** After importing: reload, analyze and go to the Analyze tab. */
   const afterImport = async (done: Import) => {
     await reload();
     await reloadSource();
@@ -57,7 +57,7 @@ export function SourceTab() {
       <ErrorText error={ctx.error} />
       {imports.length > 0 && (
         <p className="text-sm text-muted">
-          En legacy/:{" "}
+          In legacy/:{" "}
           {imports.map((n, i) => (
             <span key={n}>
               {i > 0 && ", "}
@@ -69,7 +69,7 @@ export function SourceTab() {
 
       <GitReposCard disabled={busy || running} onSynced={afterImport} />
 
-      <Card title="Importar zip">
+      <Card title="Import zip">
         <label
           onDragOver={(e) => {
             e.preventDefault();
@@ -90,36 +90,36 @@ export function SourceTab() {
               <span className="font-medium">{file.name}</span> · {formatBytes(file.size)}
             </span>
           ) : (
-            <span className="text-muted">Arrastra un zip aquí o haz clic para elegirlo</span>
+            <span className="text-muted">Drag a zip here or click to choose one</span>
           )}
         </label>
         <div className="mt-4 grid items-start gap-3 sm:grid-cols-[16rem_auto_1fr]">
           <div>
             <label className="mb-1 block text-xs text-muted" htmlFor="import-name">
-              Nombre de la importación (opcional)
+              Import name (optional)
             </label>
             <input
               id="import-name"
               className={`${inputClass} font-mono ${nameOk ? "" : "border-danger"}`}
-              placeholder="el del fichero"
+              placeholder="the file name"
               value={importName}
               maxLength={40}
               onChange={(e) => setImportName(e.target.value.toLowerCase())}
             />
-            {!nameOk && <p className="mt-1 text-xs text-danger">Minúsculas, números y guiones; empieza por una letra</p>}
+            {!nameOk && <p className="mt-1 text-xs text-danger">Lowercase letters, numbers and hyphens; starts with a letter</p>}
           </div>
           <Button className="sm:mt-5" onClick={upload} disabled={!file || busy || running || !nameOk}>
-            {importing === "zip" ? "Importando…" : "Importar y analizar"}
+            {importing === "zip" ? "Importing…" : "Import and analyze"}
           </Button>
           <p className="text-xs text-muted sm:mt-5">
-            Se guarda en legacy/&lt;nombre&gt;/. Un proyecto admite varios zips; importar otra vez con el mismo nombre
-            sustituye esa carpeta. Nadie escribe en legacy/ después: los módulos trabajan sobre su copia.
+            Saved to legacy/&lt;name&gt;/. A project accepts several zips; importing again with the same name
+            replaces that folder. Nobody writes to legacy/ afterwards: modules work on their own copy.
           </p>
         </div>
         <ErrorText error={error} />
         {imported && (
           <p className="mt-3 rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">
-            Importados {imported.file_count} ficheros en <span className="font-mono">{imported.path}/</span> · commit{" "}
+            Imported {imported.file_count} files into <span className="font-mono">{imported.path}/</span> · commit{" "}
             <span className="font-mono">{shortCommit(imported.commit)}</span>
           </p>
         )}

@@ -1,5 +1,5 @@
-// Grafo de una carpeta (un módulo o legacy/): carpetas, ficheros, imports,
-// paquetes, endpoints y símbolos, dibujado con cytoscape.
+// Graph of a folder (a module or legacy/): folders, files, imports,
+// packages, endpoints and symbols, drawn with cytoscape.
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -7,13 +7,13 @@ import { api, type Graph, type GraphNode } from "../api/client";
 import { shortCommit } from "../lib/format";
 import { Button, ErrorText, inputClass } from "./ui";
 
-/** Tipos de nodo, con su color (tokens de la familia MyGraph). */
+/** Node types, with their color (MyGraph family tokens). */
 const KINDS = [
-  { kind: "dir", label: "Carpetas", color: "#94a3b8" },
-  { kind: "file", label: "Ficheros", color: "#006cfc" },
+  { kind: "dir", label: "Folders", color: "#94a3b8" },
+  { kind: "file", label: "Files", color: "#006cfc" },
   { kind: "endpoint", label: "Endpoints", color: "#4ade80" },
-  { kind: "package", label: "Paquetes", color: "#8b2cf5" },
-  { kind: "symbol", label: "Símbolos", color: "#fbbf24" },
+  { kind: "package", label: "Packages", color: "#8b2cf5" },
+  { kind: "symbol", label: "Symbols", color: "#fbbf24" },
 ] as const;
 
 const EDGE_COLOR: Record<string, string> = {
@@ -25,16 +25,16 @@ const EDGE_COLOR: Record<string, string> = {
 };
 
 const EDGE_LABEL: Record<string, string> = {
-  CONTAINS: "contiene",
-  IMPORTS: "importa",
-  USES: "usa",
-  EXPOSES: "expone",
-  DEFINES: "define",
+  CONTAINS: "contains",
+  IMPORTS: "imports",
+  USES: "uses",
+  EXPOSES: "exposes",
+  DEFINES: "defines",
 };
 
 type Kind = (typeof KINDS)[number]["kind"];
 
-/** Elementos de cytoscape con los tipos de nodo visibles. */
+/** Cytoscape elements with the visible node types. */
 export function toElements(graph: Graph, visible: Set<string>): ElementDefinition[] {
   const nodes = graph.nodes.filter((n) => visible.has(n.kind));
   const ids = new Set(nodes.map((n) => n.id));
@@ -93,7 +93,7 @@ export function CodeGraph({
   onOpenFile,
 }: {
   projectId: string;
-  /** Carpeta del grafo: la de un módulo o legacy. */
+  /** Graph folder: a module's or legacy. */
   prefix: string;
   onOpenFile: (path: string) => void;
 }) {
@@ -121,7 +121,7 @@ export function CodeGraph({
     return c;
   }, [graph]);
 
-  // Dibujo: se rehace al cambiar los datos o los tipos visibles.
+  // Drawing: redone when the data or the visible types change.
   useEffect(() => {
     if (!container.current || !graph) return;
     const instance = cytoscape({
@@ -136,7 +136,7 @@ export function CodeGraph({
     instance.on("tap", "node", (e) => {
       const node = byId.get(e.target.id());
       setSelected(node ?? null);
-      // Resalta el nodo y sus vecinos.
+      // Highlight the node and its neighbours.
       instance.elements().addClass("faded");
       e.target.closedNeighborhood().removeClass("faded");
     });
@@ -153,7 +153,7 @@ export function CodeGraph({
     };
   }, [graph, visible, byId]);
 
-  // Búsqueda por nombre.
+  // Search by name.
   useEffect(() => {
     const c = cy.current;
     if (!c) return;
@@ -174,9 +174,9 @@ export function CodeGraph({
     });
 
   if (error) return <ErrorText error={error} />;
-  if (!graph) return <p className="text-sm text-muted">Cargando el grafo…</p>;
+  if (!graph) return <p className="text-sm text-muted">Loading the graph…</p>;
   if (graph.nodes.length === 0)
-    return <p className="text-sm text-muted">El grafo de {prefix}/ está vacío: todavía no hay código analizado.</p>;
+    return <p className="text-sm text-muted">The graph of {prefix}/ is empty: no code has been analyzed yet.</p>;
 
   const neighbours = selected
     ? graph.edges
@@ -201,25 +201,25 @@ export function CodeGraph({
         ))}
         <input
           className={`${inputClass} ml-auto max-w-56`}
-          placeholder="Buscar nodo…"
+          placeholder="Search node…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
         <Button variant="secondary" onClick={() => cy.current?.fit(undefined, 30)}>
-          Encajar
+          Fit
         </Button>
       </div>
       {!graph.analyzed_commit && (
         <p className="mb-2 text-xs text-warn">
-          Aún no hay análisis: solo se ven carpetas y ficheros. Lanza un análisis desde Analyze.
+          No analysis yet: only folders and files are shown. Run an analysis from Analyze.
         </p>
       )}
       {graph.analyzed_commit && graph.analyzed_commit !== graph.commit && (
         <p className="mb-2 text-xs text-warn">
-          El análisis es del commit {shortCommit(graph.analyzed_commit)}; el workspace está en {shortCommit(graph.commit)}.
+          The analysis is from commit {shortCommit(graph.analyzed_commit)}; the workspace is at {shortCommit(graph.commit)}.
         </p>
       )}
-      {graph.truncated && <p className="mb-2 text-xs text-warn">El grafo es grande: se muestra solo una parte.</p>}
+      {graph.truncated && <p className="mb-2 text-xs text-warn">The graph is large: only part of it is shown.</p>}
       <div className="grid grid-cols-[1fr_16rem] gap-4">
         <div ref={container} className="h-[600px] rounded-lg border border-line bg-bg" />
         <aside className="max-h-[600px] overflow-auto text-sm">
@@ -230,11 +230,11 @@ export function CodeGraph({
               {selected.path && <p className="break-all font-mono text-xs text-muted">{selected.path}</p>}
               {selected.detail && <p className="text-xs text-muted">{selected.detail}</p>}
               {selected.line > 0 && (
-                <p className="text-xs text-muted">{selected.kind === "file" ? `${selected.line} líneas` : `línea ${selected.line}`}</p>
+                <p className="text-xs text-muted">{selected.kind === "file" ? `${selected.line} lines` : `line ${selected.line}`}</p>
               )}
               {selected.path && selected.kind !== "dir" && (
                 <Button variant="secondary" onClick={() => onOpenFile(selected.path)}>
-                  Abrir fichero
+                  Open file
                 </Button>
               )}
               {neighbours.length > 0 && (
@@ -254,7 +254,7 @@ export function CodeGraph({
             </div>
           ) : (
             <p className="text-muted">
-              Pulsa un nodo para ver sus relaciones. Rueda para acercar, arrastra para mover.
+              Click a node to see its relations. Scroll to zoom, drag to move.
             </p>
           )}
         </aside>

@@ -1,5 +1,5 @@
-// Code: lo necesario para empezar a crear los módulos. Las propuestas del
-// último análisis; al crearlas se sigue en Code → Modules.
+// Code: what is needed to start creating the modules. The proposals from the
+// latest analysis; once created, continue in Code → Modules.
 import { Link, useOutletContext } from "react-router";
 
 import type { AnalyzeContext } from "../../pages/Analyze";
@@ -11,22 +11,22 @@ export function CodeTab() {
 
   if (!report)
     return (
-      <Card title="Módulos propuestos">
+      <Card title="Proposed modules">
         <p className="text-sm text-muted">
-          Las propuestas salen del análisis.{" "}
+          Proposals come from the analysis.{" "}
           <Link className="text-link hover:underline" to={tabUrl("analysis")}>
-            Analiza el código
+            Analyze the code
           </Link>{" "}
-          primero.
+          first.
         </p>
       </Card>
     );
 
   if (!report.proposed_modules?.length)
     return (
-      <Card title="Módulos propuestos">
+      <Card title="Proposed modules">
         <p className="text-sm text-muted">
-          El análisis no propone módulos. Puedes crearlos a mano en{" "}
+          The analysis proposes no modules. You can create them manually in{" "}
           <Link className="text-link hover:underline" to={`/p/${project.id}/code/modules`}>
             Code → Modules
           </Link>

@@ -1,5 +1,5 @@
-// Lógica de la página Base de datos (sin React): el informe de un análisis
-// de base de datos (`kind: database`) y el reparto de sus tablas por módulo.
+// Logic for the Database page (no React): the report of a database analysis
+// (`kind: database`) and the split of its tables by module.
 
 export type Column = {
   name: string;
@@ -49,7 +49,7 @@ export type TableSplit = {
   confidence: "high" | "medium" | "low";
   reason: string;
   usage?: Record<string, { reads: number; writes: number }>;
-  /** Propuesta de la IA para una tabla dudosa; no se aplica sola. */
+  /** AI proposal for an uncertain table; it is not applied automatically. */
   suggestion?: { owner: string; reason: string; by: string } | null;
 };
 export type CrossFk = {
@@ -100,24 +100,24 @@ export const DB_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 export const tableId = (t: Table) => `${t.schema}.${t.name}`;
 
 export const STATUS_LABEL: Record<Status, { label: string; style: string }> = {
-  owned: { label: "Con dueño", style: "bg-ok/15 text-ok" },
-  read_only: { label: "Solo lectura", style: "bg-violet/20 text-[#c4a1ff]" },
-  inherited: { label: "Por FK", style: "bg-violet/20 text-[#c4a1ff]" },
-  shared: { label: "Compartida", style: "bg-warn/15 text-warn" },
-  unowned: { label: "Sin dueño", style: "bg-danger/15 text-danger" },
-  manual: { label: "Decidida", style: "bg-ok/15 text-ok" },
+  owned: { label: "Owned", style: "bg-ok/15 text-ok" },
+  read_only: { label: "Read only", style: "bg-violet/20 text-[#c4a1ff]" },
+  inherited: { label: "Via FK", style: "bg-violet/20 text-[#c4a1ff]" },
+  shared: { label: "Shared", style: "bg-warn/15 text-warn" },
+  unowned: { label: "No owner", style: "bg-danger/15 text-danger" },
+  manual: { label: "Decided", style: "bg-ok/15 text-ok" },
 };
 
-/** El reparto con el que se empieza a editar: el guardado o, si no hay, el propuesto. */
+/** The split editing starts from: the saved one or, if there is none, the proposed one. */
 export function initialSplit(
   report: DbReport,
   saved: Split | null | undefined,
 ): Split {
   const base = saved ?? report.proposal;
-  // Las tablas nuevas del schema (no estaban al guardar) entran con la propuesta.
+  // New tables in the schema (not there when it was saved) come in with the proposal.
   const have = new Set(base.tables.map((t) => t.table));
   const extra = report.proposal.tables.filter((t) => !have.has(t.table));
-  // Las propuestas de la IA del último análisis, también sobre lo guardado.
+  // The AI proposals from the last analysis, also on top of the saved split.
   const ai = new Map(
     report.proposal.tables
       .filter((t) => t.suggestion)
@@ -131,12 +131,12 @@ export function initialSplit(
   return { ...base, tables: [...tables, ...extra] };
 }
 
-/** La IA propone un dueño distinto del que tiene la tabla. */
+/** The AI proposes a different owner from the table's current one. */
 export function hasPendingSuggestion(t: TableSplit): boolean {
   return !!t.suggestion && t.suggestion.owner !== t.owner;
 }
 
-/** Acepta la propuesta de la IA de una tabla (o de todas, sin `table`). */
+/** Accepts the AI proposal for one table (or for all of them, without `table`). */
 export function acceptSuggestion(split: Split, table?: string): Split {
   return {
     ...split,
@@ -148,14 +148,14 @@ export function acceptSuggestion(split: Split, table?: string): Split {
             ...t,
             owner: t.suggestion.owner,
             status: "manual",
-            reason: `propuesta de la ${t.suggestion.by === "ir" ? "IR" : "IA"}: ${t.suggestion.reason}`,
+            reason: `proposed by the ${t.suggestion.by === "ir" ? "IR" : "AI"}: ${t.suggestion.reason}`,
           }
         : t,
     ),
   };
 }
 
-/** Lo que devuelve «Linkar tablas» para un módulo (la parte que se usa aquí). */
+/** What "Link tables" returns for a module (the part used here). */
 export type ModuleTableLinks = {
   module: string;
   tables: {
@@ -167,10 +167,10 @@ export type ModuleTableLinks = {
 };
 
 /**
- * Lleva al reparto las tablas que necesita un módulo según su IR. Las que no
- * tienen dueño pasan al módulo (sin guardar: la persona revisa y guarda). Las
- * que hoy son de otro servicio no cambian de dueño: quedan como propuesta
- * (`by: "ir"`) para aceptarla a mano. Las que ya son suyas no se tocan.
+ * Brings into the split the tables a module needs according to its IR. Tables
+ * with no owner go to the module (unsaved: the user reviews and saves). Tables
+ * that currently belong to another service keep their owner: they stay as a
+ * proposal (`by: "ir"`) to be accepted by hand. Tables it already owns are left alone.
  */
 export function applyLink(split: Split, links: ModuleTableLinks): Split {
   const byTable = new Map(links.tables.map((l) => [l.table, l]));
@@ -184,9 +184,9 @@ export function applyLink(split: Split, links: ModuleTableLinks): Split {
           ...t,
           owner: links.module,
           status: "manual",
-          reason: `propuesta de la IR: ${l.reason}`,
-          // Sustituye a la propuesta de la IA: si siguiera pendiente,
-          // «Aceptar todas» le quitaría la tabla al módulo.
+          reason: `proposed by the IR: ${l.reason}`,
+          // Replaces the AI proposal: if it stayed pending,
+          // "Accept all" would take the table away from the module.
           suggestion: { owner: links.module, reason: l.reason, by: "ir" },
         };
       }
@@ -194,7 +194,7 @@ export function applyLink(split: Split, links: ModuleTableLinks): Split {
         ...t,
         suggestion: {
           owner: links.module,
-          reason: `${l.reason} (hoy es de ${t.owner})`,
+          reason: `${l.reason} (currently owned by ${t.owner})`,
           by: "ir",
         },
       };
@@ -202,7 +202,7 @@ export function applyLink(split: Split, links: ModuleTableLinks): Split {
   };
 }
 
-/** Cambia el dueño de una tabla: queda como decidida por la persona. */
+/** Changes a table's owner: it is marked as decided by the user. */
 export function setOwner(
   split: Split,
   table: string,
@@ -216,14 +216,14 @@ export function setOwner(
             ...t,
             owner,
             status: owner ? "manual" : "unowned",
-            reason: owner ? `asignada a ${owner}` : t.reason,
+            reason: owner ? `assigned to ${owner}` : t.reason,
           }
         : t,
     ),
   };
 }
 
-/** FKs entre tablas de dueños distintos (igual que myfactory-dbschema). */
+/** FKs between tables with different owners (same as myfactory-dbschema). */
 export function crossFks(schema: Schema, split: Split): CrossFk[] {
   const owner = new Map(split.tables.map((t) => [t.table, t.owner ?? null]));
   const out: CrossFk[] = [];
@@ -245,7 +245,7 @@ export function crossFks(schema: Schema, split: Split): CrossFk[] {
   return out;
 }
 
-/** Lo que falta decidir: sin dueño y compartidas. */
+/** What is left to decide: tables with no owner and shared tables. */
 export function pending(split: Split): { unowned: number; shared: number } {
   return {
     unowned: split.tables.filter((t) => !t.owner).length,
@@ -253,7 +253,7 @@ export function pending(split: Split): { unowned: number; shared: number } {
   };
 }
 
-/** Tablas por módulo dueño. */
+/** Tables per owning module. */
 export function byOwner(split: Split): Record<string, number> {
   const out: Record<string, number> = {};
   for (const t of split.tables) {
@@ -263,7 +263,7 @@ export function byOwner(split: Split): Record<string, number> {
   return out;
 }
 
-// Comparación de dos bases de datos (`SchemaDiff` de myfactory-dbschema).
+// Comparison of two databases (`SchemaDiff` from myfactory-dbschema).
 export type ColumnChange = { name: string; from: Column; to: Column };
 export type TableDiff = {
   table: string;
@@ -295,7 +295,7 @@ export type SchemaDiff = {
   views_removed: string[];
 };
 
-/** Columna en una línea: `varchar(20) NOT NULL DEFAULT ''`. */
+/** A column on one line: `varchar(20) NOT NULL DEFAULT ''`. */
 export function columnText(c: Column): string {
   return [
     c.type,
@@ -306,7 +306,7 @@ export function columnText(c: Column): string {
     .join(" ");
 }
 
-/** Los cambios de una tabla que ya estaba, como líneas `+`/`-`/`~`. */
+/** The changes to an existing table, as `+`/`-`/`~` lines. */
 export function tableChanges(
   t: TableDiff,
 ): { sign: "+" | "-" | "~"; text: string }[] {
@@ -359,7 +359,7 @@ export function diffIsEmpty(d: SchemaDiff): boolean {
   );
 }
 
-// Verificación del reparto con la IR de cada servicio.
+// Checking the split against each service's IR.
 export type SplitIssue = {
   severity: "error" | "warning" | "info";
   kind: string;
@@ -386,7 +386,7 @@ export type SplitCheck = {
   warnings: number;
 };
 
-/** Incidencias por tabla (sin las informativas): `{tabla: {errors, warnings}}`. */
+/** Issues per table (excluding informational ones): `{table: {errors, warnings}}`. */
 export function issuesByTable(
   check: SplitCheck,
 ): Record<string, { errors: number; warnings: number }> {
@@ -400,11 +400,11 @@ export function issuesByTable(
   return out;
 }
 
-// --- Enlace de la BD legacy con las de los servicios (en Postgres) ---------
-// Para cada tabla legacy, el término (la tabla destino) de su módulo (la BD
-// destino) y, por columna, el atributo (la columna destino). Lo propone un
-// análisis aparte (`kind: database_link`: sin IA lo que se sabe, la IA el
-// resto); la persona lo corrige y lo guarda.
+// --- Link from the legacy DB to the services' DBs (in Postgres) -------------
+// For each legacy table, the term (target table) in its module (target DB)
+// and, per column, the attribute (target column). A separate analysis proposes
+// it (`kind: database_link`: what is known without AI, the AI does the rest);
+// the user corrects and saves it.
 
 export const LINK_VERSION = "2";
 
@@ -416,7 +416,7 @@ export type ColumnLink = {
   reason?: string;
 };
 export type TableLink = {
-  /** La BD legacy; vacía en el enlace de una sola BD (la del contexto). */
+  /** The legacy DB; empty in a single-DB link (the one in context). */
   legacy_db?: string;
   legacy_table: string;
   module: string;
@@ -448,7 +448,7 @@ export type LinkReport = {
   database: string;
   root: string;
   commit: string;
-  /** De dónde salió el dueño de cada tabla: el reparto guardado o el propuesto. */
+  /** Where each table's owner came from: the saved split or the proposed one. */
   split_source: "saved" | "proposal";
   targets: Target[];
   proposal: Link;
@@ -465,27 +465,27 @@ export type LinkReport = {
 };
 
 export const LINK_BY_LABEL: Record<string, { label: string; style: string }> = {
-  regla: { label: "regla", style: "bg-muted/40 text-muted" },
-  ia: { label: "IA", style: "bg-primary/15 text-primary" },
-  usuario: { label: "tú", style: "bg-ok/15 text-ok" },
+  regla: { label: "rule", style: "bg-muted/40 text-muted" },
+  ia: { label: "AI", style: "bg-primary/15 text-primary" },
+  usuario: { label: "you", style: "bg-ok/15 text-ok" },
 };
 
-/** Etiqueta de quién puso un enlace. */
+/** Label for who set a link. */
 export function linkByLabel(by: string): { label: string; style: string } {
   return LINK_BY_LABEL[by] ?? { label: by, style: "bg-muted/40 text-muted" };
 }
 
-/** Ruta del análisis de enlace de una base de datos (`databases/<n>/link`). */
+/** Path of a database's link analysis (`databases/<n>/link`). */
 export const linkPath = (dbPath: string) => `${dbPath}/link`;
 
-/** El enlace con el que se empieza: el guardado o, si no hay, la propuesta. */
+/** The link to start from: the saved one or, if there is none, the proposal. */
 export function initialLink(report: LinkReport | null, saved: Link | null): Link {
   return saved ?? report?.proposal ?? { version: LINK_VERSION, tables: [], unlinked: [] };
 }
 
 /**
- * Pone (o quita, con `term` nulo) el término de una tabla legacy. Si cambia
- * de término, sus columnas se vacían: eran atributos del otro.
+ * Sets (or clears, with a null `term`) the term of a legacy table. If the term
+ * changes, its columns are emptied: they were attributes of the other one.
  */
 export function setTableTerm(
   link: Link,
@@ -505,7 +505,7 @@ export function setTableTerm(
         {
           legacy_table: table,
           module: module ?? current?.module ?? null,
-          reason: "sin término (lo quitaste tú)",
+          reason: "no term (you removed it)",
         },
       ].sort((a, b) => a.legacy_table.localeCompare(b.legacy_table)),
     };
@@ -532,8 +532,8 @@ export function setTableTerm(
 }
 
 /**
- * Pone (o quita, con `attribute` nulo) el atributo de una columna legacy.
- * Una columna da un solo atributo y un atributo sale de una sola columna.
+ * Sets (or clears, with a null `attribute`) the attribute of a legacy column.
+ * A column feeds a single attribute and an attribute comes from a single column.
  */
 export function setColumnAttribute(
   link: Link,
@@ -555,7 +555,7 @@ export function setColumnAttribute(
   };
 }
 
-/** Las tablas enlazadas por módulo (la BD destino), en orden. */
+/** The linked tables per module (the target DB), in order. */
 export function linksByModule(link: Link): [string, TableLink[]][] {
   const by = new Map<string, TableLink[]>();
   for (const t of link.tables) {
@@ -566,7 +566,7 @@ export function linksByModule(link: Link): [string, TableLink[]][] {
   return [...by.entries()].sort(([a], [b]) => a.localeCompare(b));
 }
 
-/** Términos que ya salen de otra tabla del mismo módulo. */
+/** Terms that already come from another table of the same module. */
 export function takenTerms(link: Link, module: string, except: string): Set<string> {
   return new Set(
     link.tables
@@ -575,21 +575,21 @@ export function takenTerms(link: Link, module: string, except: string): Set<stri
   );
 }
 
-// --- Migración por servicio -------------------------------------------------
-// Un servicio recibe tablas de una o varias BD legacy: cada fila lleva su
-// `legacy_db`. Es lo que devuelve GET /migration/{módulo}.
+// --- Migration per service ---------------------------------------------------
+// A service receives tables from one or more legacy DBs: each row carries its
+// `legacy_db`. This is what GET /migration/{module} returns.
 
 export type LegacyColumn = { name: string; data_type: string };
 export type LegacyTable = { id: string; columns: LegacyColumn[] };
 export type LegacyDb = {
   name: string;
   source: string;
-  /** `usuario@host:puerto/bd` del conector legacy, si lo hay. */
+  /** `user@host:port/db` of the legacy connector, if any. */
   connector: string | null;
-  /** Si su reparto está aprobado (hace falta para generar la migración). */
+  /** Whether its split is approved (needed to generate the migration). */
   approved: boolean;
   tables: LegacyTable[];
-  /** Las tablas que el reparto de esta BD da al servicio. */
+  /** The tables this DB's split gives to the service. */
   owned: string[];
 };
 export type ModuleMigration = {
@@ -603,7 +603,7 @@ export type ModuleMigration = {
 const same = (t: { legacy_db?: string; legacy_table: string }, db: string, table: string) =>
   (t.legacy_db ?? "") === db && t.legacy_table === table;
 
-/** La tabla legacy `db.tabla` de las BD de un servicio. */
+/** The legacy table `db.table` among a service's DBs. */
 export function legacyTable(dbs: LegacyDb[], db: string, table: string): LegacyTable | undefined {
   return dbs.find((d) => d.name === db)?.tables.find((t) => t.id === table);
 }
@@ -613,9 +613,9 @@ function norm(s: string): string {
 }
 
 /**
- * Columnas que se enlazan solas al emparejar una tabla con un término (como
- * `seed_columns` en Rust): la que dice el vocabulario o la del mismo nombre
- * (`<atributo>_id` para un `ref`).
+ * Columns that link automatically when a table is paired with a term (like
+ * `seed_columns` in Rust): the one the vocabulary names or the one with the
+ * same name (`<attribute>_id` for a `ref`).
  */
 export function seedColumns(table: LegacyTable, term: TargetTerm): ColumnLink[] {
   const used = new Set<string>();
@@ -635,16 +635,16 @@ export function seedColumns(table: LegacyTable, term: TargetTerm): ColumnLink[] 
       legacy_column: column,
       attribute: a.id,
       by: "regla",
-      reason: byVocabulary ? "lo dice el vocabulario" : "mismo nombre",
+      reason: byVocabulary ? "per the vocabulary" : "same name",
     });
   }
   return out;
 }
 
 /**
- * Empareja (o, con `term` nulo, suelta) la tabla `db.tabla` con un término
- * del servicio. Un término sale de una sola tabla: si ya salía de otra, esa
- * se suelta. Las columnas se proponen por nombre.
+ * Pairs (or, with a null `term`, unpairs) the table `db.table` with a term of
+ * the service. A term comes from a single table: if it already came from
+ * another one, that one is unpaired. Columns are proposed by name.
  */
 export function setModuleTable(
   mig: ModuleMigration,
@@ -684,8 +684,8 @@ export function setModuleTable(
 }
 
 /**
- * Empareja (o suelta, con `attribute` nulo) la columna legacy de `db.tabla`
- * con un atributo. Una columna da un atributo y un atributo sale de una columna.
+ * Pairs (or unpairs, with a null `attribute`) the legacy column of `db.table`
+ * with an attribute. A column feeds one attribute and an attribute comes from one column.
  */
 export function setModuleColumn(
   link: Link,
@@ -708,8 +708,8 @@ export function setModuleColumn(
 }
 
 /**
- * Lo que la IA (el análisis de enlace de cada BD) propone para el servicio y
- * aún no está: tablas de cualquier BD con un término libre.
+ * What the AI (each DB's link analysis) proposes for the service that is not
+ * there yet: tables from any DB with a free term.
  */
 export function moduleSuggestions(
   mig: ModuleMigration,
@@ -730,23 +730,23 @@ export function moduleSuggestions(
 }
 
 /**
- * Un problema del enlace de un servicio, con dónde está para poder llevar a
- * arreglarlo: la tabla legacy y, si es de un campo, su columna o atributo.
+ * A problem in a service's link, with where it is so the user can be taken to
+ * fix it: the legacy table and, if it is about a field, its column or attribute.
  */
 export type LinkIssue = {
   db: string;
   table: string;
   column?: string;
   attribute?: string;
-  /** Qué pasa, sin la tabla (la dice `db`/`table`). */
+  /** What is wrong, without the table (given by `db`/`table`). */
   message: string;
-  /** Cómo se arregla. */
+  /** How to fix it. */
   fix: string;
 };
 
 /**
- * Los problemas del enlace (como `check_multi` en Rust, que los da en texto
- * sobre el enlace guardado), sobre el enlace que se está editando.
+ * The link's problems (like `check_multi` in Rust, which reports them as text
+ * on the saved link), computed on the link being edited.
  */
 export function linkIssues(mig: ModuleMigration, link: Link): LinkIssue[] {
   const out: LinkIssue[] = [];
@@ -756,20 +756,20 @@ export function linkIssues(mig: ModuleMigration, link: Link): LinkIssue[] {
     const db = l.legacy_db ?? "";
     const at = { db, table: l.legacy_table };
     const key = `${db}|${l.legacy_table}`;
-    if (seen.has(key)) out.push({ ...at, message: "está enlazada dos veces", fix: "Quita una de las dos en Tablas." });
+    if (seen.has(key)) out.push({ ...at, message: "is linked twice", fix: "Remove one of them in Tables." });
     seen.add(key);
     const database = mig.databases.find((d) => d.name === db);
     const table = database?.tables.find((t) => t.id === l.legacy_table);
     if (!database)
-      out.push({ ...at, message: `la base de datos ${db} ya no está`, fix: "Quita la tabla del enlace en Tablas." });
+      out.push({ ...at, message: `the database ${db} is gone`, fix: "Remove the table from the link in Tables." });
     else if (!table)
-      out.push({ ...at, message: `ya no está en el schema de ${db}`, fix: "Quita la tabla del enlace en Tablas." });
+      out.push({ ...at, message: `is no longer in the schema of ${db}`, fix: "Remove the table from the link in Tables." });
     const term = mig.target.terms.find((t) => t.id === l.term);
     if (!term) {
       out.push({
         ...at,
-        message: `su tabla del servicio (${l.term}) ya no existe en ${mig.module}`,
-        fix: "Elige otra tabla del servicio en Campos.",
+        message: `its service table (${l.term}) no longer exists in ${mig.module}`,
+        fix: "Pick another service table in Fields.",
       });
       continue;
     }
@@ -782,30 +782,30 @@ export function linkIssues(mig: ModuleMigration, link: Link): LinkIssue[] {
           ...at,
           column: c.legacy_column,
           attribute: c.attribute,
-          message: `la columna ${c.legacy_column} ya no existe`,
-          fix: "Suelta el par (✕) en Campos.",
+          message: `the column ${c.legacy_column} no longer exists`,
+          fix: "Remove the pair (✕) in Fields.",
         });
       if (!term.attributes.some((a) => a.id === c.attribute))
         out.push({
           ...at,
           column: c.legacy_column,
           attribute: c.attribute,
-          message: `${c.legacy_column} va a ${c.attribute}, que no es un campo de ${mig.module}.${l.term}`,
-          fix: `Suelta el par (✕) y empareja ${c.legacy_column} con un campo de ${l.term}.`,
+          message: `${c.legacy_column} maps to ${c.attribute}, which is not a field of ${mig.module}.${l.term}`,
+          fix: `Remove the pair (✕) and pair ${c.legacy_column} with a field of ${l.term}.`,
         });
       if (cols.has(c.legacy_column))
         out.push({
           ...at,
           column: c.legacy_column,
-          message: `la columna ${c.legacy_column} está dos veces`,
-          fix: "Suelta uno de los pares (✕) en Campos.",
+          message: `the column ${c.legacy_column} appears twice`,
+          fix: "Remove one of the pairs (✕) in Fields.",
         });
       if (attrs.has(c.attribute))
         out.push({
           ...at,
           attribute: c.attribute,
-          message: `el campo ${l.term}.${c.attribute} sale de dos columnas`,
-          fix: "Suelta uno de los pares (✕) en Campos.",
+          message: `the field ${l.term}.${c.attribute} comes from two columns`,
+          fix: "Remove one of the pairs (✕) in Fields.",
         });
       cols.add(c.legacy_column);
       attrs.add(c.attribute);
@@ -818,8 +818,9 @@ export function linkIssues(mig: ModuleMigration, link: Link): LinkIssue[] {
       out.push({
         db: t.legacy_db ?? "",
         table: t.legacy_table,
-        message: `${mig.module}.${term} sale de varias tablas (${names}); solo puede salir de una`,
-        fix: "Deja solo una de ellas enlazada con esa tabla del servicio en Tablas.",
+        message: `${mig.module}.${term} comes from several tables (${names}); it can only come from one`,
+        fix: "Keep only one of them linked to that service table in Tables.",
+
       });
   }
   return out;

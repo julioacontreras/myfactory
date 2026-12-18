@@ -1,6 +1,6 @@
-// Importar un módulo tal cual: su código llega en un zip y va directo a su
-// carpeta, sin legacy/ ni migración (no tiene reglas ni se genera). Al
-// importarlo se analiza su carpeta y se prepara su Docker para Ship.
+// Import a module as is: its code arrives in a zip and goes straight to its
+// folder, without legacy/ or migration (it has no rules and is not generated). On
+// import its folder is analyzed and its Docker is prepared for Ship.
 import { useState, type FormEvent } from "react";
 
 import { api, type Module, type ModuleKind } from "../api/client";
@@ -15,7 +15,7 @@ export function ImportModuleCard({
   onImported,
 }: {
   projectId: string;
-  /** Módulos que ya existen (sus nombres no se pueden repetir). */
+  /** Modules that already exist (their names cannot be repeated). */
   modules: Module[];
   onImported: (module: Module) => Promise<void> | void;
 }) {
@@ -24,7 +24,7 @@ export function ImportModuleCard({
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // El input de fichero no se controla: se reinicia cambiando su clave.
+  // The file input is uncontrolled: it is reset by changing its key.
   const [fileKey, setFileKey] = useState(0);
 
   const nameError = name
@@ -53,19 +53,19 @@ export function ImportModuleCard({
   };
 
   return (
-    <Card title="Importar módulo (sin migrar)">
+    <Card title="Import module (without migrating)">
       <form
         onSubmit={submit}
         className="grid items-start gap-3 sm:grid-cols-[1fr_12rem_auto]"
       >
         <div>
           <label className="mb-1 block text-xs text-muted" htmlFor="import-module-name">
-            Nombre
+            Name
           </label>
           <input
             id="import-module-name"
             className={`${inputClass} font-mono ${nameError ? "border-danger" : ""}`}
-            placeholder="por ejemplo, web o api-pagos"
+            placeholder="for example, web or api-payments"
             value={name}
             maxLength={40}
             required
@@ -75,7 +75,7 @@ export function ImportModuleCard({
         </div>
         <div>
           <label className="mb-1 block text-xs text-muted" htmlFor="import-module-kind">
-            Tipo
+            Type
           </label>
           <select
             id="import-module-kind"
@@ -95,11 +95,11 @@ export function ImportModuleCard({
           className="sm:mt-5"
           disabled={busy || !file || !name || nameError !== ""}
         >
-          {busy ? "Importando…" : "Importar"}
+          {busy ? "Importing…" : "Import"}
         </Button>
         <div className="sm:col-span-3">
           <label className="mb-1 block text-xs text-muted" htmlFor="import-module-file">
-            Código del módulo (.zip)
+            Module code (.zip)
           </label>
           <input
             key={fileKey}
@@ -112,8 +112,8 @@ export function ImportModuleCard({
         </div>
       </form>
       <p className="mt-3 text-xs text-muted">
-        El zip es el código del módulo y se queda tal cual en su carpeta: no pasa por legacy/, no se extraen reglas ni
-        se genera código nuevo. Al importarlo se analiza su carpeta y se prepara su Docker para desplegarlo en Ship.
+        The zip is the module's code and stays as is in its folder: it does not go through legacy/, no rules are extracted and
+        no new code is generated. On import its folder is analyzed and its Docker is prepared to deploy it in Ship.
       </p>
       <ErrorText error={error} />
     </Card>

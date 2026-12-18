@@ -1,37 +1,38 @@
-// Señales de alarma de la fábrica: lo que hace esperar o bloquea tareas por
-// la máquina y no por su código.
+// Factory alarm signals: what makes tasks wait or blocks them because of the
+// machine and not their code.
 import type { FactoryHealth } from "../api/client";
 import { formatBytes } from "./format";
 
-/** `memory`: el aviso es por memoria (se ofrece liberarla). */
+/** `memory`: the alert is about memory (freeing it is offered). */
 export type Alert = { level: "warn" | "danger"; text: string; memory?: boolean };
 
-/** Minutos esperando recursos a partir de los que se avisa. */
+/** Minutes waiting for resources after which an alert is raised. */
 export const WAITING_MINUTES = 30;
-/** Se avisa si lo libre baja de esto veces lo que hace falta. En memoria, lo
- *  que hace falta es el pico real de los builds medidos (si los hay). */
+/** Alert if the free amount drops below this many times what is needed. For
+ *  memory, what is needed is the real peak of the measured builds (if any). */
 export const LOW_FACTOR = 1.5;
-/** Se avisa si el pico de un build pasa de esta parte de SANDBOX_MEMORY_MB. */
+/** Alert if a build's peak goes over this fraction of SANDBOX_MEMORY_MB. */
 export const NEAR_LIMIT = 0.9;
 
-/** Las alarmas que hay ahora, la más grave primero. Vacío si todo va bien. */
+/** Current alarms, most severe first. Empty if all is well. */
 export function healthAlerts(h: FactoryHealth, now: number = Date.now()): Alert[] {
   const out: Alert[] = [];
+  // "sin memoria" comes from the backend (task block reason).
   const memBlocked = h.blocked_by_machine.filter((t) => t.reason.includes("sin memoria"));
   if (memBlocked.length > 0) {
     out.push({
       level: "danger",
       memory: true,
       text:
-        `${plural(memBlocked.length, "tarea bloqueada", "tareas bloqueadas")} por falta de memoria en las últimas 24 h ` +
-        `(${memBlocked.map((t) => `#${t.seq}`).join(", ")}): el build necesita más que SANDBOX_MEMORY_MB.`,
+        `${plural(memBlocked.length, "task blocked", "tasks blocked")} by lack of memory in the last 24 h ` +
+        `(${memBlocked.map((t) => `#${t.seq}`).join(", ")}): the build needs more than SANDBOX_MEMORY_MB.`,
     });
   }
   const down = h.blocked_by_machine.length - memBlocked.length;
   if (down > 0) {
     out.push({
       level: "danger",
-      text: `${plural(down, "tarea bloqueada", "tareas bloqueadas")} porque el sandbox no pudo ejecutarse en las últimas 24 h.`,
+      text: `${plural(down, "task blocked", "tasks blocked")} because the sandbox could not run in the last 24 h.`,
     });
   }
   if (h.waiting_tasks > 0 && h.waiting_since) {
@@ -39,7 +40,8 @@ export function healthAlerts(h: FactoryHealth, now: number = Date.now()): Alert[
     if (minutes >= WAITING_MINUTES) {
       out.push({
         level: "warn",
-        text: `${plural(h.waiting_tasks, "tarea espera", "tareas esperan")} recursos desde hace ${formatMinutes(minutes)}: ${h.waiting_reason.replace(/^esperando recursos: /, "")}.`,
+        // "esperando recursos: " is the backend's prefix for the waiting reason.
+        text: `${plural(h.waiting_tasks, "task has", "tasks have")} been waiting for resources for ${formatMinutes(minutes)}: ${h.waiting_reason.replace(/^esperando recursos: /, "")}.`,
       });
     }
   }
@@ -47,49 +49,48 @@ export function healthAlerts(h: FactoryHealth, now: number = Date.now()): Alert[
     const low: string[] = [];
     let memLow = false;
     if (h.disk_free_bytes > 0 && h.disk_free_bytes < h.disk_need_bytes * LOW_FACTOR) {
-      low.push(`disco ${formatBytes(h.disk_free_bytes)} libres (hacen falta ${formatBytes(h.disk_need_bytes)})`);
+      low.push(`disk ${formatBytes(h.disk_free_bytes)} free (${formatBytes(h.disk_need_bytes)} needed)`);
     }
     if (h.mem_free_bytes > 0 && h.mem_free_bytes < memLowThreshold(h)) {
       memLow = true;
-      low.push(`memoria ${formatBytes(h.mem_free_bytes)} libres (un build usa hasta ${formatBytes(h.mem_need_bytes)})`);
+      low.push(`memory ${formatBytes(h.mem_free_bytes)} free (a build uses up to ${formatBytes(h.mem_need_bytes)})`);
     }
-    if (low.length > 0) out.push({ level: "warn", memory: memLow, text: `Recursos justos: ${low.join("; ")}.` });
+    if (low.length > 0) out.push({ level: "warn", memory: memLow, text: `Low resources: ${low.join("; ")}.` });
     const near = h.build_memory.filter((b) => h.mem_need_bytes > 0 && b.peak_max_bytes >= h.mem_need_bytes * NEAR_LIMIT);
     if (near.length > 0) {
       out.push({
         level: "warn",
         text:
-          `Builds cerca de su límite de memoria (${formatBytes(h.mem_need_bytes)}, SANDBOX_MEMORY_MB): ` +
-          `${near.map((b) => `${b.ecosystem} llega a ${formatBytes(b.peak_max_bytes)}`).join(", ")}.`,
+          `Builds near their memory limit (${formatBytes(h.mem_need_bytes)}, SANDBOX_MEMORY_MB): ` +
+          `${near.map((b) => `${b.ecosystem} reaches ${formatBytes(b.peak_max_bytes)}`).join(", ")}.`,
       });
     }
   }
   return out;
 }
 
-/** Por debajo de cuánta memoria libre se avisa. El siguiente build se queda
- *  esperando si lo libre no llega a SANDBOX_MEMORY_MB, así que eso siempre
- *  avisa. Por encima, el margen se toma sobre el pico real de los builds
- *  medidos, que suele quedar bastante por debajo del límite; sin medidas,
- *  sobre el límite. */
+/** Free memory below which an alert is raised. The next build waits if the
+ *  free amount does not reach SANDBOX_MEMORY_MB, so that always alerts. Above
+ *  it, the margin is taken over the real peak of the measured builds, which
+ *  usually stays well below the limit; without measurements, over the limit. */
 export function memLowThreshold(h: FactoryHealth): number {
   const peak = Math.max(0, ...h.build_memory.map((b) => b.peak_max_bytes));
   if (peak === 0) return h.mem_need_bytes * LOW_FACTOR;
   return Math.max(h.mem_need_bytes, Math.min(peak, h.mem_need_bytes) * LOW_FACTOR);
 }
 
-/** «Pico de memoria por build: Node 1.2 GB (12) · Rust 2.6 GB (4)», o vacío
- *  si aún no se midió ninguno. */
+/** "Memory peak per build: Node 1.2 GB (12) · Rust 2.6 GB (4)", or empty
+ *  if none has been measured yet. */
 export function buildMemoryLine(h: FactoryHealth): string {
   if (h.build_memory.length === 0) return "";
   const parts = h.build_memory.map((b) => {
-    const oom = b.oom_killed > 0 ? `, ${b.oom_killed} sin memoria` : "";
+    const oom = b.oom_killed > 0 ? `, ${b.oom_killed} out of memory` : "";
     return `${b.ecosystem} ${formatBytes(b.peak_max_bytes)} (${plural(b.builds, "build", "builds")}${oom})`;
   });
-  return `Pico de memoria por build: ${parts.join(" · ")} · límite ${formatBytes(h.mem_need_bytes)}`;
+  return `Memory peak per build: ${parts.join(" · ")} · limit ${formatBytes(h.mem_need_bytes)}`;
 }
 
-/** Si hay que ofrecer liberar memoria: algún aviso es por memoria. */
+/** Whether to offer freeing memory: some alert is about memory. */
 export function offersFreeMemory(alerts: Alert[]): boolean {
   return alerts.some((a) => a.memory);
 }

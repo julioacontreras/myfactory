@@ -1,7 +1,7 @@
-// Flujo en pasos (Rules → Plan → Code de un módulo, Configurar → Linkar →
-// Migrar de una migración), cada paso con su estado y, bajo el paso en curso,
-// su acción. Pulsar un paso elige sus detalles, que la página muestra debajo;
-// uno que aún no toca (pending) no se puede elegir si `lockPending`.
+// Step flow (Rules → Plan → Code for a module, Configure → Link → Migrate for
+// a migration), each step with its state and, under the current step, its
+// action. Clicking a step selects its details, which the page shows below; a
+// step not reached yet (pending) cannot be selected if `lockPending`.
 import { Fragment } from "react";
 
 import type { Stage, StageState } from "../lib/moduleFlow";
@@ -16,11 +16,11 @@ export type FlowAction = {
 };
 
 const STATE_HELP: Record<StageState, string> = {
-  pending: "Aún no toca",
-  todo: "Te toca",
-  running: "En marcha",
-  done: "Hecho",
-  error: "Con error",
+  pending: "Not yet",
+  todo: "Your turn",
+  running: "Running",
+  done: "Done",
+  error: "Failed",
 };
 
 function Node({ state }: { state: StageState }) {
@@ -87,7 +87,7 @@ function StageColumn<Id extends string>({
         title={
           locked
             ? `${STATE_HELP[stage.state]}: ${stage.detail}`
-            : `${STATE_HELP[stage.state]}. Ver los detalles de ${stage.label}`
+            : `${STATE_HELP[stage.state]}. See the details of ${stage.label}`
         }
         className={`flex flex-col items-center gap-2 rounded-xl px-4 py-2 transition-colors enabled:hover:bg-elevated disabled:cursor-not-allowed ${selected ? "bg-elevated" : ""}`}
       >
@@ -120,16 +120,16 @@ export function ModuleFlow<Id extends string>({
   selected,
   onSelect,
   action,
-  label = "Flujo de generación del módulo",
+  label = "Module generation flow",
   lockPending = false,
 }: {
   flow: { stages: Stage<Id>[]; current: Id };
   selected: Id;
   onSelect: (id: Id) => void;
-  /** Acción del paso en curso (`flow.current`), o null si no hay ninguna. */
+  /** Action of the current step (`flow.current`), or null if there is none. */
   action: FlowAction | null;
   label?: string;
-  /** Los pasos que aún no tocan no se pueden elegir. */
+  /** Steps not reached yet cannot be selected. */
   lockPending?: boolean;
 }) {
   return (

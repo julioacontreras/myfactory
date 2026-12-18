@@ -1,5 +1,5 @@
-// Analyze: preparar el legacy para codificar. El análisis en curso (o el
-// último) y su informe: rutas, datos, dependencias, seguridad…
+// Analyze: prepare the legacy code for coding. The running (or the
+// latest) analysis and its report: routes, data, dependencies, security…
 import { Link, useOutletContext } from "react-router";
 
 import { formatDate, shortCommit } from "../../lib/format";
@@ -15,40 +15,40 @@ export function AnalysisTab() {
   return (
     <div className="space-y-6">
       <Card
-        title="Análisis"
+        title="Analysis"
         actions={
           <Button
             variant="secondary"
             onClick={() => void analyze(path)}
             disabled={imports.length === 0 || running || importing !== null}
           >
-            {running ? "Analizando…" : latest ? "Analizar de nuevo" : "Analizar"}
+            {running ? "Analyzing…" : latest ? "Analyze again" : "Analyze"}
           </Button>
         }
       >
         <ErrorText error={error} />
         {!latest && imports.length === 0 && (
           <p className="text-sm text-muted">
-            Todavía no hay código.{" "}
+            No code yet.{" "}
             <Link className="text-link hover:underline" to={tabUrl("")}>
-              Impórtalo en Source
+              Import it in Source
             </Link>{" "}
-            para empezar.
+            to get started.
           </p>
         )}
         {!latest && imports.length > 0 && (
           <p className="text-sm text-muted">
-            Hay código en <span className="font-mono">legacy/</span> sin analizar.
+            There is code in <span className="font-mono">legacy/</span> not yet analyzed.
           </p>
         )}
         {latest?.status === "failed" && (
           <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">
-            {latest.error || "El análisis falló."}
+            {latest.error || "The analysis failed."}
           </p>
         )}
         {running && (
           <ol className="space-y-1 text-sm">
-            {progress.length === 0 && <li className="text-muted">En cola…</li>}
+            {progress.length === 0 && <li className="text-muted">Queued…</li>}
             {progress.map((s, i) => {
               const current = i === progress.length - 1;
               return (
@@ -64,14 +64,14 @@ export function AnalysisTab() {
         )}
         {latest && !running && latest.status === "succeeded" && (
           <p className="text-sm text-muted">
-            Último análisis: <span className="font-mono">{latest.path}/</span> · {formatDate(latest.finished_at)} ·
+            Latest analysis: <span className="font-mono">{latest.path}/</span> · {formatDate(latest.finished_at)} ·
             commit <span className="font-mono">{shortCommit(latest.commit)}</span>
             {report?.proposed_modules?.length ? (
               <>
                 {" "}
                 ·{" "}
                 <Link className="text-link hover:underline" to={tabUrl("code")}>
-                  {report.proposed_modules.length} módulos propuestos →
+                  {report.proposed_modules.length} proposed modules →
                 </Link>
               </>
             ) : null}
