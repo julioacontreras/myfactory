@@ -1039,6 +1039,10 @@ async fn board_takes_jira_tasks_one_at_a_time() {
     // Cada task resuelta se avisa en el grupo de Telegram.
     let sent = env.telegram.sent.lock().unwrap().clone();
     assert!(
+        sent.iter().any(|m| m.starts_with("🚧 TIENDA-50 started")),
+        "al pasar a Doing también se avisa: {sent:?}"
+    );
+    assert!(
         sent.iter().any(|m| m.starts_with("✅ TIENDA-50 resolved")),
         "{sent:?}"
     );

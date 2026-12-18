@@ -1,5 +1,5 @@
 //! Messenger: avisos por Telegram al grupo del proyecto cuando una task del
-//! tablero termina (done) o se bloquea.
+//! tablero empieza (doing), termina (done) o se bloquea.
 //!
 //! Se configura con dos valores del proyecto: `TELEGRAM_BOT_TOKEN` (secreto,
 //! lo da @BotFather) y `TELEGRAM_CHAT_ID` (el id del grupo, negativo). Sin
@@ -72,9 +72,11 @@ pub fn config(values: &BTreeMap<String, String>) -> Result<Option<Config>, Strin
     }
 }
 
-/// Texto del aviso de una task que terminó (`column` = done o blocked).
+/// Texto del aviso de una task que terminó (`column` = doing, done o blocked).
 pub fn message(issue_key: &str, summary: &str, url: &str, column: &str, detail: &str) -> String {
-    let head = if column == "done" {
+    let head = if column == "doing" {
+        format!("🚧 {issue_key} started")
+    } else if column == "done" {
         format!("✅ {issue_key} resolved")
     } else {
         format!("⛔ {issue_key} blocked")
@@ -220,5 +222,7 @@ mod tests {
         assert_eq!(blocked, "⛔ MF-2 blocked\n\nReason: sin módulo");
         let long = message("MF-3", "", "", "blocked", &"x".repeat(5000));
         assert!(long.chars().count() <= MAX_CHARS + 1);
+        let doing = message("MF-4", "Algo", "https://j/browse/MF-4", "doing", "");
+        assert_eq!(doing, "🚧 MF-4 started\nAlgo\n\nhttps://j/browse/MF-4");
     }
 }

@@ -851,6 +851,7 @@ pub async fn started(ctx: &Ctx, t: &TaskRow) {
         format!("{} in progress {how}", t.issue_key),
     )
     .await;
+    notify(ctx, t, "doing", "").await;
 }
 
 async fn start_internal(ctx: &Ctx, t: &TaskRow) -> sqlx::Result<()> {
