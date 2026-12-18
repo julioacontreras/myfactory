@@ -274,7 +274,7 @@ impl DevData {
                 connector: serde_json::json!({
                     "name": "sandbox",
                     "url_hint": format!(
-                        "{} de la última validación (fase {}, {})",
+                        "{} from the last validation (phase {}, {})",
                         found.service, found.phase, when_text(found.when)
                     ),
                 }),
@@ -316,7 +316,7 @@ impl DevData {
         let schema = self
             .read(runner, project_id, module, PROBE_TIMEOUT, |url, found| {
                 source = format!(
-                    "{} de la última validación (fase {}, {})",
+                    "{} from the last validation (phase {}, {})",
                     found.service,
                     found.phase,
                     when_text(found.when)
@@ -339,7 +339,7 @@ impl DevData {
     ) -> Result<Value, DataError> {
         if sources.is_empty() {
             return Err(DataError::NotFound(format!(
-                "{module} no tiene migración generada"
+                "{module} has no generated migration"
             )));
         }
         let scratch = runner.sandbox.root.join(project_id).join("validation");
@@ -399,7 +399,7 @@ impl DevData {
             let s = start(runner, &scratch, &subpath, module, found, url).await?;
             map.insert(project_id.to_owned(), s);
         }
-        let s = map.get_mut(project_id).expect("recién puesta");
+        let s = map.get_mut(project_id).expect("just inserted");
         s.last_used = Instant::now();
         let req = request(s.url.clone(), &s.found);
         match ask(runner, &scratch, &subpath, &s.network, &req, timeout).await {
@@ -407,7 +407,7 @@ impl DevData {
                 if let Some(b) = r.body {
                     return Ok(b);
                 }
-                let msg = r.error.unwrap_or_else(|| "la sonda no respondió".into());
+                let msg = r.error.unwrap_or_else(|| "the probe did not respond".into());
                 Err(if r.not_found {
                     DataError::NotFound(msg)
                 } else {
@@ -435,14 +435,14 @@ fn database_of(scratch: &Path, module: &str) -> Result<(String, String), DataErr
         .filter(|u| u.starts_with("postgres"))
         .ok_or_else(|| {
             DataError::NotFound(format!(
-                "{module} no tiene base de datos Postgres en su compose (DATABASE_URL)"
+                "{module} has no Postgres database in its compose (DATABASE_URL)"
             ))
         })?;
     let (host, _) = stack::url_host(url)
-        .ok_or_else(|| DataError::Failed(format!("la DATABASE_URL de {module} no se entiende")))?;
+        .ok_or_else(|| DataError::Failed(format!("the DATABASE_URL of {module} cannot be parsed")))?;
     if st.service(&host).is_none() {
         return Err(DataError::NotFound(format!(
-            "la base de datos de {module} ({host}) no está en su compose"
+            "the database of {module} ({host}) is not in its compose"
         )));
     }
     Ok((host, url.to_owned()))
@@ -461,7 +461,7 @@ async fn start(
     let db = st
         .service(&found.service)
         .cloned()
-        .ok_or_else(|| DataError::NotFound(format!("{} no está en el compose", found.service)))?;
+        .ok_or_else(|| DataError::NotFound(format!("{} is not in the compose", found.service)))?;
     let id = Uuid::new_v4().simple().to_string();
     let network = run::network_name(&id);
     runner.docker.create_internal_network(&network).await?;
@@ -485,7 +485,7 @@ async fn start(
         Err(e) => {
             runner.docker.remove_network(&network).await;
             return Err(DataError::Failed(format!(
-                "{} ({}) no arrancó: {e:#}",
+                "{} ({}) did not start: {e:#}",
                 found.service, db.image
             )));
         }
@@ -531,7 +531,7 @@ async fn start(
             };
             stop(runner, session).await;
             Err(DataError::Failed(format!(
-                "la base de datos no arrancó: {}\n{}",
+                "the database did not start: {}\n{}",
                 why.trim(),
                 tail(&logs)
             )))
@@ -582,7 +582,7 @@ async fn ask(
     let (code, output) = ran?;
     let text = text.map_err(|_| {
         DataError::Failed(format!(
-            "la sonda no respondió (salida {code}): {}",
+            "the probe did not respond (exit {code}): {}",
             tail(&output)
         ))
     })?;

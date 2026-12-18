@@ -394,7 +394,7 @@ async fn deploys_over_ssh() {
     env.set("DEPLOY_SSH_KEY", SSH_KEY, false).await;
     let d = env.deploy().await;
     assert!(
-        d.error.contains("debe guardarse como secreto"),
+        d.error.contains("must be saved as a secret"),
         "{}",
         d.error
     );
@@ -535,7 +535,7 @@ async fn deploys_over_ssh() {
         !full.log.contains("ecreto"),
         "los valores no van al registro"
     );
-    assert!(full.warnings.iter().any(|w| w.contains("puerto 8080")));
+    assert!(full.warnings.iter().any(|w| w.contains("port 8080")));
     let steps = env.tracker.steps.lock().unwrap().clone();
     assert!(steps.iter().all(|s| !s.message.contains("clave-de-prueba")));
     let finish = steps
@@ -646,7 +646,7 @@ async fn rollback_to_a_pruned_release_fails() {
     let back = env.deploy_or_rollback(&d.id).await;
     assert_eq!(back.status(), ShipStatus::Failed);
     assert!(
-        back.error.contains("ya no está en el servidor"),
+        back.error.contains("is no longer on the server"),
         "{}",
         back.error
     );
@@ -665,7 +665,7 @@ async fn failed_up_keeps_the_previous_release() {
     let d = env.deploy().await;
     assert_eq!(d.status(), ShipStatus::Failed);
     assert!(
-        d.error.contains("la release anterior sigue activa"),
+        d.error.contains("the previous release is still active"),
         "{}",
         d.error
     );
@@ -698,7 +698,7 @@ async fn needs_the_private_key() {
         .await
         .unwrap_err();
     assert_eq!(e.code(), tonic::Code::FailedPrecondition);
-    assert!(e.message().contains("clave privada age"));
+    assert!(e.message().contains("age private key"));
 }
 
 /// Contra un servidor SSH real con Docker. Se salta sin `TEST_SSH_HOST`.
@@ -735,7 +735,7 @@ async fn deploys_with_real_ssh() {
     let d = env.deploy().await;
     assert_eq!(d.status(), ShipStatus::Failed);
     assert!(
-        d.error.contains("no coincide con DEPLOY_HOST_KEY"),
+        d.error.contains("does not match DEPLOY_HOST_KEY"),
         "{}",
         d.error
     );
@@ -837,7 +837,7 @@ async fn deploys_everything_behind_https() {
     assert!(
         d.warnings
             .iter()
-            .any(|w| w.contains("https://pruebas.ejemplo.com (con usuario y contraseña)")),
+            .any(|w| w.contains("https://pruebas.ejemplo.com (with user and password)")),
         "{:?}",
         d.warnings
     );

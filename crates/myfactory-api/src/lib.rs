@@ -191,6 +191,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(board::get_board, board::set_board_settings))
         .routes(routes!(board::sync_board))
         .routes(routes!(board::requeue_task))
+        .routes(routes!(board::request_release))
         .routes(routes!(board::discard_task))
         .routes(routes!(board::claim_task))
         .routes(routes!(board::heartbeat_task))
@@ -256,10 +257,10 @@ pub async fn serve(
     state: AppState,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
-    tracing::info!(addr = %listener.local_addr()?, "myfactory-api escuchando");
+    tracing::info!(addr = %listener.local_addr()?, "myfactory-api listening");
     axum::serve(listener, app(state))
         .with_graceful_shutdown(shutdown)
         .await?;
-    tracing::info!("myfactory-api parado");
+    tracing::info!("myfactory-api stopped");
     Ok(())
 }

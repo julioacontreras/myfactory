@@ -29,7 +29,7 @@ use crate::store::{self, ModuleResult, RunResult, RunRow};
 use crate::templates::{self, File, ModuleInfo};
 use crate::{Ctx, fill, tracker};
 
-pub const COMMIT_MESSAGE: &str = "Ficheros de despliegue (myfactory-ship)";
+pub const COMMIT_MESSAGE: &str = "Deployment files (myfactory-ship)";
 
 pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>) {
     loop {
@@ -39,7 +39,7 @@ pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>
                 continue;
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "no se pudo leer la cola"),
+            Err(e) => tracing::warn!(error = %e, "could not read the queue"),
         }
         tokio::select! {
             _ = ctx.wake.notified() => {}
@@ -58,7 +58,7 @@ async fn process(ctx: &Arc<Ctx>, job: RunRow) {
             &id,
             "ship.start",
             StepStatus::Started,
-            "Generando los ficheros de despliegue",
+            "Generating the deployment files",
         ),
     )
     .await;
@@ -68,14 +68,14 @@ async fn process(ctx: &Arc<Ctx>, job: RunRow) {
                 result.modules.iter().map(|m| m.files.len()).sum::<usize>() + result.files.len();
             let skipped = result.modules.iter().filter(|m| m.skipped).count();
             let mut message = format!(
-                "Ficheros de despliegue listos: {written} ficheros para {} módulos",
+                "Deployment files ready: {written} files for {} modules",
                 result.modules.len() - skipped
             );
             if skipped > 0 {
-                message.push_str(&format!("; {skipped} sin plantilla"));
+                message.push_str(&format!("; {skipped} without a template"));
             }
             if let Err(e) = store::succeed(&ctx.pool, job.id, &commit, &result).await {
-                tracing::error!(error = %e, "no se pudo guardar el resultado");
+                tracing::error!(error = %e, "could not save the result");
             }
             let mut step =
                 tracker::step(&project, &id, "ship.finish", StepStatus::Succeeded, message);
@@ -84,9 +84,9 @@ async fn process(ctx: &Arc<Ctx>, job: RunRow) {
         }
         Err(e) => {
             let message = format!("{e:#}");
-            tracing::warn!(run = %id, error = %message, "generación fallida");
+            tracing::warn!(run = %id, error = %message, "generation failed");
             if let Err(db) = store::fail(&ctx.pool, job.id, &message).await {
-                tracing::error!(error = %db, "no se pudo guardar el fallo");
+                tracing::error!(error = %db, "could not save the failure");
             }
             tracker::record_best_effort(
                 &ctx.tracker,
@@ -95,7 +95,7 @@ async fn process(ctx: &Arc<Ctx>, job: RunRow) {
                     &id,
                     "ship.finish",
                     StepStatus::Failed,
-                    format!("No se pudieron generar los ficheros de despliegue: {message}"),
+                    format!("Could not generate the deployment files: {message}"),
                 ),
             )
             .await;
@@ -173,7 +173,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &RunRow) -> anyhow::Result<(String, RunRes
         .into_inner()
         .modules;
     if modules.is_empty() {
-        anyhow::bail!("el proyecto no tiene módulos: crea al menos uno");
+        anyhow::bail!("the project has no modules: create at least one");
     }
     // Ajustes de IA del proyecto. Sin ellos se sigue, sin LLM.
     let settings = ctx
@@ -202,7 +202,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &RunRow) -> anyhow::Result<(String, RunRes
             ttl_seconds: ctx.config.worktree_ttl_seconds,
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not request the worktree: {}", s.message()))?
         .into_inner();
 
     let generated = generate(
@@ -236,17 +236,17 @@ async fn execute(ctx: &Arc<Ctx>, job: &RunRow) -> anyhow::Result<(String, RunRes
         Ok(Some(IntegrateResult::Conflict(c))) => {
             release(ctx, &wt.id).await;
             anyhow::bail!(
-                "main cambió mientras se generaban los ficheros ({}): vuelve a generar",
+                "main changed while the files were being generated ({}): generate again",
                 c.conflicting_paths.join(", ")
             )
         }
         Ok(None) => {
             release(ctx, &wt.id).await;
-            anyhow::bail!("myfactory-memory no devolvió resultado")
+            anyhow::bail!("myfactory-memory returned no result")
         }
         Err(s) => {
             release(ctx, &wt.id).await;
-            anyhow::bail!("no se pudo integrar: {}", s.message())
+            anyhow::bail!("could not integrate: {}", s.message())
         }
     }
 }
@@ -261,7 +261,7 @@ async fn release(ctx: &Ctx, worktree: &str) {
         })
         .await
     {
-        tracing::warn!(error = %e.message(), "no se pudo devolver el worktree");
+        tracing::warn!(error = %e.message(), "could not release the worktree");
     }
 }
 
@@ -288,7 +288,7 @@ async fn generate(
     let mut project_spent = match ctx.tracker.llm_spend(&project).await {
         Ok(s) => Some(s),
         Err(e) => {
-            tracing::warn!(error = %e, "myfactory-tracking no responde: no se sabe el gasto del proyecto");
+            tracing::warn!(error = %e, "myfactory-tracking is not responding: the project's spend is unknown");
             None
         }
     };
@@ -307,7 +307,7 @@ async fn generate(
         if !is_real_dir(root, &m.path) {
             result.skipped = true;
             result.warnings.push(format!(
-                "No existe la carpeta {}/ en el repositorio.",
+                "The folder {}/ does not exist in the repository.",
                 m.path
             ));
             results.push(result);
@@ -321,7 +321,7 @@ async fn generate(
         if !detect::has_code(&dir) && kind != "frontend" && !legacy_dbs.is_empty() {
             spec.backing = vec![detect::Backing::Postgres];
             warnings.push(format!(
-                "Su legacy usa {}: tendrá su propia base PostgreSQL, {}.",
+                "Its legacy uses {}: it will have its own PostgreSQL database, {}.",
                 legacy_dbs.join(", "),
                 templates::db_name(&m.path)
             ));
@@ -333,21 +333,21 @@ async fn generate(
         if target && !spec.gaps.is_empty() {
             match &choice {
                 None => warnings.push(
-                    "Faltan datos para la plantilla y no hay modelo configurado para el \
-                     propósito ship: revisa el Dockerfile."
+                    "Data is missing for the template and no model is configured for the \
+                     ship purpose: review the Dockerfile."
                         .into(),
                 ),
                 Some(_) if budget > 0 && spent >= budget => warnings.push(
-                    "Se agotó el presupuesto de la ejecución: los datos que faltan no se \
-                     preguntan al LLM."
+                    "The run's budget is exhausted: the missing data is not \
+                     asked to the LLM."
                         .into(),
                 ),
                 Some(_)
                     if project_budget > 0 && project_spent.is_some_and(|s| s >= project_budget) =>
                 {
                     warnings.push(
-                        "Se agotó el presupuesto de IA del proyecto: los datos que faltan no se \
-                         preguntan al LLM."
+                        "The project's AI budget is exhausted: the missing data is not \
+                         asked to the LLM."
                             .into(),
                     )
                 }
@@ -360,14 +360,14 @@ async fn generate(
                         result.used_llm = true;
                         warnings.extend(fill::apply(&mut spec, &answer));
                     }
-                    Err(e) => warnings.push(format!("El LLM no pudo completar la plantilla: {e}")),
+                    Err(e) => warnings.push(format!("The LLM could not complete the template: {e}")),
                 },
             }
         }
         for gap in &spec.gaps {
             warnings.push(format!(
-                "Falta {}: el Dockerfile avisa al arrancar hasta que lo completes.",
-                gap.describe()
+                "Missing {}: the Dockerfile warns at startup until you complete it.",
+                gap.label()
             ));
         }
         result.ecosystem = spec
@@ -394,8 +394,8 @@ async fn generate(
         if let Some(r) = results.iter_mut().find(|r| r.name == name) {
             if r.kind == "frontend" && route != "/" {
                 r.warnings.push(format!(
-                    "Se publica en {route}: configura la ruta base de la build para que sus \
-                     ficheros carguen desde ahí."
+                    "Published at {route}: set the build's base path so its \
+                     files load from there."
                 ));
             }
             r.route = route;
@@ -434,10 +434,10 @@ async fn generate(
                 StepStatus::Progress
             },
             if r.skipped {
-                format!("{}: sin plantilla, no se genera", r.name)
+                format!("{}: no template, not generated", r.name)
             } else {
                 format!(
-                    "{}: {} ({}{}), puerto {}",
+                    "{}: {} ({}{}), port {}",
                     r.name,
                     r.kind,
                     r.ecosystem,
@@ -511,7 +511,7 @@ pub fn generate_local(root: &Path, modules: &[(String, String)]) -> anyhow::Resu
             ..Default::default()
         };
         r.warnings
-            .extend(spec.gaps.iter().map(|g| format!("Falta {}", g.describe())));
+            .extend(spec.gaps.iter().map(|g| format!("Missing {}", g.label())));
         let info = ModuleInfo {
             name: name.clone(),
             kind: kind.clone(),
@@ -553,7 +553,7 @@ async fn ask(
 ) -> anyhow::Result<(fill::Answer, i64)> {
     let provider = ctx.providers.get(&choice.provider).ok_or_else(|| {
         anyhow::anyhow!(
-            "el proveedor {} no está configurado (falta su clave de API)",
+            "provider {} is not configured (its API key is missing)",
             choice.provider
         )
     })?;
@@ -572,13 +572,13 @@ async fn ask(
             r.usage.clone(),
             r.model.clone(),
             StepStatus::Progress,
-            format!("{}: datos de la plantilla con {}", module.name, r.model),
+            format!("{}: template data with {}", module.name, r.model),
         ),
         Err(e) => (
             Default::default(),
             choice.model.clone(),
             StepStatus::Failed,
-            format!("{}: la llamada a {} falló: {e}", module.name, choice.model),
+            format!("{}: the call to {} failed: {e}", module.name, choice.model),
         ),
     };
     let cost = usage.cost_micros_usd as i64;
@@ -586,7 +586,7 @@ async fn ask(
     if (cost > 0 || read > 0 || written > 0)
         && let Err(e) = store::add_cost(&ctx.pool, job.id, cost, read, written).await
     {
-        tracing::error!(error = %e, "no se pudo guardar el coste");
+        tracing::error!(error = %e, "could not save the cost");
     }
     let mut step = tracker::step(
         &job.project_id.to_string(),
@@ -610,7 +610,7 @@ async fn ask(
     tracker::record_best_effort(&ctx.tracker, step).await;
     let text = response?.text();
     let answer: fill::Answer =
-        serde_json::from_str(&text).context("la respuesta no es el JSON esperado")?;
+        serde_json::from_str(&text).context("the response is not the expected JSON")?;
     Ok((answer, cost))
 }
 
@@ -644,10 +644,10 @@ enum Written {
 
 fn write(root: &Path, f: &File) -> anyhow::Result<Written> {
     let path = safe_path(root, &f.path)
-        .with_context(|| format!("{} pasa por un enlace simbólico: no se escribe", f.path))?;
+        .with_context(|| format!("{} goes through a symbolic link: not written", f.path))?;
     if let Ok(meta) = std::fs::symlink_metadata(&path) {
         if !meta.is_file() {
-            anyhow::bail!("{} existe y no es un fichero", f.path);
+            anyhow::bail!("{} exists and is not a file", f.path);
         }
         let current = std::fs::read_to_string(&path).unwrap_or_default();
         if !templates::is_generated(&current) {
@@ -656,9 +656,9 @@ fn write(root: &Path, f: &File) -> anyhow::Result<Written> {
     }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
-            .with_context(|| format!("no se pudo crear {}", parent.display()))?;
+            .with_context(|| format!("could not create {}", parent.display()))?;
     }
-    std::fs::write(&path, &f.content).with_context(|| format!("no se pudo escribir {}", f.path))?;
+    std::fs::write(&path, &f.content).with_context(|| format!("could not write {}", f.path))?;
     Ok(Written::Yes)
 }
 

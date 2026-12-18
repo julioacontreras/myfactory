@@ -67,7 +67,7 @@ pub async fn module_dir(ctx: &Ctx, plan: &mut PlanRow) -> anyhow::Result<String>
         })
         .await
         .map_err(|s| match s.code() {
-            tonic::Code::NotFound => anyhow::anyhow!("el módulo del plan ya no existe"),
+            tonic::Code::NotFound => anyhow::anyhow!("the plan's module no longer exists"),
             _ => anyhow::anyhow!("myfactory-memory: {}", s.message()),
         })?
         .into_inner();
@@ -94,7 +94,7 @@ pub async fn planner_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<
                 continue;
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "no se pudo leer la cola de planes"),
+            Err(e) => tracing::warn!(error = %e, "could not read the plan queue"),
         }
         tokio::select! {
             _ = ctx.wake.notified() => {}
@@ -116,13 +116,13 @@ pub async fn splitter_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver
                 let id = task.id;
                 if let Err(e) = split_task(&ctx, task).await {
                     // No debería pasar (split_task guarda sus errores); se evita repetirlo.
-                    tracing::error!(error = format!("{e:#}"), "fallo al quebrar una tarea");
+                    tracing::error!(error = format!("{e:#}"), "failed to split a task");
                     failed.push(id);
                 }
                 continue;
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "no se pudo leer las tareas por quebrar"),
+            Err(e) => tracing::warn!(error = %e, "could not read the tasks to split"),
         }
         tokio::select! {
             _ = ctx.wake.notified() => {}
@@ -144,7 +144,7 @@ async fn split_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             "task.split.failed",
             StepStatus::Progress,
             format!(
-                "La tarea {} se integró antes de pararse: no se quiebra",
+                "Task {} was integrated before stopping: it is not split",
                 task.seq
             ),
             "",
@@ -158,7 +158,7 @@ async fn split_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         &job,
         "task.split.start",
         StepStatus::Progress,
-        format!("Quebrando la tarea {} en subtareas", task.seq),
+        format!("Splitting task {} into subtasks", task.seq),
         "",
     )
     .await;
@@ -172,10 +172,10 @@ async fn split_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         let mut plan = store::get_plan(&ctx.pool, task.plan_id)
             .await
             .map_err(|e| CallError::Other(e.into()))?
-            .ok_or_else(|| CallError::Other(anyhow::anyhow!("el plan de la tarea no existe")))?;
+            .ok_or_else(|| CallError::Other(anyhow::anyhow!("the task's plan does not exist")))?;
         module_dir(ctx, &mut plan).await.map_err(CallError::Other)?;
         let settings = LlmSettings::from_json(&plan.llm_settings)
-            .map_err(|e| CallError::Other(anyhow::anyhow!("ajustes de IA no válidos: {e}")))?;
+            .map_err(|e| CallError::Other(anyhow::anyhow!("invalid AI settings: {e}")))?;
         // Los ficheros del módulo tal como están ahora en main.
         let files = ctx
             .memory
@@ -236,7 +236,7 @@ async fn split_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                     "task.split.done",
                     StepStatus::Succeeded,
                     format!(
-                        "Tarea {} quebrada en las tareas {}",
+                        "Task {} split into tasks {}",
                         task.seq,
                         seqs.iter()
                             .map(|s| s.to_string())
@@ -253,7 +253,7 @@ async fn split_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             }
         },
         Err(e) => {
-            let msg = format!("No se pudo quebrar: {e}");
+            let msg = format!("Could not split: {e}");
             store::clear_split(&ctx.pool, task.id, &msg).await?;
             record(
                 ctx,
@@ -287,7 +287,7 @@ async fn choose_endpoints(
         .collect();
     if chosen.is_empty() {
         anyhow::bail!(
-            "no hay ningún endpoint elegido: marca en el paso Plan los endpoints que quieres implementar"
+            "no endpoint selected: in the Plan step, mark the endpoints you want to implement"
         );
     }
     store::set_plan_endpoints(&ctx.pool, plan.id, &chosen).await?;
@@ -315,7 +315,7 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
         &job,
         "plan.start",
         StepStatus::Started,
-        "Planificando las tareas",
+        "Planning the tasks",
         &plan.base_commit,
     )
     .await;
@@ -323,7 +323,7 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
     let result = async {
         dir?;
         let settings = LlmSettings::from_json(&plan.llm_settings)
-            .map_err(|e| CallError::Other(anyhow::anyhow!("ajustes de IA no válidos: {e}")))?;
+            .map_err(|e| CallError::Other(anyhow::anyhow!("invalid AI settings: {e}")))?;
         // Módulo escrito desde reglas: sus reglas, su stack y, en un
         // `service`, lo que sale de las reglas sin LLM (contrato, tipos,
         // reglas compiladas, esqueleto), generado antes de planificar.
@@ -366,8 +366,8 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                     "plan.codegen",
                     StepStatus::Progress,
                     format!(
-                        "Código generado desde las reglas ({written} ficheros): tipos, reglas, \
-                         decisiones, flujos, tablas y servidor en {}/src/generated",
+                        "Code generated from the rules ({written} files): types, rules, \
+                         decisions, flows, tables and server in {}/src/generated",
                         plan.module_name
                     ),
                     &listing_commit,
@@ -480,8 +480,8 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             "plan.planner",
             StepStatus::Progress,
             format!(
-                "El planificador divide {} en tareas con {} ({} ficheros del módulo)",
-                if change { "el cambio" } else { "el plan" },
+                "The planner splits {} into tasks with {} ({} module files)",
+                if change { "the change" } else { "the plan" },
                 choice.model,
                 files.len()
             ),
@@ -503,7 +503,7 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
             store::propose(&ctx.pool, &plan, &tasks).await?;
             let ms = began.elapsed().as_millis() as i64;
             if let Err(e) = store::set_planning_time(&ctx.pool, plan.id, ms).await {
-                tracing::error!(error = %e, "no se pudo guardar el tiempo de la planificación");
+                tracing::error!(error = %e, "could not save the planning time");
             }
             record(
                 ctx,
@@ -512,11 +512,11 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                 "plan.proposed",
                 StepStatus::Succeeded,
                 if tasks.is_empty() {
-                    "Todo el código sale de las reglas: no hay tareas para el programador. \
-                     Aprueba el plan para cerrarlo."
+                    "All the code comes from the rules: there are no tasks for the programmer. \
+                     Approve the plan to close it."
                         .to_owned()
                 } else {
-                    format!("{} tareas propuestas: esperan aprobación", tasks.len())
+                    format!("{} tasks proposed: awaiting approval", tasks.len())
                 },
                 &plan.base_commit,
             )
@@ -531,7 +531,7 @@ async fn run_plan(ctx: &Arc<Ctx>, mut plan: PlanRow) -> anyhow::Result<()> {
                 &job,
                 "plan.failed",
                 StepStatus::Failed,
-                format!("No se pudo planificar: {msg}"),
+                format!("Could not plan: {msg}"),
                 &plan.base_commit,
             )
             .await;
@@ -566,7 +566,7 @@ async fn plan_base(
     {
         Ok(r) => r.into_inner(),
         Err(s) => {
-            tracing::warn!(error = %s.message(), "sin worktree para comprobar la base del plan");
+            tracing::warn!(error = %s.message(), "no worktree to check the plan's base");
             return None;
         }
     };
@@ -595,7 +595,7 @@ async fn plan_base(
     sandbox::cleanup(&ctx.config.sandbox_root, project, job);
     if report.passed || report.infra_error {
         if report.infra_error {
-            tracing::warn!(note = %report.note, "no se pudo comprobar la base del plan");
+            tracing::warn!(note = %report.note, "could not check the plan's base");
         }
         return None;
     }
@@ -606,8 +606,8 @@ async fn plan_base(
         "plan.base",
         StepStatus::Progress,
         format!(
-            "El módulo ya no pasa sus comprobaciones: {}. El plan empieza por una tarea que lo \
-             arregla",
+            "The module no longer passes its checks: {}. The plan starts with a task that \
+             fixes it",
             report.failures()
         ),
         commit,
@@ -624,7 +624,7 @@ async fn write_readme(ctx: Arc<Ctx>, plan_id: Uuid) {
         Ok(Some(p)) => p,
         Ok(None) => return,
         Err(e) => {
-            tracing::warn!(error = %e, "no se pudo leer el plan para el README");
+            tracing::warn!(error = %e, "could not read the plan for the README");
             return;
         }
     };
@@ -635,7 +635,7 @@ async fn write_readme(ctx: Arc<Ctx>, plan_id: Uuid) {
         Err(e) => {
             tracing::warn!(
                 error = format!("{e:#}"),
-                "no se encontró el módulo para el README"
+                "module for the README not found"
             );
             return;
         }
@@ -645,7 +645,7 @@ async fn write_readme(ctx: Arc<Ctx>, plan_id: Uuid) {
         &ctx,
         &project,
         &job,
-        &format!("docs: README.md de {module}"),
+        &format!("docs: README.md for {module}"),
         |root| readme::write(root, &module, &kind),
     )
     .await;
@@ -670,7 +670,7 @@ async fn write_readme(ctx: Arc<Ctx>, plan_id: Uuid) {
                 &job,
                 "plan.readme",
                 StepStatus::Failed,
-                format!("No se pudo generar el README.md: {e:#}"),
+                format!("Could not generate README.md: {e:#}"),
                 "",
             )
             .await
@@ -701,18 +701,18 @@ async fn request_docker(ctx: &Ctx, plan_id: Uuid) {
     let (status, message) = match result {
         Ok(r) if r.get_ref().module_id == module_id.to_string() => (
             StepStatus::Succeeded,
-            "Docker del módulo pedido a Ship (Dockerfile y compose, con sus bases de datos)"
+            "Module Docker requested from Ship (Dockerfile and compose, with its databases)"
                 .to_owned(),
         ),
         Ok(_) => (
             StepStatus::Failed,
-            "Ship ya estaba generando otra cosa: pide el Docker del módulo desde su página"
+            "Ship was already generating something else: request the module's Docker from its page"
                 .to_owned(),
         ),
         Err(e) => (
             StepStatus::Failed,
             format!(
-                "No se pudo pedir el Docker del módulo a Ship: {}",
+                "Could not request the module's Docker from Ship: {}",
                 e.message()
             ),
         ),
@@ -730,7 +730,7 @@ fn overlaps(a: &[String], b: &[String]) -> bool {
 /// Toma tareas listas respetando el límite global, el del proyecto y que no
 /// toquen los mismos ficheros que otra en marcha del mismo proyecto.
 /// Principio del motivo de las tareas que esperan disco o memoria.
-pub const WAITING: &str = "esperando recursos";
+pub const WAITING: &str = "waiting for resources";
 
 /// Si la máquina tiene disco y memoria para empezar otra tarea.
 #[derive(Default)]
@@ -747,7 +747,7 @@ impl Gate {
         if cleanup::recently_cleaned() {
             return Some(short);
         }
-        tracing::warn!(motivo = %short, "faltan recursos para empezar tareas: se limpia");
+        tracing::warn!(motivo = %short, "not enough resources to start tasks: cleaning up");
         cleanup::free_space(ctx).await;
         ctx.sandbox.shortfall()
     }
@@ -767,7 +767,7 @@ pub async fn dispatch_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver
                 tokio::spawn(write_readme(ctx.clone(), id));
             }
         }
-        Err(e) => tracing::warn!(error = %e, "no se pudieron leer los planes terminados"),
+        Err(e) => tracing::warn!(error = %e, "could not read the finished plans"),
     }
     loop {
         while running.try_join_next().is_some() {}
@@ -783,7 +783,7 @@ pub async fn dispatch_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver
                     });
                 }
             }
-            Err(e) => tracing::warn!(error = %e, "no se pudieron cerrar los planes terminados"),
+            Err(e) => tracing::warn!(error = %e, "could not close the finished plans"),
         }
         let capacity = ctx
             .config
@@ -793,7 +793,7 @@ pub async fn dispatch_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver
             && let Err(e) =
                 dispatch(&ctx, capacity, &mut running, &mut settings_cache, &mut gate).await
         {
-            tracing::warn!(error = format!("{e:#}"), "no se pudo despachar tareas");
+            tracing::warn!(error = format!("{e:#}"), "could not dispatch tasks");
         }
         tokio::select! {
             _ = ctx.wake.notified() => {}
@@ -833,19 +833,19 @@ async fn dispatch(
                             &t.id.to_string(),
                             "task.waiting",
                             StepStatus::Progress,
-                            format!("Tarea {} en espera: {reason}", t.seq),
+                            format!("Task {} waiting: {reason}", t.seq),
                             "",
                         )
                         .await;
                     }
                 }
-                tracing::warn!(motivo = %reason, "las tareas esperan recursos");
+                tracing::warn!(motivo = %reason, "tasks are waiting for resources");
                 gate.waiting = Some(reason);
             }
             return Ok(());
         }
         None if gate.waiting.take().is_some() => {
-            tracing::info!("vuelve a haber recursos: se despachan las tareas");
+            tracing::info!("resources available again: dispatching tasks");
             store::clear_waiting_reason(&ctx.pool, WAITING).await?;
         }
         None => {}
@@ -894,12 +894,12 @@ async fn dispatch(
                         .downcast_ref::<&str>()
                         .map(|s| (*s).to_owned())
                         .or_else(|| p.downcast_ref::<String>().cloned())
-                        .unwrap_or_else(|| "pánico sin mensaje".into());
-                    Err(anyhow::anyhow!("error interno de myfactory-code: {what}"))
+                        .unwrap_or_else(|| "panic without a message".into());
+                    Err(anyhow::anyhow!("myfactory-code internal error: {what}"))
                 });
             if let Err(e) = result {
                 let msg = format!("{e:#}");
-                tracing::error!(task = %id, error = %msg, "la tarea falló");
+                tracing::error!(task = %id, error = %msg, "the task failed");
                 let _ = store::set_task_status(&ctx.pool, id, "failed", &msg).await;
                 record(
                     &ctx,
@@ -907,7 +907,7 @@ async fn dispatch(
                     &id.to_string(),
                     "task.failed",
                     StepStatus::Failed,
-                    format!("La tarea falló: {msg}"),
+                    format!("The task failed: {msg}"),
                     "",
                 )
                 .await;
@@ -941,13 +941,13 @@ async fn current_settings(ctx: &Ctx, project: &str) -> Option<LlmSettings> {
     let effective = match r {
         Ok(r) => r.into_inner().effective,
         Err(e) => {
-            tracing::warn!(error = %e.message(), "sin los ajustes actuales del proyecto: vale la copia del plan");
+            tracing::warn!(error = %e.message(), "no current project settings: using the plan's copy");
             return None;
         }
     };
     let json = myfactory_rpc::json::struct_to_json(effective.as_ref()?);
     LlmSettings::from_json(&json)
-        .inspect_err(|e| tracing::warn!(error = %e, "ajustes actuales del proyecto ilegibles"))
+        .inspect_err(|e| tracing::warn!(error = %e, "current project settings unreadable"))
         .ok()
 }
 
@@ -955,7 +955,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
     let (project, job) = (task.project_id.to_string(), task.id.to_string());
     let plan = store::get_plan(&ctx.pool, task.plan_id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("el plan de la tarea no existe"))?;
+        .ok_or_else(|| anyhow::anyhow!("the task's plan does not exist"))?;
     // La carpeta en la que escribe la tarea es la actual del módulo.
     let mut plan = plan;
     module_dir(ctx, &mut plan).await?;
@@ -1012,7 +1012,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             ttl_seconds: (timeout.as_secs() + 1800) as i32,
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not request the worktree: {}", s.message()))?
         .into_inner();
 
     // Cancelación: se consulta la base de datos cada pocos segundos.
@@ -1118,7 +1118,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
         // partida. Las tareas que no son para él van con Claude.
         let picked = match built {
             Err(e) => {
-                tracing::warn!(error = %e, task = %task.id, "no se pudo armar el contexto del Student");
+                tracing::warn!(error = %e, task = %task.id, "could not build the Student context");
                 None
             }
             Ok((input, base)) if active.format == "fn" => {
@@ -1133,7 +1133,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                             &job,
                             "task.student_skip",
                             StepStatus::Progress,
-                            format!("No la programa el Student: {why}"),
+                            format!("Not programmed by the Student: {why}"),
                             "",
                         )
                         .await;
@@ -1147,7 +1147,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             let what = if target.is_empty() {
                 path.clone()
             } else {
-                format!("`{target}` en {path}")
+                format!("`{target}` in {path}")
             };
             record(
                 ctx,
@@ -1156,7 +1156,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                 "task.student",
                 StepStatus::Progress,
                 format!(
-                    "Programa el Student (versión {}, {}): {what}",
+                    "Programmed by the Student (version {}, {}): {what}",
                     active.version, local.model
                 ),
                 "",
@@ -1166,10 +1166,10 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             if let Err(e) =
                 store::set_task_model(&ctx.pool, task.id, &choice.profile, &choice.model).await
             {
-                tracing::warn!(error = %e, "no se pudo guardar el modelo de la tarea");
+                tracing::warn!(error = %e, "could not save the task's model");
             }
             if let Err(e) = store::set_student_tried(&ctx.pool, task.id).await {
-                tracing::warn!(error = %e, "no se pudo marcar la tarea del Student");
+                tracing::warn!(error = %e, "could not mark the Student task");
             }
             student_run = Some(student::Run {
                 op,
@@ -1223,8 +1223,8 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                 "task.base",
                 StepStatus::Progress,
                 format!(
-                    "El módulo ya no pasa sus comprobaciones antes de empezar: {}. La tarea \
-                     empieza por arreglarlo",
+                    "The module no longer passes its checks before starting: {}. The task \
+                     starts by fixing it",
                     base.failures()
                 ),
                 "",
@@ -1292,7 +1292,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                 &job,
                 "task.program",
                 StepStatus::Progress,
-                format!("Programando el ciclo {cycle} con {}", choice.model),
+                format!("Programming cycle {cycle} with {}", choice.model),
                 "",
             )
             .await;
@@ -1382,8 +1382,8 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                         "task.reviewing",
                         StepStatus::Progress,
                         format!(
-                            "El ciclo {cycle} no cambia nada: {} comprueba si la tarea ya \
-                             estaba hecha",
+                            "Cycle {cycle} changes nothing: {} checks whether the task was \
+                             already done",
                             review_choice.model
                         ),
                         "",
@@ -1417,7 +1417,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                     }
                     Some(r) => {
                         last_problem = format!(
-                            "no cambió ningún fichero y la tarea no está hecha: {}",
+                            "no file changed and the task is not done: {}",
                             r.summary
                         );
                         record(
@@ -1426,7 +1426,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                             &job,
                             "task.review",
                             StepStatus::Progress,
-                            format!("Sin cambios y la tarea no está hecha: {}", r.summary),
+                            format!("No changes and the task is not done: {}", r.summary),
                             "",
                         )
                         .await;
@@ -1442,7 +1442,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                         )
                     }
                     None => {
-                        last_problem = "no cambió ningún fichero".to_owned();
+                        last_problem = "no file changed".to_owned();
                         format!(
                             "No has cambiado ningún fichero. Si la tarea es imposible, explica \
                              por qué; si no, haz los cambios. Tu resumen fue:\n{summary}"
@@ -1458,7 +1458,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                     "task.verify",
                     StepStatus::Progress,
                     format!(
-                        "Verificando el ciclo {cycle}: {} ficheros cambiados",
+                        "Verifying cycle {cycle}: {} files changed",
                         changed.len()
                     ),
                     "",
@@ -1483,9 +1483,9 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                         "task.rules",
                         StepStatus::Progress,
                         {
-                            last_problem = format!("faltan tests de {}", untested.join(", "));
+                            last_problem = format!("missing tests for {}", untested.join(", "));
                             format!(
-                                "Faltan tests de {}: vuelve al programador",
+                                "Missing tests for {}: back to the programmer",
                                 untested.join(", ")
                             )
                         },
@@ -1511,9 +1511,9 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                         "task.checks",
                         StepStatus::Progress,
                         {
-                            last_problem = format!("fallan las comprobaciones: {}", checks.failures());
+                            last_problem = format!("checks fail: {}", checks.failures());
                             format!(
-                                "Las comprobaciones del ciclo {cycle} fallan: {}. Vuelve al programador",
+                                "Cycle {cycle} checks fail: {}. Back to the programmer",
                                 checks.failures()
                             )
                         },
@@ -1533,7 +1533,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                         "task.reviewing",
                         StepStatus::Progress,
                         format!(
-                            "Comprobaciones correctas: revisando el diff con {}",
+                            "Checks pass: reviewing the diff with {}",
                             review_choice.model
                         ),
                         "",
@@ -1575,8 +1575,8 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                             "task.awaiting_review",
                             StepStatus::Progress,
                             format!(
-                                "El Student ({}) pasó el verificador en el ciclo {cycle}: \
-                                 espera tu revisión antes de integrarse. Revisor: {}",
+                                "The Student ({}) passed the verifier in cycle {cycle}: \
+                                 awaiting your review before integrating. Reviewer: {}",
                                 run.version, review.summary
                             ),
                             "",
@@ -1609,8 +1609,8 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                         "task.review",
                         StepStatus::Progress,
                         {
-                            last_problem = format!("el revisor lo rechazó: {}", review.summary);
-                            format!("Revisión rechazada: {}", review.summary)
+                            last_problem = format!("the reviewer rejected it: {}", review.summary);
+                            format!("Review rejected: {}", review.summary)
                         },
                         "",
                     )
@@ -1651,7 +1651,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                     "task.escalate",
                     StepStatus::Progress,
                     format!(
-                        "Subida de perfil: {} → {} ({})",
+                        "Profile escalation: {} → {} ({})",
                         choice.profile, up.profile, up.model
                     ),
                     "",
@@ -1671,11 +1671,11 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             ctx,
             &task,
             &format!(
-                "agotó los {max_cycles} ciclos programador → verificador{}",
+                "used up the {max_cycles} programmer → verifier cycles{}",
                 if last_problem.is_empty() {
                     String::new()
                 } else {
-                    format!(". Último fallo: {last_problem}")
+                    format!(". Last failure: {last_problem}")
                 }
             ),
         )
@@ -1708,7 +1708,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
                 "task.stopped",
                 StepStatus::Progress,
                 format!(
-                    "Tarea {} parada: vuelve a estar pendiente de aprobación",
+                    "Task {} stopped: pending approval again",
                     task.seq
                 ),
                 "",
@@ -1716,7 +1716,7 @@ async fn run_task(ctx: &Arc<Ctx>, task: TaskRow) -> anyhow::Result<()> {
             .await;
         }
         Ok(false) => {}
-        Err(e) => tracing::error!(error = %e, "no se pudo devolver la tarea a pendiente"),
+        Err(e) => tracing::error!(error = %e, "could not return the task to pending"),
     }
     outcome.map(|_| ())
 }
@@ -1744,9 +1744,9 @@ async fn apply_student(
         "task.student_apply",
         StepStatus::Progress,
         format!(
-            "Aprobado por {}: se escribe el trabajo del Student ({}) sobre main y se comprueba",
+            "Approved by {}: writing the Student's work ({}) onto main and checking it",
             if sr.decided_by.is_empty() {
-                "una persona"
+                "a person"
             } else {
                 &sr.decided_by
             },
@@ -1756,7 +1756,7 @@ async fn apply_student(
     )
     .await;
     if let Err(e) = tools_ctx.workspace.write(&sr.path, &sr.content) {
-        anyhow::bail!("no se pudo escribir {}: {e:?}", sr.path);
+        anyhow::bail!("could not write {}: {e:?}", sr.path);
     }
     store::set_task_status(&ctx.pool, task.id, "verifying", "").await?;
     let stage = std::time::Instant::now();
@@ -1776,7 +1776,7 @@ async fn apply_student(
         }
         let changed = tools_ctx.workspace.changed();
         let summary = format!(
-            "Programado por el Student ({}) y aprobado en revisión.",
+            "Programmed by the Student ({}) and approved in review.",
             sr.version
         );
         let stage = std::time::Instant::now();
@@ -1800,9 +1800,9 @@ async fn apply_student(
         return r.map(Some);
     }
     let why = if checks.passed {
-        format!("faltan tests de {}", untested.join(", "))
+        format!("missing tests for {}", untested.join(", "))
     } else {
-        format!("fallan las comprobaciones: {}", checks.failures())
+        format!("checks fail: {}", checks.failures())
     };
     store::student_stale(
         &ctx.pool,
@@ -1816,7 +1816,7 @@ async fn apply_student(
         &job,
         "task.student_stale",
         StepStatus::Progress,
-        format!("Lo aprobado del Student ya no pasa sobre main ({why}): la programa Claude"),
+        format!("The Student's approved work no longer passes on main ({why}): Claude programs it"),
         "",
     )
     .await;
@@ -1869,7 +1869,7 @@ fn spawn_capture(
             corrects: student_failures,
         };
         if let Err(e) = student::capture(&ctx, c).await {
-            tracing::warn!(error = %e, task = %task_id, "no se pudo guardar el ejemplo");
+            tracing::warn!(error = %e, task = %task_id, "could not save the example");
         }
     });
 }
@@ -1888,7 +1888,7 @@ async fn back_to_queue(ctx: &Arc<Ctx>, task: &TaskRow, reason: &str) -> anyhow::
         &job,
         "task.waiting",
         StepStatus::Progress,
-        format!("Tarea {} vuelve a la cola: {reason}. {freed}", task.seq),
+        format!("Task {} back in the queue: {reason}. {freed}", task.seq),
         "",
     )
     .await;
@@ -1904,7 +1904,7 @@ async fn block(ctx: &Arc<Ctx>, task: &TaskRow, reason: &str) -> anyhow::Result<O
         "task.blocked",
         StepStatus::Blocked,
         format!(
-            "Tarea {} bloqueada para revisión humana: {reason}",
+            "Task {} blocked for human review: {reason}",
             task.seq
         ),
         "",
@@ -1949,7 +1949,7 @@ async fn current_contents(
     let files = match read {
         Ok(r) => r.into_inner().files,
         Err(e) => {
-            tracing::warn!(error = %e.message(), "no se pudo leer los ficheros de la tarea");
+            tracing::warn!(error = %e.message(), "could not read the task's files");
             return Vec::new();
         }
     };
@@ -1973,7 +1973,7 @@ async fn current_contents(
 
 /// La tarea ya estaba hecha en el código: se cierra sin commit.
 async fn already_done(ctx: &Arc<Ctx>, task: &TaskRow, why: &str) -> anyhow::Result<Outcome> {
-    let mut reason = format!("Ya estaba hecha, sin cambios: {}", why.trim());
+    let mut reason = format!("Already done, no changes: {}", why.trim());
     crate::tools::truncate_bytes(&mut reason, 600);
     store::already_done(&ctx.pool, task.id, &reason).await?;
     record(
@@ -1983,7 +1983,7 @@ async fn already_done(ctx: &Arc<Ctx>, task: &TaskRow, why: &str) -> anyhow::Resu
         "task.integrated",
         StepStatus::Succeeded,
         format!(
-            "Tarea {} ya estaba hecha: no hizo falta cambiar nada",
+            "Task {} was already done: nothing needed changing",
             task.seq
         ),
         "",
@@ -2009,7 +2009,7 @@ fn current_files(workspace: &crate::tools::Workspace, files: &[String]) -> Strin
 async fn stage_time(ctx: &Ctx, task: uuid::Uuid, stage: store::Stage, since: std::time::Instant) {
     let ms = since.elapsed().as_millis() as i64;
     if let Err(e) = store::add_stage_time(&ctx.pool, task, stage, ms).await {
-        tracing::error!(error = %e, "no se pudo guardar el tiempo de la etapa");
+        tracing::error!(error = %e, "could not save the stage time");
     }
 }
 
@@ -2023,7 +2023,7 @@ async fn integrate(
     let (project, job) = (task.project_id.to_string(), task.id.to_string());
     let mut message = format!("{}\n\n{}", task.title, summary.trim());
     crate::tools::truncate_bytes(&mut message, 1800);
-    message.push_str(&format!("\n\nTarea {} del plan {}", task.seq, task.plan_id));
+    message.push_str(&format!("\n\nTask {} of plan {}", task.seq, task.plan_id));
     let r = ctx
         .memory
         .workspace
@@ -2034,7 +2034,7 @@ async fn integrate(
             job_id: job.clone(),
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudo integrar: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not integrate: {}", s.message()))?
         .into_inner();
     match r.result {
         Some(IntegrateResult::Success(s)) => {
@@ -2053,7 +2053,7 @@ async fn integrate(
         }
         Some(IntegrateResult::Conflict(c)) => {
             let reason = format!(
-                "Conflicto al integrar ({}): se repite sobre el commit nuevo",
+                "Conflict while integrating ({}): retrying on the new commit",
                 c.conflicting_paths.join(", ")
             );
             store::requeue(&ctx.pool, task.id, &reason, 0).await?;
@@ -2070,7 +2070,7 @@ async fn integrate(
             Ok(Outcome::Requeued)
         }
         None => Err(anyhow::anyhow!(
-            "myfactory-memory no devolvió resultado de la integración"
+            "myfactory-memory returned no integration result"
         )),
     }
 }

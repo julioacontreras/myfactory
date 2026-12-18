@@ -69,9 +69,9 @@ pub async fn serve_with(
         stop_rx.clone(),
     ));
     let incoming = myfactory_rpc::uds::bind(socket)?;
-    tracing::info!(socket = %socket.display(), "myfactory-logs escuchando");
+    tracing::info!(socket = %socket.display(), "myfactory-logs listening");
     let tcp_server = tcp.map(|addr| {
-        tracing::info!(%addr, "myfactory-logs escuchando por TCP");
+        tracing::info!(%addr, "myfactory-logs listening on TCP");
         let mut stop = stop_rx.clone();
         let server = Server::builder()
             .add_service(health_service.clone())
@@ -95,6 +95,6 @@ pub async fn serve_with(
     }
     let _ = collector.await;
     let _ = std::fs::remove_file(socket);
-    tracing::info!("myfactory-logs parado");
+    tracing::info!("myfactory-logs stopped");
     Ok(())
 }

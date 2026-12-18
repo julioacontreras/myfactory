@@ -18,7 +18,7 @@ async fn main() -> anyhow::Result<()> {
     myfactory_rpc::uds::healthcheck_command("myfactory-memory").await;
     myfactory_rpc::init_tracing();
 
-    let database_url = std::env::var("DATABASE_URL").context("falta DATABASE_URL")?;
+    let database_url = std::env::var("DATABASE_URL").context("missing DATABASE_URL")?;
     let socket_dir = std::env::var("SOCKET_DIR").unwrap_or_else(|_| "/run/myfactory".into());
     let max_connections = std::env::var("DATABASE_MAX_CONNECTIONS")
         .ok()
@@ -30,11 +30,11 @@ async fn main() -> anyhow::Result<()> {
         .max_connections(max_connections)
         .connect(&database_url)
         .await
-        .context("no se pudo conectar a Postgres")?;
+        .context("could not connect to Postgres")?;
     myfactory_memory::MIGRATOR
         .run(&pool)
         .await
-        .context("fallaron las migraciones")?;
+        .context("migrations failed")?;
 
     let tracking_socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-tracking");
     let tracker =
@@ -44,7 +44,7 @@ async fn main() -> anyhow::Result<()> {
     let graph: Arc<dyn myfactory_memory::graph::Graph> = match std::env::var("MYGRAPH_ADDR") {
         Ok(addr) => Arc::new(myfactory_memory::graph::MyGraph::new(addr)),
         Err(_) => {
-            tracing::warn!("MYGRAPH_ADDR no definida: el grafo está desactivado");
+            tracing::warn!("MYGRAPH_ADDR not set: the graph is disabled");
             Arc::new(myfactory_memory::graph::NoGraph)
         }
     };

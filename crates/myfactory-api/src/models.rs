@@ -1390,6 +1390,10 @@ pub struct BoardTask {
     /// External: el trabajo está hecho y en `branch`; «Reintentar» solo lo
     /// sube y lo despliega.
     pub ship_pending: bool,
+    /// task (un issue de Jira) o release («Send to production»).
+    pub kind: String,
+    /// task: cuándo se envió a producción.
+    pub released_at: Option<DateTime<Utc>>,
 }
 
 impl From<myfactory_proto::ticket::v1::BoardTask> for BoardTask {
@@ -1399,6 +1403,8 @@ impl From<myfactory_proto::ticket::v1::BoardTask> for BoardTask {
             started_at: ts(t.started_at),
             finished_at: ts(t.finished_at),
             ship_pending: t.ship_pending,
+            released_at: ts(t.released_at),
+            kind: t.kind,
             id: t.id,
             project_id: t.project_id,
             issue_key: t.issue_key,

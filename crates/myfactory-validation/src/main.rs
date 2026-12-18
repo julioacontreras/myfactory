@@ -36,13 +36,13 @@ async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("probe") {
         let (Some(plan), Some(out)) = (args.get(2), args.get(3)) else {
-            anyhow::bail!("uso: myfactory-validation probe <plan.json> <resultados.json>");
+            anyhow::bail!("usage: myfactory-validation probe <plan.json> <results.json>");
         };
         return myfactory_validation::probe::main(plan, out).await;
     }
     if args.get(1).map(String::as_str) == Some("data") {
         let (Some(req), Some(out)) = (args.get(2), args.get(3)) else {
-            anyhow::bail!("uso: myfactory-validation data <petición.json> <respuesta.json>");
+            anyhow::bail!("usage: myfactory-validation data <request.json> <response.json>");
         };
         return myfactory_validation::devdata::probe_main(req, out).await;
     }
@@ -63,18 +63,18 @@ async fn main() -> anyhow::Result<()> {
     myfactory_rpc::uds::healthcheck_command("myfactory-validation").await;
     myfactory_rpc::init_tracing();
 
-    let database_url = env("DATABASE_URL").context("falta DATABASE_URL")?;
+    let database_url = env("DATABASE_URL").context("DATABASE_URL is missing")?;
     let socket_dir = env("SOCKET_DIR").unwrap_or_else(|| "/run/myfactory".into());
     let socket = |name| myfactory_rpc::uds::socket_path(&socket_dir, name);
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&database_url)
         .await
-        .context("no se pudo conectar a Postgres")?;
+        .context("could not connect to Postgres")?;
     myfactory_validation::MIGRATOR
         .run(&pool)
         .await
-        .context("fallaron las migraciones")?;
+        .context("the migrations failed")?;
 
     let mut sandbox = myfactory_validation::run::Sandbox {
         memory_bytes: myfactory_sandbox::memory_bytes_from_env(),

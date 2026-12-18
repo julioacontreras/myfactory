@@ -118,17 +118,17 @@ pub async fn analyze(
     let dir = Path::new(worktree).join(&db_root);
     let sql = std::fs::read_to_string(dir.join("schema.sql")).with_context(|| {
         format!(
-            "{db_root}/schema.sql no está en el workspace: conecta o sube antes la base de datos"
+            "{db_root}/schema.sql is not in the workspace: connect or upload the database first"
         )
     })?;
 
-    progress("Leyendo el DDL").await;
+    progress("Reading the DDL").await;
     let parsed = tokio::task::spawn_blocking(move || myfactory_dbschema::parse(&sql))
         .await
-        .context("la lectura del DDL falló")?;
+        .context("reading the DDL failed")?;
     let schema = parsed.schema;
 
-    progress("Dueño de cada tabla").await;
+    progress("Owner of each table").await;
     let saved_split: Option<myfactory_dbschema::Split> =
         std::fs::read_to_string(dir.join("split.json"))
             .ok()
@@ -141,7 +141,7 @@ pub async fn analyze(
         }
     };
 
-    progress("Vocabulario de cada módulo").await;
+    progress("Vocabulary of each module").await;
     let modules = ctx
         .memory
         .modules
@@ -150,7 +150,7 @@ pub async fn analyze(
             project_id: project.clone(),
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudieron leer los módulos: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not read the modules: {}", s.message()))?
         .into_inner()
         .modules;
     let targets: Vec<Target> = modules
@@ -158,7 +158,7 @@ pub async fn analyze(
         .map(|m| target_from_rules(&m.name, &read_rules(worktree, &m.name)))
         .collect();
 
-    progress("Enlace sin IA").await;
+    progress("Link without AI").await;
     let mut link =
         myfactory_dbschema::seed(&schema, |t| split.owner_of(t).map(str::to_owned), &targets);
     let seeded = link.tables.len();
@@ -166,7 +166,7 @@ pub async fn analyze(
     let mut warnings = Vec::new();
     let mut ai = 0;
     if !pending.is_empty() {
-        progress("Propuesta de la IA para el enlace").await;
+        progress("AI proposal for the link").await;
         match crate::link_ai::suggest(
             ctx,
             job.project_id,
@@ -179,7 +179,7 @@ pub async fn analyze(
         .await
         {
             Ok(n) => ai = n,
-            Err(w) => warnings.push(format!("Propuesta de la IA: {w}")),
+            Err(w) => warnings.push(format!("AI proposal: {w}")),
         }
     }
     link.tables.sort_by(|a, b| {
@@ -213,7 +213,7 @@ pub async fn analyze(
     });
     store::succeed(&ctx.pool, job.id, &result, None).await?;
     Ok(format!(
-        "Enlace de {name}: {} de {} tablas con término, {columns} columnas enlazadas ({ai} enlaces de la IA)",
+        "Link of {name}: {} of {} tables with a term, {columns} linked columns ({ai} AI links)",
         link.tables.len(),
         schema.tables.len(),
     ))

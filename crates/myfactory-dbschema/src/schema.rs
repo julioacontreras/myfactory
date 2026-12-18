@@ -12,7 +12,7 @@ use crate::model::Schema;
 use crate::split::Split;
 
 fn schema<T: JsonSchema>(file: &str) -> Value {
-    let mut v = serde_json::to_value(schema_for!(T)).expect("un esquema siempre se serializa");
+    let mut v = serde_json::to_value(schema_for!(T)).expect("a schema always serializes");
     if let Value::Object(o) = &mut v {
         o.insert(
             "$id".into(),
@@ -55,7 +55,7 @@ mod tests {
                 assert_eq!(
                     std::fs::read_to_string(&path).unwrap_or_default(),
                     text,
-                    "{name} no coincide: UPDATE_SCHEMAS=1 cargo test -p myfactory-dbschema schemas_are_up_to_date"
+                    "{name} does not match: UPDATE_SCHEMAS=1 cargo test -p myfactory-dbschema schemas_are_up_to_date"
                 );
             }
         }

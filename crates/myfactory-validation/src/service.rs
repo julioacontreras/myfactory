@@ -22,20 +22,20 @@ pub struct Validator {
 
 fn uuid(v: &str, field: &str) -> Result<Uuid, Status> {
     Uuid::parse_str(v)
-        .map_err(|_| Status::invalid_argument(format!("{field} no es un UUID válido")))
+        .map_err(|_| Status::invalid_argument(format!("{field} is not a valid UUID")))
 }
 
 fn db(e: sqlx::Error) -> Status {
-    tracing::error!(error = %e, "error de Postgres");
-    Status::internal("error de base de datos")
+    tracing::error!(error = %e, "Postgres error");
+    Status::internal("database error")
 }
 
 /// Por qué `module` no tiene base de datos, según la última validación en
 /// la que entró: no compiló, se canceló o falló antes de la fase stack.
 pub(crate) fn no_database_reason(module: &str, last: Option<&store::ValidationRow>) -> String {
-    let hint = "valida el proyecto con su fase stack";
+    let hint = "validate the project with its stack phase";
     let Some(row) = last else {
-        return format!("{module} no tiene base de datos: no se ha validado todavía; {hint}");
+        return format!("{module} has no database: it has not been validated yet; {hint}");
     };
     let when = row.created_at.format("%Y-%m-%d %H:%M UTC");
     let mo = row
@@ -44,14 +44,14 @@ pub(crate) fn no_database_reason(module: &str, last: Option<&store::ValidationRo
         .and_then(|r| r.modules.iter().find(|m| m.module == module));
     let why = match (row.status.as_str(), mo) {
         (_, Some(m)) if !m.built && !m.build_output.is_empty() => {
-            format!("{module} no compiló")
+            format!("{module} did not build")
         }
-        ("cancelled", _) => "se canceló".to_owned(),
-        ("error", _) if !row.error.is_empty() => format!("falló: {}", row.error),
-        _ => "no llegó a la fase stack".to_owned(),
+        ("cancelled", _) => "it was cancelled".to_owned(),
+        ("error", _) if !row.error.is_empty() => format!("it failed: {}", row.error),
+        _ => "it did not reach the stack phase".to_owned(),
     };
     format!(
-        "{module} no tiene base de datos: en la última validación ({when}) {why}, así que no se creó; arréglalo y {hint}"
+        "{module} has no database: in the last validation ({when}) {why}, so it was not created; fix it and {hint}"
     )
 }
 
@@ -90,11 +90,11 @@ impl Validator {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
         if !ok {
-            return Err(Status::invalid_argument("module no es un nombre de módulo"));
+            return Err(Status::invalid_argument("module is not a module name"));
         }
         if store::active(&self.ctx.pool, id).await.map_err(db)? {
             return Err(Status::failed_precondition(
-                "hay una validación en marcha: su base de datos se ve cuando acabe",
+                "a validation is running: its database will be visible when it finishes",
             ));
         }
         Ok(())
@@ -119,7 +119,7 @@ impl ValidationService for Validator {
             .await
             .map_err(|s| match s.code() {
                 Code::NotFound | Code::InvalidArgument => s,
-                _ => Status::unavailable("myfactory-memory no responde"),
+                _ => Status::unavailable("myfactory-memory is not responding"),
             })?;
         let module_ids = req
             .module_ids
@@ -147,7 +147,7 @@ impl ValidationService for Validator {
                     },
                     "validation.queued",
                     StepStatus::Started,
-                    format!("Validación en cola (pedida por {who})"),
+                    format!("Validation queued (requested by {who})"),
                 )
                 .await;
             self.ctx.wake.notify_one();
@@ -163,7 +163,7 @@ impl ValidationService for Validator {
         let row = store::get(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("la validación no existe"))?;
+            .ok_or_else(|| Status::not_found("the validation does not exist"))?;
         Ok(Response::new(row.to_proto(true)))
     }
 
@@ -198,7 +198,7 @@ impl ValidationService for Validator {
         let row = store::cancel(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("la validación no existe"))?;
+            .ok_or_else(|| Status::not_found("the validation does not exist"))?;
         Ok(Response::new(row.to_proto(true)))
     }
 
@@ -281,7 +281,7 @@ impl ValidationService for Validator {
         self.data_check(&req.project_id, &module).await?;
         let sources: Vec<myfactory_dbschema::migrate::Source> =
             serde_json::from_str(&req.sources_json).map_err(|e| {
-                Status::invalid_argument(format!("sources_json no se entiende: {e}"))
+                Status::invalid_argument(format!("sources_json cannot be parsed: {e}"))
             })?;
         let body = self
             .ctx
@@ -363,12 +363,12 @@ mod tests {
 
     #[test]
     fn sin_base_de_datos_dice_por_que() {
-        assert!(no_database_reason("auth", None).contains("no se ha validado todavía"));
+        assert!(no_database_reason("auth", None).contains("it has not been validated yet"));
         let r = row("failed", Some(("auth", false, "error[E0609]")));
-        assert!(no_database_reason("auth", Some(&r)).contains("auth no compiló"));
+        assert!(no_database_reason("auth", Some(&r)).contains("auth did not build"));
         let r = row("cancelled", Some(("auth", true, "")));
-        assert!(no_database_reason("auth", Some(&r)).contains("se canceló"));
+        assert!(no_database_reason("auth", Some(&r)).contains("it was cancelled"));
         let r = row("failed", Some(("auth", true, "")));
-        assert!(no_database_reason("auth", Some(&r)).contains("no llegó a la fase stack"));
+        assert!(no_database_reason("auth", Some(&r)).contains("it did not reach the stack phase"));
     }
 }

@@ -36,8 +36,8 @@ pub fn config(values: &BTreeMap<String, String>) -> Result<Option<Config>, Strin
     let get = |k: &str| values.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
     match (get(BOT_TOKEN), get(CHAT_ID)) {
         (None, None) => Ok(None),
-        (None, Some(_)) => Err(format!("falta {BOT_TOKEN}")),
-        (Some(_), None) => Err(format!("falta {CHAT_ID}")),
+        (None, Some(_)) => Err(format!("{BOT_TOKEN} is missing")),
+        (Some(_), None) => Err(format!("{CHAT_ID} is missing")),
         (Some(token), Some(chat_id)) => {
             // Formato de @BotFather: <número>:<letras, números, - y _>.
             let valid_token = token.split_once(':').is_some_and(|(id, secret)| {
@@ -50,7 +50,7 @@ pub fn config(values: &BTreeMap<String, String>) -> Result<Option<Config>, Strin
             });
             if !valid_token {
                 return Err(format!(
-                    "{BOT_TOKEN} no tiene el formato de @BotFather (123456:ABC…)"
+                    "{BOT_TOKEN} does not have the @BotFather format (123456:ABC…)"
                 ));
             }
             let valid_chat = chat_id
@@ -61,7 +61,7 @@ pub fn config(values: &BTreeMap<String, String>) -> Result<Option<Config>, Strin
                 || (chat_id.starts_with('@') && chat_id.len() > 1);
             if !valid_chat {
                 return Err(format!(
-                    "{CHAT_ID} debe ser el id del grupo (un número, como -1001234567890)"
+                    "{CHAT_ID} must be the group id (a number, like -1001234567890)"
                 ));
             }
             Ok(Some(Config {
@@ -75,9 +75,9 @@ pub fn config(values: &BTreeMap<String, String>) -> Result<Option<Config>, Strin
 /// Texto del aviso de una task que terminó (`column` = done o blocked).
 pub fn message(issue_key: &str, summary: &str, url: &str, column: &str, detail: &str) -> String {
     let head = if column == "done" {
-        format!("✅ {issue_key} resuelta")
+        format!("✅ {issue_key} resolved")
     } else {
-        format!("⛔ {issue_key} bloqueada")
+        format!("⛔ {issue_key} blocked")
     };
     let mut text = head;
     if !summary.trim().is_empty() {
@@ -85,9 +85,9 @@ pub fn message(issue_key: &str, summary: &str, url: &str, column: &str, detail: 
     }
     if !detail.trim().is_empty() {
         let label = if column == "done" {
-            "Resultado"
+            "Result"
         } else {
-            "Motivo"
+            "Reason"
         };
         text.push_str(&format!("\n\n{label}: {}", detail.trim()));
     }
@@ -145,22 +145,22 @@ impl Telegram for HttpTelegram {
             .send()
             .await
             // Sin la URL: lleva el token.
-            .map_err(|e| format!("Telegram no responde: {}", e.without_url()))?;
+            .map_err(|e| format!("Telegram is not responding: {}", e.without_url()))?;
         let status = response.status();
         let answer: Answer = response
             .json()
             .await
-            .map_err(|_| format!("Telegram respondió {status}"))?;
+            .map_err(|_| format!("Telegram answered {status}"))?;
         if answer.ok {
             return Ok(());
         }
         Err(match status.as_u16() {
-            401 | 404 => format!("Telegram rechazó {BOT_TOKEN}: {}", answer.description),
+            401 | 404 => format!("Telegram rejected {BOT_TOKEN}: {}", answer.description),
             400 | 403 => format!(
-                "Telegram no deja escribir en {CHAT_ID} (¿el bot está en el grupo?): {}",
+                "Telegram does not allow writing to {CHAT_ID} (is the bot in the group?): {}",
                 answer.description
             ),
-            _ => format!("Telegram respondió {status}: {}", answer.description),
+            _ => format!("Telegram answered {status}: {}", answer.description),
         })
     }
 }
@@ -214,10 +214,10 @@ mod tests {
         );
         assert_eq!(
             done,
-            "✅ MF-1 resuelta\nCorregir suma\n\nResultado: 2 tareas\n\nhttps://j/browse/MF-1"
+            "✅ MF-1 resolved\nCorregir suma\n\nResult: 2 tareas\n\nhttps://j/browse/MF-1"
         );
         let blocked = message("MF-2", "", "", "blocked", "sin módulo");
-        assert_eq!(blocked, "⛔ MF-2 bloqueada\n\nMotivo: sin módulo");
+        assert_eq!(blocked, "⛔ MF-2 blocked\n\nReason: sin módulo");
         let long = message("MF-3", "", "", "blocked", &"x".repeat(5000));
         assert!(long.chars().count() <= MAX_CHARS + 1);
     }

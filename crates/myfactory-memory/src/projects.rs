@@ -68,7 +68,7 @@ where
     .bind(id)
     .fetch_optional(executor)
     .await?
-    .ok_or_else(|| not_found("el proyecto no existe"))?;
+    .ok_or_else(|| not_found("the project does not exist"))?;
     Ok(ProjectRow::from_row(&row)?)
 }
 
@@ -96,15 +96,15 @@ async fn to_proto(row: &ProjectRow) -> Result<Project> {
 fn validate_name(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(invalid("name es obligatorio"));
+        return Err(invalid("name is required"));
     }
     if name.chars().count() > MAX_NAME_LEN {
         return Err(invalid(format!(
-            "name admite como máximo {MAX_NAME_LEN} caracteres"
+            "name allows at most {MAX_NAME_LEN} characters"
         )));
     }
     if name.chars().any(char::is_control) {
-        return Err(invalid("name no puede tener caracteres de control"));
+        return Err(invalid("name cannot contain control characters"));
     }
     Ok(name.to_owned())
 }
@@ -140,7 +140,7 @@ impl Projects {
             Ok(r) => ProjectRow::from_row(&r)?,
             Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
                 return Err(Error::AlreadyExists(format!(
-                    "ya existe un proyecto llamado {name}"
+                    "a project named {name} already exists"
                 )));
             }
             Err(e) => return Err(e.into()),
@@ -223,17 +223,17 @@ impl Projects {
             let _ = tokio::fs::remove_dir_all(path).await;
         }
         if let Err(e) = tokio::fs::remove_dir_all(row.repo()).await {
-            tracing::warn!(error = %e, "no se pudo borrar el repositorio");
+            tracing::warn!(error = %e, "could not delete the repository");
         }
         // Lo que no está en git (las copias con datos de sus bases de datos).
         let data = self.ctx.config.data_dir.join(id.to_string());
         if let Err(e) = tokio::fs::remove_dir_all(&data).await
             && e.kind() != std::io::ErrorKind::NotFound
         {
-            tracing::warn!(error = %e, "no se pudo borrar la carpeta de datos");
+            tracing::warn!(error = %e, "could not delete the data folder");
         }
         if let Err(e) = self.ctx.graph.drop_database(&row.graph_database).await {
-            tracing::warn!(error = %e, "no se pudo borrar la base de datos de grafos");
+            tracing::warn!(error = %e, "could not delete the graph database");
         }
         tracker::record_best_effort(
             &self.ctx.tracker,
@@ -277,7 +277,7 @@ impl Projects {
                 .execute(&self.ctx.pool)
                 .await?;
         if updated.rows_affected() == 0 {
-            return Err(not_found("el proyecto no existe"));
+            return Err(not_found("the project does not exist"));
         }
         tracker::record_best_effort(
             &self.ctx.tracker,
@@ -285,7 +285,7 @@ impl Projects {
                 &req.project_id,
                 "project.llm_settings",
                 StepStatus::Succeeded,
-                "Ajustes de IA actualizados",
+                "AI settings updated",
             ),
         )
         .await;

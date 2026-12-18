@@ -124,7 +124,7 @@ pub async fn serve(
         .set_serving::<TicketServiceServer<service::Tickets>>()
         .await;
     let incoming = myfactory_rpc::uds::bind(socket)?;
-    tracing::info!(socket = %socket.display(), "myfactory-ticket escuchando");
+    tracing::info!(socket = %socket.display(), "myfactory-ticket listening");
     Server::builder()
         .add_service(health_service)
         .add_service(TicketServiceServer::new(service::Tickets {
@@ -138,6 +138,6 @@ pub async fn serve(
     sync.abort();
     board.abort();
     let _ = std::fs::remove_file(socket);
-    tracing::info!("myfactory-ticket parado");
+    tracing::info!("myfactory-ticket stopped");
     Ok(())
 }

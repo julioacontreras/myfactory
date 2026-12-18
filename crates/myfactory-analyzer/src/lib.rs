@@ -85,7 +85,7 @@ impl Config {
                 .parse::<usize>()
                 .ok()
                 .filter(|n| (1..=16).contains(n))
-                .ok_or_else(|| anyhow::anyhow!("RULES_WORKERS debe ser un número entre 1 y 16"))?;
+                .ok_or_else(|| anyhow::anyhow!("RULES_WORKERS must be a number between 1 and 16"))?;
         }
         if let Ok(v) = std::env::var("RULES_PARALLEL_CHUNKS") {
             c.rules_parallel_chunks = v
@@ -93,7 +93,7 @@ impl Config {
                 .ok()
                 .filter(|n| (1..=8).contains(n))
                 .ok_or_else(|| {
-                    anyhow::anyhow!("RULES_PARALLEL_CHUNKS debe ser un número entre 1 y 8")
+                    anyhow::anyhow!("RULES_PARALLEL_CHUNKS must be a number between 1 and 8")
                 })?;
         }
         if let Ok(v) = std::env::var("POLL_INTERVAL_MS") {
@@ -167,11 +167,11 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     let requeued = store::requeue_running(&ctx.pool).await?;
     if requeued > 0 {
-        tracing::info!(requeued, "análisis interrumpidos vuelven a la cola");
+        tracing::info!(requeued, "interrupted analyses go back to the queue");
     }
     let requeued = extraction::store::requeue_running(&ctx.pool).await?;
     if requeued > 0 {
-        tracing::info!(requeued, "extracciones interrumpidas vuelven a la cola");
+        tracing::info!(requeued, "interrupted extractions go back to the queue");
     }
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let worker = tokio::spawn(worker::run(ctx.clone(), stop_rx.clone()));
@@ -185,7 +185,7 @@ pub async fn serve(
         .set_serving::<AnalyzerServiceServer<service::Analyzer>>()
         .await;
     let incoming = myfactory_rpc::uds::bind(socket)?;
-    tracing::info!(socket = %socket.display(), "myfactory-analyzer escuchando");
+    tracing::info!(socket = %socket.display(), "myfactory-analyzer listening");
     Server::builder()
         .add_service(health_service)
         .add_service(AnalyzerServiceServer::new(service::Analyzer {
@@ -200,6 +200,6 @@ pub async fn serve(
         w.abort();
     }
     let _ = std::fs::remove_file(socket);
-    tracing::info!("myfactory-analyzer parado");
+    tracing::info!("myfactory-analyzer stopped");
     Ok(())
 }

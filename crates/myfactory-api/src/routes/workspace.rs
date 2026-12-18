@@ -75,7 +75,7 @@ pub async fn send_zip(
         match form.next_field().await.map_err(bad)? {
             Some(f) if f.name() == Some("file") => break f,
             Some(_) => continue,
-            None => return Err(ApiError::bad_request("falta el campo file")),
+            None => return Err(ApiError::bad_request("missing field file")),
         }
     };
     meta.file_name = field.file_name().unwrap_or_default().to_owned();
@@ -84,7 +84,7 @@ pub async fn send_zip(
         payload: Some(Payload::Metadata(meta)),
     })
     .await
-    .map_err(|_| ApiError::from(anyhow::anyhow!("canal cerrado")))?;
+    .map_err(|_| ApiError::from(anyhow::anyhow!("channel closed")))?;
 
     // La llamada gRPC consume los trozos mientras se leen del formulario.
     let mut client = s.workspace.clone();
@@ -172,7 +172,7 @@ pub async fn read_file(
     Query(q): Query<ContentQuery>,
 ) -> ApiResult<Json<FileContent>> {
     if q.path.is_empty() {
-        return Err(ApiError::bad_request("path es obligatorio"));
+        return Err(ApiError::bad_request("path is required"));
     }
     let r = s
         .workspace
@@ -188,7 +188,7 @@ pub async fn read_file(
         .files
         .into_iter()
         .next()
-        .ok_or_else(|| ApiError::from(anyhow::anyhow!("respuesta sin ficheros")))?;
+        .ok_or_else(|| ApiError::from(anyhow::anyhow!("response without files")))?;
     let (encoding, content) = match String::from_utf8(f.content) {
         Ok(text) => ("utf-8", text),
         Err(e) => (

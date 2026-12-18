@@ -20,7 +20,7 @@ pub async fn run(ctx: Arc<Context>, mut shutdown: tokio::sync::watch::Receiver<b
                 continue;
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "no se pudo leer la cola"),
+            Err(e) => tracing::warn!(error = %e, "could not read the queue"),
         }
         tokio::select! {
             _ = ctx.wake.notified() => {}
@@ -69,7 +69,7 @@ async fn process(ctx: &Arc<Context>, job: ValidationRow) {
             "",
             "validation.start",
             StepStatus::Started,
-            "Validación de los módulos en el sandbox",
+            "Validation of the modules in the sandbox",
         )
         .await;
     let mut out = Outcome::default();
@@ -82,31 +82,31 @@ async fn process(ctx: &Arc<Context>, job: ValidationRow) {
             "error",
             format!("{e:#}"),
             StepStatus::Failed,
-            format!("No se pudo validar: {e:#}"),
+            format!("Could not validate: {e:#}"),
         ),
         Ok(()) if cancelled => (
             "cancelled",
             String::new(),
             StepStatus::Failed,
-            "Validación parada".to_owned(),
+            "Validation stopped".to_owned(),
         ),
         Ok(()) if f > 0 || not_built > 0 => (
             "failed",
             String::new(),
             StepStatus::Failed,
             format!(
-                "{f} casos fallan, {p} pasan, {s} sin ejecutar; {not_built} módulos no compilan"
+                "{f} cases fail, {p} pass, {s} not run; {not_built} modules do not build"
             ),
         ),
         Ok(()) => (
             "passed",
             String::new(),
             StepStatus::Succeeded,
-            format!("{p} casos pasan ({s} sin ejecutar)"),
+            format!("{p} cases pass ({s} not run)"),
         ),
     };
     if let Err(e) = store::finish(&ctx.pool, job.id, status, &error, &out).await {
-        tracing::error!(error = %e, "no se pudo guardar el resultado de la validación");
+        tracing::error!(error = %e, "could not save the validation result");
     }
     ctx.tracker
         .step(&project, &id, "", "validation.done", step_status, message)
@@ -137,12 +137,12 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
         .filter(|m| wanted.is_empty() || wanted.contains(&m.id))
         .collect();
     if chosen.is_empty() {
-        anyhow::bail!("no hay módulos api ni service que validar");
+        anyhow::bail!("there are no api or service modules to validate");
     }
 
     // 1. La copia del commit actual de main.
     progress
-        .stage("copy", "Copiando el repositorio al sandbox")
+        .stage("copy", "Copying the repository to the sandbox")
         .await;
     let wt = ctx
         .memory
@@ -173,7 +173,7 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
         })
         .await
     {
-        tracing::warn!(error = %e.message(), "no se pudo devolver el worktree");
+        tracing::warn!(error = %e.message(), "could not return the worktree");
     }
     copied??;
     let _ = store::set_stage(&ctx.pool, job.id, "copy", Some(&wt.base_commit)).await;
@@ -183,7 +183,7 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
     let dbs = crate::legacy::databases_with_migration(&scratch);
     if !dbs.is_empty() {
         progress
-            .stage("dumps", "Copiando los datos del legacy al sandbox")
+            .stage("dumps", "Copying the legacy data to the sandbox")
             .await;
     }
     for db in dbs {
@@ -192,7 +192,7 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
             .join(format!("{db}.dump"));
         if let Err(e) = download_dump(&ctx.memory, &project, &db, &path).await {
             let _ = tokio::fs::remove_file(&path).await;
-            tracing::warn!(database = %db, error = format!("{e:#}"), "no se pudo copiar la copia con datos");
+            tracing::warn!(database = %db, error = format!("{e:#}"), "could not copy the copy with data");
         }
     }
 
@@ -202,7 +202,7 @@ async fn execute(ctx: &Arc<Context>, job: &ValidationRow, out: &mut Outcome) -> 
     let schema_cases = schema_phase(&ctx.memory, &project, &names).await;
     if !schema_cases.is_empty() {
         progress
-            .stage(crate::schema::PHASE, "Schema contra el reparto aprobado")
+            .stage(crate::schema::PHASE, "Schema against the approved split")
             .await;
         out.cases.extend(schema_cases);
         progress.partial(out).await;
@@ -286,7 +286,7 @@ async fn schema_phase(
     {
         Ok(r) => r.into_inner().databases,
         Err(s) => {
-            tracing::warn!(error = %s.message(), "no se pudieron listar las bases de datos");
+            tracing::warn!(error = %s.message(), "could not list the databases");
             return Vec::new();
         }
     };

@@ -39,7 +39,7 @@ pub const LEGACY_DIR: &str = "legacy";
 
 /// Nombres de importación y de módulo: válidos como carpeta.
 pub static SLUG: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{0,39}$").expect("regex válida"));
+    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{0,39}$").expect("valid regex"));
 
 /// Nombre de importación a partir del nombre del zip (`Mi App v2.zip` → `mi-app-v2`).
 pub fn import_name_from_file(file_name: &str) -> String {
@@ -75,7 +75,7 @@ const MAX_READ_FILES: usize = 50;
 const MAX_MESSAGE_LEN: usize = 2000;
 
 static HOLDER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{0,63}$").expect("regex válida"));
+    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{0,63}$").expect("valid regex"));
 
 /// Fila de `worktrees`.
 pub struct WorktreeRow {
@@ -143,7 +143,7 @@ where
     .bind(id)
     .fetch_optional(executor)
     .await?
-    .ok_or_else(|| not_found("el worktree no existe"))?;
+    .ok_or_else(|| not_found("the worktree does not exist"))?;
     Ok(WorktreeRow::from_row(&row)?)
 }
 
@@ -166,13 +166,13 @@ pub async fn release(
 pub fn validate_path(path: &str, field: &str) -> Result<String> {
     let trimmed = path.trim_matches('/');
     if path.contains('\0') || path.starts_with('/') {
-        return Err(invalid(format!("{field} no es una ruta relativa válida")));
+        return Err(invalid(format!("{field} is not a valid relative path")));
     }
     if Path::new(trimmed)
         .components()
         .any(|c| !matches!(c, Component::Normal(_)))
     {
-        return Err(invalid(format!("{field} no puede tener '..' ni '.'")));
+        return Err(invalid(format!("{field} cannot contain '..' or '.'")));
     }
     Ok(trimmed.to_owned())
 }
@@ -180,11 +180,11 @@ pub fn validate_path(path: &str, field: &str) -> Result<String> {
 fn validate_message(msg: &str) -> Result<String> {
     let msg = msg.trim();
     if msg.is_empty() {
-        return Err(invalid("commit_message es obligatorio"));
+        return Err(invalid("commit_message is required"));
     }
     if msg.chars().count() > MAX_MESSAGE_LEN {
         return Err(invalid(format!(
-            "commit_message admite como máximo {MAX_MESSAGE_LEN} caracteres"
+            "commit_message allows at most {MAX_MESSAGE_LEN} characters"
         )));
     }
     Ok(msg.to_owned())
@@ -194,7 +194,7 @@ fn validate_message(msg: &str) -> Result<String> {
 async fn resolve(repo: &Path, commit: &str) -> Result<String> {
     git::resolve_commit(repo, commit)
         .await?
-        .ok_or_else(|| not_found(format!("el commit {commit} no existe")))
+        .ok_or_else(|| not_found(format!("commit {commit} does not exist")))
 }
 
 /// Resultado de [`Workspace::commit_content`].
@@ -220,7 +220,7 @@ impl Workspace {
                 project_id,
                 "module.rules_unapproved",
                 StepStatus::Progress,
-                format!("Las reglas de {name} cambiaron: hay que volver a aprobarlas"),
+                format!("The rules of {name} changed: they need approval again"),
             );
             step.commit = commit.to_owned();
             tracker::record_best_effort(&self.ctx.tracker, step).await;
@@ -229,7 +229,7 @@ impl Workspace {
 
     fn ttl(&self, requested: i32) -> Result<Duration> {
         if requested < 0 {
-            return Err(invalid("ttl_seconds no puede ser negativo"));
+            return Err(invalid("ttl_seconds cannot be negative"));
         }
         let ttl = if requested == 0 {
             self.ctx.config.worktree_ttl
@@ -244,10 +244,10 @@ impl Workspace {
         let mode = WorktreeMode::try_from(req.mode)
             .ok()
             .filter(|m| *m != WorktreeMode::Unspecified)
-            .ok_or_else(|| invalid("mode no válido"))?;
+            .ok_or_else(|| invalid("invalid mode"))?;
         if !HOLDER.is_match(&req.holder) {
             return Err(invalid(
-                "holder debe ser el nombre del servicio (minúsculas, números y -)",
+                "holder must be the service name (lowercase letters, digits and -)",
             ));
         }
         let ttl = self.ttl(req.ttl_seconds)?;
@@ -292,7 +292,7 @@ impl Workspace {
             "worktree.acquire",
             StepStatus::Succeeded,
             format!(
-                "Worktree de {} para {}",
+                "Worktree of {} for {}",
                 if write { "escritura" } else { "lectura" },
                 req.holder
             ),
@@ -320,7 +320,7 @@ impl Workspace {
             None => {
                 load_worktree(&self.ctx.pool, id).await?;
                 Err(Error::FailedPrecondition(
-                    "el worktree ya se devolvió o caducó".into(),
+                    "the worktree was already returned or expired".into(),
                 ))
             }
         }
@@ -343,7 +343,7 @@ impl Workspace {
             &wt.project_id.to_string(),
             "worktree.release",
             StepStatus::Succeeded,
-            format!("Worktree devuelto por {}", wt.holder),
+            format!("Worktree returned by {}", wt.holder),
         );
         step.job_id = wt.job_id.clone().unwrap_or_default();
         tracker::record_best_effort(&self.ctx.tracker, step).await;
@@ -359,12 +359,12 @@ impl Workspace {
         let wt = load_worktree(&mut *tx, id).await?;
         if !wt.is_active() {
             return Err(Error::FailedPrecondition(
-                "el worktree ya se devolvió o caducó".into(),
+                "the worktree was already returned or expired".into(),
             ));
         }
         if wt.mode != "write" {
             return Err(Error::FailedPrecondition(
-                "solo se integran worktrees de escritura".into(),
+                "only write worktrees are integrated".into(),
             ));
         }
         let repo = project.repo();
@@ -395,7 +395,7 @@ impl Workspace {
                         &wt.project_id.to_string(),
                         "workspace.integrate",
                         StepStatus::Failed,
-                        format!("Conflicto al integrar el trabajo de {}", wt.holder),
+                        format!("Conflict integrating the work of {}", wt.holder),
                     );
                     step.job_id = job_id;
                     step.commit = main.clone();
@@ -429,10 +429,10 @@ impl Workspace {
             "workspace.integrate",
             StepStatus::Succeeded,
             if changed.is_empty() {
-                format!("Trabajo de {} integrado sin cambios", wt.holder)
+                format!("Work of {} integrated without changes", wt.holder)
             } else {
                 format!(
-                    "Trabajo de {} integrado: {} ficheros",
+                    "Work of {} integrated: {} files",
                     wt.holder,
                     changed.len()
                 )
@@ -459,7 +459,7 @@ impl Workspace {
     async fn rollback(&self, req: RollbackRequest) -> Result<RollbackResponse> {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         if req.requested_by.trim().is_empty() {
-            return Err(invalid("requested_by es obligatorio"));
+            return Err(invalid("requested_by is required"));
         }
         let mut tx = lock::project(&self.ctx.pool, project_id).await?;
         let project = load(&mut *tx, project_id).await?;
@@ -468,11 +468,11 @@ impl Workspace {
         let main = git::head(&repo).await?;
         if target == main {
             return Err(Error::FailedPrecondition(
-                "main ya está en ese commit".into(),
+                "main is already at that commit".into(),
             ));
         }
         if !git::is_ancestor(&repo, &target, &main).await? {
-            return Err(invalid("target_commit no es un commit anterior de main"));
+            return Err(invalid("target_commit is not an earlier commit of main"));
         }
         git::update_ref(&repo, &target, Some(&main)).await?;
 
@@ -502,7 +502,7 @@ impl Workspace {
             &req.project_id,
             "workspace.rollback",
             StepStatus::Succeeded,
-            format!("Rollback pedido por {}: {}", req.requested_by, req.reason),
+            format!("Rollback requested by {}: {}", req.requested_by, req.reason),
         );
         step.commit = target.clone();
         step.details = myfactory_rpc::json::json_to_struct(&serde_json::json!({
@@ -524,10 +524,10 @@ impl Workspace {
         let first = stream
             .next()
             .await
-            .ok_or_else(|| invalid("falta el primer mensaje con los metadatos"))?
-            .map_err(|s| invalid(format!("error al recibir el zip: {}", s.message())))?;
+            .ok_or_else(|| invalid("missing the first message with the metadata"))?
+            .map_err(|s| invalid(format!("error receiving the zip: {}", s.message())))?;
         let Some(Payload::Metadata(meta)) = first.payload else {
-            return Err(invalid("el primer mensaje debe llevar los metadatos"));
+            return Err(invalid("the first message must carry the metadata"));
         };
         let project_id = parse_uuid(&meta.project_id, "project_id")?;
         load(&self.ctx.pool, project_id).await?;
@@ -549,7 +549,7 @@ impl Workspace {
         };
         if !SLUG.is_match(&import_name) {
             return Err(invalid(
-                "el nombre de la importación solo admite minúsculas, números y guiones, y empieza por una letra",
+                "the import name only allows lowercase letters, digits and hyphens, and starts with a letter",
             ));
         }
         let import_dir = match &module {
@@ -559,7 +559,7 @@ impl Workspace {
         let limits = self.ctx.config.zip;
         if meta.size_bytes as u64 > limits.max_zip_bytes {
             return Err(invalid(format!(
-                "el zip supera {} bytes",
+                "the zip exceeds {} bytes",
                 limits.max_zip_bytes
             )));
         }
@@ -577,13 +577,13 @@ impl Workspace {
         let mut received: u64 = 0;
         while let Some(chunk) = stream.next().await {
             let chunk =
-                chunk.map_err(|s| invalid(format!("error al recibir el zip: {}", s.message())))?;
+                chunk.map_err(|s| invalid(format!("error receiving the zip: {}", s.message())))?;
             match chunk.payload {
                 Some(Payload::Data(data)) => {
                     received += data.len() as u64;
                     if received > limits.max_zip_bytes {
                         return Err(invalid(format!(
-                            "el zip supera {} bytes",
+                            "the zip exceeds {} bytes",
                             limits.max_zip_bytes
                         )));
                     }
@@ -591,7 +591,7 @@ impl Workspace {
                         .await
                         .map_err(|e| Error::Internal(e.into()))?;
                 }
-                _ => return Err(invalid("solo el primer mensaje lleva metadatos")),
+                _ => return Err(invalid("only the first message carries metadata")),
             }
         }
         file.flush().await.map_err(|e| Error::Internal(e.into()))?;
@@ -622,7 +622,7 @@ impl Workspace {
                 staging.path(),
                 &import_dir,
                 module.as_ref().map(|(n, k)| (n.as_str(), *k)),
-                &format!("Importado {label} en {import_dir}"),
+                &format!("Imported {label} into {import_dir}"),
             )
             .await?;
 
@@ -631,12 +631,12 @@ impl Workspace {
             "workspace.import",
             StepStatus::Succeeded,
             format!(
-                "Importado {} en {import_dir} ({} ficheros{})",
+                "Imported {} into {import_dir} ({} files{})",
                 meta.file_name,
                 extracted.file_count,
                 if extracted.skipped_files > 0 {
                     format!(
-                        "; descartados {} de dependencias, builds y temporales",
+                        "; discarded {} from dependencies, builds and temporary files",
                         extracted.skipped_files
                     )
                 } else {
@@ -664,11 +664,11 @@ impl Workspace {
                 "module.create",
                 StepStatus::Succeeded,
                 format!(
-                    "Módulo {} ({}) importado de {}, sin migrar",
+                    "Module {} ({}) imported from {}, not migrated",
                     row.name,
                     row.kind,
                     if meta.file_name.is_empty() {
-                        "un zip"
+                        "a zip"
                     } else {
                         &meta.file_name
                     }
@@ -718,7 +718,7 @@ impl Workspace {
                         == 0;
                 if taken {
                     return Err(Error::AlreadyExists(format!(
-                        "ya existe {name}/ en el repositorio"
+                        "{name}/ already exists in the repository"
                     )));
                 }
                 Some(modules::insert_imported(&mut *tx, project_id, name, kind).await?)
@@ -759,7 +759,7 @@ impl Workspace {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let prefix = validate_path(&req.prefix, "prefix")?;
         if prefix.is_empty() {
-            return Err(invalid("prefix es obligatorio: la carpeta que se exporta"));
+            return Err(invalid("prefix is required: the folder to export"));
         }
         let project = load(&self.ctx.pool, project_id).await?;
         let repo = project.repo();
@@ -768,7 +768,7 @@ impl Workspace {
             .await?
             .is_none()
         {
-            return Err(not_found(format!("la carpeta {prefix} no existe")));
+            return Err(not_found(format!("folder {prefix} does not exist")));
         }
         let zip = git::archive_zip(&repo, &commit, &prefix).await?;
         let mut chunks: Vec<ExportZipChunk> = zip
@@ -796,7 +796,7 @@ impl Workspace {
         let commit = resolve(&repo, &req.commit).await?;
         let entries = git::ls_tree(&repo, &commit, &prefix, req.recursive)
             .await?
-            .ok_or_else(|| not_found(format!("la carpeta {prefix} no existe")))?;
+            .ok_or_else(|| not_found(format!("folder {prefix} does not exist")))?;
         Ok(ListFilesResponse {
             commit,
             entries: entries
@@ -813,11 +813,11 @@ impl Workspace {
     async fn read_files(&self, req: ReadFilesRequest) -> Result<ReadFilesResponse> {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         if req.paths.is_empty() {
-            return Err(invalid("paths es obligatorio"));
+            return Err(invalid("paths is required"));
         }
         if req.paths.len() > MAX_READ_FILES {
             return Err(invalid(format!(
-                "como máximo {MAX_READ_FILES} ficheros por petición; para más, pide un worktree"
+                "at most {MAX_READ_FILES} files per request; for more, request a worktree"
             )));
         }
         let paths = req
@@ -833,7 +833,7 @@ impl Workspace {
             let (content, truncated) =
                 git::read_blob(&repo, &commit, &path, self.ctx.config.read_max_bytes)
                     .await?
-                    .ok_or_else(|| not_found(format!("el fichero {path} no existe")))?;
+                    .ok_or_else(|| not_found(format!("file {path} does not exist")))?;
             files.push(FileContent {
                 path,
                 content,
@@ -870,7 +870,7 @@ pub async fn sync_graph(ctx: &Ctx, project: &ProjectRow, from: &str, to: &str, c
             crate::links::by_database(&ctx.pool, project.id, &dbs)
                 .await
                 .unwrap_or_else(|e| {
-                    tracing::warn!(error = %e, "no se pudo leer el enlace para el grafo");
+                    tracing::warn!(error = %e, "could not read the link for the graph");
                     Default::default()
                 })
         };
@@ -885,12 +885,12 @@ pub async fn sync_graph(ctx: &Ctx, project: &ProjectRow, from: &str, to: &str, c
             )
             .await
         {
-            tracing::warn!(error = format!("{e:#}"), project = %project.id, "no se pudo actualizar el grafo");
+            tracing::warn!(error = format!("{e:#}"), project = %project.id, "could not update the graph");
             let step = tracker::step(
                 &project.id.to_string(),
                 "graph.sync",
                 StepStatus::Failed,
-                "No se pudo actualizar el grafo; se reindexará",
+                "Could not update the graph; it will be reindexed",
             );
             tracker::record_best_effort(&ctx.tracker, step).await;
         }
@@ -922,7 +922,7 @@ pub async fn sweep_expired(ctx: &Ctx) -> Result<usize> {
             &wt.project_id.to_string(),
             "worktree.expire",
             StepStatus::Succeeded,
-            format!("Worktree de {} caducado y borrado", wt.holder),
+            format!("Worktree of {} expired and deleted", wt.holder),
         );
         step.job_id = wt.job_id.clone().unwrap_or_default();
         tracker::record_best_effort(&ctx.tracker, step).await;

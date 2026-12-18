@@ -85,7 +85,7 @@ pub(crate) async fn usage(
             project_id: project_id.to_string(),
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudieron leer los módulos: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not read the modules: {}", s.message()))?
         .into_inner()
         .modules;
     let mut by_module: BTreeMap<String, Vec<Access>> = BTreeMap::new();
@@ -139,28 +139,28 @@ pub async fn analyze(
         .to_owned();
     let dir = Path::new(worktree).join(root);
     let sql = std::fs::read_to_string(dir.join("schema.sql"))
-        .with_context(|| format!("{root}/schema.sql no está en el workspace: sube antes el DDL"))?;
+        .with_context(|| format!("{root}/schema.sql is not in the workspace: upload the DDL first"))?;
 
-    progress("Leyendo el DDL").await;
+    progress("Reading the DDL").await;
     let parsed = tokio::task::spawn_blocking(move || myfactory_dbschema::parse(&sql))
         .await
-        .context("la lectura del DDL falló")?;
+        .context("reading the DDL failed")?;
     let s = &parsed.schema;
 
-    progress("Uso de las tablas en el código").await;
+    progress("Table usage in the code").await;
     let (usage, origin) = usage(ctx, job.project_id).await?;
 
-    progress("Reparto por servicio").await;
+    progress("Split by service").await;
     let mut proposal = myfactory_dbschema::split(s, &usage);
     // La IA, solo en las tablas en las que duda la regla fija. Si falla, el
     // análisis sigue sin sus propuestas y lo avisa.
     let mut warnings = parsed.warnings.clone();
     if !crate::split_ai::doubtful(&proposal).is_empty() {
-        progress("Propuesta de la IA para las tablas dudosas").await;
+        progress("AI proposal for the doubtful tables").await;
         if let Err(w) =
             crate::split_ai::suggest(ctx, job.project_id, job.id, s, &mut proposal, &usage).await
         {
-            warnings.push(format!("Propuesta de la IA: {w}"));
+            warnings.push(format!("AI proposal: {w}"));
         }
     }
     let ai_suggestions = proposal
@@ -215,7 +215,7 @@ pub async fn analyze(
     });
     store::succeed(&ctx.pool, job.id, &result, None).await?;
     Ok(format!(
-        "Base de datos {name}: {} tablas, {fks} FKs; reparto propuesto: {} con dueño, {} compartidas, {} sin dueño, {} FKs que cruzan servicios",
+        "Database {name}: {} tables, {fks} FKs; proposed split: {} with an owner, {} shared, {} without an owner, {} FKs that cross services",
         s.tables.len(),
         count(myfactory_dbschema::Status::Owned)
             + count(myfactory_dbschema::Status::ReadOnly)

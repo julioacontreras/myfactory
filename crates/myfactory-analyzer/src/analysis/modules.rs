@@ -736,7 +736,7 @@ pub fn analyze(files: &[SourceFile], endpoints: &[Endpoint]) -> ModulesReport {
         langs.sort_by_key(|l| std::cmp::Reverse(l.1));
         let module_name = name.clone().unwrap_or_else(|| {
             if dir.is_empty() {
-                "(raíz)".to_owned()
+                "(root)".to_owned()
             } else {
                 dir.rsplit('/').next().unwrap_or(dir).to_owned()
             }
@@ -749,7 +749,7 @@ pub fn analyze(files: &[SourceFile], endpoints: &[Endpoint]) -> ModulesReport {
             let mut notes = Vec::new();
             if !react {
                 notes.push(format!(
-                    "Migrar de {} a React",
+                    "Migrate from {} to React",
                     if fe.is_empty() {
                         fs.join(", ")
                     } else {
@@ -759,9 +759,9 @@ pub fn analyze(files: &[SourceFile], endpoints: &[Endpoint]) -> ModulesReport {
             }
             if !tailwind {
                 notes.push(if styling.is_empty() {
-                    "Añadir Tailwind CSS".to_owned()
+                    "Add Tailwind CSS".to_owned()
                 } else {
-                    format!("Sustituir {} por Tailwind CSS", styling.join(", "))
+                    format!("Replace {} with Tailwind CSS", styling.join(", "))
                 });
             }
             frontends.push(Frontend {
@@ -818,33 +818,33 @@ pub fn analyze(files: &[SourceFile], endpoints: &[Endpoint]) -> ModulesReport {
     let (style, summary) = match (backend, frontend) {
         (0, 0) => (
             "library",
-            "No se detectan servicios ni frontends: parece una librería o un conjunto de scripts."
+            "No services or frontends detected: it looks like a library or a set of scripts."
                 .to_owned(),
         ),
         (0, _) => (
             "frontend_only",
             format!(
-                "Solo frontend ({frontend} aplicación/es), sin backend en el código importado."
+                "Frontend only ({frontend} app(s)), no backend in the imported code."
             ),
         ),
-        (1, 0) => ("monolith", "Un único backend: monolito.".to_owned()),
+        (1, 0) => ("monolith", "A single backend: monolith.".to_owned()),
         (1, _) if modules.iter().any(|m| m.kind == "fullstack") && modules.len() == 1 => (
             "monolith",
-            "Una única aplicación que sirve backend y frontend: monolito.".to_owned(),
+            "A single application that serves backend and frontend: monolith.".to_owned(),
         ),
         (1, _) => (
             "monolith_with_frontend",
-            format!("Un backend monolítico y {frontend} frontend/s separado/s."),
+            format!("A monolithic backend and {frontend} separate frontend(s)."),
         ),
         (n, _) => (
             "services",
-            format!("{n} backends independientes: arquitectura de servicios."),
+            format!("{n} independent backends: services architecture."),
         ),
     };
     let mut summary = summary;
     if style.starts_with("monolith") && route_groups.len() > 1 {
         summary.push_str(&format!(
-            " Sus endpoints se reparten en {} grupos de rutas, candidatos a dominios si se divide.",
+            " Its endpoints are spread over {} route groups, domain candidates if it is split.",
             route_groups.len()
         ));
     }
@@ -976,8 +976,8 @@ mod tests {
         assert_eq!(
             fe.notes,
             [
-                "Migrar de Vue a React",
-                "Sustituir Bootstrap por Tailwind CSS"
+                "Migrate from Vue to React",
+                "Replace Bootstrap with Tailwind CSS"
             ]
         );
         assert_eq!(r.modules[0].endpoints, 3);

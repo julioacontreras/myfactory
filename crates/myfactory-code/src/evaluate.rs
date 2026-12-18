@@ -48,11 +48,11 @@ pub fn case_file(case: &Case, input: &str, teacher: &str) -> Result<String, Stri
         return if implemented(&case.output, teacher) {
             Ok(case.output.clone())
         } else {
-            Err("deja la función sin implementar".into())
+            Err("leaves the function unimplemented".into())
         };
     }
     let stub =
-        myfactory_patch::stub_from_input(input).ok_or("el ejemplo no trae la firma generada")?;
+        myfactory_patch::stub_from_input(input).ok_or("the example does not include the generated signature")?;
     let d = myfactory_patch::derive(&stub, teacher, &case.target)?;
     let frag = myfactory_patch::validate(&case.output, &d.current, &case.target)?;
     myfactory_patch::apply(&d.current, &frag)
@@ -144,7 +144,7 @@ pub async fn check_case(ctx: &Arc<Ctx>, version: &str, case: &Case) -> Value {
     {
         Ok(w) => w.into_inner(),
         Err(s) => {
-            out["error"] = json!(format!("no se pudo pedir el worktree: {}", s.message()));
+            out["error"] = json!(format!("could not request the worktree: {}", s.message()));
             return out;
         }
     };
@@ -153,7 +153,7 @@ pub async fn check_case(ctx: &Arc<Ctx>, version: &str, case: &Case) -> Value {
     let written = std::fs::create_dir_all(root.join(&path).parent().unwrap_or(&root))
         .and_then(|_| std::fs::write(root.join(&path), &file));
     if let Err(e) = written {
-        out["error"] = json!(format!("no se pudo escribir {path}: {e}"));
+        out["error"] = json!(format!("could not write {path}: {e}"));
     } else {
         let changed = vec![path.clone()];
         let report = ctx
@@ -229,7 +229,7 @@ pub async fn evaluate_next(ctx: &Arc<Ctx>) -> anyhow::Result<bool> {
     tracing::info!(
         version,
         cases = cases.len(),
-        "evaluando una versión del Student"
+        "evaluating a Student version"
     );
     let mut results = Vec::with_capacity(cases.len());
     for case in &cases {
@@ -258,7 +258,7 @@ pub async fn evaluate_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver
             more = match evaluate_next(&ctx).await {
                 Ok(m) => m,
                 Err(e) => {
-                    tracing::debug!(error = %e, "no se pudo pedir una evaluación");
+                    tracing::debug!(error = %e, "could not request an evaluation");
                     false
                 }
             };

@@ -312,7 +312,7 @@ impl DbPlan {
 
 pub fn ensure_schema(c: &mut Client) -> anyhow::Result<()> {
     for stmt in SCHEMA {
-        c.run(stmt).with_context(|| format!("falló: {stmt}"))?;
+        c.run(stmt).with_context(|| format!("failed: {stmt}"))?;
     }
     Ok(())
 }
@@ -325,10 +325,10 @@ pub fn delete(c: &mut Client, name: &str) -> anyhow::Result<()> {
         "MATCH (x:Database) WHERE x.path = $p DETACH DELETE x",
     ] {
         c.run_with(q, params([("p", s(&path))]))
-            .with_context(|| format!("falló: {q}"))?;
+            .with_context(|| format!("failed: {q}"))?;
     }
     let q = "MATCH (m:Module) OPTIONAL MATCH (m)-[r]-() WITH m, count(r) AS n WHERE n = 0 DELETE m";
-    c.run(q).with_context(|| format!("falló: {q}"))?;
+    c.run(q).with_context(|| format!("failed: {q}"))?;
     Ok(())
 }
 
@@ -344,7 +344,7 @@ pub fn set_links(
         "MATCH (x:Table {db: $db}) SET x.linked_module = '', x.linked_term = '', x.linked_by = ''",
     ] {
         c.run_with(q, params([("db", s(name))]))
-            .with_context(|| format!("falló: {q}"))?;
+            .with_context(|| format!("failed: {q}"))?;
     }
     let rows: Vec<Value> = link
         .tables
@@ -378,7 +378,7 @@ pub fn link_terms(c: &mut Client) -> anyhow::Result<()> {
          MATCH (t:Term {key: b.linked_term, module: b.linked_module}) \
          MERGE (b)-[x:LINKED_TO]->(t) SET x.by = b.linked_by",
     ] {
-        c.run(q).with_context(|| format!("falló: {q}"))?;
+        c.run(q).with_context(|| format!("failed: {q}"))?;
     }
     Ok(())
 }

@@ -29,7 +29,7 @@ pub async fn collect_once(logs: &Logs, ship: &mut ShipServiceClient<Channel>) {
     let collections = match logs.store.collections(None, true).await {
         Ok(c) => c,
         Err(e) => {
-            tracing::warn!(error = %e, "no se pudieron leer las recogidas");
+            tracing::warn!(error = %e, "could not read the collections");
             return;
         }
     };
@@ -67,14 +67,14 @@ pub async fn collect_once(logs: &Logs, ship: &mut ShipServiceClient<Channel>) {
                 logs.ingest_lines(&origin, &r.lines)
                     .await
                     .map(|(_, _, last)| (r.module, last))
-                    .map_err(|e| format!("no se pudieron guardar: {e}"))
+                    .map_err(|e| format!("could not save them: {e}"))
             }
             Err(s) => Err(s.message().to_owned()),
         };
         let (module, last, error) = match result {
             Ok((m, last)) => (m, last, String::new()),
             Err(e) => {
-                tracing::warn!(module = %c.module, error = %e, "no se pudieron traer los logs");
+                tracing::warn!(module = %c.module, error = %e, "could not fetch the logs");
                 (String::new(), None, e)
             }
         };
@@ -83,7 +83,7 @@ pub async fn collect_once(logs: &Logs, ship: &mut ShipServiceClient<Channel>) {
             .collected(project_id, module_id, &module, last, &error)
             .await
         {
-            tracing::warn!(error = %e, "no se pudo guardar la recogida");
+            tracing::warn!(error = %e, "could not save the collection");
         }
     }
 }
@@ -93,14 +93,14 @@ pub async fn collect_once(logs: &Logs, ship: &mut ShipServiceClient<Channel>) {
 pub async fn prune(logs: &Logs, s: &Settings) {
     let before = Utc::now() - TimeDelta::days(s.retention_days);
     match logs.store.prune_older(before).await {
-        Ok(n) if n > 0 => tracing::info!(borradas = n, "logs antiguos borrados"),
+        Ok(n) if n > 0 => tracing::info!(deleted = n, "old logs deleted"),
         Ok(_) => {}
-        Err(e) => tracing::warn!(error = %e, "no se pudieron borrar los logs antiguos"),
+        Err(e) => tracing::warn!(error = %e, "could not delete the old logs"),
     }
     match logs.store.prune_per_module(s.max_lines_per_module).await {
-        Ok(n) if n > 0 => tracing::info!(borradas = n, "logs por encima del máximo borrados"),
+        Ok(n) if n > 0 => tracing::info!(deleted = n, "logs above the maximum deleted"),
         Ok(_) => {}
-        Err(e) => tracing::warn!(error = %e, "no se pudo aplicar el máximo por módulo"),
+        Err(e) => tracing::warn!(error = %e, "could not apply the per-module maximum"),
     }
 }
 

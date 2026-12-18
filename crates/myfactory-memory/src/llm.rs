@@ -18,14 +18,14 @@ pub fn validate_defaults(defaults: &Value) -> anyhow::Result<()> {
         .get("providers")
         .and_then(Value::as_object)
         .filter(|p| !p.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("los valores por defecto deben tener providers"))?;
+        .ok_or_else(|| anyhow::anyhow!("the defaults must have providers"))?;
     for (name, p) in providers {
         let models = p.get("models").and_then(Value::as_array);
         if models.is_none_or(|m| m.is_empty() || m.iter().any(|v| !v.is_string())) {
-            anyhow::bail!("el proveedor {name} debe tener una lista de modelos");
+            anyhow::bail!("provider {name} must have a list of models");
         }
     }
-    check_effective(defaults).map_err(|e| anyhow::anyhow!("valores por defecto no válidos: {e}"))
+    check_effective(defaults).map_err(|e| anyhow::anyhow!("invalid defaults: {e}"))
 }
 
 /// Combina los valores por defecto con los cambios del proyecto.
@@ -45,11 +45,11 @@ pub fn effective(defaults: &Value, overrides: &Value) -> Value {
 pub fn validate_overrides(defaults: &Value, overrides: &Value) -> Result<()> {
     let over = overrides
         .as_object()
-        .ok_or_else(|| invalid("overrides debe ser un objeto"))?;
+        .ok_or_else(|| invalid("overrides must be an object"))?;
     for key in over.keys() {
         if !EDITABLE.contains(&key.as_str()) {
             return Err(invalid(format!(
-                "no se puede cambiar '{key}'; solo {}",
+                "'{key}' cannot be changed; only {}",
                 EDITABLE.join(", ")
             )));
         }
@@ -58,7 +58,7 @@ pub fn validate_overrides(defaults: &Value, overrides: &Value) -> Result<()> {
     if let Some(limits) = over.get("limits") {
         let limits = limits
             .as_object()
-            .ok_or_else(|| invalid("limits debe ser un objeto"))?;
+            .ok_or_else(|| invalid("limits must be an object"))?;
         let default_limits = defaults
             .get("limits")
             .and_then(Value::as_object)
@@ -66,14 +66,14 @@ pub fn validate_overrides(defaults: &Value, overrides: &Value) -> Result<()> {
             .unwrap_or_default();
         for (k, v) in limits {
             let Some(d) = default_limits.get(k) else {
-                return Err(invalid(format!("límite desconocido: {k}")));
+                return Err(invalid(format!("unknown limit: {k}")));
             };
             let same_type = (d.is_boolean() && v.is_boolean()) || (d.is_number() && v.is_number());
             if !same_type {
-                return Err(invalid(format!("el límite {k} tiene un tipo no válido")));
+                return Err(invalid(format!("limit {k} has an invalid type")));
             }
             if v.as_f64().is_some_and(|n| n < 0.0) {
-                return Err(invalid(format!("el límite {k} no puede ser negativo")));
+                return Err(invalid(format!("limit {k} cannot be negative")));
             }
         }
     }
@@ -81,7 +81,7 @@ pub fn validate_overrides(defaults: &Value, overrides: &Value) -> Result<()> {
     if let Some(distill) = over.get("distill") {
         let distill = distill
             .as_object()
-            .ok_or_else(|| invalid("distill debe ser un objeto"))?;
+            .ok_or_else(|| invalid("distill must be an object"))?;
         let known = defaults
             .get("distill")
             .and_then(Value::as_object)
@@ -89,10 +89,10 @@ pub fn validate_overrides(defaults: &Value, overrides: &Value) -> Result<()> {
             .unwrap_or_default();
         for (k, v) in distill {
             if !known.contains_key(k) {
-                return Err(invalid(format!("ajuste de distill desconocido: {k}")));
+                return Err(invalid(format!("unknown distill setting: {k}")));
             }
             if !v.is_boolean() {
-                return Err(invalid(format!("distill.{k} debe ser true o false")));
+                return Err(invalid(format!("distill.{k} must be true or false")));
             }
         }
     }
@@ -110,42 +110,42 @@ fn check_effective(settings: &Value) -> Result<()> {
     let profiles = settings
         .get("profiles")
         .and_then(Value::as_object)
-        .ok_or_else(|| invalid("profiles debe ser un objeto"))?;
+        .ok_or_else(|| invalid("profiles must be an object"))?;
     for (name, profile) in profiles {
         let provider = profile
             .get("provider")
             .and_then(Value::as_str)
-            .ok_or_else(|| invalid(format!("el perfil {name} no tiene provider")))?;
+            .ok_or_else(|| invalid(format!("profile {name} has no provider")))?;
         let model = profile
             .get("model")
             .and_then(Value::as_str)
-            .ok_or_else(|| invalid(format!("el perfil {name} no tiene model")))?;
+            .ok_or_else(|| invalid(format!("profile {name} has no model")))?;
         let models = providers
             .get(provider)
             .and_then(|p| p.get("models"))
             .and_then(Value::as_array)
             .ok_or_else(|| {
                 invalid(format!(
-                    "el perfil {name} usa un proveedor desconocido: {provider}"
+                    "profile {name} uses an unknown provider: {provider}"
                 ))
             })?;
         if !models.iter().any(|m| m.as_str() == Some(model)) {
             return Err(invalid(format!(
-                "el perfil {name} usa un modelo que {provider} no ofrece: {model}"
+                "profile {name} uses a model that {provider} does not offer: {model}"
             )));
         }
     }
     let purposes = settings
         .get("purposes")
         .and_then(Value::as_object)
-        .ok_or_else(|| invalid("purposes debe ser un objeto"))?;
+        .ok_or_else(|| invalid("purposes must be an object"))?;
     for (purpose, profile) in purposes {
         let profile = profile
             .as_str()
-            .ok_or_else(|| invalid(format!("el propósito {purpose} debe apuntar a un perfil")))?;
+            .ok_or_else(|| invalid(format!("purpose {purpose} must point to a profile")))?;
         if !profiles.contains_key(profile) {
             return Err(invalid(format!(
-                "el propósito {purpose} apunta a un perfil desconocido: {profile}"
+                "purpose {purpose} points to an unknown profile: {profile}"
             )));
         }
     }
@@ -200,25 +200,25 @@ mod tests {
     fn rejects_invalid_overrides() {
         let d = defaults();
         for (over, why) in [
-            (json!({"providers": {}}), "no se puede cambiar"),
+            (json!({"providers": {}}), "cannot be changed"),
             (
                 json!({"profiles": {"fast": {"model": "gpt-x"}}}),
-                "no ofrece",
+                "does not offer",
             ),
             (
                 json!({"profiles": {"fast": {"provider": "otro"}}}),
-                "proveedor desconocido",
+                "unknown provider",
             ),
-            (json!({"purposes": {"plan": "turbo"}}), "perfil desconocido"),
-            (json!({"limits": {"inventado": 1}}), "límite desconocido"),
+            (json!({"purposes": {"plan": "turbo"}}), "unknown profile"),
+            (json!({"limits": {"inventado": 1}}), "unknown limit"),
             (
                 json!({"limits": {"parallel_tasks": "dos"}}),
-                "tipo no válido",
+                "invalid type",
             ),
-            (json!({"limits": {"task_cost_usd": -1}}), "negativo"),
-            (json!([1]), "objeto"),
-            (json!({"distill": {"otro": true}}), "distill desconocido"),
-            (json!({"distill": {"collect": 1}}), "true o false"),
+            (json!({"limits": {"task_cost_usd": -1}}), "negative"),
+            (json!([1]), "object"),
+            (json!({"distill": {"otro": true}}), "unknown distill"),
+            (json!({"distill": {"collect": 1}}), "true or false"),
         ] {
             let err = validate_overrides(&d, &over).unwrap_err().to_string();
             assert!(err.contains(why), "{over}: {err}");

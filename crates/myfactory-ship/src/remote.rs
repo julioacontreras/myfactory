@@ -91,14 +91,14 @@ pub fn parse_host_keys(text: &str) -> Result<Vec<(String, String)>, String> {
             continue;
         }
         let c = HOST_KEY.captures(line).ok_or_else(|| {
-            "DEPLOY_HOST_KEY no es una clave de servidor válida: copia la salida de \
-             ssh-keyscan <servidor>"
+            "DEPLOY_HOST_KEY is not a valid server key: copy the output of \
+             ssh-keyscan <server>"
                 .to_owned()
         })?;
         keys.push((c[1].to_owned(), c[2].to_owned()));
     }
     if keys.is_empty() {
-        return Err("DEPLOY_HOST_KEY está vacía: copia la salida de ssh-keyscan <servidor>".into());
+        return Err("DEPLOY_HOST_KEY is empty: copy the output of ssh-keyscan <server>".into());
     }
     Ok(keys)
 }
@@ -129,13 +129,13 @@ pub fn explain_ssh_error(text: &str, target: &Target) -> String {
     let t = text.to_lowercase();
     if t.contains("host key verification failed") || t.contains("host key for") {
         format!(
-            "la clave del servidor {} no coincide con DEPLOY_HOST_KEY: si el servidor es nuevo, \
-             vuelve a copiar la salida de ssh-keyscan; si no, alguien podría estar suplantándolo",
+            "the key of server {} does not match DEPLOY_HOST_KEY: if the server is new, \
+             copy the output of ssh-keyscan again; if not, someone could be impersonating it",
             target.host
         )
     } else if t.contains("permission denied") {
         format!(
-            "el servidor rechazó la clave DEPLOY_SSH_KEY para el usuario {}",
+            "the server rejected the DEPLOY_SSH_KEY key for user {}",
             target.user
         )
     } else if t.contains("connection refused")
@@ -144,13 +144,13 @@ pub fn explain_ssh_error(text: &str, target: &Target) -> String {
         || t.contains("could not resolve")
     {
         format!(
-            "no se pudo conectar con {}:{} ({}). Revisa DEPLOY_HOST, DEPLOY_PORT y el security group",
+            "could not connect to {}:{} ({}). Check DEPLOY_HOST, DEPLOY_PORT and the security group",
             target.host,
             target.port,
             text.trim()
         )
     } else {
-        format!("falló la conexión SSH con {}: {}", target.host, text.trim())
+        format!("the SSH connection to {} failed: {}", target.host, text.trim())
     }
 }
 
@@ -168,7 +168,7 @@ pub trait Remote: Send + Sync + 'static {
     /// Un túnel a `host:port` visto desde el servidor: escucha en
     /// `127.0.0.1:<puerto>` de aquí mientras viva el [`Tunnel`].
     async fn forward(&self, _target: &Target, _host: &str, _port: u16) -> anyhow::Result<Tunnel> {
-        anyhow::bail!("este servidor no admite túneles")
+        anyhow::bail!("this server does not support tunnels")
     }
 }
 
@@ -219,9 +219,9 @@ impl Default for Ssh {
 
 fn spawn_error(e: std::io::Error) -> anyhow::Error {
     if e.kind() == std::io::ErrorKind::NotFound {
-        anyhow::anyhow!("no está instalado el cliente ssh")
+        anyhow::anyhow!("the ssh client is not installed")
     } else {
-        anyhow::anyhow!("no se pudo ejecutar ssh: {e}")
+        anyhow::anyhow!("could not run ssh: {e}")
     }
 }
 
@@ -310,7 +310,7 @@ impl Remote for Ssh {
         }
         let out = match tokio::time::timeout(timeout, child.wait_with_output()).await {
             Ok(r) => r?,
-            Err(_) => anyhow::bail!("la orden remota tardó más de {} s", timeout.as_secs()),
+            Err(_) => anyhow::bail!("the remote command took more than {} s", timeout.as_secs()),
         };
         let mut all = out.stdout;
         all.extend_from_slice(&out.stderr);
@@ -325,7 +325,7 @@ impl Remote for Ssh {
         use tokio::io::AsyncReadExt;
 
         if !valid_host(host) {
-            anyhow::bail!("{host} no es un destino válido para el túnel");
+            anyhow::bail!("{host} is not a valid tunnel destination");
         }
         // Un puerto libre de aquí para el extremo local.
         let local = std::net::TcpListener::bind("127.0.0.1:0")?
@@ -353,7 +353,7 @@ impl Remote for Ssh {
                 if status.code() == Some(255) {
                     anyhow::bail!(explain_ssh_error(&err, target));
                 }
-                anyhow::bail!("no se pudo abrir el túnel SSH: {}", err.trim());
+                anyhow::bail!("could not open the SSH tunnel: {}", err.trim());
             }
             if tokio::net::TcpStream::connect(("127.0.0.1", local))
                 .await
@@ -367,7 +367,7 @@ impl Remote for Ssh {
             }
             if tokio::time::Instant::now() >= deadline {
                 anyhow::bail!(
-                    "el túnel SSH con {} no respondió en {} s",
+                    "the SSH tunnel to {} did not respond within {} s",
                     target.host,
                     TUNNEL_WAIT.as_secs()
                 );
@@ -440,7 +440,7 @@ mod tests {
         );
         assert!(
             !format!("{t:?}").contains("BEGIN"),
-            "la clave no se muestra"
+            "the key is not shown"
         );
     }
 

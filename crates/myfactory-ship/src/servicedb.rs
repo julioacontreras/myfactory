@@ -92,7 +92,7 @@ where
 {
     if ctx.identity.is_none() {
         return Err(DataError::Failed(
-            "myfactory-ship no tiene la clave privada age (AGE_PRIVATE_KEY_FILE): no puede descifrar la clave SSH".into(),
+            "myfactory-ship does not have the age private key (AGE_PRIVATE_KEY_FILE): it cannot decrypt the SSH key".into(),
         ));
     }
     let p = ctx
@@ -119,17 +119,17 @@ where
     let m = modules
         .into_iter()
         .find(|m| m.name == module)
-        .ok_or_else(|| DataError::NotFound(format!("no hay ningún módulo {module}")))?;
+        .ok_or_else(|| DataError::NotFound(format!("there is no module {module}")))?;
     if m.kind == ModuleKind::Frontend as i32 {
         return Err(DataError::NotFound(format!(
-            "{module} es un frontend: no tiene base de datos"
+            "{module} is a frontend: it has no database"
         )));
     }
     let slug = worker::slug(&p.name);
     let (deploy_values, shared) = values(ctx, project_id, "").await?;
     let cfg = config(&deploy_values, &slug).map_err(|e| {
         DataError::Failed(format!(
-            "para leer la base de datos de {module} hay que llegar al servidor del proyecto: {e}"
+            "to read the database of {module} the project server must be reachable: {e}"
         ))
     })?;
     drop(deploy_values);
@@ -156,12 +156,12 @@ where
     }
     if !out.ok {
         return Err(DataError::NotFound(format!(
-            "{module} no tiene su base de datos ({service}) en marcha en {}: ¿está desplegado y con Postgres?",
+            "{module} does not have its database ({service}) running on {}: is it deployed and with Postgres?",
             cfg.target.host
         )));
     }
     let ip = first_ip(&out.text)
-        .with_context(|| format!("no se supo la IP de {service} en el servidor"))?;
+        .with_context(|| format!("could not find the IP of {service} on the server"))?;
     let tunnel = ctx.remote.forward(&cfg.target, &ip, 5432).await?;
     let db = db_name(module);
     let url = format!(
@@ -171,8 +171,8 @@ where
     );
     drop(password);
     let connector = serde_json::json!({
-        "name": format!("{service} (servidor)"),
-        "url_hint": format!("postgres@{}:{service}/{db} por SSH", cfg.target.host),
+        "name": format!("{service} (server)"),
+        "url_hint": format!("postgres@{}:{service}/{db} over SSH", cfg.target.host),
     });
     let r = read(url, connector).await;
     drop(tunnel);
@@ -242,7 +242,7 @@ async fn download_dump(
     };
     let mut file = tokio::fs::File::create(path)
         .await
-        .map_err(|e| DataError::Failed(format!("no se pudo guardar la copia: {e}")))?;
+        .map_err(|e| DataError::Failed(format!("could not save the dump: {e}")))?;
     while let Some(chunk) = stream
         .message()
         .await
@@ -251,12 +251,12 @@ async fn download_dump(
         if let Some(Payload::Data(d)) = chunk.payload {
             file.write_all(&d)
                 .await
-                .map_err(|e| DataError::Failed(format!("no se pudo guardar la copia: {e}")))?;
+                .map_err(|e| DataError::Failed(format!("could not save the dump: {e}")))?;
         }
     }
     file.flush()
         .await
-        .map_err(|e| DataError::Failed(format!("no se pudo guardar la copia: {e}")))?;
+        .map_err(|e| DataError::Failed(format!("could not save the dump: {e}")))?;
     Ok(())
 }
 
@@ -270,12 +270,12 @@ pub async fn migrate(
     use myfactory_dbschema::migrate;
     if sources.is_empty() {
         return Err(DataError::NotFound(format!(
-            "{module} no tiene migración generada"
+            "{module} has no generated migration"
         )));
     }
     // Las copias, antes de abrir el túnel; la carpeta se borra al acabar.
     let dir = tempfile::tempdir()
-        .map_err(|e| DataError::Failed(format!("no se pudo crear la carpeta temporal: {e}")))?;
+        .map_err(|e| DataError::Failed(format!("could not create the temporary folder: {e}")))?;
     let mut with_dumps = Vec::new();
     for s in sources {
         let path = dir.path().join(format!("{}.dump", s.database));

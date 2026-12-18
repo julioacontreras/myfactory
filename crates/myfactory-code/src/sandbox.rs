@@ -112,7 +112,11 @@ fn failure_line(output: &str) -> String {
     // de Docker lleno.
     if lines
         .iter()
-        .any(|l| l.contains("(signal: 9, SIGKILL") || l.contains(OOM_MARK))
+        .any(|l| {
+            l.contains("(signal: 9, SIGKILL")
+                || l.contains(OOM_MARK)
+                || l.contains("[parado: se quedó sin memoria")
+        })
     {
         return OUT_OF_MEMORY.to_owned();
     }
@@ -161,19 +165,26 @@ fn failure_line(output: &str) -> String {
 }
 
 /// Lo que se dice cuando el sandbox mata el build por memoria.
-pub const OUT_OF_MEMORY: &str = "el sandbox se quedó sin memoria en el build (Docker lo paró o rustc terminó con SIGKILL); \
-     súbela con SANDBOX_MEMORY_MB";
+pub const OUT_OF_MEMORY: &str = "the sandbox ran out of memory during the build (Docker stopped it or rustc ended with SIGKILL); \
+     raise it with SANDBOX_MEMORY_MB";
+
+/// El principio de `OUT_OF_MEMORY` en las versiones anteriores (en español),
+/// para reconocer las filas que ya están guardadas.
+pub const LEGACY_OUT_OF_MEMORY: &str = "el sandbox se quedó sin memoria";
 
 /// Lo que `DockerClient::run` añade a la salida cuando Docker mata el
 /// contenedor por memoria.
-const OOM_MARK: &str = "[parado: se quedó sin memoria";
+const OOM_MARK: &str = "[stopped: out of memory";
 
 /// Principio de lo que se dice cuando el sandbox no pudo ejecutar nada.
-pub const SANDBOX_DOWN: &str = "El sandbox no pudo ejecutar las comprobaciones de";
+pub const SANDBOX_DOWN: &str = "The sandbox could not run the checks for";
+
+/// `SANDBOX_DOWN` en las versiones anteriores (en español).
+pub const LEGACY_SANDBOX_DOWN: &str = "El sandbox no pudo ejecutar las comprobaciones de";
 
 /// Lo que se dice cuando el build no cabe en el disco de Docker.
-pub const OUT_OF_DISK: &str = "el disco de Docker se llenó compilando (No space left on device); \
-     la tarea vuelve a la cola hasta que haya sitio";
+pub const OUT_OF_DISK: &str = "Docker's disk filled up while compiling (No space left on device); \
+     the task goes back to the queue until there is room";
 
 /// La salida dice que el disco está lleno (`ENOSPC`).
 pub fn is_out_of_disk(output: &str) -> bool {
@@ -235,7 +246,7 @@ impl Sandbox for NoSandbox {
         CheckReport {
             passed: true,
             modules: Vec::new(),
-            note: "El sandbox no está configurado: no se ejecutaron build ni tests.".into(),
+            note: "The sandbox is not configured: no build or tests were run.".into(),
             infra_error: false,
         }
     }
@@ -289,8 +300,8 @@ pub fn check_steps(eco: &Ecosystem, dir: &Path) -> Vec<(String, String)> {
                 steps.push(("build".to_owned(), "npm run build".to_owned()));
             } else if dir.join("tsconfig.json").is_file() {
                 steps.push((
-                    "tipos".to_owned(),
-                    "if [ -x node_modules/.bin/tsc ]; then node_modules/.bin/tsc --noEmit; else echo 'sin TypeScript instalado'; fi".to_owned(),
+                    "types".to_owned(),
+                    "if [ -x node_modules/.bin/tsc ]; then node_modules/.bin/tsc --noEmit; else echo 'TypeScript not installed'; fi".to_owned(),
                 ));
             }
             if script("lint").is_some() {
@@ -304,7 +315,7 @@ pub fn check_steps(eco: &Ecosystem, dir: &Path) -> Vec<(String, String)> {
             }
             if steps.is_empty() {
                 steps.push((
-                    "sintaxis".to_owned(),
+                    "syntax".to_owned(),
                     "find . -name '*.js' -not -path './node_modules/*' -print0 | xargs -0 -r -n 50 node --check".to_owned(),
                 ));
             }
@@ -312,7 +323,7 @@ pub fn check_steps(eco: &Ecosystem, dir: &Path) -> Vec<(String, String)> {
         }
         Ecosystem::Python => vec![
             (
-                "compilación".to_owned(),
+                "compile".to_owned(),
                 "python -m compileall -q -x '(^|/)(\\.deps|\\.venv|venv)/' .".to_owned(),
             ),
             (
@@ -513,12 +524,12 @@ impl Sandbox for DockerSandbox {
             return CheckReport {
                 passed: true,
                 modules: Vec::new(),
-                note: "Los cambios no pertenecen a ningún módulo con manifiesto: no hay build ni tests que ejecutar.".into(),
+                note: "The changes do not belong to any module with a manifest: there is no build or tests to run.".into(),
                 infra_error: false,
             };
         }
         // El semáforo no se cierra nunca.
-        let _build = self.builds.acquire().await.expect("semáforo de builds");
+        let _build = self.builds.acquire().await.expect("build semaphore");
         let subpath = format!("{SANDBOX_DIR}/{}/{}", req.project_id, req.task_id);
         let scratch = self.root.join(req.project_id).join(req.task_id);
         let (wt, sc) = (req.worktree.to_path_buf(), scratch.clone());
@@ -534,7 +545,7 @@ impl Sandbox for DockerSandbox {
                 note: if is_out_of_disk(&e) {
                     OUT_OF_DISK.to_owned()
                 } else {
-                    format!("No se pudo preparar el sandbox: {e}")
+                    format!("Could not prepare the sandbox: {e}")
                 },
                 infra_error: true,
             };
@@ -559,7 +570,7 @@ impl Sandbox for DockerSandbox {
             } else if m.steps.iter().any(|s| s.name == "sandbox") {
                 report.infra_error = true;
                 report.note = format!(
-                    "{SANDBOX_DOWN} {}: {}. Revisa que myfactory-sandbox-proxy esté en marcha y las imágenes descargadas (scripts/setup.sh).",
+                    "{SANDBOX_DOWN} {}: {}. Check that myfactory-sandbox-proxy is running and the images are pulled (scripts/setup.sh).",
                     if m.dir.is_empty() { "/" } else { &m.dir },
                     m.steps.last().map(|s| s.output.as_str()).unwrap_or("")
                 );
@@ -599,7 +610,7 @@ impl Sandbox for DockerSandbox {
         let mut removed = 0;
         for c in self.docker.list_sandbox().await? {
             if without_task(&c, active, now) {
-                tracing::info!(container = %c.id, task = ?c.task, "contenedor del sandbox sin tarea en marcha: se borra");
+                tracing::info!(container = %c.id, task = ?c.task, "sandbox container without a running task: removing it");
                 self.docker.remove(&c.id).await;
                 removed += 1;
             }

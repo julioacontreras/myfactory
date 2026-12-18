@@ -387,7 +387,7 @@ async fn plan_approve_program_verify_integrate() {
         .unwrap_err();
     assert_eq!(early.code(), tonic::Code::FailedPrecondition);
     assert!(
-        early.message().contains("aún no tiene código"),
+        early.message().contains("has no code yet"),
         "{}",
         early.message()
     );
@@ -435,7 +435,7 @@ async fn plan_approve_program_verify_integrate() {
         })
         .await
         .unwrap_err();
-    assert!(e.message().contains("depende"), "{}", e.message());
+    assert!(e.message().contains("depends on"), "{}", e.message());
     // Los ciclos de cada tarea van de 1 a 20.
     let e = code
         .approve_plan(ApprovePlanRequest {
@@ -446,7 +446,7 @@ async fn plan_approve_program_verify_integrate() {
         })
         .await
         .unwrap_err();
-    assert!(e.message().contains("de 1 a 20"), "{}", e.message());
+    assert!(e.message().contains("from 1 to 20"), "{}", e.message());
     code.approve_plan(ApprovePlanRequest {
         plan_id: plan.id.clone(),
         approved_seqs: vec![],
@@ -470,7 +470,7 @@ async fn plan_approve_program_verify_integrate() {
     assert!(!t1.commit.is_empty());
     assert_eq!(t2.status(), TaskStatus::Blocked);
     assert!(
-        t2.status_reason.contains("2 ciclos"),
+        t2.status_reason.contains("2 programmer"),
         "{}",
         t2.status_reason
     );
@@ -854,7 +854,7 @@ async fn plan_approve_program_verify_integrate() {
             .iter()
             .any(|s| s.action == "plan.queued"
                 && s.job_id == change.id
-                && s.message.contains("Cambio en"))
+                && s.message.contains("Change to"))
     );
     // Demasiado largo: no se encola.
     let long = code
@@ -906,7 +906,7 @@ async fn plan_approve_program_verify_integrate() {
         .into_inner();
     let plan3 = wait(&mut code, &plan3.id, |pl| pl.status() == PlanStatus::Failed).await;
     assert!(
-        plan3.error.contains("presupuesto del proyecto"),
+        plan3.error.contains("project budget"),
         "{}",
         plan3.error
     );

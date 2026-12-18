@@ -171,7 +171,7 @@ pub fn apply(spec: &mut Spec, answer: &Answer) -> Vec<String> {
             Gap::StartCommand => match answer.start_command.as_deref() {
                 Some(c) if valid_command(c) => spec.start_command = c.trim().to_owned(),
                 Some(_) => warnings
-                    .push("El LLM propuso una orden de arranque no válida: se descarta.".into()),
+                    .push("The LLM proposed an invalid start command: discarded.".into()),
                 None => {}
             },
             Gap::OutputDir => match answer.output_dir.as_deref().map(|d| {
@@ -180,7 +180,7 @@ pub fn apply(spec: &mut Spec, answer: &Answer) -> Vec<String> {
             }) {
                 Some(d) if valid_dir(d) => spec.output_dir = d.trim_end_matches('/').to_owned(),
                 Some(_) => warnings
-                    .push("El LLM propuso una carpeta de salida no válida: se descarta.".into()),
+                    .push("The LLM proposed an invalid output folder: discarded.".into()),
                 None => {}
             },
             Gap::GoMain => match answer.go_main.as_deref() {
@@ -193,7 +193,7 @@ pub fn apply(spec: &mut Spec, answer: &Answer) -> Vec<String> {
                     };
                 }
                 Some(_) => {
-                    warnings.push("El LLM propuso un paquete main no válido: se descarta.".into())
+                    warnings.push("The LLM proposed an invalid main package: discarded.".into())
                 }
                 None => {}
             },
@@ -207,7 +207,7 @@ pub fn apply(spec: &mut Spec, answer: &Answer) -> Vec<String> {
                     spec.rust_bin = b.to_owned()
                 }
                 Some(_) => {
-                    warnings.push("El LLM propuso un binario no válido: se descarta.".into())
+                    warnings.push("The LLM proposed an invalid binary: discarded.".into())
                 }
                 None => {}
             },
@@ -218,14 +218,14 @@ pub fn apply(spec: &mut Spec, answer: &Answer) -> Vec<String> {
             spec.port = p as u16;
         } else if !(1..=65535).contains(&p) {
             warnings.push(format!(
-                "El LLM propuso un puerto no válido ({p}): se descarta."
+                "The LLM proposed an invalid port ({p}): discarded."
             ));
         }
     }
     let notes = answer.notes.trim();
     if !notes.is_empty() {
         warnings.push(format!(
-            "Nota del LLM: {}",
+            "LLM note: {}",
             notes.chars().take(300).collect::<String>()
         ));
     }
@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(s.start_command, "node server.js");
         assert_eq!(s.port, 5000);
         assert!(s.gaps.is_empty());
-        assert_eq!(w, ["Nota del LLM: Revisa las variables de entorno."]);
+        assert_eq!(w, ["LLM note: Revisa las variables de entorno."]);
 
         for bad in ["node a.js\nrm -rf /", "node `x`", "node $(x)", ""] {
             let (_d, mut s) = node_service();

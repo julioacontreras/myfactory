@@ -29,7 +29,7 @@ pub async fn serve(
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let tracking = service::Tracking::new(store::Store::new(pool), stop_rx);
     let incoming = myfactory_rpc::uds::bind(socket)?;
-    tracing::info!(socket = %socket.display(), "myfactory-tracking escuchando");
+    tracing::info!(socket = %socket.display(), "myfactory-tracking listening");
 
     // Al llegar la parada, primero se cierran las suscripciones y después
     // el servidor espera a que terminen las peticiones en curso.
@@ -43,6 +43,6 @@ pub async fn serve(
         .serve_with_incoming_shutdown(incoming, shutdown)
         .await?;
     let _ = std::fs::remove_file(socket);
-    tracing::info!("myfactory-tracking parado");
+    tracing::info!("myfactory-tracking stopped");
     Ok(())
 }

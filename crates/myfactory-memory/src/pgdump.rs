@@ -34,11 +34,11 @@ pub fn is_archive(bytes: &[u8]) -> bool {
 
 /// El DDL de la copia, como SQL.
 pub async fn to_sql(bytes: &[u8], config: &PgRestoreConfig) -> Result<Vec<u8>> {
-    let dir = tempfile::tempdir().context("no se pudo crear la carpeta temporal")?;
+    let dir = tempfile::tempdir().context("could not create the temporary folder")?;
     let path = dir.path().join("db.dump");
     tokio::fs::write(&path, bytes)
         .await
-        .context("no se pudo escribir la copia")?;
+        .context("could not write the dump")?;
     to_sql_file(&path, config).await
 }
 
@@ -74,29 +74,29 @@ async fn run(config: &PgRestoreConfig, args: &[&str], path: &Path) -> Result<Vec
     let output = match tokio::time::timeout(config.timeout, cmd.output()).await {
         Err(_) => {
             return Err(invalid(format!(
-                "pg_restore tardó más de {} s en leer la copia",
+                "pg_restore took more than {} s to read the dump",
                 config.timeout.as_secs()
             )));
         }
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(Error::FailedPrecondition(
-                "pg_restore no está instalado en este entorno: sube el DDL en SQL \
-                 (pg_restore --schema-only --no-owner --no-privileges -f schema.sql <copia>)"
+                "pg_restore is not installed in this environment: upload the DDL as SQL \
+                 (pg_restore --schema-only --no-owner --no-privileges -f schema.sql <dump>)"
                     .into(),
             ));
         }
-        Ok(r) => r.context("no se pudo ejecutar pg_restore")?,
+        Ok(r) => r.context("could not run pg_restore")?,
     };
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stderr: String = stderr.trim().chars().take(1000).collect();
         let hint = if stderr.contains("unsupported version") {
-            " (la copia es de un PostgreSQL más nuevo que este pg_restore)"
+            " (the dump comes from a newer PostgreSQL than this pg_restore)"
         } else {
             ""
         };
         return Err(invalid(format!(
-            "pg_restore no pudo leer la copia{hint}: {stderr}"
+            "pg_restore could not read the dump{hint}: {stderr}"
         )));
     }
     Ok(output.stdout)

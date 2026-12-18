@@ -30,7 +30,7 @@ pub async fn project_spend(ctx: &Ctx, project_id: Uuid) -> anyhow::Result<i64> {
     match ctx.tracker.llm_spend(&project_id.to_string()).await {
         Ok(all) => Ok(all.max(local)),
         Err(e) => {
-            tracing::warn!(error = %e, "myfactory-tracking no responde: se usa el gasto de myfactory-analyzer");
+            tracing::warn!(error = %e, "myfactory-tracking is not responding: using the spend of myfactory-analyzer");
             Ok(local)
         }
     }
@@ -42,7 +42,7 @@ pub enum CallError {
     #[error("{0}")]
     Limit(String),
     /// La respuesta no cabe en el máximo de tokens: hay que pedir menos.
-    #[error("la respuesta del modelo es demasiado larga")]
+    #[error("the model response is too long")]
     TooLong,
     #[error("{0}")]
     Llm(#[from] LlmError),
@@ -138,9 +138,9 @@ impl Caller {
     /// Qué hace la llamada, para Tracking: «Reglas (vocabulario)».
     fn what(&self) -> String {
         if self.pass.is_empty() {
-            "Reglas".into()
+            "Rules".into()
         } else {
-            format!("Reglas ({})", self.pass)
+            format!("Rules ({})", self.pass)
         }
     }
 
@@ -163,7 +163,7 @@ impl Caller {
         let job_budget = (limits.task_cost_usd * 1e6) as i64;
         if job_budget > 0 && self.shared().spent_micros >= job_budget {
             return Err(CallError::Limit(format!(
-                "se agotó el coste máximo de la extracción (${:.2})",
+                "the maximum extraction cost is used up (${:.2})",
                 limits.task_cost_usd
             )));
         }
@@ -171,7 +171,7 @@ impl Caller {
         let spent = self.project_spend().await?;
         if budget > 0 && spent >= budget {
             return Err(CallError::Limit(format!(
-                "se agotó el presupuesto del proyecto (${:.2})",
+                "the project budget is used up (${:.2})",
                 limits.project_budget_usd
             )));
         }
@@ -181,7 +181,7 @@ impl Caller {
             .get(&self.choice.provider)
             .ok_or_else(|| {
                 CallError::Limit(format!(
-                    "el proveedor {} no está configurado (falta su clave de API)",
+                    "provider {} is not configured (its API key is missing)",
                     self.choice.provider
                 ))
             })?;
@@ -196,13 +196,13 @@ impl Caller {
                 r.usage.clone(),
                 r.model.clone(),
                 StepStatus::Progress,
-                format!("{} con {}", self.what(), r.model),
+                format!("{} with {}", self.what(), r.model),
             ),
             Err(e) => (
                 Default::default(),
                 self.choice.model.clone(),
                 StepStatus::Failed,
-                format!("{} con {} falló: {e}", self.what(), self.choice.model),
+                format!("{} with {} failed: {e}", self.what(), self.choice.model),
             ),
         };
         let cost = usage.cost_micros_usd as i64;
@@ -219,7 +219,7 @@ impl Caller {
             && let Err(e) =
                 store::add_cost(&self.ctx.pool, self.extraction_id, cost, read, written).await
         {
-            tracing::error!(error = %e, "no se pudo guardar el coste");
+            tracing::error!(error = %e, "could not save the cost");
         }
         let mut step = tracker::step(
             &self.project_id.to_string(),
@@ -251,7 +251,7 @@ impl Caller {
                     "budget.warning",
                     StepStatus::Progress,
                     format!(
-                        "Se ha gastado el {:.0} % del presupuesto del proyecto (${:.2})",
+                        "{:.0}% of the project budget (${:.2}) has been spent",
                         limits.budget_warning_ratio * 100.0,
                         limits.project_budget_usd
                     ),

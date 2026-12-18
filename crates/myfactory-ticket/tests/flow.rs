@@ -530,7 +530,7 @@ async fn until(mut done: impl FnMut() -> bool) -> bool {
 #[tokio::test]
 async fn tickets_follow_the_tasks() {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        eprintln!("TEST_DATABASE_URL not set: test skipped");
         return;
     };
     // Plan con tres tareas: dos aprobadas y una omitida.
@@ -741,7 +741,7 @@ async fn tickets_follow_the_tasks() {
 #[tokio::test]
 async fn jira_changes_reach_the_tasks() {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        eprintln!("TEST_DATABASE_URL not set: test skipped");
         return;
     };
     // Estado de cada tarea cuando una persona toca su tarjeta en Jira.
@@ -857,17 +857,17 @@ async fn jira_changes_reach_the_tasks() {
     assert!(
         changed
             .iter()
-            .any(|m| m.contains("TIENDA-1 pasó a «por hacer» en Jira: la tarea 1 se reintenta"))
+            .any(|m| m.contains("TIENDA-1 moved to “to do” in Jira: task 1 is retried"))
     );
     assert!(
         changed
             .iter()
-            .any(|m| m.contains("TIENDA-3 se borró en Jira: la tarea 3 se cancela"))
+            .any(|m| m.contains("TIENDA-3 was deleted in Jira: task 3 is cancelled"))
     );
     assert!(
         changed
             .iter()
-            .any(|m| m.contains("TIENDA-4 pasó a «en curso» en Jira: la tarea 4 sigue igual"))
+            .any(|m| m.contains("TIENDA-4 moved to “in progress” in Jira: task 4 stays as it is"))
     );
 
     // Si Jira deja de devolver los tickets (sin acceso), no se cancela nada.
@@ -937,7 +937,7 @@ impl Env {
 #[tokio::test]
 async fn board_takes_jira_tasks_one_at_a_time() {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        eprintln!("TEST_DATABASE_URL not set: test skipped");
         return;
     };
     let env = setup(
@@ -982,7 +982,7 @@ async fn board_takes_jira_tasks_one_at_a_time() {
         .find(|t| t.issue_key == "TIENDA-50")
         .unwrap()
         .clone();
-    assert!(t50.error.contains("módulo"), "{}", t50.error);
+    assert!(t50.error.contains("module"), "{}", t50.error);
     assert_eq!(t50.labels, ["web"], "sin la etiqueta to-do");
     // Las etiquetas se quitaron (la primera, al segundo intento) y no hay duplicados.
     assert!(
@@ -1039,7 +1039,7 @@ async fn board_takes_jira_tasks_one_at_a_time() {
     // Cada task resuelta se avisa en el grupo de Telegram.
     let sent = env.telegram.sent.lock().unwrap().clone();
     assert!(
-        sent.iter().any(|m| m.starts_with("✅ TIENDA-50 resuelta")),
+        sent.iter().any(|m| m.starts_with("✅ TIENDA-50 resolved")),
         "{sent:?}"
     );
     let created = env.code.created.lock().unwrap().clone();
@@ -1128,7 +1128,7 @@ async fn board_takes_jira_tasks_one_at_a_time() {
     assert_eq!(all.column, "doing");
     let texts: Vec<&str> = all.lines.iter().map(|l| l.text.as_str()).collect();
     assert_eq!(texts.len(), 3, "{texts:?}");
-    assert!(texts[0].contains("TIENDA-52 en curso"), "{texts:?}");
+    assert!(texts[0].contains("TIENDA-52 in progress"), "{texts:?}");
     assert_eq!(&texts[1..], ["$ cargo test", "Todo en verde"]);
     let rest = log(all.lines[1].seq).await;
     assert_eq!(rest.lines.len(), 1);
@@ -1152,7 +1152,7 @@ async fn board_takes_jira_tasks_one_at_a_time() {
     let end = log(all.lines[2].seq).await;
     assert_eq!(end.column, "done");
     assert_eq!(end.lines.len(), 1);
-    assert!(end.lines[0].text.contains("TIENDA-52 resuelta"));
+    assert!(end.lines[0].text.contains("TIENDA-52 resolved"));
 
     // La siguiente; el runner deja de dar señales y se bloquea.
     let second = claim().await.task.unwrap();
@@ -1174,7 +1174,7 @@ async fn board_takes_jira_tasks_one_at_a_time() {
             .lock()
             .unwrap()
             .iter()
-            .any(|m| m.starts_with("⛔ TIENDA-53 bloqueada")),
+            .any(|m| m.starts_with("⛔ TIENDA-53 blocked")),
         "las bloqueadas también se avisan"
     );
     // Reintentar: empieza de cero, sin rama.

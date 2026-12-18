@@ -140,9 +140,9 @@ fn environment(v: &Yaml) -> Vec<(String, String)> {
 /// Los servicios de un fichero de compose.
 pub fn parse(file: &str, text: &str) -> Result<Vec<Service>, String> {
     let doc: Yaml =
-        serde_yaml_ng::from_str(text).map_err(|e| format!("{file} no es YAML válido: {e}"))?;
+        serde_yaml_ng::from_str(text).map_err(|e| format!("{file} is not valid YAML: {e}"))?;
     let Some(services) = doc.get("services").and_then(Yaml::as_mapping) else {
-        return Err(format!("{file} no tiene services"));
+        return Err(format!("{file} has no services"));
     };
     let mut out = Vec::new();
     for (name, svc) in services {
@@ -160,7 +160,7 @@ pub fn parse(file: &str, text: &str) -> Result<Vec<Service>, String> {
         } else if !image.is_empty() {
             Role::Backing
         } else {
-            return Err(format!("{file}: {name} no tiene ni build ni image"));
+            return Err(format!("{file}: {name} has neither build nor image"));
         };
         let expose = svc
             .get("expose")
@@ -202,11 +202,11 @@ pub fn load(scratch: &Path, modules: &[&str]) -> Result<Stack, String> {
     }
     for file in files {
         let text = std::fs::read_to_string(scratch.join(&file)).map_err(|_| {
-            format!("falta {file}: genera los ficheros de despliegue en Ship y vuelve a validar")
+            format!("{file} is missing: generate the deployment files in Ship and validate again")
         })?;
         for s in parse(&file, &text)? {
             if stack.service(&s.name).is_some() {
-                return Err(format!("{file}: el servicio {} está repetido", s.name));
+                return Err(format!("{file}: the service {} is repeated", s.name));
             }
             stack.services.push(s);
         }
@@ -216,7 +216,7 @@ pub fn load(scratch: &Path, modules: &[&str]) -> Result<Stack, String> {
             Some(s) if s.role == Role::Module => {}
             _ => {
                 return Err(format!(
-                    "{} no tiene el servicio {m}: vuelve a generar los ficheros en Ship",
+                    "{} has no service {m}: generate the files in Ship again",
                     module_compose(m)
                 ));
             }
@@ -306,7 +306,7 @@ pub fn scenario_cases(
                         });
                         if !ok {
                             problems.push(format!(
-                                "paso {n}: ninguna operación de {module} responde a {call}"
+                                "step {n}: no operation of {module} answers {call}"
                             ));
                         }
                         (m.to_owned(), p.to_owned())
@@ -329,14 +329,14 @@ pub fn scenario_cases(
                             }
                             None => {
                                 problems.push(format!(
-                                    "paso {n}: {call} no es una operación pública de {module}"
+                                    "step {n}: {call} is not a public operation of {module}"
                                 ));
                                 (String::new(), String::new())
                             }
                         },
                         None => {
                             problems
-                                .push(format!("paso {n}: {module} no tiene la operación {call}"));
+                                .push(format!("step {n}: {module} has no operation {call}"));
                             (String::new(), String::new())
                         }
                     },
@@ -361,7 +361,7 @@ pub fn scenario_cases(
                     .to_owned();
                 if url.is_empty() {
                     problems.push(format!(
-                        "paso {n}: {} no tiene base de datos en su compose (DATABASE_URL)",
+                        "step {n}: {} has no database in its compose (DATABASE_URL)",
                         sql.module
                     ));
                 }
@@ -372,7 +372,7 @@ pub fn scenario_cases(
                     for t in query_tables(&sql.query) {
                         if !tables.contains(&t) {
                             problems.push(format!(
-                                "paso {n}: la tabla {t} no está en el schema.sql de {} (tiene: {})",
+                                "step {n}: the table {t} is not in the schema.sql of {} (it has: {})",
                                 sql.module,
                                 tables.join(", ")
                             ));

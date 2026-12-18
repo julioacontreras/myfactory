@@ -134,13 +134,13 @@ pub fn env_for(
     let ok = |name: &str, var: &str, value: &str, warnings: &mut Vec<String>| {
         if !valid_env_name(var) {
             warnings.push(format!(
-                "{name}: el nombre de la variable no es válido (letras, números y _); no se usa."
+                "{name}: the variable name is not valid (letters, digits and _); it is not used."
             ));
             return false;
         }
         if value.contains('\0') {
             warnings.push(format!(
-                "{name}: el valor tiene un carácter nulo; no se usa."
+                "{name}: the value has a null character; it is not used."
             ));
             return false;
         }
@@ -203,8 +203,8 @@ pub fn dotenv(env: &BTreeMap<String, String>) -> Option<(String, Vec<String>)> {
         let Some(v) = env.get(*name) else { continue };
         if v.is_empty() || v.contains(['\'', '\n', '\r', '\0']) {
             warnings.push(format!(
-                "{name} no puede estar vacía ni llevar comillas simples ni saltos de línea; \
-                 su base usa la clave por defecto."
+                "{name} cannot be empty or contain single quotes or line breaks; \
+                 its database uses the default password."
             ));
             continue;
         }
@@ -231,22 +231,22 @@ pub struct Config {
 /// Valida los valores del proyecto. `values` tiene los valores en claro.
 pub fn config(values: &BTreeMap<String, String>, project_slug: &str) -> Result<Config, String> {
     let get = |k: &str| values.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
-    let host = get(HOST).ok_or(format!("falta el valor {HOST} (dirección del servidor)"))?;
+    let host = get(HOST).ok_or(format!("missing value {HOST} (server address)"))?;
     if !remote::valid_host(host) {
         return Err(format!(
-            "{HOST} no es un nombre de servidor ni una IP válidos"
+            "{HOST} is not a valid server name or IP"
         ));
     }
-    let key = get(SSH_KEY).ok_or(format!("falta el secreto {SSH_KEY} (clave privada de SSH)"))?;
+    let key = get(SSH_KEY).ok_or(format!("missing secret {SSH_KEY} (SSH private key)"))?;
     if !remote::valid_private_key(key) {
-        return Err(format!("{SSH_KEY} no es una clave privada de SSH"));
+        return Err(format!("{SSH_KEY} is not an SSH private key"));
     }
     let host_keys = remote::parse_host_keys(get(HOST_KEY).ok_or(format!(
-        "falta el valor {HOST_KEY}: es la salida de ssh-keyscan {host}, para verificar el servidor"
+        "missing value {HOST_KEY}: it is the output of ssh-keyscan {host}, to verify the server"
     ))?)?;
     let user = get(USER).unwrap_or("ubuntu");
     if !remote::valid_user(user) {
-        return Err(format!("{USER} no es un nombre de usuario válido"));
+        return Err(format!("{USER} is not a valid user name"));
     }
     let port = match get(PORT) {
         None => 22,
@@ -254,14 +254,14 @@ pub fn config(values: &BTreeMap<String, String>, project_slug: &str) -> Result<C
             .parse::<u16>()
             .ok()
             .filter(|p| *p > 0)
-            .ok_or(format!("{PORT} no es un puerto válido"))?,
+            .ok_or(format!("{PORT} is not a valid port"))?,
     };
     let path = get(PATH)
         .map(|p| p.trim_end_matches('/').to_owned())
         .unwrap_or_else(|| format!("myfactory/{project_slug}"));
     if !remote::valid_path(&path) {
         return Err(format!(
-            "{PATH} no es una carpeta válida (letras, números, '.', '_', '-' y '/'; sin '..')"
+            "{PATH} is not a valid folder (letters, digits, '.', '_', '-' and '/'; no '..')"
         ));
     }
     let (edge, notes) = edge_config(get(DOMAIN), get(BASIC_AUTH))?;
@@ -303,19 +303,19 @@ pub fn edge_config(
         Some(a) => {
             let (user, password) = a
                 .split_once(':')
-                .ok_or(format!("{BASIC_AUTH} debe ser usuario:contraseña"))?;
+                .ok_or(format!("{BASIC_AUTH} must be user:password"))?;
             if user.is_empty()
                 || !user
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
             {
                 return Err(format!(
-                    "{BASIC_AUTH}: el usuario solo puede llevar letras, números, '.', '_' y '-'"
+                    "{BASIC_AUTH}: the user may only contain letters, digits, '.', '_' and '-'"
                 ));
             }
             if password.chars().count() < 8 {
                 return Err(format!(
-                    "{BASIC_AUTH}: la contraseña debe tener al menos 8 caracteres"
+                    "{BASIC_AUTH}: the password must be at least 8 characters long"
                 ));
             }
             Some((user.to_owned(), password.to_owned()))
@@ -324,7 +324,7 @@ pub fn edge_config(
     let Some(domain) = domain else {
         if auth.is_some() {
             notes.push(format!(
-                "{BASIC_AUTH} solo se aplica con {DOMAIN}: sin dominio la aplicación queda abierta en el puerto 8080."
+                "{BASIC_AUTH} only applies with {DOMAIN}: without a domain the application stays open on port 8080."
             ));
         }
         return Ok((None, notes));
@@ -332,12 +332,12 @@ pub fn edge_config(
     let domain = domain.to_ascii_lowercase();
     if !valid_domain(&domain) {
         return Err(format!(
-            "{DOMAIN} debe ser un nombre de dominio (como pruebas.ejemplo.com), no una IP"
+            "{DOMAIN} must be a domain name (like test.example.com), not an IP"
         ));
     }
     if auth.is_none() {
         notes.push(format!(
-            "https://{domain} queda abierta a cualquiera: añade {BASIC_AUTH} (secreto) para pedir usuario y contraseña."
+            "https://{domain} is open to anyone: add {BASIC_AUTH} (secret) to require a user and password."
         ));
     }
     Ok((Some(Edge { domain, auth }), notes))
@@ -424,13 +424,13 @@ pub mod edge {
 /// Descifra un valor cifrado con age (binario o en texto ASCII).
 pub fn decrypt(identity: &age::x25519::Identity, sealed: &[u8]) -> anyhow::Result<String> {
     let decryptor = age::Decryptor::new(age::armor::ArmoredReader::new(sealed))
-        .context("el secreto no tiene formato age")?;
+        .context("the secret is not in age format")?;
     let mut reader = decryptor
         .decrypt(std::iter::once(identity as &dyn age::Identity))
-        .context("no se pudo descifrar el secreto con la clave privada de MyFactory")?;
+        .context("could not decrypt the secret with MyFactory's private key")?;
     let mut out = Vec::new();
     reader.read_to_end(&mut out)?;
-    String::from_utf8(out).context("el secreto no es texto")
+    String::from_utf8(out).context("the secret is not text")
 }
 
 /// Fichero que se añade al paquete sin estar en el repositorio.
@@ -497,19 +497,19 @@ pub fn bundle(
                 size += e.metadata()?.len();
                 if size > MAX_BUNDLE_BYTES {
                     anyhow::bail!(
-                        "lo que se despliega supera {} MiB",
+                        "what is being deployed exceeds {} MiB",
                         MAX_BUNDLE_BYTES / 1024 / 1024
                     );
                 }
                 tar.append_path_with_name(e.path(), &path)
-                    .with_context(|| format!("no se pudo empaquetar {path}"))?;
+                    .with_context(|| format!("could not pack {path}"))?;
             }
         }
     }
     let mut warnings = Vec::new();
     if skipped_links > 0 {
         warnings.push(format!(
-            "No se suben los enlaces simbólicos del repositorio ({skipped_links})."
+            "The repository's symbolic links are not uploaded ({skipped_links})."
         ));
     }
     Ok((tar.into_inner()?.finish()?, warnings))
@@ -521,7 +521,7 @@ pub mod script {
     use super::{KEEP_RELEASES, sh_quote};
 
     pub fn check() -> String {
-        "set -eu; command -v docker >/dev/null 2>&1 || { echo 'Docker no está instalado' >&2; exit 3; }; \
+        "set -eu; command -v docker >/dev/null 2>&1 || { echo 'Docker is not installed' >&2; exit 3; }; \
          docker compose version"
             .into()
     }
@@ -713,7 +713,7 @@ pub async fn fetch_logs(
     max_lines: u32,
 ) -> anyhow::Result<(String, Vec<String>)> {
     if !valid_since(since) {
-        anyhow::bail!("since no es una fecha válida");
+        anyhow::bail!("since is not a valid date");
     }
     let p = ctx
         .memory
@@ -736,7 +736,7 @@ pub async fn fetch_logs(
         .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
         .into_inner();
     if module.project_id != project_id {
-        anyhow::bail!("el módulo es de otro proyecto");
+        anyhow::bail!("the module belongs to another project");
     }
     let slug = worker::slug(&p.name);
     let (deploy_values, _) = values(ctx, project_id, "").await?;
@@ -763,7 +763,7 @@ pub async fn fetch_logs(
         anyhow::bail!(remote::explain_ssh_error(&out.text, &cfg.target));
     }
     if !out.ok {
-        anyhow::bail!("docker compose logs falló: {}", out.text.trim());
+        anyhow::bail!("docker compose logs failed: {}", out.text.trim());
     }
     let lines = out
         .text
@@ -815,7 +815,7 @@ pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>
                 continue;
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "no se pudo leer la cola de despliegues"),
+            Err(e) => tracing::warn!(error = %e, "could not read the deployment queue"),
         }
         tokio::select! {
             _ = ctx.wake_deploy.notified() => {}
@@ -850,7 +850,7 @@ async fn process(ctx: &Arc<Ctx>, job: DeployRow) {
             &id,
             "deploy.start",
             StepStatus::Started,
-            "Despliegue empezado",
+            "Deployment started",
         ),
     )
     .await;
@@ -861,7 +861,7 @@ async fn process(ctx: &Arc<Ctx>, job: DeployRow) {
             true,
             String::new(),
             format!(
-                "Desplegado en {host} (commit {})",
+                "Deployed to {host} (commit {})",
                 &commit[..commit.len().min(8)]
             ),
             commit.clone(),
@@ -871,7 +871,7 @@ async fn process(ctx: &Arc<Ctx>, job: DeployRow) {
             (
                 false,
                 e.clone(),
-                format!("Despliegue fallido: {e}"),
+                format!("Deployment failed: {e}"),
                 String::new(),
             )
         }
@@ -887,7 +887,7 @@ async fn process(ctx: &Arc<Ctx>, job: DeployRow) {
     )
     .await
     {
-        tracing::error!(error = %e, "no se pudo guardar el despliegue");
+        tracing::error!(error = %e, "could not save the deployment");
     }
     let mut step = tracker::step(
         &project,
@@ -947,11 +947,11 @@ pub(crate) async fn values(
             continue;
         }
         if v.name == SSH_KEY && !v.is_secret {
-            anyhow::bail!("{SSH_KEY} debe guardarse como secreto (Settings → Valores)");
+            anyhow::bail!("{SSH_KEY} must be saved as a secret (Settings → Values)");
         }
         let value = if v.is_secret {
             let identity = ctx.identity.as_ref().context(
-                "myfactory-ship no tiene la clave privada age (AGE_PRIVATE_KEY_FILE): no puede descifrar los secretos",
+                "myfactory-ship does not have the age private key (AGE_PRIVATE_KEY_FILE): it cannot decrypt the secrets",
             )?;
             let sealed = ctx
                 .memory
@@ -967,7 +967,7 @@ pub(crate) async fn values(
                 .map_err(|s| anyhow::anyhow!("myfactory-memory: {}", s.message()))?
                 .into_inner()
                 .ciphertext;
-            decrypt(identity, &sealed).with_context(|| format!("secreto {}", v.name))?
+            decrypt(identity, &sealed).with_context(|| format!("secret {}", v.name))?
         } else {
             v.plain_value.unwrap_or_default()
         };
@@ -999,7 +999,7 @@ async fn execute(
     let slug = worker::slug(&p.name);
     let module = job.module.clone();
     let Some(module_id) = job.module_id else {
-        anyhow::bail!("este despliegue no es de un módulo: despliega cada módulo por separado");
+        anyhow::bail!("this deployment is not for a module: deploy each module separately");
     };
     let (deploy_values, shared_env) = values(ctx, &project, "").await?;
     let cfg = config(&deploy_values, &slug).map_err(|e| anyhow::anyhow!(e))?;
@@ -1008,7 +1008,7 @@ async fn execute(
     // El módulo, en su carpeta y con su proyecto de Compose.
     let base = format!("{}/{module}", cfg.path);
     if module.is_empty() || !remote::valid_path(&base) {
-        anyhow::bail!("el nombre del módulo no sirve como carpeta en el servidor");
+        anyhow::bail!("the module name cannot be used as a folder on the server");
     }
     let compose_project = format!("{slug}-{module}");
     let gateway_project = format!("{slug}-gateway");
@@ -1031,7 +1031,7 @@ async fn execute(
             drop(shared_env);
             let prev = store::get_deploy(&ctx.pool, previous)
                 .await?
-                .context("el despliegue al que volver ya no existe")?;
+                .context("the deployment to roll back to no longer exists")?;
             log.env = prev.env.clone();
             store::set_deploy_target(&ctx.pool, job.id, &target.host, &prev.commit, &prev.release)
                 .await?;
@@ -1039,19 +1039,19 @@ async fn execute(
                 ctx,
                 job,
                 format!(
-                    "Volviendo {module} a la release {} en {}@{}",
+                    "Rolling {module} back to release {} on {}@{}",
                     prev.release, target.user, target.host
                 ),
             )
             .await;
             let out = run(script::exists(&base, &prev.release, &module), None, short).await?;
             log.add(
-                &format!("comprobar {base}/releases/{}", prev.release),
+                &format!("check {base}/releases/{}", prev.release),
                 &out.text,
             );
             if !out.ok {
                 anyhow::bail!(
-                    "la release {} ya no está en el servidor (se conservan las {KEEP_RELEASES} últimas)",
+                    "release {} is no longer on the server (the last {KEEP_RELEASES} are kept)",
                     prev.release
                 );
             }
@@ -1078,14 +1078,14 @@ async fn execute(
             progress(
                 ctx,
                 job,
-                format!("Conectando con {}@{}", target.user, target.host),
+                format!("Connecting to {}@{}", target.user, target.host),
             )
             .await;
             let out = run(script::check(), None, short).await?;
             log.add("docker compose version", &out.text);
             if !out.ok {
                 anyhow::bail!(
-                    "el servidor no tiene Docker con el plugin compose, o {} no puede usarlo: {}",
+                    "the server does not have Docker with the compose plugin, or {} cannot use it: {}",
                     target.user,
                     out.text.trim()
                 );
@@ -1094,7 +1094,7 @@ async fn execute(
                 ctx,
                 job,
                 format!(
-                    "Subiendo la release {release} de {module} ({} KiB)",
+                    "Uploading release {release} of {module} ({} KiB)",
                     bundle.len() / 1024
                 ),
             )
@@ -1105,26 +1105,26 @@ async fn execute(
                 ctx.config.upload_timeout,
             )
             .await?;
-            log.add(&format!("subir a {base}/releases/{release}"), &out.text);
+            log.add(&format!("upload to {base}/releases/{release}"), &out.text);
             if !out.ok {
-                anyhow::bail!("no se pudo subir la release: {}", out.text.trim());
+                anyhow::bail!("could not upload the release: {}", out.text.trim());
             }
             (release, p.head_commit.clone())
         }
     };
 
     // Los logs del proyecto, antes del módulo: así envía desde que arranca.
-    progress(ctx, job, "Poniendo al día los logs del proyecto").await;
+    progress(ctx, job, "Updating the project logs").await;
     let out = run(
         script::logs_up(&cfg.path, &base, &release, &format!("{slug}-logs")),
         None,
         ctx.config.up_timeout,
     )
     .await?;
-    log.add("logs del proyecto", &out.text);
+    log.add("project logs", &out.text);
     if !out.ok {
         log.warnings.push(format!(
-            "No se pudieron poner en marcha los logs del proyecto ({}): el módulo se despliega igual, pero sus logs se leerán de Docker.",
+            "Could not start the project logs ({}): the module is deployed anyway, but its logs will be read from Docker.",
             templates::LOGS_IMAGE
         ));
     } else if !out.text.contains("sin-logs")
@@ -1134,12 +1134,12 @@ async fn execute(
             != Some("running")
     {
         log.warnings.push(
-            "myfactory-logs no está en marcha en el servidor: revisa su registro (deploy/logs)."
+            "myfactory-logs is not running on the server: check its log (deploy/logs)."
                 .into(),
         );
     }
 
-    progress(ctx, job, format!("Construyendo y arrancando {module}")).await;
+    progress(ctx, job, format!("Building and starting {module}")).await;
     let out = run(
         script::up(
             &base,
@@ -1155,13 +1155,13 @@ async fn execute(
     log.add("docker compose up -d --build", &out.text);
     if !out.ok {
         anyhow::bail!(
-            "docker compose up falló; la release anterior sigue activa. Revisa el registro del despliegue"
+            "docker compose up failed; the previous release is still active. Check the deployment log"
         );
     }
 
     // Los contenedores del módulo (y su base) deben seguir en marcha un rato
     // después de arrancar.
-    progress(ctx, job, "Comprobando los contenedores").await;
+    progress(ctx, job, "Checking the containers").await;
     let mut states = BTreeMap::new();
     for attempt in 0..ctx.config.status_checks {
         tokio::time::sleep(ctx.config.status_interval).await;
@@ -1180,7 +1180,7 @@ async fn execute(
         }
     }
     if states.is_empty() {
-        anyhow::bail!("no se pudo leer el estado de los contenedores");
+        anyhow::bail!("could not read the state of the containers");
     }
     let down: Vec<String> = states
         .iter()
@@ -1188,11 +1188,11 @@ async fn execute(
         .map(|(n, s)| format!("{n} ({s})"))
         .collect();
     if !down.is_empty() {
-        anyhow::bail!("contenedores que no siguen en marcha: {}", down.join(", "));
+        anyhow::bail!("containers that are no longer running: {}", down.join(", "));
     }
 
     // La pasarela, aparte: se pone al día con la del commit desplegado.
-    progress(ctx, job, "Poniendo al día la pasarela").await;
+    progress(ctx, job, "Updating the gateway").await;
     log.warnings.extend(cfg.notes.iter().cloned());
     let edge_bundle = match &cfg.edge {
         Some(e) => {
@@ -1218,39 +1218,39 @@ async fn execute(
         },
     )
     .await?;
-    log.add("pasarela", &out.text);
+    log.add("gateway", &out.text);
     if !out.ok {
         log.warnings.push(
-            "No se pudo poner al día la pasarela: el módulo está desplegado, pero puede que no se publique."
+            "Could not update the gateway: the module is deployed, but it may not be published."
                 .into(),
         );
     } else if !out.text.contains("sin-pasarela") {
         let gw = parse_ps(&out.text);
         if gw.get("gateway").map(String::as_str) != Some("running") {
             log.warnings
-                .push("La pasarela no está en marcha: revisa su registro en el servidor.".into());
+                .push("The gateway is not running: check its log on the server.".into());
         }
         match &cfg.edge {
             Some(e) => {
                 if gw.get("edge").map(String::as_str) != Some("running") {
                     log.warnings.push(
-                        "La entrada pública (Caddy) no está en marcha: revisa su registro en el servidor."
+                        "The public entry (Caddy) is not running: check its log on the server."
                             .into(),
                     );
                 }
                 log.warnings.push(format!(
-                    "La aplicación queda en https://{}{}. El DNS de {} debe apuntar a {} y el security group \
-                     de la EC2 debe abrir 80 y 443 (Let's Encrypt pide el certificado por el 80). Cierra el 8080: \
-                     por ahí se entra sin pasar por la entrada pública.",
+                    "The application is at https://{}{}. The DNS of {} must point to {} and the EC2 security group \
+                     must open 80 and 443 (Let's Encrypt requests the certificate over 80). Close 8080: \
+                     it lets you in without going through the public entry.",
                     e.domain,
-                    if e.auth.is_some() { " (con usuario y contraseña)" } else { "" },
+                    if e.auth.is_some() { " (with user and password)" } else { "" },
                     e.domain,
                     target.host
                 ));
             }
             None => log.warnings.push(format!(
-                "La aplicación queda en el puerto 8080 de {}: ábrelo en el security group de la EC2 \
-                 (o pon {DOMAIN} para tener HTTPS).",
+                "The application is on port 8080 of {}: open it in the EC2 security group \
+                 (or set {DOMAIN} to get HTTPS).",
                 target.host
             )),
         }
@@ -1260,7 +1260,7 @@ async fn execute(
         let out = run(script::prune(&base), None, short).await?;
         if !out.ok {
             log.warnings
-                .push("No se pudieron borrar las releases antiguas del servidor.".into());
+                .push("Could not delete the old releases from the server.".into());
         }
     }
     Ok((target.host.clone(), commit))
@@ -1308,7 +1308,7 @@ async fn pack(
             ttl_seconds: 600,
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not request the worktree: {}", s.message()))?
         .into_inner();
     let root = std::path::PathBuf::from(&wt.path);
     let compose = std::fs::read_to_string(root.join(templates::module_compose(module))).ok();
@@ -1365,17 +1365,17 @@ async fn pack(
         })
         .await
     {
-        tracing::warn!(error = %e.message(), "no se pudo devolver el worktree");
+        tracing::warn!(error = %e.message(), "could not release the worktree");
     }
     if compose.is_none() {
         anyhow::bail!(
-            "main no tiene {}: genera primero los ficheros de despliegue (Ship → Generar)",
+            "main does not have {}: generate the deployment files first (Ship → Generate)",
             templates::module_compose(module)
         );
     }
     let (bytes, warnings) = packed
         .expect("hay compose")
-        .context("la tarea de empaquetado falló")??;
+        .context("the packing task failed")??;
     log.warnings.extend(warnings);
     Ok(bytes)
 }
@@ -1515,7 +1515,7 @@ mod tests {
             ]
         );
         assert_eq!(names[1].1, 0o600, "las variables solo las lee su dueño");
-        assert!(warnings[0].contains("enlaces simbólicos"));
+        assert!(warnings[0].contains("symbolic links"));
 
         // Un módulo: solo su carpeta, los .proto que usa y la pasarela.
         w("pagos/proto/pagos.proto");
@@ -1739,8 +1739,8 @@ mod tests {
             ("localhost", None, DOMAIN),
             ("-x.ejemplo.com", None, DOMAIN),
             ("ejemplo.com", Some("sin-dos-puntos"), BASIC_AUTH),
-            ("ejemplo.com", Some("a b:12345678"), "usuario"),
-            ("ejemplo.com", Some("cliente:corta"), "8 caracteres"),
+            ("ejemplo.com", Some("a b:12345678"), "user"),
+            ("ejemplo.com", Some("cliente:corta"), "8 characters"),
         ] {
             let e = edge_config(Some(domain), auth).unwrap_err();
             assert!(e.contains(msg), "{domain} {auth:?}: {e}");

@@ -213,19 +213,19 @@ impl Response {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LlmError {
-    #[error("límite de peticiones del proveedor (reintentar en {retry_after_secs:?} s)")]
+    #[error("provider rate limit (retry in {retry_after_secs:?} s)")]
     RateLimited { retry_after_secs: Option<u64> },
-    #[error("el proveedor está sobrecargado")]
+    #[error("the provider is overloaded")]
     Overloaded,
-    #[error("credenciales del proveedor no válidas o sin permiso: {0}")]
+    #[error("invalid provider credentials or no permission: {0}")]
     Auth(String),
-    #[error("petición no válida: {0}")]
+    #[error("invalid request: {0}")]
     InvalidRequest(String),
-    #[error("error del proveedor ({status}): {message}")]
+    #[error("provider error ({status}): {message}")]
     Server { status: u16, message: String },
-    #[error("error de red: {0}")]
+    #[error("network error: {0}")]
     Transport(String),
-    #[error("respuesta del proveedor no válida: {0}")]
+    #[error("invalid provider response: {0}")]
     Decode(String),
 }
 

@@ -41,7 +41,7 @@ impl Tracker {
             ..Default::default()
         };
         if let Err(e) = c.clone().record_step(req).await {
-            tracing::warn!(error = %e.message(), action, "no se pudo registrar el paso");
+            tracing::warn!(error = %e.message(), action, "could not record the step");
         }
     }
 }

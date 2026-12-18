@@ -29,8 +29,8 @@ use crate::projects::load;
 const MAX_SCHEMA_BYTES: usize = 16 * 1024 * 1024;
 
 /// Cabecera del SQL de un servicio: no es una migración que se guarde.
-const SQL_NOTE: &str = "-- Orientativo: un servicio crea sus tablas con src/generated/schema.sql,\n\
-     -- que se regenera de su vocabulario y solo añade tablas y columnas nuevas.\n\n";
+const SQL_NOTE: &str = "-- For reference: a service creates its tables with src/generated/schema.sql,\n\
+     -- which is regenerated from its vocabulary and only adds new tables and columns.\n\n";
 
 /// Lo que está mal en las reglas, como problemas del editor.
 fn rule_issues(set: &RuleSet, module: &str) -> Vec<Issue> {
@@ -58,18 +58,18 @@ fn rule_issues(set: &RuleSet, module: &str) -> Vec<Issue> {
 fn edited(schema_json: &str, renames_json: &str) -> Result<(Schema, Renames)> {
     if schema_json.len() > MAX_SCHEMA_BYTES {
         return Err(invalid(format!(
-            "el schema supera {} MiB",
+            "the schema exceeds {} MiB",
             MAX_SCHEMA_BYTES / 1024 / 1024
         )));
     }
     let mut schema: Schema = serde_json::from_str(schema_json)
-        .map_err(|e| invalid(format!("el schema no es válido: {e}")))?;
+        .map_err(|e| invalid(format!("the schema is not valid: {e}")))?;
     schema.version = myfactory_dbschema::VERSION.into();
     let renames = if renames_json.trim().is_empty() {
         Renames::default()
     } else {
         serde_json::from_str(renames_json)
-            .map_err(|e| invalid(format!("los renombres no son válidos: {e}")))?
+            .map_err(|e| invalid(format!("the renames are not valid: {e}")))?
     };
     Ok((schema, renames))
 }
@@ -131,7 +131,7 @@ fn cascade(
                 if !keep {
                     notes.push(notice(
                         format!("{op}.{field}"),
-                        format!("se quita `{t}` (la tabla se borra)"),
+                        format!("`{t}` is removed (the table is deleted)"),
                     ));
                 }
                 keep
@@ -145,7 +145,7 @@ fn cascade(
                     notes.push(notice(
                         format!("{op}.{field}"),
                         format!(
-                            "se quita el campo `{}` (`ref: {}`, la tabla se borra)",
+                            "field `{}` is removed (`ref: {}`, the table is deleted)",
                             a.id,
                             a.reference.as_deref().unwrap_or_default()
                         ),
@@ -177,7 +177,7 @@ fn cascade(
             {
                 notes.push(notice(
                     at,
-                    format!("se quita el paso {kind} de `{t}` (la tabla se borra)"),
+                    format!("the {kind} step of `{t}` is removed (the table is deleted)"),
                 ));
                 dead.insert(var.clone());
                 continue;
@@ -192,7 +192,7 @@ fn cascade(
             if drop {
                 notes.push(notice(
                     at,
-                    "se quita el paso: usa una variable de una tabla que se borra".to_owned(),
+                    "the step is removed: it uses a variable from a table that is deleted".to_owned(),
                 ));
                 continue;
             }
@@ -209,7 +209,7 @@ fn cascade(
                         if gone {
                             notes.push(notice(
                                 format!("{op}.flow[{i}].values"),
-                                format!("ya no devuelve `{field}` (la tabla se borra)"),
+                                format!("it no longer returns `{field}` (the table is deleted)"),
                             ));
                         }
                         !gone
@@ -226,7 +226,7 @@ fn cascade(
         if before.contains(&format!("\"{from}\"")) {
             notes.push(notice(
                 "operations".to_owned(),
-                format!("`{from}` pasa a ser `{to}` (la tabla se renombra)"),
+                format!("`{from}` becomes `{to}` (the table is renamed)"),
             ));
         }
     }
@@ -302,7 +302,7 @@ fn check_commit(c: &str) -> Result<&str> {
     let c = c.trim();
     if c.len() < 7 || c.len() > 64 || !c.chars().all(|x| x.is_ascii_hexdigit()) {
         return Err(invalid(
-            "base_commit no es válido: el commit que dio GET .../schema",
+            "base_commit is not valid: the commit returned by GET .../schema",
         ));
     }
     Ok(c)
@@ -314,13 +314,13 @@ impl Modules {
         let module = load_module(&self.ctx.pool, id).await?;
         if module.kind == "frontend" {
             return Err(Error::FailedPrecondition(format!(
-                "{} es un frontend: no tiene base de datos",
+                "{} is a frontend: it has no database",
                 module.name
             )));
         }
         if module.imported {
             return Err(Error::FailedPrecondition(format!(
-                "{} es importado: su base de datos no sale de reglas",
+                "{} is imported: its database does not come from rules",
                 module.name
             )));
         }
@@ -386,12 +386,12 @@ impl Modules {
             .collect();
         if !errors.is_empty() {
             return Err(invalid(format!(
-                "el schema tiene errores; no se ha guardado nada:\n{}",
+                "the schema has errors; nothing was saved:\n{}",
                 errors.join("\n")
             )));
         }
         if !p.changed {
-            return Err(invalid("no hay cambios que guardar"));
+            return Err(invalid("there are no changes to save"));
         }
         let content =
             serde_json::to_string_pretty(&p.vocabulary).map_err(|e| Error::Internal(e.into()))?;
@@ -406,7 +406,7 @@ impl Modules {
         }
         let note = req.message.trim();
         let message = if note.is_empty() {
-            "vocabulario editado en el editor del schema".to_owned()
+            "vocabulary edited in the schema editor".to_owned()
         } else {
             note.to_owned()
         };
@@ -468,7 +468,7 @@ mod tests {
         let p = plan("orders", &f, &s, &Renames::default());
         assert!(p.changed);
         assert!(!p.plan.empty);
-        assert!(p.plan.migration_sql.starts_with("-- Orientativo"));
+        assert!(p.plan.migration_sql.starts_with("-- For reference"));
         assert!(
             !myfactory_dbschema::has_errors(&p.plan.issues),
             "{:?}",

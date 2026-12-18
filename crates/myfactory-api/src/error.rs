@@ -56,12 +56,12 @@ impl From<tonic::Status> for ApiError {
         // salvo los errores internos o de conexión, que no se exponen.
         let service_message = !s.message().is_empty()
             && !matches!(s.code(), Code::Internal | Code::Unknown | Code::Unavailable)
-            || s.message().contains("auditoría");
+            || s.message().contains("audit");
         let detail = if service_message {
             s.message().to_owned()
         } else {
-            tracing::error!(code = ?s.code(), message = s.message(), "error gRPC");
-            "servicio interno no disponible".to_owned()
+            tracing::error!(code = ?s.code(), message = s.message(), "gRPC error");
+            "internal service unavailable".to_owned()
         };
         Self {
             status,
@@ -73,8 +73,8 @@ impl From<tonic::Status> for ApiError {
 
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
-        tracing::error!(error = format!("{e:#}"), "error interno");
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "error interno")
+        tracing::error!(error = format!("{e:#}"), "internal error");
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
     }
 }
 

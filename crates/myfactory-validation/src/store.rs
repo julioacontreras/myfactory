@@ -327,7 +327,7 @@ pub async fn finish(
 /// Las que estaban en marcha cuando se paró el servicio: quedan con error.
 pub async fn fail_running(pool: &PgPool) -> sqlx::Result<u64> {
     Ok(sqlx::query(
-        "UPDATE validations SET status = 'error', error = 'myfactory-validation se reinició durante la validación', \
+        "UPDATE validations SET status = 'error', error = 'myfactory-validation restarted during the validation', \
          finished_at = now() WHERE status = 'running'",
     )
     .execute(pool)

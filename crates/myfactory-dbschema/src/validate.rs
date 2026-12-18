@@ -56,10 +56,10 @@ pub fn validate(schema: &Schema) -> Vec<Issue> {
     for t in &schema.tables {
         let id = t.id();
         if t.name.trim().is_empty() || t.schema.trim().is_empty() {
-            out.push(Issue::error(&id, "la tabla no tiene nombre"));
+            out.push(Issue::error(&id, "the table has no name"));
         }
         if !seen.insert(id.clone()) {
-            out.push(Issue::error(&id, "hay dos tablas con este nombre"));
+            out.push(Issue::error(&id, "there are two tables with this name"));
         }
         table(schema, t, &mut out);
     }
@@ -67,18 +67,18 @@ pub fn validate(schema: &Schema) -> Vec<Issue> {
     for e in &schema.enums {
         let id = format!("{}.{}", e.schema, e.name);
         if e.name.trim().is_empty() {
-            out.push(Issue::error(&id, "el enum no tiene nombre"));
+            out.push(Issue::error(&id, "the enum has no name"));
         }
         if !enums.insert(id.clone()) {
-            out.push(Issue::error(&id, "hay dos enums con este nombre"));
+            out.push(Issue::error(&id, "there are two enums with this name"));
         }
         if e.values.is_empty() {
-            out.push(Issue::error(&id, "el enum no tiene valores"));
+            out.push(Issue::error(&id, "the enum has no values"));
         }
         let mut values = BTreeSet::new();
         for v in &e.values {
             if !values.insert(v) {
-                out.push(Issue::error(&id, format!("el valor '{v}' está repetido")));
+                out.push(Issue::error(&id, format!("the value '{v}' is repeated")));
             }
         }
     }
@@ -87,7 +87,7 @@ pub fn validate(schema: &Schema) -> Vec<Issue> {
             if schema.table(r).is_none() && !schema.views.iter().any(|w| &w.id() == r) {
                 out.push(Issue::warning(
                     v.id(),
-                    format!("la vista lee {r}, que ya no está; habrá que cambiarla a mano"),
+                    format!("the view reads {r}, which is gone; it must be changed by hand"),
                 ));
             }
         }
@@ -98,18 +98,18 @@ pub fn validate(schema: &Schema) -> Vec<Issue> {
 fn table(schema: &Schema, t: &Table, out: &mut Vec<Issue>) {
     let id = t.id();
     if t.columns.is_empty() {
-        out.push(Issue::error(&id, "la tabla no tiene columnas"));
+        out.push(Issue::error(&id, "the table has no columns"));
     }
     let mut names = BTreeSet::new();
     for c in &t.columns {
         let at = format!("{id}.{}", c.name);
         if c.name.trim().is_empty() {
-            out.push(Issue::error(&id, "hay una columna sin nombre"));
+            out.push(Issue::error(&id, "there is a column without a name"));
         } else if !names.insert(c.name.as_str()) {
-            out.push(Issue::error(&at, "hay dos columnas con este nombre"));
+            out.push(Issue::error(&at, "there are two columns with this name"));
         }
         if c.data_type.trim().is_empty() {
-            out.push(Issue::error(&at, "la columna no tiene tipo"));
+            out.push(Issue::error(&at, "the column has no type"));
         }
     }
     let missing = |cols: &[String], what: &str, out: &mut Vec<Issue>| {
@@ -117,31 +117,31 @@ fn table(schema: &Schema, t: &Table, out: &mut Vec<Issue>) {
             if !names.contains(c.as_str()) {
                 out.push(Issue::error(
                     &id,
-                    format!("{what}: la columna {c} no existe"),
+                    format!("{what}: column {c} does not exist"),
                 ));
             }
         }
     };
-    missing(&t.primary_key, "clave primaria", out);
+    missing(&t.primary_key, "primary key", out);
     for c in &t.primary_key {
         if t.column(c).is_some_and(|c| c.nullable) {
             out.push(Issue::warning(
                 format!("{id}.{c}"),
-                "está en la clave primaria: será NOT NULL",
+                "it is in the primary key: it will be NOT NULL",
             ));
         }
     }
     for u in &t.uniques {
         if u.is_empty() {
-            out.push(Issue::error(&id, "hay un UNIQUE sin columnas"));
+            out.push(Issue::error(&id, "there is a UNIQUE without columns"));
         }
         missing(u, "UNIQUE", out);
     }
     let mut index_names = BTreeSet::new();
     for i in &t.indexes {
-        let label = i.name.clone().unwrap_or_else(|| "índice".into());
+        let label = i.name.clone().unwrap_or_else(|| "index".into());
         if i.columns.is_empty() {
-            out.push(Issue::error(&id, format!("{label}: no tiene columnas")));
+            out.push(Issue::error(&id, format!("{label}: has no columns")));
         }
         // Las expresiones (`lower(email)`) no se comprueban.
         let plain: Vec<String> = i
@@ -154,24 +154,24 @@ fn table(schema: &Schema, t: &Table, out: &mut Vec<Issue>) {
         if let Some(n) = &i.name
             && !index_names.insert(n)
         {
-            out.push(Issue::error(&id, format!("hay dos índices llamados {n}")));
+            out.push(Issue::error(&id, format!("there are two indexes named {n}")));
         }
     }
     for c in &t.checks {
         if c.trim().is_empty() {
-            out.push(Issue::error(&id, "hay un CHECK vacío"));
+            out.push(Issue::error(&id, "there is an empty CHECK"));
         }
     }
     for fk in &t.foreign_keys {
         let label = format!("FK ({})", fk.columns.join(", "));
         if fk.columns.is_empty() {
-            out.push(Issue::error(&id, "hay una FK sin columnas"));
+            out.push(Issue::error(&id, "there is an FK without columns"));
         }
         missing(&fk.columns, &label, out);
         let Some(target) = schema.table(&fk.ref_table) else {
             out.push(Issue::error(
                 &id,
-                format!("{label}: la tabla {} no existe", fk.ref_table),
+                format!("{label}: table {} does not exist", fk.ref_table),
             ));
             continue;
         };
@@ -184,7 +184,7 @@ fn table(schema: &Schema, t: &Table, out: &mut Vec<Issue>) {
             out.push(Issue::error(
                 &id,
                 format!(
-                    "{label}: {} no tiene clave primaria; di a qué columnas apunta",
+                    "{label}: {} has no primary key; say which columns it points to",
                     fk.ref_table
                 ),
             ));
@@ -194,7 +194,7 @@ fn table(schema: &Schema, t: &Table, out: &mut Vec<Issue>) {
             out.push(Issue::error(
                 &id,
                 format!(
-                    "{label}: tiene {} columnas y apunta a {}",
+                    "{label}: has {} columns and points to {}",
                     fk.columns.len(),
                     refs.len()
                 ),
@@ -204,7 +204,7 @@ fn table(schema: &Schema, t: &Table, out: &mut Vec<Issue>) {
             if target.column(r).is_none() {
                 out.push(Issue::error(
                     &id,
-                    format!("{label}: {}.{r} no existe", fk.ref_table),
+                    format!("{label}: {}.{r} does not exist", fk.ref_table),
                 ));
             }
         }

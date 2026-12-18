@@ -43,7 +43,7 @@ pub fn write(root: &Path, module: &str, kind: &str) -> anyhow::Result<usize> {
         return Ok(0);
     }
     std::fs::write(&path, text)
-        .map_err(|e| anyhow::anyhow!("no se pudo escribir {module}/README.md: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("could not write {module}/README.md: {e}"))?;
     Ok(1)
 }
 

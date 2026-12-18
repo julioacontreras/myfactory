@@ -219,7 +219,7 @@ impl Lower<'_> {
                         OPERATIONS,
                         at,
                         format!(
-                            "{what} usa `{p}` y no hay una variable de ese término: cárgala antes con `load` (o dila en `with`)"
+                            "{what} uses `{p}` and there is no variable of that term: load it first with `load` (or name it in `with`)"
                         ),
                     );
                     return None;
@@ -235,7 +235,7 @@ impl Lower<'_> {
             self.issue(
                 OPERATIONS,
                 at,
-                format!("una clave es texto, y esta es {}", k.ty.describe()),
+                format!("a key is text, and this one is {}", k.ty.describe()),
             );
             return None;
         }
@@ -285,7 +285,7 @@ impl Lower<'_> {
             }
         };
         if cx.var(name).is_some() {
-            self.issue(OPERATIONS, at, format!("la variable `{name}` ya existe"));
+            self.issue(OPERATIONS, at, format!("the variable `{name}` already exists"));
             return;
         }
         if let (Some(t), false) = (
@@ -347,7 +347,7 @@ impl Lower<'_> {
         let ok = enum_to_enum.unwrap_or_else(|| assignable(&field.ty, &v, values.as_deref()));
         if !ok {
             let hint = if matches!(field.ty, IrType::Ref(_)) {
-                ": un `ref` se da con una variable cargada (`customer`)"
+                ": a `ref` is given with a loaded variable (`customer`)"
             } else {
                 ""
             };
@@ -355,7 +355,7 @@ impl Lower<'_> {
                 OPERATIONS,
                 at,
                 format!(
-                    "`{term}.{}` es {} y se le da {}{hint}",
+                    "`{term}.{}` is {} and is given {}{hint}",
                     field.name,
                     field.ty.describe(),
                     v.ty.describe()
@@ -371,7 +371,7 @@ impl Lower<'_> {
             self.issue(
                 OPERATIONS,
                 at,
-                format!("`{term}.{}` es obligatorio: no puede ser null", field.name),
+                format!("`{term}.{}` is required: it cannot be null", field.name),
             );
             return None;
         }
@@ -384,7 +384,7 @@ impl Lower<'_> {
             self.issue(
                 OPERATIONS,
                 at,
-                format!("`{term}` no es un término del vocabulario"),
+                format!("`{term}` is not a vocabulary term"),
             );
         }
         t
@@ -468,7 +468,7 @@ impl Lower<'_> {
                     self.issue(
                         OPERATIONS,
                         at,
-                        format!("`{rule}` es una definición sin condición: no se puede comprobar"),
+                        format!("`{rule}` is a definition without a condition: it cannot be checked"),
                     );
                     return None;
                 }
@@ -476,12 +476,12 @@ impl Lower<'_> {
                     self.issue(
                         OPERATIONS,
                         at,
-                        format!("`{rule}` es una derivación: se usa con `derive`"),
+                        format!("`{rule}` is a derivation: use it with `derive`"),
                     );
                     return None;
                 }
                 let (fn_name, params) = (r.fn_name.clone(), r.params.clone());
-                let args = self.bind(cx, at, &format!("La regla `{rule}`"), &params, with)?;
+                let args = self.bind(cx, at, &format!("Rule `{rule}`"), &params, with)?;
                 Some(StepIr::Check {
                     rule_fn: fn_name,
                     args,
@@ -501,7 +501,7 @@ impl Lower<'_> {
             FlowStep::Derive { rule, with } => {
                 let r = cx.rules.iter().find(|r| r.id == *rule)?;
                 let RuleBody::Derivation { target, .. } = &r.body else {
-                    self.issue(OPERATIONS, at, format!("`{rule}` no es una derivación"));
+                    self.issue(OPERATIONS, at, format!("`{rule}` is not a derivation"));
                     return None;
                 };
                 let ExprKind::Path { root, steps } = &target.kind else {
@@ -511,13 +511,13 @@ impl Lower<'_> {
                     self.issue(
                         OPERATIONS,
                         at,
-                        format!("`{rule}` deriva un atributo anidado: un flujo solo deriva `término.atributo`"),
+                        format!("`{rule}` derives a nested attribute: a flow only derives `term.attribute`"),
                     );
                     return None;
                 }
                 let (root, attr) = (root.clone(), steps[0].attr.clone());
                 let (fn_name, params) = (r.fn_name.clone(), r.params.clone());
-                let args = self.bind(cx, at, &format!("La regla `{rule}`"), &params, with)?;
+                let args = self.bind(cx, at, &format!("Rule `{rule}`"), &params, with)?;
                 // La variable del término que deriva.
                 let var = params
                     .iter()
@@ -542,7 +542,7 @@ impl Lower<'_> {
                 let (fn_name, params, output_type) =
                     (d.fn_name.clone(), d.params.clone(), d.output_type.clone());
                 let args =
-                    self.bind(cx, at, &format!("La decisión `{decision}`"), &params, with)?;
+                    self.bind(cx, at, &format!("Decision `{decision}`"), &params, with)?;
                 self.declare(
                     cx,
                     &format!("{at}.as"),
@@ -568,7 +568,7 @@ impl Lower<'_> {
                         self.issue(
                             OPERATIONS,
                             &format!("{at}.target"),
-                            format!("`{var}` no es una entidad del flujo: solo se cambian las cargadas o creadas"),
+                            format!("`{var}` is not a flow entity: only loaded or created ones can be changed"),
                         );
                         return None;
                     }
@@ -589,7 +589,7 @@ impl Lower<'_> {
                         self.issue(
                             OPERATIONS,
                             &format!("{at}.target"),
-                            format!("`{var}` no es una entidad del flujo: solo se cambian las cargadas o creadas"),
+                            format!("`{var}` is not a flow entity: only loaded or created ones can be changed"),
                         );
                         return None;
                     }
@@ -599,7 +599,7 @@ impl Lower<'_> {
                     self.issue(
                         OPERATIONS,
                         &format!("{at}.target"),
-                        format!("`{term}.{attr}` no es una lista: usa `set`"),
+                        format!("`{term}.{attr}` is not a list: use `set`"),
                     );
                     return None;
                 };
@@ -625,7 +625,7 @@ impl Lower<'_> {
                         self.issue(
                             OPERATIONS,
                             at,
-                            format!("`{var}` no es una entidad del flujo"),
+                            format!("`{var}` is not a flow entity"),
                         );
                         return None;
                     }
@@ -680,7 +680,7 @@ impl Lower<'_> {
                         self.issue(
                             OPERATIONS,
                             &format!("{at}.as"),
-                            format!("la variable `{v}` ya existe"),
+                            format!("the variable `{v}` already exists"),
                         );
                         return None;
                     }
@@ -724,9 +724,9 @@ impl Lower<'_> {
                                 _ if src.is_none() && !a.required => ReturnValue::Null,
                                 _ => {
                                     let what = match want {
-                                        VarKind::One(t) => format!("con un `{t}`"),
+                                        VarKind::One(t) => format!("with a `{t}`"),
                                         VarKind::Many(t) => {
-                                            format!("con la lista de `{t}` (`list`)")
+                                            format!("with the list of `{t}` (`list`)")
                                         }
                                         VarKind::Decision { .. } | VarKind::Hook { .. } => {
                                             String::new()
@@ -736,7 +736,7 @@ impl Lower<'_> {
                                         OPERATIONS,
                                         &fat,
                                         format!(
-                                            "`{}` necesita una variable {what} (`{name}` no lo es)",
+                                            "`{}` needs a variable {what} (`{name}` is not)",
                                             a.id
                                         ),
                                     );
@@ -783,7 +783,7 @@ impl Lower<'_> {
                                 self.issue(
                                     OPERATIONS,
                                     &fat,
-                                    format!("falta el valor de `{}` en `return`", a.id),
+                                    format!("missing value of `{}` in `return`", a.id),
                                 );
                                 ok = false;
                                 continue;

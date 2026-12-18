@@ -47,7 +47,7 @@ pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>
                 continue;
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "no se pudo leer la cola"),
+            Err(e) => tracing::warn!(error = %e, "could not read the queue"),
         }
         tokio::select! {
             _ = ctx.wake.notified() => {}
@@ -59,7 +59,7 @@ pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>
 
 async fn process(ctx: &Arc<Ctx>, job: AnalysisRow) {
     let (project, id) = (job.project_id.to_string(), job.id.to_string());
-    tracing::info!(analysis = %id, project = %project, "análisis empezado");
+    tracing::info!(analysis = %id, project = %project, "analysis started");
     tracker::record_best_effort(
         &ctx.tracker,
         tracker::step(
@@ -67,7 +67,7 @@ async fn process(ctx: &Arc<Ctx>, job: AnalysisRow) {
             &id,
             "analysis.start",
             StepStatus::Started,
-            "Análisis empezado",
+            "Analysis started",
         ),
     )
     .await;
@@ -86,9 +86,9 @@ async fn process(ctx: &Arc<Ctx>, job: AnalysisRow) {
         }
         Err(e) => {
             let message = format!("{e:#}");
-            tracing::warn!(analysis = %id, error = %message, "análisis fallido");
+            tracing::warn!(analysis = %id, error = %message, "analysis failed");
             if let Err(db) = store::fail(&ctx.pool, job.id, &message).await {
-                tracing::error!(error = %db, "no se pudo guardar el fallo del análisis");
+                tracing::error!(error = %db, "could not save the analysis failure");
             }
             tracker::record_best_effort(
                 &ctx.tracker,
@@ -97,7 +97,7 @@ async fn process(ctx: &Arc<Ctx>, job: AnalysisRow) {
                     &id,
                     "analysis.finish",
                     StepStatus::Failed,
-                    format!("Análisis fallido: {message}"),
+                    format!("Analysis failed: {message}"),
                 ),
             )
             .await;
@@ -121,7 +121,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &AnalysisRow) -> anyhow::Result<(String, S
             ttl_seconds: ctx.config.worktree_ttl_seconds,
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not request the worktree: {}", s.message()))?
         .into_inner();
     let result = if crate::database::is_database(&job.root) {
         crate::database::analyze(ctx, job, &wt.path, &wt.base_commit).await
@@ -139,7 +139,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &AnalysisRow) -> anyhow::Result<(String, S
         })
         .await
     {
-        tracing::warn!(error = %e.message(), "no se pudo devolver el worktree");
+        tracing::warn!(error = %e.message(), "could not release the worktree");
     }
     let summary = result?;
     Ok((wt.base_commit, summary))
@@ -214,9 +214,9 @@ async fn analyze_worktree(
         .is_some_and(|(r, w)| r.starts_with(w));
     if !root.is_dir() || !inside {
         if is_import {
-            anyhow::bail!("el workspace no tiene la carpeta {root_rel}/: importa primero un zip");
+            anyhow::bail!("the workspace has no {root_rel}/ folder: import a zip first");
         }
-        anyhow::bail!("el workspace no tiene la carpeta {root_rel}/");
+        anyhow::bail!("the workspace has no {root_rel}/ folder");
     }
 
     // El análisis es CPU y disco: va en un hilo de bloqueo. Las etapas llegan
@@ -250,20 +250,20 @@ async fn analyze_worktree(
     }
     let (scan, output) = task
         .await
-        .context("la tarea de análisis falló")?
-        .with_context(|| format!("no se pudo leer la carpeta {root_rel}/"))?;
+        .context("the analysis task failed")?
+        .with_context(|| format!("could not read the {root_rel}/ folder"))?;
 
     // Vulnerabilidades.
-    watch.start("Vulnerabilidades (Trivy)", Instant::now());
-    progress("Vulnerabilidades (Trivy)".into()).await;
+    watch.start("Vulnerabilities (Trivy)", Instant::now());
+    progress("Vulnerabilities (Trivy)".into()).await;
     let security = security::scan(&root, &ctx.config.trivy).await;
     if !security.available {
-        tracing::warn!(error = %security.error, "sin análisis de vulnerabilidades");
+        tracing::warn!(error = %security.error, "no vulnerability analysis");
     }
 
     // Grafo.
-    watch.start("Grafo", Instant::now());
-    progress(format!("Grafo de {root_rel}")).await;
+    watch.start("Graph", Instant::now());
+    progress(format!("Graph of {root_rel}")).await;
     let graph = ctx
         .memory
         .graph
@@ -279,7 +279,7 @@ async fn analyze_worktree(
                 .collect(),
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudo escribir el grafo: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not write the graph: {}", s.message()))?
         .into_inner();
 
     // Plan e informe.
@@ -299,8 +299,8 @@ async fn analyze_worktree(
     let root_title = root_rel.rsplit('/').next().unwrap_or(root_rel);
     let plan_markdown = plan::generate(root_title, root_rel, commit, report, &security, &[]);
     let proposed = if is_import {
-        watch.start("Módulos propuestos y hechos", Instant::now());
-        progress("Módulos propuestos".into()).await;
+        watch.start("Proposed modules and facts", Instant::now());
+        progress("Proposed modules".into()).await;
         let parts = propose_modules(&scan, root_rel, report, &security, &output.facts).await;
         // Hechos de cada parte, con las rutas relativas al repositorio: son
         // la entrada de la extracción de reglas de su módulo.
@@ -319,7 +319,7 @@ async fn analyze_worktree(
             );
             store::save_facts(&ctx.pool, job.id, &part_path, &source, &set)
                 .await
-                .context("no se pudieron guardar los hechos")?;
+                .context("could not save the facts")?;
             if let serde_json::Value::Object(map) = &mut prop {
                 map.insert("facts".into(), serde_json::to_value(set.counts())?);
                 map.insert("facts_truncated".into(), set.truncated.into());
@@ -330,7 +330,7 @@ async fn analyze_worktree(
     } else {
         Vec::new()
     };
-    let mut result = serde_json::to_value(report).context("informe no serializable")?;
+    let mut result = serde_json::to_value(report).context("report is not serializable")?;
     let finished_at = chrono::Utc::now().to_rfc3339();
     if let serde_json::Value::Object(map) = &mut result {
         map.insert("version".into(), REPORT_VERSION.into());
@@ -352,18 +352,18 @@ async fn analyze_worktree(
         map.insert("proposed_modules".into(), proposed.clone().into());
     }
     // Sin PDF el análisis sigue siendo válido: se registra y se continúa.
-    watch.start("Informe PDF", Instant::now());
-    progress("Informe PDF".into()).await;
+    watch.start("PDF report", Instant::now());
+    progress("PDF report".into()).await;
     let pdf = match pdf::render(&project_name, &result, &ctx.config.typst).await {
         Ok(bytes) => Some(bytes),
         Err(e) => {
-            tracing::warn!(error = format!("{e:#}"), "no se pudo generar el PDF");
+            tracing::warn!(error = format!("{e:#}"), "could not generate the PDF");
             let step = tracker::step(
                 &project,
                 &id,
                 "analysis.pdf",
                 StepStatus::Failed,
-                format!("No se pudo generar el informe PDF: {e}"),
+                format!("Could not generate the PDF report: {e}"),
             );
             tracker::record_best_effort(&ctx.tracker, step).await;
             None
@@ -383,7 +383,7 @@ async fn analyze_worktree(
         }
         if let Err(e) = save_module_summary(ctx, &project, root_rel, &summary).await {
             // El informe ya está guardado: el resumen del módulo no es crítico.
-            tracing::warn!(error = %e, "no se pudo guardar el resumen en el módulo");
+            tracing::warn!(error = %e, "could not save the summary in the module");
         }
     }
 
@@ -398,14 +398,14 @@ async fn analyze_worktree(
     let t = &report.totals;
     let vulns = if security.available {
         format!(
-            ", {} vulnerabilidades críticas o altas",
+            ", {} critical or high vulnerabilities",
             security.critical_or_high()
         )
     } else {
         String::new()
     };
     Ok(format!(
-        "Análisis terminado: {} ficheros, {} símbolos, {} endpoints, {}% de código duplicado{vulns}",
+        "Analysis finished: {} files, {} symbols, {} endpoints, {}% duplicated code{vulns}",
         t.files, t.symbols, t.endpoints, report.duplication.percent
     ))
 }
@@ -548,7 +548,7 @@ async fn propose_modules(
             {
                 Ok(o) => (o.report, o.facts),
                 Err(_) => {
-                    tracing::warn!(part = %m.path, "no se pudo analizar la parte: se omite");
+                    tracing::warn!(part = %m.path, "could not analyze the part: skipped");
                     continue;
                 }
             }
@@ -562,13 +562,13 @@ async fn propose_modules(
         let mut notes = Vec::new();
         if m.kind == "fullstack" {
             notes.push(
-                "Separar el frontend en su propio módulo de tipo frontend: esta parte mezcla                  interfaz y backend."
+                "Split the frontend into its own frontend module: this part mixes UI and backend."
                     .to_owned(),
             );
         }
         for lib in &libraries {
             notes.push(format!(
-                "Decidir qué se hace con el código compartido de {root_rel}/{lib}: no se                  propone como módulo."
+                "Decide what to do with the shared code in {root_rel}/{lib}: it is not proposed as a module."
             ));
         }
         let title = if m.name.is_empty() {
@@ -683,13 +683,13 @@ mod tests {
     fn stopwatch_times_each_stage_until_the_next() {
         let mut w = Stopwatch::new();
         let t0 = w.began;
-        w.start("Leyendo ficheros", t0);
+        w.start("Reading files", t0);
         w.start("Endpoints", t0 + std::time::Duration::from_millis(1500));
         w.start("Grafo", t0 + std::time::Duration::from_millis(4250));
         let t = w.finish();
         let stages = t["stages"].as_array().unwrap();
         assert_eq!(stages.len(), 3);
-        assert_eq!(stages[0]["stage"], "Leyendo ficheros");
+        assert_eq!(stages[0]["stage"], "Reading files");
         assert_eq!(stages[0]["seconds"], 1.5);
         assert_eq!(stages[1]["seconds"], 2.8);
         assert_eq!(stages[2]["stage"], "Grafo");

@@ -285,10 +285,10 @@ pub fn split(schema: &Schema, usage: &[ModuleUsage]) -> Split {
                     Confidence::Medium
                 },
                 reason: if others.is_empty() {
-                    format!("solo {} la usa", writers[0])
+                    format!("only {} uses it", writers[0])
                 } else {
                     format!(
-                        "solo {} la escribe; la leen también {}",
+                        "only {} writes it; {} also read it",
                         writers[0],
                         join(&others)
                     )
@@ -305,7 +305,7 @@ pub fn split(schema: &Schema, usage: &[ModuleUsage]) -> Split {
             TableSplit {
                 table: id.clone(),
                 reason: format!(
-                    "la escriben {}: decide quién es el dueño y que los demás la pidan por su contrato",
+                    "{} write it: decide who owns it and have the others request it through its contract",
                     join(&writers)
                 ),
                 owner: top,
@@ -324,13 +324,13 @@ pub fn split(schema: &Schema, usage: &[ModuleUsage]) -> Split {
                 table: id.clone(),
                 reason: if several {
                     format!(
-                        "nadie la escribe en el código; la leen {} (más {})",
+                        "nobody writes it in the code; {} read it (mostly {})",
                         join(&u.keys().collect::<Vec<_>>()),
                         top.as_deref().unwrap_or("")
                     )
                 } else {
                     format!(
-                        "nadie la escribe en el código; solo la lee {}",
+                        "nobody writes it in the code; only {} reads it",
                         top.as_deref().unwrap_or("")
                     )
                 },
@@ -350,7 +350,7 @@ pub fn split(schema: &Schema, usage: &[ModuleUsage]) -> Split {
                 owner: None,
                 status: Status::Unowned,
                 confidence: Confidence::Low,
-                reason: "ningún módulo la usa en el código".into(),
+                reason: "no module uses it in the code".into(),
                 usage: u,
                 suggestion: None,
             }
@@ -387,14 +387,14 @@ pub fn split(schema: &Schema, usage: &[ModuleUsage]) -> Split {
                 t.status = Status::Inherited;
                 t.confidence = Confidence::Medium;
                 t.reason = format!(
-                    "ningún módulo la usa; va con {} ({owner}) por su FK",
+                    "no module uses it; it goes with {} ({owner}) through its FK",
                     via.join(", ")
                 );
                 changed = true;
             } else if owners.len() > 1 {
                 let t = out.get_mut(&id).expect("existe");
                 t.reason = format!(
-                    "ningún módulo la usa y sus FKs la unen a {}: decide",
+                    "no module uses it and its FKs tie it to {}: decide",
                     join(&owners.keys().collect::<Vec<_>>())
                 );
             }
@@ -516,19 +516,19 @@ pub fn check(schema: &Schema, split: &Split, modules: &[String]) -> Vec<String> 
     let mut seen = BTreeSet::new();
     for t in &split.tables {
         if !ids.contains(&t.table) {
-            out.push(format!("{}: no está en el schema", t.table));
+            out.push(format!("{}: not in the schema", t.table));
         }
         if !seen.insert(t.table.clone()) {
-            out.push(format!("{}: repetida", t.table));
+            out.push(format!("{}: repeated", t.table));
         }
         if let Some(o) = &t.owner
             && !modules.contains(o)
         {
-            out.push(format!("{}: el módulo {o} no existe", t.table));
+            out.push(format!("{}: module {o} does not exist", t.table));
         }
     }
     for id in ids.difference(&seen) {
-        out.push(format!("{id}: falta en el reparto"));
+        out.push(format!("{id}: missing from the split"));
     }
     out
 }

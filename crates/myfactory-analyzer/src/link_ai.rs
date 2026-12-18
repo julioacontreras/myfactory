@@ -200,7 +200,7 @@ pub fn apply(
                     if let Some(u) = link.unlinked.iter_mut().find(|u| u.legacy_table == id)
                         && !reason.is_empty()
                     {
-                        u.reason = format!("IA: {reason}");
+                        u.reason = format!("AI: {reason}");
                     }
                     continue;
                 };
@@ -304,14 +304,14 @@ pub async fn suggest(
             PURPOSE,
             SYSTEM,
             answer_schema(target),
-            "Enlace de tablas",
+            "Table linking",
         )
         .await?;
         for chunk in mine.chunks(BATCH) {
             let answer = caller
                 .ask(prompt(schema, link, target, chunk))
                 .await
-                .map_err(|w| format!("{w}: {total} enlaces de la IA"))?;
+                .map_err(|w| format!("{w}: {total} AI links"))?;
             if let Some(v) = answer {
                 total += apply(link, schema, target, chunk, &v);
             }
@@ -412,7 +412,7 @@ mod tests {
             .iter()
             .find(|u| u.legacy_table == "public.orders_log")
             .unwrap();
-        assert_eq!(log.reason, "IA: es un log");
+        assert_eq!(log.reason, "AI: es un log");
         assert!(
             link.unlinked
                 .iter()

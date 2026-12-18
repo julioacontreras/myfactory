@@ -89,7 +89,7 @@ pub async fn serve(
             match workspace::sweep_expired(&sweeper_ctx).await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(n, "worktrees caducados devueltos"),
-                Err(e) => tracing::warn!(error = %e, "falló el barrido de worktrees"),
+                Err(e) => tracing::warn!(error = %e, "the worktree sweep failed"),
             }
         }
     });

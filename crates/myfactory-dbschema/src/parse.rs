@@ -174,7 +174,7 @@ pub fn parse(sql: &str) -> Parsed {
         for fk in &t.foreign_keys {
             if !ids.contains(&fk.ref_table) {
                 out.warnings.push(format!(
-                    "{}: la FK ({}) apunta a {}, que no está en el DDL",
+                    "{}: the FK ({}) points to {}, which is not in the DDL",
                     t.id(),
                     fk.columns.join(", "),
                     fk.ref_table
@@ -609,7 +609,7 @@ fn apply(out: &mut Parsed, s: Statement, ignore: &mut impl FnMut(String, &str, b
             let mut new_name: Option<String> = None;
             let Some(t) = out.schema.table_mut(&schema, &tname) else {
                 out.warnings.push(format!(
-                    "ALTER TABLE {schema}.{tname}: la tabla no está en el DDL"
+                    "ALTER TABLE {schema}.{tname}: the table is not in the DDL"
                 ));
                 return;
             };
@@ -744,7 +744,7 @@ static FROM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?i)\b(?:from|join)\s+((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?)"#,
     )
-    .expect("regex válida")
+    .expect("valid regex")
 });
 
 /// Tablas que lee una consulta (`public.orders`).
@@ -773,7 +773,7 @@ static IDENTITY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?is)^ALTER\s+TABLE\s+(?:ONLY\s+)?(\S+)\s+ALTER\s+COLUMN\s+(\S+)\s+ADD\s+GENERATED\s+(ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY"#,
     )
-    .expect("regex válida")
+    .expect("valid regex")
 });
 
 /// `logs.log_lines` / `"x"` → (esquema, nombre).
@@ -795,11 +795,11 @@ fn name_of(s: &str) -> (String, String) {
 pub fn do_block_ddl(text: &str) -> Option<Vec<String>> {
     static DO: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?is)^\s*DO\s+(?:LANGUAGE\s+\w+\s+)?(\$[A-Za-z_]*\$)(.*)$")
-            .expect("regex válida")
+            .expect("valid regex")
     });
     static DDL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?is)\b(CREATE\s+(?:UNIQUE\s+)?(?:TYPE|TABLE|INDEX)|ALTER\s+(?:TABLE|TYPE)|DROP\s+(?:TABLE|INDEX|TYPE))\b")
-            .expect("regex válida")
+            .expect("valid regex")
     });
     let c = DO.captures(text)?;
     let tag = c.get(1)?.as_str();

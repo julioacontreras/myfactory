@@ -164,7 +164,7 @@ async fn send_dump(
         if size > max {
             call.abort();
             return Err(ApiError::bad_request(format!(
-                "la copia supera {} MiB (DATABASE_DUMP_MAX_BYTES)",
+                "the copy exceeds {} MiB (DATABASE_DUMP_MAX_BYTES)",
                 max / 1024 / 1024
             )));
         }
@@ -204,7 +204,7 @@ pub async fn import_database(
         match form.next_field().await.map_err(bad)? {
             Some(f) if f.name() == Some("file") => break f,
             Some(_) => continue,
-            None => return Err(ApiError::bad_request("falta el campo file")),
+            None => return Err(ApiError::bad_request("missing field file")),
         }
     };
     // Los primeros bytes dicen si es una copia de pg_dump o SQL.
@@ -234,7 +234,7 @@ pub async fn import_database(
             sql.extend_from_slice(&bytes);
             if sql.len() > MAX_SCHEMA_BYTES {
                 return Err(ApiError::bad_request(format!(
-                    "el DDL supera {} MiB",
+                    "the DDL exceeds {} MiB",
                     MAX_SCHEMA_BYTES / 1024 / 1024
                 )));
             }
@@ -348,8 +348,8 @@ pub async fn compare_databases(
         .await?
         .into_inner();
     let diff = serde_json::from_str(&r.diff_json).map_err(|e| {
-        tracing::error!(error = %e, "diff de myfactory-memory no válido");
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "comparación no válida")
+        tracing::error!(error = %e, "invalid diff from myfactory-memory");
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid comparison")
     })?;
     Ok(Json(DatabaseComparison {
         from: name,
@@ -415,10 +415,10 @@ pub(crate) fn renames_json(r: Option<Value>) -> String {
 }
 
 pub(crate) fn bad_json(what: &str, e: serde_json::Error) -> ApiError {
-    tracing::error!(error = %e, "{what} de myfactory-memory no válido");
+    tracing::error!(error = %e, "invalid {what} from myfactory-memory");
     ApiError::new(
         StatusCode::INTERNAL_SERVER_ERROR,
-        format!("{what} no válido"),
+        format!("invalid {what}"),
     )
 }
 
@@ -568,8 +568,8 @@ pub async fn verify_database_split(
         .await?
         .into_inner();
     let mut v: Value = serde_json::from_str(&r.report_json).map_err(|e| {
-        tracing::error!(error = %e, "informe de myfactory-memory no válido");
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "verificación no válida")
+        tracing::error!(error = %e, "invalid report from myfactory-memory");
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid verification")
     })?;
     Ok(Json(SplitVerification {
         modules: v["modules"].take(),
@@ -627,8 +627,8 @@ pub async fn link_module_tables(
         .await?
         .into_inner();
     let mut v: Value = serde_json::from_str(&r.report_json).map_err(|e| {
-        tracing::error!(error = %e, "propuesta de myfactory-memory no válida");
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "propuesta no válida")
+        tracing::error!(error = %e, "invalid proposal from myfactory-memory");
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "invalid proposal")
     })?;
     Ok(Json(TableLinks {
         module: v["module"].as_str().unwrap_or_default().to_owned(),
@@ -784,7 +784,7 @@ async fn requeue_owners(s: &AppState, project_id: &str, split: Option<&Value>) -
     {
         Ok(r) => r.into_inner().modules,
         Err(e) => {
-            tracing::warn!(error = %e.message(), "no se pudieron listar los módulos para volver a extraer sus reglas");
+            tracing::warn!(error = %e.message(), "could not list the modules to extract their rules again");
             return Vec::new();
         }
     };

@@ -55,7 +55,7 @@ impl Config {
         if let Ok(v) = std::env::var("BIND_ADDR") {
             c.bind = v
                 .parse()
-                .map_err(|_| anyhow::anyhow!("BIND_ADDR no válida: {v}"))?;
+                .map_err(|_| anyhow::anyhow!("invalid BIND_ADDR: {v}"))?;
         }
         if let Ok(v) = std::env::var("SOCKET_DIR") {
             c.socket_dir = v.into();
@@ -67,7 +67,7 @@ impl Config {
             (Ok(k), _) => Some(k.trim().to_owned()),
             (_, Ok(path)) => Some(
                 std::fs::read_to_string(&path)
-                    .map_err(|e| anyhow::anyhow!("no se pudo leer {path}: {e}"))?
+                    .map_err(|e| anyhow::anyhow!("could not read {path}: {e}"))?
                     .trim()
                     .to_owned(),
             ),
@@ -79,12 +79,12 @@ impl Config {
         if let Ok(v) = std::env::var("MAX_UPLOAD_BYTES") {
             c.max_upload_bytes = v
                 .parse()
-                .map_err(|_| anyhow::anyhow!("MAX_UPLOAD_BYTES debe ser un número"))?;
+                .map_err(|_| anyhow::anyhow!("MAX_UPLOAD_BYTES must be a number"))?;
         }
         if let Ok(v) = std::env::var("DATABASE_DUMP_MAX_BYTES") {
             c.max_dump_bytes = v
                 .parse()
-                .map_err(|_| anyhow::anyhow!("DATABASE_DUMP_MAX_BYTES debe ser un número"))?;
+                .map_err(|_| anyhow::anyhow!("DATABASE_DUMP_MAX_BYTES must be a number"))?;
         }
         if let Ok(v) = std::env::var("CORS_ORIGINS") {
             c.cors_origins = v
@@ -96,7 +96,7 @@ impl Config {
         if let Ok(v) = std::env::var("SSE_KEEP_ALIVE_SECONDS") {
             c.sse_keep_alive = Duration::from_secs(
                 v.parse()
-                    .map_err(|_| anyhow::anyhow!("SSE_KEEP_ALIVE_SECONDS debe ser un número"))?,
+                    .map_err(|_| anyhow::anyhow!("SSE_KEEP_ALIVE_SECONDS must be a number"))?,
             );
         }
         Ok(c)

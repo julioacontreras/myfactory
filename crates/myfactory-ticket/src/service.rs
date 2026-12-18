@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use myfactory_proto::ticket::v1::{
     AppendBoardTaskLogRequest, AppendBoardTaskLogResponse, Board, BoardLogLine, BoardSettings,
-    BoardTask, BoardTaskLog, BoardTaskRequest, CheckJiraRequest, CheckJiraResponse,
+    BoardTask, RequestReleaseRequest, BoardTaskLog, BoardTaskRequest, CheckJiraRequest, CheckJiraResponse,
     ClaimExternalTaskRequest, ClaimExternalTaskResponse, FinishBoardTaskRequest, GetBoardRequest,
     ListBoardTaskLogRequest, ListTicketsRequest, ListTicketsResponse, SetBoardSettingsRequest,
     SyncBoardNowRequest, TestTelegramRequest, TestTelegramResponse,
@@ -22,23 +22,23 @@ pub struct Tickets {
 
 fn uuid(value: &str, field: &str) -> Result<Uuid, Status> {
     Uuid::parse_str(value)
-        .map_err(|_| Status::invalid_argument(format!("{field} no es un UUID válido")))
+        .map_err(|_| Status::invalid_argument(format!("{field} is not a valid UUID")))
 }
 
 /// Ruta del host para «external»: absoluta, sin `..` ni caracteres de control.
 pub fn valid_external_path(p: &str) -> Result<String, String> {
     let p = p.trim().trim_end_matches('/');
     if p.is_empty() {
-        return Err("falta la ruta absoluta de la carpeta".into());
+        return Err("the absolute path of the folder is missing".into());
     }
     if !p.starts_with('/') {
-        return Err("la ruta debe ser absoluta (empezar por /)".into());
+        return Err("the path must be absolute (start with /)".into());
     }
     if p.len() > 500 || p.chars().any(char::is_control) {
-        return Err("la ruta no es válida".into());
+        return Err("the path is not valid".into());
     }
     if p.split('/').any(|c| c == ".." || c == ".") {
-        return Err("la ruta no puede tener . ni ..".into());
+        return Err("the path cannot contain . or ..".into());
     }
     Ok(p.to_owned())
 }
@@ -75,13 +75,13 @@ impl Tickets {
         board::get(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("la task no existe"))
+            .ok_or_else(|| Status::not_found("the task does not exist"))
     }
 }
 
 fn db(e: sqlx::Error) -> Status {
-    tracing::error!(error = %e, "error de Postgres");
-    Status::internal("error de base de datos")
+    tracing::error!(error = %e, "Postgres error");
+    Status::internal("database error")
 }
 
 #[tonic::async_trait]
@@ -121,7 +121,7 @@ impl TicketService for Tickets {
         let answer = match worker::config(&self.ctx, project_id).await {
             Ok(None) => CheckJiraResponse {
                 ok: false,
-                message: "El proyecto no tiene los valores JIRA_URL, JIRA_EMAIL, JIRA_API_TOKEN y JIRA_PROJECT_KEY".into(),
+                message: "The project does not have the values JIRA_URL, JIRA_EMAIL, JIRA_API_TOKEN and JIRA_PROJECT_KEY".into(),
             },
             Err(JiraError::Permanent(e) | JiraError::Retry(e)) => CheckJiraResponse {
                 ok: false,
@@ -131,7 +131,7 @@ impl TicketService for Tickets {
                 Ok((user, project)) => CheckJiraResponse {
                     ok: true,
                     message: format!(
-                        "Conectado como {user} al proyecto {project} ({}) de {}",
+                        "Connected as {user} to project {project} ({}) on {}",
                         cfg.project_key, cfg.base_url
                     ),
                 },
@@ -152,7 +152,7 @@ impl TicketService for Tickets {
         let fail = |message: String| TestTelegramResponse { ok: false, message };
         let answer = match worker::github_token(&self.ctx, project_id).await {
             Ok(None) => fail(format!(
-                "El proyecto no tiene el valor {}",
+                "The project does not have the value {}",
                 crate::github::TOKEN
             )),
             Err(e) => fail(e),
@@ -172,7 +172,7 @@ impl TicketService for Tickets {
         let fail = |message: String| TestTelegramResponse { ok: false, message };
         let answer = match worker::telegram_config(&self.ctx, project_id).await {
             Ok(None) => fail(format!(
-                "El proyecto no tiene los valores {} y {}",
+                "The project does not have the values {} and {}",
                 crate::telegram::BOT_TOKEN,
                 crate::telegram::CHAT_ID
             )),
@@ -182,13 +182,13 @@ impl TicketService for Tickets {
                 .telegram
                 .send(
                     &cfg,
-                    "🔔 MyFactory: prueba de conexión. Aquí llegarán las tasks resueltas y bloqueadas.",
+                    "🔔 MyFactory: connection test. Resolved and blocked tasks will be posted here.",
                 )
                 .await
             {
                 Ok(()) => TestTelegramResponse {
                     ok: true,
-                    message: format!("Mensaje de prueba enviado al grupo {}", cfg.chat_id),
+                    message: format!("Test message sent to group {}", cfg.chat_id),
                 },
                 Err(e) => fail(e),
             },
@@ -218,7 +218,7 @@ impl TicketService for Tickets {
             }
             _ => {
                 return Err(Status::invalid_argument(
-                    "resolve_in debe ser internal o external",
+                    "resolve_in must be internal or external",
                 ));
             }
         };
@@ -250,7 +250,7 @@ impl TicketService for Tickets {
             .is_none()
         {
             return Err(Status::failed_precondition(
-                "guarda primero «Resolve in» para activar el tablero",
+                "save “Resolve in” first to enable the board",
             ));
         }
         board::import_project(&self.ctx, project_id)
@@ -266,13 +266,49 @@ impl TicketService for Tickets {
         let t = self.task(&request.get_ref().task_id).await?;
         if !board::requeue(&self.ctx.pool, t.id).await.map_err(db)? {
             return Err(Status::failed_precondition(
-                "solo vuelve a To do una task bloqueada",
+                "only a blocked task can go back to To do",
             ));
         }
         self.ctx.board_wake.notify_one();
         Ok(Response::new(
             self.task(&t.id.to_string()).await?.to_proto(),
         ))
+    }
+
+    async fn request_release(
+        &self,
+        request: Request<RequestReleaseRequest>,
+    ) -> Result<Response<BoardTask>, Status> {
+        let project_id = uuid(&request.get_ref().project_id, "project_id")?;
+        let external = board::settings(&self.ctx.pool, project_id)
+            .await
+            .map_err(db)?
+            .is_some_and(|s| s.enabled && s.resolve_in == board::EXTERNAL);
+        if !external {
+            return Err(Status::failed_precondition(
+                "Send to production needs the board with «Resolve in» set to External",
+            ));
+        }
+        if board::release_open(&self.ctx.pool, project_id)
+            .await
+            .map_err(db)?
+        {
+            return Err(Status::failed_precondition(
+                "there is already a release waiting or in progress",
+            ));
+        }
+        let done = board::unreleased_done(&self.ctx.pool, project_id)
+            .await
+            .map_err(db)?;
+        if done.is_empty() {
+            return Err(Status::failed_precondition(
+                "there is nothing in Done that has not been sent to production",
+            ));
+        }
+        let id = board::insert_release(&self.ctx.pool, project_id, &done)
+            .await
+            .map_err(db)?;
+        Ok(Response::new(self.task(&id.to_string()).await?.to_proto()))
     }
 
     async fn discard_board_task(
@@ -282,7 +318,7 @@ impl TicketService for Tickets {
         let t = self.task(&request.get_ref().task_id).await?;
         if !board::discard(&self.ctx.pool, t.id).await.map_err(db)? {
             return Err(Status::failed_precondition(
-                "una task en curso no se puede descartar",
+                "a task in progress cannot be discarded",
             ));
         }
         Ok(Response::new(
@@ -298,14 +334,14 @@ impl TicketService for Tickets {
         let Some(t) = board::claim_external(&self.ctx.pool).await.map_err(db)? else {
             return Ok(Response::new(ClaimExternalTaskResponse::default()));
         };
-        tracing::info!(issue = %t.issue_key, runner = %runner, "task external tomada");
+        tracing::info!(issue = %t.issue_key, runner = %runner, "external task taken");
         board::started(&self.ctx, &t).await;
         // Con token, el runner sube y despliega con él; sin token, con lo que
         // tenga su equipo.
         let github_token = match worker::github_token(&self.ctx, t.project_id).await {
             Ok(token) => token.unwrap_or_default(),
             Err(e) => {
-                let line = format!("No se puede usar el token de GitHub del proyecto: {e}");
+                let line = format!("The project GitHub token cannot be used: {e}");
                 let _ = board::append_log(&self.ctx.pool, t.id, &[line]).await;
                 String::new()
             }
@@ -323,7 +359,7 @@ impl TicketService for Tickets {
     ) -> Result<Response<BoardTask>, Status> {
         let t = self.task(&request.get_ref().task_id).await?;
         if !board::heartbeat(&self.ctx.pool, t.id).await.map_err(db)? {
-            return Err(Status::failed_precondition("la task ya no está en curso"));
+            return Err(Status::failed_precondition("the task is no longer in progress"));
         }
         Ok(Response::new(t.to_proto()))
     }
@@ -335,7 +371,7 @@ impl TicketService for Tickets {
         let req = request.into_inner();
         let t = self.task(&req.task_id).await?;
         if req.lines.len() > 500 {
-            return Err(Status::invalid_argument("demasiadas líneas de una vez"));
+            return Err(Status::invalid_argument("too many lines at once"));
         }
         board::append_log(&self.ctx.pool, t.id, &req.lines)
             .await
@@ -376,7 +412,7 @@ impl TicketService for Tickets {
         let t = self.task(&req.task_id).await?;
         if t.column != "doing" || t.resolve_in != board::EXTERNAL {
             return Err(Status::failed_precondition(
-                "la task no está en curso con el runner",
+                "the task is not in progress with the runner",
             ));
         }
         let clip = |s: &str, n: usize| s.chars().take(n).collect::<String>();
@@ -392,13 +428,13 @@ impl TicketService for Tickets {
             "done" => board::finish(&self.ctx, &t, "done", &result, "", &branch, &commit).await,
             "blocked" => {
                 let reason = if result.is_empty() {
-                    "Claude Code no pudo terminarla".to_owned()
+                    "Claude Code could not finish it".to_owned()
                 } else {
                     result.clone()
                 };
                 board::finish(&self.ctx, &t, "blocked", "", &reason, &branch, &commit).await
             }
-            _ => return Err(Status::invalid_argument("status debe ser done o blocked")),
+            _ => return Err(Status::invalid_argument("status must be done or blocked")),
         }
         .map_err(db)?;
         Ok(Response::new(self.task(&req.task_id).await?.to_proto()))

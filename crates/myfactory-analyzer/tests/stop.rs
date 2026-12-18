@@ -41,7 +41,7 @@ async fn a_stopped_extraction_stays_stopped() {
     let stopped = store::stop(&pool, module, "ana").await.unwrap().unwrap();
     assert_eq!(stopped.id, queued.id);
     assert_eq!(stopped.status, "stopped");
-    assert_eq!(stopped.error, "Parada por ana");
+    assert_eq!(stopped.error, "Stopped by ana");
     assert!(
         store::claim(&pool).await.unwrap().is_none(),
         "ya no está en la cola"
@@ -73,5 +73,5 @@ async fn a_stopped_extraction_stays_stopped() {
     let row = store::get(&pool, running.id).await.unwrap().unwrap();
     assert_eq!(row.status, "stopped");
     assert_eq!(row.commit, "", "no escribió reglas");
-    assert_eq!(row.error, "Parada por luis");
+    assert_eq!(row.error, "Stopped by luis");
 }

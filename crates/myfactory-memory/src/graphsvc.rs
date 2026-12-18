@@ -26,7 +26,7 @@ pub struct Graphs {
 fn validate_prefix(prefix: &str) -> Result<String, Error> {
     let p = prefix.trim_matches('/');
     if p.split('/').any(|c| c == ".." || c == ".") || p.contains('\\') {
-        return Err(invalid("prefix no es una carpeta válida"));
+        return Err(invalid("prefix is not a valid folder"));
     }
     Ok(p.to_owned())
 }
@@ -47,13 +47,13 @@ impl GraphService for Graphs {
             .graph
             .write_code(&project.graph_database, &prefix, &req.commit, req.files)
             .await
-            .map_err(|e| Error::Unavailable(format!("no se pudo escribir en el grafo: {e:#}")))?;
+            .map_err(|e| Error::Unavailable(format!("could not write to the graph: {e:#}")))?;
         let mut step = tracker::step(
             &req.project_id,
             "graph.code",
             StepStatus::Succeeded,
             format!(
-                "Grafo de {}: {} ficheros, {} símbolos, {} imports, {} endpoints",
+                "Graph of {}: {} files, {} symbols, {} imports, {} endpoints",
                 if prefix.is_empty() { "/" } else { &prefix },
                 files,
                 r.symbols,
@@ -83,7 +83,7 @@ impl GraphService for Graphs {
             .graph
             .read(&project.graph_database, &prefix, req.include_symbols, max)
             .await
-            .map_err(|e| Error::Unavailable(format!("no se pudo leer el grafo: {e:#}")))?;
+            .map_err(|e| Error::Unavailable(format!("could not read the graph: {e:#}")))?;
         Ok(Response::new(r))
     }
 
@@ -95,7 +95,7 @@ impl GraphService for Graphs {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let query = req.query.trim();
         if query.is_empty() || query.chars().count() > 200 {
-            return Err(invalid("query debe tener entre 1 y 200 caracteres").into());
+            return Err(invalid("query must have between 1 and 200 characters").into());
         }
         let limit = match req.limit {
             n if n <= 0 => 50,
@@ -107,7 +107,7 @@ impl GraphService for Graphs {
             .graph
             .find(&project.graph_database, query, limit)
             .await
-            .map_err(|e| Error::Unavailable(format!("no se pudo buscar en el grafo: {e:#}")))?;
+            .map_err(|e| Error::Unavailable(format!("could not search the graph: {e:#}")))?;
         Ok(Response::new(FindSymbolsResponse { hits }))
     }
 }

@@ -116,6 +116,16 @@ impl Gap {
             Gap::RustBin => "el binario que hay que compilar",
         }
     }
+
+    /// Lo mismo, para los avisos de la interfaz (`describe` va en el prompt).
+    pub fn label(self) -> &'static str {
+        match self {
+            Gap::StartCommand => "the command that starts the server",
+            Gap::OutputDir => "the folder where the build leaves the static files",
+            Gap::GoMain => "the main package to compile",
+            Gap::RustBin => "the binary to compile",
+        }
+    }
 }
 
 /// Lo que la plantilla necesita para un módulo.
@@ -428,8 +438,8 @@ fn detect_runtime(dir: &Path, kind: &str) -> Spec {
         None => {
             let mut s = Spec::empty(8080);
             s.warnings.push(
-                "No se reconoce el ecosistema (no hay package.json, requirements.txt, \
-                 pyproject.toml, go.mod ni Cargo.toml): no hay plantilla para este módulo."
+                "The ecosystem is not recognized (there is no package.json, requirements.txt, \
+                 pyproject.toml, go.mod or Cargo.toml): there is no template for this module."
                     .into(),
             );
             s
@@ -486,8 +496,8 @@ pub fn factory_stack(dir: &Path, kind: &str) -> Spec {
         }
     };
     s.warnings.push(
-        "Todavía no tiene código: Docker con el stack de la fábrica para su tipo. Se vuelve a \
-         generar al terminar su código."
+        "It has no code yet: Docker with the factory stack for its type. It is generated \
+         again when its code is finished."
             .into(),
     );
     s.refresh_gaps();
@@ -540,8 +550,8 @@ fn node(dir: &Path, frontend: bool) -> Spec {
     };
     if pm == (PackageManager::Npm { lockfile: false }) {
         s.warnings.push(
-            "No hay package-lock.json: la build instala con npm install y las versiones pueden \
-             cambiar entre builds."
+            "There is no package-lock.json: the build installs with npm install and versions may \
+             change between builds."
                 .into(),
         );
     }
@@ -620,7 +630,7 @@ fn python(dir: &Path) -> Spec {
         }
         if !has("uvicorn") {
             s.warnings
-                .push("FastAPI sin uvicorn en las dependencias: añádelo para arrancar.".into());
+                .push("FastAPI without uvicorn in the dependencies: add it to start.".into());
         }
     } else if has("django") {
         s.framework = "django".into();
@@ -632,7 +642,7 @@ fn python(dir: &Path) -> Spec {
         }
         if !has("gunicorn") {
             s.warnings
-                .push("Django sin gunicorn en las dependencias: añádelo para arrancar.".into());
+                .push("Django without gunicorn in the dependencies: add it to start.".into());
         }
     } else if has("flask") {
         s.framework = "flask".into();
@@ -641,7 +651,7 @@ fn python(dir: &Path) -> Spec {
         }
         if !has("gunicorn") {
             s.warnings
-                .push("Flask sin gunicorn en las dependencias: añádelo para arrancar.".into());
+                .push("Flask without gunicorn in the dependencies: add it to start.".into());
         }
     }
     s.refresh_gaps();
@@ -677,7 +687,7 @@ fn go(dir: &Path) -> Spec {
                 .unwrap_or_default();
             if !s.go_main.is_empty() {
                 s.warnings.push(format!(
-                    "Hay varios paquetes main ({}): se compila {}.",
+                    "There are several main packages ({}): {} is compiled.",
                     many.join(", "),
                     s.go_main
                 ));
@@ -741,7 +751,7 @@ fn rust(dir: &Path) -> Spec {
         }
         _ if manifest.get("workspace").is_some() => s
             .warnings
-            .push("Es un workspace de Cargo: indica qué binario se despliega.".into()),
+            .push("It is a Cargo workspace: specify which binary is deployed.".into()),
         _ => {}
     }
     s.proto_deps = proto_deps(dir);
@@ -934,7 +944,7 @@ mod tests {
         let d = dir(&[("main.c", "int main(){}")]);
         let s = detect(d.path(), "api");
         assert_eq!(s.ecosystem, None);
-        assert!(s.warnings[0].contains("No se reconoce"));
+        assert!(s.warnings[0].contains("is not recognized"));
     }
 
     #[test]
@@ -1001,7 +1011,7 @@ mod tests {
             (web.serve, web.output_dir.as_str()),
             (Serve::Static, "dist")
         );
-        assert!(web.warnings[0].contains("stack de la fábrica"));
+        assert!(web.warnings[0].contains("factory stack"));
         // Con código que no se reconoce, no se inventa nada.
         let raro = detect(&mk("raro", &["main.c"]), "api");
         assert!(raro.ecosystem.is_none());

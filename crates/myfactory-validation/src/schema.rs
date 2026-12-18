@@ -48,7 +48,7 @@ pub struct Issue {
 /// validan); `info` no se enseña.
 pub fn cases(database: &str, report_json: &str, modules: &[&str]) -> Result<Vec<CaseOut>, String> {
     let report: Report = serde_json::from_str(report_json)
-        .map_err(|e| format!("el informe del reparto de {database} no se pudo leer: {e}"))?;
+        .map_err(|e| format!("the split report of {database} could not be read: {e}"))?;
     let mut out = Vec::new();
     for (n, i) in report.issues.iter().enumerate() {
         if !modules.contains(&i.module.as_str()) {
@@ -60,9 +60,9 @@ pub fn cases(database: &str, report_json: &str, modules: &[&str]) -> Result<Vec<
             _ => continue,
         };
         let what = [
-            i.table.as_deref().map(|t| format!("tabla {t}")),
-            i.term.as_deref().map(|t| format!("término {t}")),
-            i.column.as_deref().map(|c| format!("columna {c}")),
+            i.table.as_deref().map(|t| format!("table {t}")),
+            i.term.as_deref().map(|t| format!("term {t}")),
+            i.column.as_deref().map(|c| format!("column {c}")),
         ]
         .into_iter()
         .flatten()
@@ -80,9 +80,9 @@ pub fn cases(database: &str, report_json: &str, modules: &[&str]) -> Result<Vec<
                 "schema_warning"
             }
             .into(),
-            description: format!("Schema de {} contra el reparto de {database}", i.module),
+            description: format!("Schema of {} against the split of {database}", i.module),
             request: what,
-            expected: "que la IR y el vocabulario encajen con el reparto aprobado".into(),
+            expected: "the IR and the vocabulary to match the approved split".into(),
             actual: i.message.clone(),
             passed: !error,
             ..Default::default()
@@ -102,10 +102,10 @@ pub fn cases(database: &str, report_json: &str, modules: &[&str]) -> Result<Vec<
             phase: PHASE.into(),
             transport: "schema".into(),
             kind: "schema_check".into(),
-            description: format!("Schema de {} contra el reparto de {database}", m.module),
+            description: format!("Schema of {} against the split of {database}", m.module),
             request: format!("{} tablas", m.owned.len()),
-            expected: "que la IR y el vocabulario encajen con el reparto aprobado".into(),
-            actual: "sin incidencias".into(),
+            expected: "the IR and the vocabulary to match the approved split".into(),
+            actual: "no issues".into(),
             passed: true,
             ..Default::default()
         });
@@ -124,8 +124,8 @@ pub fn skipped(database: &str, reason: &str, modules: &[&str]) -> Vec<CaseOut> {
             phase: PHASE.into(),
             transport: "schema".into(),
             kind: "schema_check".into(),
-            description: format!("Schema de {m} contra el reparto de {database}"),
-            expected: "que la IR y el vocabulario encajen con el reparto aprobado".into(),
+            description: format!("Schema of {m} against the split of {database}"),
+            expected: "the IR and the vocabulary to match the approved split".into(),
             actual: reason.to_owned(),
             skipped: true,
             ..Default::default()
@@ -162,10 +162,10 @@ mod tests {
         assert_eq!(cs.len(), 2);
         assert!(!cs[0].passed && !cs[0].skipped);
         assert_eq!(cs[0].kind, "schema_check");
-        assert_eq!(cs[0].request, "tabla public.clientes");
+        assert_eq!(cs[0].request, "table public.clientes");
         assert!(cs[1].passed);
         assert_eq!(cs[1].kind, "schema_warning");
-        assert_eq!(cs[1].request, "tabla public.productos, término producto");
+        assert_eq!(cs[1].request, "table public.productos, term producto");
         assert!(cs.iter().all(|c| c.phase == PHASE));
     }
 
@@ -182,7 +182,7 @@ mod tests {
         assert_eq!(cs.len(), 1);
         assert_eq!(cs[0].module, "envios");
         assert!(cs[0].passed);
-        assert_eq!(cs[0].actual, "sin incidencias");
+        assert_eq!(cs[0].actual, "no issues");
     }
 
     #[test]

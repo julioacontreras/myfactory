@@ -36,7 +36,7 @@ impl Databases {
         .bind(module)
         .fetch_optional(&self.ctx.pool)
         .await?
-        .ok_or_else(|| not_found(format!("{module} no tiene conector de servicio")))?;
+        .ok_or_else(|| not_found(format!("{module} has no service connector")))?;
         let sealed: Vec<u8> = row.try_get("url_enc")?;
         let url = decrypt(&self.connector_identity()?, &sealed)?;
         Ok((row.try_get("name")?, row.try_get("url_hint")?, url))
@@ -113,10 +113,10 @@ impl Databases {
 /// Las BD legacy que se migran a un servicio, como llegan en la petición.
 pub fn parse_sources(json: &str) -> Result<Vec<Source>> {
     let sources: Vec<Source> = serde_json::from_str(json)
-        .map_err(|e| Error::InvalidArgument(format!("sources_json no se entiende: {e}")))?;
+        .map_err(|e| Error::InvalidArgument(format!("sources_json cannot be understood: {e}")))?;
     if sources.is_empty() {
         return Err(Error::FailedPrecondition(
-            "no hay migración generada para este servicio".into(),
+            "there is no generated migration for this service".into(),
         ));
     }
     Ok(sources)

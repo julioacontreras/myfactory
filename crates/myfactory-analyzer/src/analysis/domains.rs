@@ -779,8 +779,8 @@ mod tests {
             &security,
             &[],
         );
-        assert!(md.contains("propone 3 dominios"), "{md}");
-        assert!(md.contains("núcleo compartido"), "{md}");
+        assert!(md.contains("proposes 3 domains"), "{md}");
+        assert!(md.contains("shared core"), "{md}");
     }
 
     #[test]

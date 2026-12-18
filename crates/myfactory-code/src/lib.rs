@@ -117,7 +117,7 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     let recovered = store::recover(&ctx.pool).await?;
     if recovered > 0 {
-        tracing::info!(recovered, "tareas interrumpidas vuelven a la cola");
+        tracing::info!(recovered, "interrupted tasks go back to the queue");
     }
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let planner = tokio::spawn(runner::planner_loop(ctx.clone(), stop_rx.clone()));

@@ -97,7 +97,7 @@ impl TryFrom<mem::ModuleMigration> for ModuleMigration {
         Ok(Self {
             module: m.module,
             migration: serde_json::from_str(&m.migration_json)
-                .map_err(|e| anyhow::anyhow!("migration_json no es JSON: {e}"))?,
+                .map_err(|e| anyhow::anyhow!("migration_json is not JSON: {e}"))?,
         })
     }
 }

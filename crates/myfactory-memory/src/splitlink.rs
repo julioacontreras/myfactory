@@ -116,7 +116,7 @@ fn table_for<'a>(
         let id = table_id(t);
         return tables
             .contains_key(&id)
-            .then(|| (id, "el vocabulario dice que sale de esta tabla".into()));
+            .then(|| (id, "the vocabulary says it comes from this table".into()));
     }
     let mut named: Vec<&Table> = Vec::new();
     for raw in [term.id.as_str(), term.name.as_str()] {
@@ -134,12 +134,12 @@ fn table_for<'a>(
     {
         let why = if named.len() > 1 {
             format!(
-                "se llama como el término {} (de {} tablas con ese nombre, la que más columnas comparte)",
+                "it is named like term {} (of {} tables with that name, the one sharing the most columns)",
                 term.id,
                 named.len()
             )
         } else {
-            format!("se llama como el término {}", term.id)
+            format!("it is named like term {}", term.id)
         };
         return Some((best.id(), why));
     }
@@ -159,7 +159,7 @@ fn table_for<'a>(
     (!tie && n as f64 / attrs as f64 >= MIN_COLUMN_SHARE).then(|| {
         (
             best.id(),
-            format!("tiene {n} de las {attrs} columnas del término {}", term.id),
+            format!("it has {n} of the {attrs} columns of term {}", term.id),
         )
     })
 }
@@ -281,7 +281,7 @@ pub fn link(schema: &Schema, split: &Split, input: &ModuleInput) -> LinkReport {
         out.push(TableLink {
             current_owner: split.owner_of(&table).map(str::to_owned),
             reason: format!(
-                "ningún término sale de ella y sus FKs apuntan a {}",
+                "no term comes from it and its FKs point to {}",
                 refs.into_iter().collect::<Vec<_>>().join(", ")
             ),
             table,

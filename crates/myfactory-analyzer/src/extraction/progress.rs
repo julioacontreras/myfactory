@@ -35,25 +35,25 @@ const fn phase(message: &'static str, label: &'static str, pass: Option<&'static
     }
 }
 
-const VOCABULARY: Phase = phase("vocabulario", "Vocabulario", Some("vocabulario"));
-const OPERATIONS: Phase = phase("operaciones", "Operaciones", Some("operaciones"));
+const VOCABULARY: Phase = phase("vocabulary", "Vocabulary", Some("vocabulario"));
+const OPERATIONS: Phase = phase("operations", "Operations", Some("operaciones"));
 const RULES: Phase = phase(
-    "reglas y decisiones",
-    "Reglas y decisiones",
+    "rules and decisions",
+    "Rules and decisions",
     Some("reglas y decisiones"),
 );
 const FLOWS: Phase = phase(
-    "flujos de las operaciones",
-    "Flujos de las operaciones",
+    "operation flows",
+    "Operation flows",
     Some("flujos"),
 );
-const SCREENS: Phase = phase("pantallas", "Pantallas", Some("pantallas"));
+const SCREENS: Phase = phase("screens", "Screens", Some("pantallas"));
 const VALIDATION: Phase = phase(
-    "validación",
-    "Validación y reparación",
+    "validation",
+    "Validation and repair",
     Some("validación y reparación"),
 );
-const COVERAGE: Phase = phase("cobertura", "Cobertura", None);
+const COVERAGE: Phase = phase("coverage", "Coverage", None);
 
 /// Las fases de un módulo, en orden (las mismas que recorre el agente).
 fn phases(kind: Kind) -> &'static [Phase] {
@@ -186,7 +186,7 @@ pub struct Size {
 /// operaciones`). Un mensaje que no es de una fase solo lleva el tiempo.
 pub fn details(kind: Kind, message: &str, elapsed: f64, history: &History, size: Size) -> Value {
     let phases = phases(kind);
-    let name = message.strip_prefix("Reglas: ").unwrap_or(message);
+    let name = message.strip_prefix("Rules: ").unwrap_or(message);
     let mut d = json!({"elapsed_seconds": elapsed.round()});
     if let Some(idx) = phases.iter().position(|p| p.message == name) {
         d["phase"] = json!(idx + 1);
@@ -225,14 +225,14 @@ mod tests {
         ]);
         let d = details(
             Kind::Service,
-            "Reglas: flujos de las operaciones",
+            "Rules: operation flows",
             240.0,
             &h,
             Size::default(),
         );
         assert_eq!(d["phase"], 4);
         assert_eq!(d["phases"], 6);
-        assert_eq!(d["label"], "Flujos de las operaciones");
+        assert_eq!(d["label"], "Operation flows");
         assert_eq!(d["elapsed_seconds"], 240.0);
         // Flujos y validación (cobertura no se mide).
         assert_eq!(d["remaining_seconds"], 300.0);
@@ -244,7 +244,7 @@ mod tests {
         let h = History::new(vec![(500.0, json!({})), (700.0, json!({}))]);
         let d = details(
             Kind::Service,
-            "Reglas: operaciones",
+            "Rules: operations",
             100.0,
             &h,
             Size::default(),
@@ -253,7 +253,7 @@ mod tests {
         // Pasada la duración típica, no se dice un tiempo negativo.
         let d = details(
             Kind::Service,
-            "Reglas: validación",
+            "Rules: validation",
             900.0,
             &h,
             Size::default(),
@@ -284,13 +284,13 @@ mod tests {
         let typical = Size {
             vocabulary_chunks: 1,
         };
-        let d = details(Kind::Api, "Reglas: vocabulario", 0.0, &h, typical);
+        let d = details(Kind::Api, "Rules: vocabulary", 0.0, &h, typical);
         assert_eq!(d["remaining_seconds"], 545.0);
         // Cuatro veces más grande (4 trozos de vocabulario): cuatro veces más.
         let big = Size {
             vocabulary_chunks: 4,
         };
-        let d = details(Kind::Api, "Reglas: vocabulario", 0.0, &h, big);
+        let d = details(Kind::Api, "Rules: vocabulary", 0.0, &h, big);
         assert_eq!(d["remaining_seconds"], 2180.0);
     }
 
@@ -302,13 +302,13 @@ mod tests {
         };
         // El vocabulario tardó 233 s (se esperaban 40): esta va 5,8 veces más
         // lenta, y lo que queda (505 s típicos) también.
-        let d = details(Kind::Api, "Reglas: operaciones", 233.0, &h, big);
+        let d = details(Kind::Api, "Rules: operations", 233.0, &h, big);
         assert_eq!(d["remaining_seconds"], (505.0 * 233.0 / 40.0_f64).round());
         // Si después va más rápido de lo esperado, la estimación baja, pero
         // nunca por debajo de 3/4 de lo típico.
         let d = details(
             Kind::Api,
-            "Reglas: flujos de las operaciones",
+            "Rules: operation flows",
             10.0,
             &h,
             big,
@@ -320,7 +320,7 @@ mod tests {
     fn without_history_there_is_no_estimate() {
         let d = details(
             Kind::Frontend,
-            "Reglas: pantallas",
+            "Rules: screens",
             30.0,
             &History::default(),
             Size::default(),
@@ -331,7 +331,7 @@ mod tests {
         // Un mensaje que no es una fase lleva solo el tiempo.
         let d = details(
             Kind::Service,
-            "Reglas: algo nuevo",
+            "Rules: something new",
             30.0,
             &History::default(),
             Size::default(),

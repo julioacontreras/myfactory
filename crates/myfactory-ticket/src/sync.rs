@@ -64,9 +64,9 @@ pub fn reaction(change: &Change, status: TaskStatus) -> Reaction {
 
 fn category_name(c: &str) -> &str {
     match c {
-        TODO => "«por hacer»",
-        IN_PROGRESS => "«en curso»",
-        DONE => "«hecho»",
+        TODO => "“to do”",
+        IN_PROGRESS => "“in progress”",
+        DONE => "“done”",
         other => other,
     }
 }
@@ -78,7 +78,7 @@ pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>
             _ = shutdown.changed() => return,
         }
         if let Err(e) = sync_once(&ctx).await {
-            tracing::warn!(error = %e, "no se pudo sincronizar desde Jira");
+            tracing::warn!(error = %e, "could not sync from Jira");
         }
     }
 }
@@ -92,7 +92,7 @@ pub async fn sync_once(ctx: &Ctx) -> sqlx::Result<()> {
     }
     for (project_id, tickets) in by_project {
         if let Err(e) = sync_project(ctx, project_id, &tickets).await {
-            tracing::warn!(project = %project_id, error = %e, "no se pudo leer Jira");
+            tracing::warn!(project = %project_id, error = %e, "could not read Jira");
         }
     }
     Ok(())
@@ -126,7 +126,7 @@ async fn sync_project(ctx: &Ctx, project_id: Uuid, tickets: &[TicketRow]) -> Res
         };
         if let Err(e) = apply(ctx, t, &change, &mut plans).await {
             // Sin apuntar el cambio: se repite en la siguiente vuelta.
-            tracing::warn!(ticket = %t.issue_key, error = %e, "no se pudo aplicar el cambio de Jira");
+            tracing::warn!(ticket = %t.issue_key, error = %e, "could not apply the Jira change");
         }
     }
     Ok(())
@@ -166,8 +166,8 @@ async fn apply(
 
     let by = format!("Jira ({})", t.issue_key);
     let what = match change {
-        Change::Moved(c) => format!("{} pasó a {} en Jira", t.issue_key, category_name(c)),
-        Change::Deleted => format!("{} se borró en Jira", t.issue_key),
+        Change::Moved(c) => format!("{} moved to {} in Jira", t.issue_key, category_name(c)),
+        Change::Deleted => format!("{} was deleted in Jira", t.issue_key),
     };
     let reaction = reaction(change, task.status());
     let done = match reaction {
@@ -193,13 +193,13 @@ async fn apply(
         Reaction::Nothing => Ok(()),
     };
     let outcome = match (&done, reaction) {
-        (Ok(()), Reaction::Retry) => format!("{what}: la tarea {} se reintenta", task.seq),
-        (Ok(()), Reaction::Cancel) => format!("{what}: la tarea {} se cancela", task.seq),
-        (Ok(()), Reaction::Nothing) => format!("{what}: la tarea {} sigue igual", task.seq),
+        (Ok(()), Reaction::Retry) => format!("{what}: task {} is retried", task.seq),
+        (Ok(()), Reaction::Cancel) => format!("{what}: task {} is cancelled", task.seq),
+        (Ok(()), Reaction::Nothing) => format!("{what}: task {} stays as it is", task.seq),
         // Otro la cambió antes (p. ej. ya terminó): no se repite.
         (Err(s), _) if s.code() == tonic::Code::FailedPrecondition => {
             format!(
-                "{what}: la tarea {} sigue igual ({})",
+                "{what}: task {} stays as it is ({})",
                 task.seq,
                 s.message()
             )

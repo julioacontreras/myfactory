@@ -29,7 +29,7 @@ pub fn scrub(message: &str, url: &str) -> String {
 pub async fn read_schema(url: &str) -> Result<crate::Schema, String> {
     let ddl = introspect::introspect(url)
         .await
-        .map_err(|e| format!("no se pudo leer la base de datos: {}", scrub(&e, url)))?;
+        .map_err(|e| format!("could not read the database: {}", scrub(&e, url)))?;
     Ok(crate::parse(&ddl).schema)
 }
 
@@ -42,13 +42,13 @@ pub async fn tables(url: &str, connector: Value) -> Result<Value, String> {
         match introspect::row_estimates(url).await {
             Ok(v) => v.into_iter().collect(),
             Err(e) => {
-                warnings.push(format!("sin recuento de filas: {}", scrub(&e, url)));
+                warnings.push(format!("no row count: {}", scrub(&e, url)));
                 Default::default()
             }
         };
     if schema.tables.len() > MAX_TABLES {
         warnings.push(format!(
-            "la base de datos tiene {} tablas: se enseñan las {MAX_TABLES} primeras",
+            "the database has {} tables: showing the first {MAX_TABLES}",
             schema.tables.len()
         ));
     }
@@ -94,13 +94,13 @@ impl std::fmt::Display for RowsError {
 pub async fn rows(url: &str, table: &str, limit: i64, offset: i64) -> Result<Value, RowsError> {
     let schema = read_schema(url).await.map_err(RowsError::Failed)?;
     let t = schema.table(table.trim()).ok_or_else(|| {
-        RowsError::NoTable(format!("la tabla {table} no está en la base de datos"))
+        RowsError::NoTable(format!("table {table} is not in the database"))
     })?;
     let limit = if limit <= 0 { 50 } else { limit };
     let page = introspect::table_rows(url, &t.id(), &t.primary_key, limit, offset)
         .await
         .map_err(|e| {
-            RowsError::Failed(format!("no se pudieron leer las filas: {}", scrub(&e, url)))
+            RowsError::Failed(format!("could not read the rows: {}", scrub(&e, url)))
         })?;
     let mut body = serde_json::to_value(&page).map_err(|e| RowsError::Failed(e.to_string()))?;
     body["structure"] = serde_json::to_value(t).map_err(|e| RowsError::Failed(e.to_string()))?;

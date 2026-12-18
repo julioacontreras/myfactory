@@ -120,7 +120,7 @@ pub struct ParseError {
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} (posición {})", self.message, self.at)
+        write!(f, "{} (position {})", self.message, self.at)
     }
 }
 
@@ -258,7 +258,7 @@ impl fmt::Display for Tok {
             Tok::Minus => f.write_str("-"),
             Tok::Star => f.write_str("*"),
             Tok::Slash => f.write_str("/"),
-            Tok::End => f.write_str("el final"),
+            Tok::End => f.write_str("the end"),
         }
     }
 }
@@ -340,7 +340,7 @@ fn lex(src: &str) -> Result<Vec<Spanned>, ParseError> {
                 let text: String = chars[start..=i].iter().collect();
                 Tok::Number(text.parse().map_err(|_| ParseError {
                     at: start,
-                    message: format!("número no válido: {text}"),
+                    message: format!("invalid number: {text}"),
                 })?)
             }
             c if c.is_ascii_alphabetic() || c == '_' => {
@@ -353,7 +353,7 @@ fn lex(src: &str) -> Result<Vec<Spanned>, ParseError> {
                 }
                 Tok::Ident(chars[start..=i].iter().collect())
             }
-            other => return err(at, format!("carácter no permitido: {other:?}")),
+            other => return err(at, format!("character not allowed: {other:?}")),
         };
         out.push(Spanned { tok, at });
         i += 1;
@@ -373,12 +373,12 @@ fn string(chars: &[char], i: &mut usize) -> Result<String, ParseError> {
     *i += 1;
     loop {
         match chars.get(*i) {
-            None => return err(start, "texto sin cerrar"),
+            None => return err(start, "unclosed text"),
             Some('"') => return Ok(s),
             Some('\\') => {
                 match chars.get(*i + 1) {
                     Some(c @ ('"' | '\\')) => s.push(*c),
-                    _ => return err(*i, "escape no válido: solo \\\" y \\\\"),
+                    _ => return err(*i, "invalid escape: only \\\" and \\\\"),
                 }
                 *i += 2;
             }
@@ -399,7 +399,7 @@ impl Parser {
     fn new(src: &str) -> Result<Self, ParseError> {
         let tokens = lex(src)?;
         if tokens.len() == 1 {
-            return err(0, "expresión vacía");
+            return err(0, "empty expression");
         }
         Ok(Self { tokens, pos: 0 })
     }
@@ -442,14 +442,14 @@ impl Parser {
         if self.eat(t) {
             Ok(())
         } else {
-            err(self.at(), format!("se esperaba {t}, hay {}", self.peek()))
+            err(self.at(), format!("expected {t}, found {}", self.peek()))
         }
     }
 
     fn end(&self) -> Result<(), ParseError> {
         match self.peek() {
             Tok::End => Ok(()),
-            t => err(self.at(), format!("sobra {t}")),
+            t => err(self.at(), format!("unexpected trailing {t}")),
         }
     }
 
@@ -483,7 +483,7 @@ impl Parser {
                 let at = self.at();
                 let right = self.additive()?;
                 if !matches!(right, Expr::List(_) | Expr::Range(_) | Expr::Path(_)) {
-                    return err(at, "después de `in` va una lista, un rango o un atributo");
+                    return err(at, "`in` must be followed by a list, a range or an attribute");
                 }
                 return Ok(Expr::In(Box::new(left), Box::new(right)));
             }
@@ -491,7 +491,7 @@ impl Parser {
                 self.pos += 1;
                 let low = self.additive()?;
                 if !self.eat_kw("and") {
-                    return err(self.at(), "se esperaba `and` en `between ... and ...`");
+                    return err(self.at(), "expected `and` in `between ... and ...`");
                 }
                 let high = self.additive()?;
                 return Ok(Expr::Between(Box::new(left), Box::new(low), Box::new(high)));
@@ -569,7 +569,7 @@ impl Parser {
                 Ok(Expr::List(items))
             }
             Tok::Ident(name) => self.ident(name, at),
-            t => err(at, format!("no se esperaba {t}")),
+            t => err(at, format!("unexpected {t}")),
         }
     }
 
@@ -582,7 +582,7 @@ impl Parser {
             t => {
                 return err(
                     self.at(),
-                    format!("se esperaba ] o ) para cerrar el rango, hay {t}"),
+                    format!("expected ] or ) to close the range, found {t}"),
                 );
             }
         };
@@ -605,12 +605,12 @@ impl Parser {
                 self.expect(&Tok::RParen)?;
                 return Ok(Expr::Not(Box::new(e)));
             }
-            kw if KEYWORDS.contains(&kw) => return err(at, format!("no se esperaba `{kw}`")),
+            kw if KEYWORDS.contains(&kw) => return err(at, format!("unexpected `{kw}`")),
             _ => {}
         }
         if self.eat(&Tok::LParen) {
             let Some(&(_, min, max)) = FUNCTIONS.iter().find(|(f, _, _)| *f == name) else {
-                return err(at, format!("función no permitida: {name}"));
+                return err(at, format!("function not allowed: {name}"));
             };
             let mut args = Vec::new();
             if !self.eat(&Tok::RParen) {
@@ -621,7 +621,7 @@ impl Parser {
                 self.expect(&Tok::RParen)?;
             }
             if args.len() < min || args.len() > max {
-                return err(at, format!("{name} no admite {} argumentos", args.len()));
+                return err(at, format!("{name} does not accept {} arguments", args.len()));
             }
             // Las fechas y horas con texto literal son literales.
             if matches!(name.as_str(), "date" | "time")
@@ -639,7 +639,7 @@ impl Parser {
                 t => {
                     return err(
                         at,
-                        format!("se esperaba un atributo después de `.`, hay {t}"),
+                        format!("expected an attribute after `.`, found {t}"),
                     );
                 }
             }
@@ -746,7 +746,7 @@ mod tests {
             "order.",
             "now(1)",
         ] {
-            assert!(parse_expr(src).is_err(), "debería fallar: {src}");
+            assert!(parse_expr(src).is_err(), "should fail: {src}");
         }
     }
 

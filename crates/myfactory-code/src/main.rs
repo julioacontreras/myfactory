@@ -44,7 +44,7 @@ fn api_key() -> anyhow::Result<Option<String>> {
             return Ok(None);
         }
         let key = std::fs::read_to_string(&path)
-            .with_context(|| format!("no se pudo leer {path}"))?
+            .with_context(|| format!("could not read {path}"))?
             .trim()
             .to_owned();
         return Ok((!key.is_empty()).then_some(key));
@@ -58,18 +58,18 @@ async fn main() -> anyhow::Result<()> {
     myfactory_rpc::init_tracing();
     let args: Vec<String> = std::env::args().collect();
 
-    let database_url = env("DATABASE_URL").context("falta DATABASE_URL")?;
+    let database_url = env("DATABASE_URL").context("DATABASE_URL is missing")?;
     let socket_dir = env("SOCKET_DIR").unwrap_or_else(|| "/run/myfactory".into());
     let socket = |name| myfactory_rpc::uds::socket_path(&socket_dir, name);
     let pool = PgPoolOptions::new()
         .max_connections(10)
         .connect(&database_url)
         .await
-        .context("no se pudo conectar a Postgres")?;
+        .context("could not connect to Postgres")?;
     myfactory_code::MIGRATOR
         .run(&pool)
         .await
-        .context("fallaron las migraciones")?;
+        .context("migrations failed")?;
 
     let mut config = myfactory_code::Config::default();
     if let Some(v) = env("SANDBOX_ROOT") {
@@ -103,11 +103,11 @@ async fn main() -> anyhow::Result<()> {
     if !has_key {
         if providers.get("claude").is_some() {
             tracing::warn!(
-                "sin clave de API de Claude: la API por tokens no está disponible; el planificador y los agentes trabajan con la suscripción de Claude Code"
+                "no Claude API key: the pay-per-token API is not available; the planner and the agents work with the Claude Code subscription"
             );
         } else {
             tracing::warn!(
-                "sin clave de API de Claude ni suscripción de Claude Code (LLM_PROVIDER=claude-code): el planificador y los agentes no podrán trabajar"
+                "no Claude API key and no Claude Code subscription (LLM_PROVIDER=claude-code): the planner and the agents will not be able to work"
             );
         }
     }
@@ -118,7 +118,7 @@ async fn main() -> anyhow::Result<()> {
             myfactory_sandbox::resources::mem_total(),
             needs.mem_bytes,
         );
-        tracing::info!(builds, "builds del sandbox a la vez");
+        tracing::info!(builds, "concurrent sandbox builds");
         Arc::new(DockerSandbox {
             docker: DockerClient::new(socket("myfactory-sandbox-proxy")),
             root: config.sandbox_root.clone(),
@@ -138,7 +138,7 @@ async fn main() -> anyhow::Result<()> {
             builds_total: builds,
         })
     } else {
-        tracing::warn!("SANDBOX no es docker: no se ejecutarán build ni tests");
+        tracing::warn!("SANDBOX is not docker: no build or tests will run");
         Arc::new(NoSandbox)
     };
     std::fs::create_dir_all(&config.sandbox_root).ok();

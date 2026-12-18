@@ -267,7 +267,7 @@ async fn generates_deploy_files_for_each_module() {
     let motor = by_name("motor");
     assert!(motor.skipped);
     assert!(motor.files.is_empty());
-    assert!(motor.warnings[0].contains("No se reconoce"));
+    assert!(motor.warnings[0].contains("is not recognized"));
     assert_eq!(
         done.files,
         [
@@ -440,7 +440,7 @@ async fn generates_deploy_files_for_each_module() {
         pagos3
             .warnings
             .iter()
-            .any(|w| w.contains("presupuesto de IA del proyecto")),
+            .any(|w| w.contains("project's AI budget")),
         "{:?}",
         pagos3.warnings
     );
@@ -559,7 +559,7 @@ async fn fails_without_modules() {
         .into_inner();
     let done = wait_done(&mut ship, &run.id).await;
     assert_eq!(done.status(), ShipStatus::Failed);
-    assert!(done.error.contains("no tiene módulos"), "{}", done.error);
+    assert!(done.error.contains("has no modules"), "{}", done.error);
 }
 
 /// Pone código en las carpetas de los módulos con una integración. Los

@@ -122,7 +122,7 @@ pub fn normalize(link: &mut Link, scope: Scope<'_>) -> Result<()> {
             for t in &mut link.tables {
                 if !t.legacy_db.is_empty() && t.legacy_db != db {
                     return Err(invalid(format!(
-                        "{}.{}: no es de la base de datos {db}",
+                        "{}.{}: does not belong to database {db}",
                         t.legacy_db, t.legacy_table
                     )));
                 }
@@ -136,13 +136,13 @@ pub fn normalize(link: &mut Link, scope: Scope<'_>) -> Result<()> {
             for t in &link.tables {
                 if t.legacy_db.is_empty() {
                     return Err(invalid(format!(
-                        "{}: falta legacy_db (de qué base de datos legacy es)",
+                        "{}: missing legacy_db (which legacy database it belongs to)",
                         t.legacy_table
                     )));
                 }
                 if t.module != m {
                     return Err(invalid(format!(
-                        "{}.{}: va a {}, no a {m}",
+                        "{}.{}: goes to {}, not to {m}",
                         t.legacy_db, t.legacy_table, t.module
                     )));
                 }
@@ -257,11 +257,11 @@ pub async fn replace(
 fn conflict(e: sqlx::Error, t: &TableLink) -> Error {
     match &e {
         sqlx::Error::Database(d) if d.code().as_deref() == Some("23505") => invalid(format!(
-            "{}.{} → {}.{}: ese término ya sale de otra tabla legacy; quita antes ese enlace",
+            "{}.{} → {}.{}: that term already comes from another legacy table; remove that link first",
             t.legacy_db, t.legacy_table, t.module, t.term
         )),
         sqlx::Error::Database(d) if d.code().as_deref() == Some("23503") => invalid(format!(
-            "{}: la base de datos legacy no existe",
+            "{}: the legacy database does not exist",
             t.legacy_db
         )),
         _ => Error::Database(e),

@@ -656,7 +656,7 @@ async fn student_programs_low_tasks_and_escalates_to_claude() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(summary.contains("0 nuevos, 2 ya estaban"), "{summary}");
+    assert!(summary.contains("0 new, 2 already there"), "{summary}");
 }
 
 /// Espera a que la tarea `seq` del plan cumpla `done`.
@@ -1265,7 +1265,7 @@ async fn a_task_that_asks_for_tests_is_not_for_the_patch_student() {
     assert!(
         steps
             .iter()
-            .any(|(a, m)| a == "task.student_skip" && m.contains("piden tests")),
+            .any(|(a, m)| a == "task.student_skip" && m.contains("ask for tests")),
         "{steps:?}"
     );
 }

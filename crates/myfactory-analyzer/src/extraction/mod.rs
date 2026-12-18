@@ -48,7 +48,7 @@ pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>
                 continue;
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "no se pudo leer la cola de extracciones"),
+            Err(e) => tracing::warn!(error = %e, "could not read the extractions queue"),
         }
         tokio::select! {
             _ = ctx.wake_rules.notified() => {}
@@ -81,7 +81,7 @@ impl From<anyhow::Error> for JobError {
 
 async fn process(ctx: &Arc<Ctx>, job: ExtractionRow) {
     let (project, id) = (job.project_id.to_string(), job.id.to_string());
-    tracing::info!(extraction = %id, module = %job.module_id, "extracción de reglas empezada");
+    tracing::info!(extraction = %id, module = %job.module_id, "rules extraction started");
     tracker::record_best_effort(
         &ctx.tracker,
         tracker::step(
@@ -89,7 +89,7 @@ async fn process(ctx: &Arc<Ctx>, job: ExtractionRow) {
             &id,
             "rules.start",
             StepStatus::Started,
-            "Extracción de reglas empezada",
+            "Rules extraction started",
         ),
     )
     .await;
@@ -98,10 +98,10 @@ async fn process(ctx: &Arc<Ctx>, job: ExtractionRow) {
     let result = tokio::select! {
         r = execute(ctx, &job) => r,
         () = stopped(ctx, job.id) => {
-            tracing::info!(extraction = %id, "extracción de reglas parada");
+            tracing::info!(extraction = %id, "rules extraction stopped");
             tracker::record_best_effort(
                 &ctx.tracker,
-                tracker::step(&project, &id, "rules.finish", StepStatus::Failed, "Extracción de reglas parada por una persona"),
+                tracker::step(&project, &id, "rules.finish", StepStatus::Failed, "Rules extraction stopped by a person"),
             )
             .await;
             return;
@@ -110,7 +110,7 @@ async fn process(ctx: &Arc<Ctx>, job: ExtractionRow) {
     match result {
         Ok((commit, report, summary)) => {
             if let Err(e) = store::succeed(&ctx.pool, job.id, &commit, &report).await {
-                tracing::error!(error = %e, "no se pudo guardar el final de la extracción");
+                tracing::error!(error = %e, "could not save the end of the extraction");
             }
             let mut step = tracker::step(
                 &project,
@@ -127,16 +127,16 @@ async fn process(ctx: &Arc<Ctx>, job: ExtractionRow) {
                 JobError::Blocked(m) => ("blocked", StepStatus::Blocked, m),
                 JobError::Failed(e) => ("failed", StepStatus::Failed, format!("{e:#}")),
             };
-            tracing::warn!(extraction = %id, error = %message, status, "extracción de reglas sin terminar");
+            tracing::warn!(extraction = %id, error = %message, status, "rules extraction did not finish");
             if let Err(db) =
                 store::finish_with_error(&ctx.pool, job.id, status, &message, None).await
             {
-                tracing::error!(error = %db, "no se pudo guardar el fallo de la extracción");
+                tracing::error!(error = %db, "could not save the extraction failure");
             }
             let text = if status == "blocked" {
-                format!("Extracción de reglas bloqueada para revisión: {message}")
+                format!("Rules extraction blocked for review: {message}")
             } else {
-                format!("Extracción de reglas fallida: {message}")
+                format!("Rules extraction failed: {message}")
             };
             tracker::record_best_effort(
                 &ctx.tracker,
@@ -154,7 +154,7 @@ async fn stopped(ctx: &Arc<Ctx>, id: Uuid) {
         match store::status(&ctx.pool, id).await {
             Ok(Some(s)) if s == "running" => {}
             Ok(_) => return,
-            Err(e) => tracing::warn!(error = %e, "no se pudo leer el estado de la extracción"),
+            Err(e) => tracing::warn!(error = %e, "could not read the extraction status"),
         }
     }
 }
@@ -166,7 +166,7 @@ fn kind_of(k: i32) -> anyhow::Result<Kind> {
         Ok(ModuleKind::Frontend) => Kind::Frontend,
         Ok(ModuleKind::Api) => Kind::Api,
         Ok(ModuleKind::Service) => Kind::Service,
-        _ => anyhow::bail!("el módulo no tiene tipo"),
+        _ => anyhow::bail!("the module has no type"),
     })
 }
 
@@ -249,7 +249,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
             module_id: job.module_id.to_string(),
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudo leer el módulo: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not read the module: {}", s.message()))?
         .into_inner();
     let kind = kind_of(module.kind)?;
     // Un módulo migrado parte de los hechos de su legacy (y su plan los
@@ -259,20 +259,20 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
         let analysis_id: Uuid = module
             .analysis_id
             .parse()
-            .context("analysis_id del módulo no válido")?;
+            .context("invalid module analysis_id")?;
         crate::store::facts_by_source(&ctx.pool, analysis_id, &module.source_path)
             .await
-            .context("no se pudieron leer los hechos")?
+            .context("could not read the facts")?
             .with_context(|| {
                 format!(
-                    "no hay hechos de {}/: vuelve a analizar la importación (los análisis anteriores a los hechos no los guardaron)",
+                    "there are no facts for {}/: analyze the import again (analyses from before facts existed did not save them)",
                     module.source_path
                 )
             })?
     } else {
         if myfactory_rules::plan::is_blank(&module.plan_markdown) {
             return Err(anyhow::anyhow!(
-                "el módulo {} no tiene plan: escríbelo y sus reglas saldrán de él",
+                "module {} has no plan: write it and its rules will come from it",
                 module.name
             )
             .into());
@@ -289,14 +289,14 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
             project_id: project.clone(),
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudieron leer los ajustes de IA: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not read the AI settings: {}", s.message()))?
         .into_inner();
     let effective = settings
         .effective
         .as_ref()
         .map(myfactory_rpc::json::struct_to_json)
         .unwrap_or_default();
-    let settings = LlmSettings::from_json(&effective).context("ajustes de IA no válidos")?;
+    let settings = LlmSettings::from_json(&effective).context("invalid AI settings")?;
     let mut caller = Caller::new(ctx.clone(), job.project_id, job.id, settings)?;
     caller.read_prefix = module.source_path.clone();
     caller.parallel = ctx.config.rules_parallel_chunks;
@@ -317,7 +317,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
                 .collect(),
         ),
         Err(e) => {
-            tracing::warn!(error = %e, "no se pudo leer el historial de extracciones: sin estimación");
+            tracing::warn!(error = %e, "could not read the extractions history: no estimate");
             progress::History::default()
         }
     };
@@ -411,7 +411,7 @@ async fn execute(ctx: &Arc<Ctx>, job: &ExtractionRow) -> Result<(String, Value, 
     }
     let c = &outcome.report["counts"];
     let summary = format!(
-        "Reglas de {}: {} términos, {} operaciones, {} reglas y {} decisiones; {} para revisar; cobertura {}%",
+        "Rules of {}: {} terms, {} operations, {} rules and {} decisions; {} to review; coverage {}%",
         module.name,
         c["terms"],
         c["operations"],
@@ -529,7 +529,7 @@ async fn write_rules(
                 ttl_seconds: ctx.config.worktree_ttl_seconds,
             })
             .await
-            .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
+            .map_err(|s| anyhow::anyhow!("could not request the worktree: {}", s.message()))?
             .into_inner();
         let written = async {
             let dir = Path::new(&wt.path).join(module).join("rules");
@@ -550,7 +550,7 @@ async fn write_rules(
             anyhow::Ok(())
         }
         .await
-        .with_context(|| format!("no se pudieron escribir {module}/rules/"));
+        .with_context(|| format!("could not write {module}/rules/"));
         let integrated = match written {
             Ok(()) => ctx
                 .memory
@@ -558,13 +558,13 @@ async fn write_rules(
                 .clone()
                 .integrate(IntegrateRequest {
                     worktree_id: wt.id.clone(),
-                    commit_message: format!("rules: reglas de {module} extraídas de {source}"),
+                    commit_message: format!("rules: {module} rules extracted from {source}"),
                     job_id: job.id.to_string(),
                 })
                 .await
                 .map(|r| r.into_inner().result)
                 .map_err(|s| {
-                    anyhow::anyhow!("no se pudieron integrar las reglas: {}", s.message())
+                    anyhow::anyhow!("could not integrate the rules: {}", s.message())
                 }),
             Err(e) => Err(e),
         };
@@ -577,17 +577,17 @@ async fn write_rules(
             })
             .await
         {
-            tracing::warn!(error = %e.message(), "no se pudo devolver el worktree");
+            tracing::warn!(error = %e.message(), "could not release the worktree");
         }
         match integrated? {
             Some(integrate_response::Result::Success(s)) => return Ok(s.commit),
             Some(integrate_response::Result::Conflict(c)) => {
-                tracing::warn!(paths = ?c.conflicting_paths, "conflicto al integrar las reglas: se reintenta");
+                tracing::warn!(paths = ?c.conflicting_paths, "conflict while integrating the rules: retrying");
             }
-            None => anyhow::bail!("respuesta de integración vacía"),
+            None => anyhow::bail!("empty integration response"),
         }
     }
-    anyhow::bail!("las reglas dan conflicto con main dos veces seguidas")
+    anyhow::bail!("the rules conflict with main twice in a row")
 }
 
 /// Errores que pueden venir del esquema de respuesta (no de la cuota, la
@@ -640,7 +640,7 @@ impl Caller {
                         extraction = %self.extraction_id,
                         error = %e,
                         wait_secs = wait.as_secs(),
-                        "la llamada al modelo falló: se repite"
+                        "the model call failed: retrying"
                     );
                     tokio::time::sleep(*wait).await;
                 }
@@ -685,7 +685,7 @@ impl agent::Ask for Caller {
                     extraction = %self.extraction_id,
                     error = %e,
                     structured,
-                    "la pregunta con esquema de respuesta falló: se repite sin él"
+                    "the request with a response schema failed: retrying without it"
                 );
                 req.json_schema = None;
                 self.call_retrying(req).await?
@@ -694,8 +694,8 @@ impl agent::Ask for Caller {
         };
         match r.stop_reason {
             StopReason::Refusal { category } => Err(CallError::Limit(format!(
-                "el modelo rechazó extraer las reglas ({})",
-                category.unwrap_or_else(|| "sin categoría".into())
+                "the model refused to extract the rules ({})",
+                category.unwrap_or_else(|| "no category".into())
             ))),
             StopReason::MaxTokens => Err(CallError::TooLong),
             _ => Ok(r.text()),

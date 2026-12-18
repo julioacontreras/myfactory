@@ -113,7 +113,7 @@ pub fn plan_items(
                     .is_file()
             })
             .collect();
-        let description = "Migración con los datos reales del legacy";
+        let description = "Migration with the real legacy data";
         let db = match found.as_slice() {
             [] => continue,
             [db] => (*db).clone(),
@@ -124,7 +124,7 @@ pub fn plan_items(
                     "restore",
                     description,
                     format!(
-                        "tiene migración desde varias bases de datos ({}): aún no se valida",
+                        "has migration from several databases ({}): not validated yet",
                         names.join(", ")
                     ),
                 ));
@@ -138,7 +138,7 @@ pub fn plan_items(
                 "restore",
                 description,
                 format!(
-                    "{db} no tiene copia con datos: súbela como .dump de pg_dump (-Fc o -Ft) con datos"
+                    "{db} has no copy with data: upload it as a pg_dump .dump (-Fc or -Ft) with data"
                 ),
             ));
             continue;
@@ -152,7 +152,7 @@ pub fn plan_items(
                 m,
                 "restore",
                 description,
-                "no tiene base de datos en su compose (DATABASE_URL)".into(),
+                "has no database in its compose (DATABASE_URL)".into(),
             ));
             continue;
         };
@@ -208,14 +208,14 @@ pub fn restore_case(item: &Item) -> CaseOut {
         "restore",
         "restore",
         format!(
-            "Cargar la copia con datos de {} en la base de datos de {}",
+            "Load the copy with data of {} into the database of {}",
             item.database, item.module
         ),
         format!(
             "pg_restore --no-owner --no-privileges databases/{}",
             item.database
         ),
-        "las tablas del legacy en los esquemas legacy*",
+        "the legacy tables in the legacy* schemas",
     )
 }
 
@@ -224,9 +224,9 @@ pub fn migration_case(item: &Item) -> CaseOut {
         item,
         "migration",
         "migration",
-        format!("Migrar los datos de {} a {}", item.database, item.module),
+        format!("Migrate the data of {} to {}", item.database, item.module),
         format!("databases/{}/migration/{}.sql", item.database, item.module),
-        "sin errores",
+        "no errors",
     )
 }
 
@@ -242,7 +242,7 @@ async fn connect(url: &str) -> Result<sqlx::PgConnection, String> {
     use sqlx::Connection;
     sqlx::PgConnection::connect(url)
         .await
-        .map_err(|e| format!("no se pudo conectar a la base de datos del módulo: {e}"))
+        .map_err(|e| format!("could not connect to the module database: {e}"))
 }
 
 async fn restore_one(item: &Item, timeout: Duration) -> CaseOut {
@@ -257,8 +257,8 @@ async fn restore_one(item: &Item, timeout: Duration) -> CaseOut {
             .arg(&item.dump)
             .kill_on_drop(true);
         let output = match tokio::time::timeout(timeout, cmd.output()).await {
-            Err(_) => return Err(format!("pg_restore tardó más de {} s", timeout.as_secs())),
-            Ok(Err(e)) => return Err(format!("no se pudo ejecutar pg_restore: {e}")),
+            Err(_) => return Err(format!("pg_restore took more than {} s", timeout.as_secs())),
+            Ok(Err(e)) => return Err(format!("could not run pg_restore: {e}")),
             Ok(Ok(o)) => o,
         };
         // Con avisos (una versión de PostgreSQL más nueva, extensiones...)
@@ -289,7 +289,7 @@ async fn restore_one(item: &Item, timeout: Duration) -> CaseOut {
     out.ms = start.elapsed().as_millis() as i64;
     match result {
         Ok((0, warnings)) => {
-            out.actual = format!("la copia no dejó ninguna tabla. {warnings}")
+            out.actual = format!("the copy left no tables. {warnings}")
                 .trim()
                 .to_owned();
         }
@@ -298,7 +298,7 @@ async fn restore_one(item: &Item, timeout: Duration) -> CaseOut {
             out.actual = if warnings.is_empty() {
                 format!("{n} tablas")
             } else {
-                format!("{n} tablas; avisos de pg_restore: {warnings}")
+                format!("{n} tables; pg_restore warnings: {warnings}")
             };
         }
         Err(e) => out.actual = e,
@@ -323,7 +323,7 @@ async fn migrate_one(item: &Item) -> Vec<CaseOut> {
     let start = Instant::now();
     let result = async {
         let sql = std::fs::read_to_string(&item.migration)
-            .map_err(|e| format!("no se pudo leer la migración: {e}"))?;
+            .map_err(|e| format!("could not read the migration: {e}"))?;
         let mut conn = connect(&item.url).await?;
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
             .execute(&mut conn)
@@ -342,7 +342,7 @@ async fn migrate_one(item: &Item) -> Vec<CaseOut> {
         {
             Ok(c) => c.checks,
             Err(e) => {
-                mig.actual = format!("checks.json no se pudo leer: {e}");
+                mig.actual = format!("checks.json could not be read: {e}");
                 Vec::new()
             }
         }
@@ -352,7 +352,7 @@ async fn migrate_one(item: &Item) -> Vec<CaseOut> {
         Ok(conn) => {
             mig.passed = true;
             if mig.actual.is_empty() {
-                mig.actual = "sin errores".into();
+                mig.actual = "no errors".into();
             }
             Some(conn)
         }
@@ -367,13 +367,13 @@ async fn migrate_one(item: &Item) -> Vec<CaseOut> {
             item,
             "rows",
             &c.term,
-            format!("Las filas de {} llegan todas a {}", c.legacy_table, c.term),
+            format!("All rows of {} reach {}", c.legacy_table, c.term),
             c.query.clone(),
-            "las mismas filas en el legacy y en el servicio",
+            "the same rows in the legacy and in the service",
         );
         let Some(conn) = conn.as_mut() else {
             co.skipped = true;
-            co.actual = "la migración falló".into();
+            co.actual = "the migration failed".into();
             out.push(co);
             continue;
         };
@@ -466,7 +466,7 @@ mod tests {
         assert!(items.is_empty());
         assert_eq!(skips.len(), 2);
         assert!(
-            skips[0].actual.contains("no tiene copia con datos"),
+            skips[0].actual.contains("has no copy with data"),
             "{:?}",
             skips[0]
         );
@@ -497,7 +497,7 @@ mod tests {
         assert!(
             skips[0]
                 .actual
-                .contains("varias bases de datos (otra, tienda)")
+                .contains("several databases (otra, tienda)")
         );
     }
 

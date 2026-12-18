@@ -87,7 +87,7 @@ impl RuleSet {
                     other,
                     "",
                     format!(
-                        "fichero desconocido en rules/: solo se admiten {}",
+                        "unknown file in rules/: only {} are allowed",
                         FILES.join(", ")
                     ),
                 )),
@@ -213,7 +213,7 @@ fn parse_file<T: DeserializeOwned>(
                 name,
                 "",
                 format!(
-                    "no se puede leer (línea {}, columna {}): {e}",
+                    "cannot be read (line {}, column {}): {e}",
                     e.line(),
                     e.column()
                 ),

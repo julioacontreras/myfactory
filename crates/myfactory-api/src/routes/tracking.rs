@@ -123,14 +123,14 @@ async fn events(s: AppState, project_id: String, after_id: i64) -> ApiResult<Res
 
 /// Progreso en vivo de todos los proyectos (eventos `step`).
 #[utoipa::path(get, path = "/api/events", tag = TAG,
-    responses((status = 200, content_type = "text/event-stream", description = "Eventos step")))]
+    responses((status = 200, content_type = "text/event-stream", description = "Step events")))]
 pub async fn all_events(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     events(s, String::new(), last_event_id(&headers)).await
 }
 
 /// Progreso en vivo de un proyecto (eventos `step`).
 #[utoipa::path(get, path = "/api/projects/{project_id}/events", tag = TAG,
-    responses((status = 200, content_type = "text/event-stream", description = "Eventos step")))]
+    responses((status = 200, content_type = "text/event-stream", description = "Step events")))]
 pub async fn project_events(
     State(s): State<AppState>,
     Path(project_id): Path<String>,

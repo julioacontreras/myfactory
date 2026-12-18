@@ -34,9 +34,9 @@ async fn main() -> anyhow::Result<()> {
     }
     myfactory_rpc::init_tracing();
 
-    let database_url = std::env::var("DATABASE_URL").context("falta DATABASE_URL")?;
+    let database_url = std::env::var("DATABASE_URL").context("missing DATABASE_URL")?;
     let tcp: Option<std::net::SocketAddr> = match std::env::var("GRPC_LISTEN") {
-        Ok(v) if !v.trim().is_empty() => Some(v.trim().parse().context("GRPC_LISTEN no válida")?),
+        Ok(v) if !v.trim().is_empty() => Some(v.trim().parse().context("invalid GRPC_LISTEN")?),
         _ => None,
     };
     let socket_dir = std::env::var("SOCKET_DIR").unwrap_or_else(|_| "/run/myfactory".into());
@@ -45,11 +45,11 @@ async fn main() -> anyhow::Result<()> {
         .max_connections(5)
         .connect(&database_url)
         .await
-        .context("no se pudo conectar a Postgres")?;
+        .context("could not connect to Postgres")?;
     myfactory_logs::MIGRATOR
         .run(&pool)
         .await
-        .context("fallaron las migraciones")?;
+        .context("migrations failed")?;
     // En el servidor del proyecto no hay myfactory-ship: los módulos le envían.
     let ship = if tcp.is_some() {
         None
@@ -77,15 +77,15 @@ async fn main() -> anyhow::Result<()> {
 /// `export`: sin logs de tracing en stdout (stdout son las líneas).
 async fn export(args: &[String]) -> anyhow::Result<()> {
     let a = myfactory_logs::export::parse_args(args)?;
-    let database_url = std::env::var("DATABASE_URL").context("falta DATABASE_URL")?;
+    let database_url = std::env::var("DATABASE_URL").context("missing DATABASE_URL")?;
     let pool = PgPoolOptions::new()
         .max_connections(1)
         .connect(&database_url)
         .await
-        .context("no se pudo conectar a Postgres")?;
+        .context("could not connect to Postgres")?;
     let store = myfactory_logs::store::Store::new(pool);
     if !myfactory_logs::export::run(&store, &a).await? {
-        eprintln!("el módulo no ha enviado logs");
+        eprintln!("the module has not sent logs");
         std::process::exit(myfactory_logs::export::NEVER_SENT);
     }
     Ok(())

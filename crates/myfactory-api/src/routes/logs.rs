@@ -111,7 +111,7 @@ pub struct TailQuery {
 
 /// Líneas nuevas en vivo (eventos `log`).
 #[utoipa::path(get, path = "/api/projects/{project_id}/logs/events", tag = TAG, params(TailQuery),
-    responses((status = 200, content_type = "text/event-stream", description = "Eventos log")))]
+    responses((status = 200, content_type = "text/event-stream", description = "Log events")))]
 pub async fn log_events(
     State(s): State<AppState>,
     Path(project_id): Path<String>,

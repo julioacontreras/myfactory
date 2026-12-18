@@ -53,7 +53,7 @@ impl TrackingService for Tracking {
         if let Some(parent) = new.parent_step_id
             && !self.store.exists(parent).await.map_err(db_error)?
         {
-            return Err(Status::invalid_argument("parent_step_id no existe"));
+            return Err(Status::invalid_argument("parent_step_id does not exist"));
         }
         let step = self.store.insert(&new).await.map_err(db_error)?;
         // Sin suscriptores, send devuelve error: no es un fallo.
@@ -100,7 +100,7 @@ impl TrackingService for Tracking {
     ) -> Result<Response<LlmUsageSummary>, Status> {
         let req = request.into_inner();
         let project_id = parse_optional_uuid(&req.project_id, "project_id")?
-            .ok_or_else(|| Status::invalid_argument("project_id es obligatorio"))?;
+            .ok_or_else(|| Status::invalid_argument("project_id is required"))?;
         let rows = self.store.llm_usage(project_id).await.map_err(db_error)?;
         Ok(Response::new(LlmUsageSummary {
             project_id: req.project_id,
@@ -167,7 +167,7 @@ impl TrackingService for Tracking {
                     }
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
                         // El suscriptor se quedó atrás: se pone al día desde Postgres.
-                        tracing::warn!(skipped, "suscriptor retrasado; recuperando de Postgres");
+                        tracing::warn!(skipped, "subscriber lagging; catching up from Postgres");
                         loop {
                             let batch = store.after(project_id, last_id, REPLAY_BATCH).await.map_err(db_error)?;
                             let done = (batch.len() as i64) < REPLAY_BATCH;
@@ -189,17 +189,17 @@ impl TrackingService for Tracking {
 /// Valida la petición y la convierte en un paso nuevo.
 fn validate(req: &RecordStepRequest) -> Result<NewStep, Status> {
     if req.service.trim().is_empty() {
-        return Err(Status::invalid_argument("service es obligatorio"));
+        return Err(Status::invalid_argument("service is required"));
     }
     if req.action.trim().is_empty() {
-        return Err(Status::invalid_argument("action es obligatorio"));
+        return Err(Status::invalid_argument("action is required"));
     }
     let status = StepStatus::try_from(req.status)
         .ok()
         .filter(|s| *s != StepStatus::Unspecified)
-        .ok_or_else(|| Status::invalid_argument("status no válido"))?;
+        .ok_or_else(|| Status::invalid_argument("invalid status"))?;
     if req.parent_step_id < 0 {
-        return Err(Status::invalid_argument("parent_step_id no válido"));
+        return Err(Status::invalid_argument("invalid parent_step_id"));
     }
     let details = req
         .details
@@ -227,7 +227,7 @@ fn parse_optional_uuid(value: &str, field: &str) -> Result<Option<Uuid>, Status>
     }
     Uuid::parse_str(value)
         .map(Some)
-        .map_err(|_| Status::invalid_argument(format!("{field} no es un UUID válido")))
+        .map_err(|_| Status::invalid_argument(format!("{field} is not a valid UUID")))
 }
 
 fn non_empty(s: String) -> Option<String> {
@@ -235,6 +235,6 @@ fn non_empty(s: String) -> Option<String> {
 }
 
 fn db_error(e: sqlx::Error) -> Status {
-    tracing::error!(error = %e, "error de Postgres");
-    Status::internal("error de base de datos")
+    tracing::error!(error = %e, "Postgres error");
+    Status::internal("database error")
 }

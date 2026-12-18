@@ -39,8 +39,8 @@ impl From<Error> for Status {
             Error::FailedPrecondition(m) => Status::failed_precondition(m),
             Error::Unavailable(m) => Status::unavailable(m),
             Error::Database(e) => {
-                tracing::error!(error = %e, "error de Postgres");
-                Status::internal("error de base de datos")
+                tracing::error!(error = %e, "Postgres error");
+                Status::internal("database error")
             }
             Error::Internal(e) => {
                 tracing::error!(error = format!("{e:#}"), "error interno");
@@ -52,5 +52,5 @@ impl From<Error> for Status {
 
 /// Convierte un texto en UUID o devuelve InvalidArgument.
 pub fn parse_uuid(value: &str, field: &str) -> Result<uuid::Uuid> {
-    uuid::Uuid::parse_str(value).map_err(|_| invalid(format!("{field} no es un UUID válido")))
+    uuid::Uuid::parse_str(value).map_err(|_| invalid(format!("{field} is not a valid UUID")))
 }

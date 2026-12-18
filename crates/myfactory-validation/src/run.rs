@@ -140,7 +140,7 @@ pub fn proto_deps(dir: &Path) -> Vec<String> {
     let Ok(build) = std::fs::read_to_string(dir.join("build.rs")) else {
         return Vec::new();
     };
-    let re = Regex::new(r"\.\./([a-z][a-z0-9-]*)/proto\b").expect("regex válida");
+    let re = Regex::new(r"\.\./([a-z][a-z0-9-]*)/proto\b").expect("valid regex");
     let mut deps: Vec<String> = re
         .captures_iter(&build)
         .map(|c| c[1].to_owned())
@@ -166,26 +166,26 @@ pub fn grpc_addr_var(module: &str) -> String {
 pub fn prepare(scratch: &Path, id: &str, name: &str, kind_is_api: bool) -> Result<Module, String> {
     let dir = scratch.join(name);
     let cargo = std::fs::read_to_string(dir.join("Cargo.toml"))
-        .map_err(|_| "no tiene Cargo.toml: solo se validan módulos Rust".to_owned())?;
-    let bin = binary_name(&cargo).ok_or("Cargo.toml sin nombre de paquete")?;
+        .map_err(|_| "has no Cargo.toml: only Rust modules are validated".to_owned())?;
+    let bin = binary_name(&cargo).ok_or("Cargo.toml without a package name")?;
     let rules = dir.join("rules");
     if !rules.is_dir() {
-        return Err("no tiene reglas (rules/): no hay casos que probar".into());
+        return Err("has no rules (rules/): there are no cases to test".into());
     }
     let (set, issues) = myfactory_rules::RuleSet::load_dir(&rules)
-        .map_err(|e| format!("no se pudieron leer sus reglas: {e}"))?;
+        .map_err(|e| format!("could not read its rules: {e}"))?;
     if let Some(e) = issues
         .iter()
         .find(|i| i.severity == myfactory_rules::Severity::Error)
     {
-        return Err(format!("sus reglas tienen errores: {e}"));
+        return Err(format!("its rules have errors: {e}"));
     }
     // Una api solo tiene los endpoints elegidos en el paso Plan: los demás ni
     // se generan ni se prueban (el mismo filtro que usa el generador).
     let set = if kind_is_api { set.selected() } else { set };
     let ir = myfactory_ir::lower(name, &set).map_err(|is| {
         format!(
-            "sus reglas tienen problemas de tipos: {}",
+            "its rules have type problems: {}",
             is.iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
@@ -312,7 +312,7 @@ impl Runner {
                     Ok((0, _)) => {
                         let _ = std::fs::write(&marker, &hash);
                     }
-                    Ok((_, o)) => return (false, format!("cargo fetch falló:\n{}", tail(&o))),
+                    Ok((_, o)) => return (false, format!("cargo fetch failed:\n{}", tail(&o))),
                     Err(e) => return (false, format!("sandbox: {e:#}")),
                 }
             }
@@ -331,7 +331,7 @@ impl Runner {
                 Some(b) if !is_executable(b) => (
                     false,
                     format!(
-                        "cargo build terminó, pero {binary} no es un ejecutable de Linux\n{}",
+                        "cargo build finished, but {binary} is not a Linux executable\n{}",
                         tail(&o)
                     ),
                 ),
@@ -408,7 +408,7 @@ impl Runner {
         let (code, output) = self.docker.run(spec, self.sandbox.probe_timeout).await?;
         let results = std::fs::read_to_string(dir.join(&out_file)).map_err(|_| {
             anyhow::anyhow!(
-                "la sonda no dejó resultados (salida {code}): {}",
+                "the probe left no results (exit {code}): {}",
                 tail(&output)
             )
         })?;
@@ -466,7 +466,7 @@ impl Runner {
         if let Some(c) = &self.logs {
             for b in batches {
                 if let Err(e) = c.clone().ingest(IngestRequest { batches: vec![b] }).await {
-                    tracing::warn!(error = %e.message(), "no se pudieron enviar los logs a myfactory-logs");
+                    tracing::warn!(error = %e.message(), "could not send the logs to myfactory-logs");
                     break;
                 }
             }
@@ -502,7 +502,7 @@ impl Runner {
                 })
                 .await
             {
-                tracing::warn!(error = %e.message(), "no se pudieron enviar los logs a myfactory-logs");
+                tracing::warn!(error = %e.message(), "could not send the logs to myfactory-logs");
                 return;
             }
         }
@@ -624,7 +624,7 @@ impl Runner {
                 for c in &cases {
                     out.cases.push(CaseOut {
                         skipped: true,
-                        actual: format!("el stack no arrancó: {p}"),
+                        actual: format!("the stack did not start: {p}"),
                         phase: PHASE.into(),
                         ..case_out(c, &probe::Outcome::default())
                     });
@@ -652,7 +652,7 @@ impl Runner {
                         for c in &cases {
                             out.cases.push(CaseOut {
                                 skipped: true,
-                                actual: format!("la sonda falló: {e:#}"),
+                                actual: format!("the probe failed: {e:#}"),
                                 phase: PHASE.into(),
                                 ..case_out(c, &probe::Outcome::default())
                             });
@@ -703,7 +703,7 @@ impl Runner {
                 .docker
                 .start(&container_name(ctx.id, &s.name, phase), spec)
                 .await
-                .map_err(|e| format!("{} ({}) no arrancó: {e:#}", s.name, s.image))?;
+                .map_err(|e| format!("{} ({}) did not start: {e:#}", s.name, s.image))?;
             running.insert(s.name.clone(), cid);
             if let Some(p) = s.port {
                 addrs.push(format!("{}:{p}", s.name));
@@ -728,7 +728,7 @@ impl Runner {
                 .docker
                 .start(&container_name(ctx.id, &s.name, phase), spec)
                 .await
-                .map_err(|e| format!("{} no arrancó: {e:#}", s.name))?;
+                .map_err(|e| format!("{} did not start: {e:#}", s.name))?;
             running.insert(s.name.clone(), cid);
             if let Some(p) = s.port {
                 self.wait_for(ctx, &[format!("{}:{p}", s.name)]).await?;
@@ -778,7 +778,7 @@ impl Runner {
                     }
                     targets.push(t);
                 }
-                Err(e) => tracing::warn!(module = %m.name, error = %e, "no arrancó"),
+                Err(e) => tracing::warn!(module = %m.name, error = %e, "did not start"),
             }
         }
         targets
@@ -894,7 +894,7 @@ impl Runner {
             .await?;
         let results = std::fs::read_to_string(dir.join(&out_file)).map_err(|_| {
             anyhow::anyhow!(
-                "la sonda no dejó resultados (salida {code}): {}",
+                "the probe left no results (exit {code}): {}",
                 tail(&output)
             )
         })?;
@@ -952,7 +952,7 @@ impl Runner {
 
         // 1. Las bases de datos, y en ellas la copia (antes que los módulos).
         if let Err(p) = self.start_backing(ctx, &st, PHASE, &mut running).await {
-            skip_all(out, &items, &format!("el stack no arrancó: {p}"));
+            skip_all(out, &items, &format!("the stack did not start: {p}"));
             self.finish_stack(ctx, built, &st, &running, since, PHASE)
                 .await;
             return Ok(());
@@ -973,7 +973,7 @@ impl Runner {
         {
             Ok(r) => r,
             Err(e) => {
-                skip_all(out, &items, &format!("la sonda falló: {e:#}"));
+                skip_all(out, &items, &format!("the probe failed: {e:#}"));
                 self.finish_stack(ctx, built, &st, &running, since, PHASE)
                     .await;
                 return Ok(());
@@ -1001,7 +1001,7 @@ impl Runner {
             let plan = legacy::Plan { items: ok.clone() };
             let ready = self.wait_for(ctx, &addrs).await;
             let migrated = match ready {
-                Err(e) => Err(anyhow::anyhow!("los módulos no arrancaron: {e}")),
+                Err(e) => Err(anyhow::anyhow!("the modules did not start: {e}")),
                 Ok(()) => {
                     self.legacy_probe(ctx, "legacy-migrate", &plan, Vec::new(), timeout)
                         .await
@@ -1065,7 +1065,7 @@ impl Runner {
                     for c in &cases {
                         out.cases.push(CaseOut {
                             skipped: true,
-                            actual: format!("la sonda falló: {e:#}"),
+                            actual: format!("the probe failed: {e:#}"),
                             phase: PHASE.into(),
                             ..case_out(c, &probe::Outcome::default())
                         });
@@ -1120,7 +1120,7 @@ impl Runner {
                 }
                 Err(e) => {
                     if let Some(mo) = out.modules.iter_mut().find(|x| x.module == m.name) {
-                        mo.start_output = format!("no arrancó: {e:#}");
+                        mo.start_output = format!("did not start: {e:#}");
                     }
                 }
             }
@@ -1156,7 +1156,7 @@ impl Runner {
                 for c in &cases {
                     out.cases.push(CaseOut {
                         skipped: true,
-                        actual: format!("la sonda falló: {e:#}"),
+                        actual: format!("the probe failed: {e:#}"),
                         phase: phase.to_owned(),
                         ..case_out(c, &probe::Outcome::default())
                     });
@@ -1174,7 +1174,7 @@ impl Runner {
                     c.module == mo.module
                         && c.phase == phase
                         && c.skipped
-                        && c.actual.contains("no escucha")
+                        && c.actual.contains("is not listening")
                 });
                 mo.started = running.contains_key(&mo.module) && !unready;
                 if !mo.started && mo.start_output.is_empty() {
@@ -1283,8 +1283,8 @@ fn stack_missing_case(subject: &str, phase: &str, reason: &str) -> CaseOut {
         module: subject.to_owned(),
         phase: phase.to_owned(),
         kind: "deploy_files".into(),
-        description: format!("Arrancar {subject} como en el compose de Ship"),
-        expected: "los ficheros de despliegue de Ship (compose.yaml)".into(),
+        description: format!("Start {subject} as in the Ship compose"),
+        expected: "the Ship deployment files (compose.yaml)".into(),
         actual: reason.to_owned(),
         skipped: true,
         ..Default::default()
@@ -1336,7 +1336,7 @@ pub async fn phases(
     runner.docker.create_internal_network(ctx.network).await?;
     let result = async {
         // 1. Cada uno solo.
-        progress.stage("isolated", "Cada módulo por separado").await;
+        progress.stage("isolated", "Each module on its own").await;
         let cases: Vec<Case> = built.iter().flat_map(|m| m.cases.clone()).collect();
         runner
             .phase(ctx, "isolated", &built, &|_| Vec::new(), &[], cases, out)
@@ -1380,7 +1380,7 @@ pub async fn phases(
             }
         };
         progress
-            .stage("connected", "Las api con sus servicios internos")
+            .stage("connected", "The api modules with their internal services")
             .await;
         let mut all: Vec<&Module> = services.clone();
         all.extend(apis.iter().copied());
@@ -1403,7 +1403,7 @@ pub async fn phases(
             return Ok(());
         }
         progress
-            .stage("service_down", "Las api con sus servicios internos parados")
+            .stage("service_down", "The api modules with their internal services stopped")
             .await;
         let stopped: Vec<String> = services.iter().map(|s| s.name.clone()).collect();
         runner
@@ -1419,7 +1419,7 @@ pub async fn phases(
             progress
                 .stage(
                     "stack",
-                    "Con sus bases de datos, como en el compose de Ship",
+                    "With their databases, as in the Ship compose",
                 )
                 .await;
             let r = runner.stack_phase(ctx, &built, out).await;
@@ -1432,7 +1432,7 @@ pub async fn phases(
     let result = match result {
         Ok(()) if !progress.cancelled().await => {
             progress
-                .stage("legacy", "Con los datos reales del legacy")
+                .stage("legacy", "With the real legacy data")
                 .await;
             let r = runner.legacy_phase(ctx, &built, out).await;
             progress.partial(out).await;
@@ -1563,7 +1563,7 @@ mod tests {
         let c = stack_missing_case(
             "pedidos",
             "stack",
-            "genera los ficheros de despliegue en Ship",
+            "generate the deployment files in Ship",
         );
         assert!(c.skipped && !c.passed);
         assert_eq!(c.module, "pedidos");

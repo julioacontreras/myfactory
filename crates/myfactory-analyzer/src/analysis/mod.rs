@@ -168,7 +168,7 @@ fn parse_all(files: &[SourceFile]) -> Vec<Option<Code>> {
             .collect();
         handles
             .into_iter()
-            .flat_map(|h| h.join().expect("el hilo de análisis no falla"))
+            .flat_map(|h| h.join().expect("the analysis thread does not fail"))
             .collect()
     });
     let mut code = vec![None; files.len()];
@@ -181,9 +181,9 @@ fn parse_all(files: &[SourceFile]) -> Vec<Option<Code>> {
 /// Lee `root` y analiza sus ficheros con tree-sitter. `progress` recibe un
 /// texto al empezar cada etapa.
 pub fn scan(root: &Path, mut progress: impl FnMut(&str)) -> std::io::Result<Scan> {
-    progress("Leyendo ficheros");
+    progress("Reading files");
     let files = files::walk(root)?;
-    progress("Símbolos e imports (tree-sitter)");
+    progress("Symbols and imports (tree-sitter)");
     let code = parse_all(&files);
     Ok(Scan { files, code })
 }
@@ -395,7 +395,7 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
     most_imported.sort_by(|a, b| b.imported_by.cmp(&a.imported_by).then(a.file.cmp(&b.file)));
     most_imported.truncate(15);
 
-    progress("Módulos y arquitectura");
+    progress("Modules and architecture");
     let mods = modules::analyze(files, &all_endpoints);
     let code_files: Vec<domains::FileInput> = files
         .iter()
@@ -412,7 +412,7 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
         .collect();
     let domains = domains::analyze(&mods.modules, &code_files, &all_facts);
 
-    progress("Código duplicado");
+    progress("Duplicated code");
     let duplication = duplicates::find(
         files
             .iter()
@@ -420,7 +420,7 @@ pub fn build(scan: &Scan, mut progress: impl FnMut(&str)) -> Output {
             .filter_map(|f| Some((f.path.as_str(), f.text.as_deref()?))),
     );
 
-    progress("Accesibilidad");
+    progress("Accessibility");
     let accessibility = a11y::summarize(
         files
             .iter()

@@ -48,7 +48,7 @@ pub struct MemoryTracker {
 impl Tracker for MemoryTracker {
     async fn record(&self, step: RecordStepRequest) -> anyhow::Result<()> {
         if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
-            anyhow::bail!("myfactory-tracking no disponible (simulado)");
+            anyhow::bail!("myfactory-tracking unavailable (simulated)");
         }
         self.steps.lock().unwrap().push(step);
         Ok(())
@@ -77,6 +77,6 @@ pub fn step(
 pub async fn record_best_effort(tracker: &Arc<dyn Tracker>, step: RecordStepRequest) {
     let action = step.action.clone();
     if let Err(e) = tracker.record(step).await {
-        tracing::warn!(error = %e, action, "no se pudo registrar el paso en myfactory-tracking");
+        tracing::warn!(error = %e, action, "could not record the step in myfactory-tracking");
     }
 }

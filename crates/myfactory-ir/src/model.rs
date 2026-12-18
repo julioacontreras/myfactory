@@ -51,7 +51,7 @@ impl IrType {
             IrType::Duration => "duration".into(),
             IrType::Enum(n) => format!("enum {n}"),
             IrType::Ref(t) => format!("ref {t}"),
-            IrType::List(t) => format!("lista de {}", t.describe()),
+            IrType::List(t) => format!("list of {}", t.describe()),
             IrType::Null => "null".into(),
         }
     }

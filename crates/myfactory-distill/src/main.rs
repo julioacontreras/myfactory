@@ -29,17 +29,17 @@ async fn main() -> anyhow::Result<()> {
     myfactory_rpc::uds::healthcheck_command("myfactory-distill").await;
     myfactory_rpc::init_tracing();
 
-    let database_url = env("DATABASE_URL").context("falta DATABASE_URL")?;
+    let database_url = env("DATABASE_URL").context("missing DATABASE_URL")?;
     let socket_dir = env("SOCKET_DIR").unwrap_or_else(|| "/run/myfactory".into());
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&database_url)
         .await
-        .context("no se pudo conectar a Postgres")?;
+        .context("could not connect to Postgres")?;
     myfactory_distill::MIGRATOR
         .run(&pool)
         .await
-        .context("fallaron las migraciones")?;
+        .context("migrations failed")?;
 
     let mut config = myfactory_distill::Config::default();
     if let Some(v) = env("MODELS_DIR") {

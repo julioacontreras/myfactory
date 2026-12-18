@@ -29,11 +29,11 @@ async fn main() -> anyhow::Result<()> {
     myfactory_rpc::init_tracing();
     let config = myfactory_api::Config::from_env()?;
     if config.age_public_key.is_none() {
-        tracing::warn!("sin AGE_PUBLIC_KEY: no se podrán guardar secretos");
+        tracing::warn!("no AGE_PUBLIC_KEY: secrets cannot be saved");
     }
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
-        .with_context(|| format!("no se pudo escuchar en {}", config.bind))?;
+        .with_context(|| format!("could not listen on {}", config.bind))?;
     let state = myfactory_api::AppState::new(config)?;
     myfactory_api::serve(listener, state, myfactory_rpc::uds::shutdown_signal()).await
 }
@@ -56,7 +56,7 @@ fn healthcheck() -> anyhow::Result<()> {
         Ok(())
     } else {
         anyhow::bail!(
-            "respuesta inesperada: {}",
+            "unexpected response: {}",
             response.lines().next().unwrap_or_default()
         )
     }

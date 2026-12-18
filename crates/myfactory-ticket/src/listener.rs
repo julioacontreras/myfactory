@@ -48,10 +48,10 @@ pub fn actions(step: &Step) -> Vec<NewAction> {
             action(
                 Kind::Comment,
                 if short.is_empty() {
-                    format!("MyFactory: tarea integrada en main.\n\n{}", step.message)
+                    format!("MyFactory: task integrated into main.\n\n{}", step.message)
                 } else {
                     format!(
-                        "MyFactory: tarea integrada en main (commit {short}).\n\n{}",
+                        "MyFactory: task integrated into main (commit {short}).\n\n{}",
                         step.message
                     )
                 },
@@ -61,23 +61,23 @@ pub fn actions(step: &Step) -> Vec<NewAction> {
         "task.blocked" => vec![action(
             Kind::Comment,
             format!(
-                "MyFactory: la tarea está bloqueada y espera revisión.\n\n{}",
+                "MyFactory: the task is blocked and awaits review.\n\n{}",
                 step.message
             ),
         )],
         "task.failed" => vec![action(
             Kind::Comment,
-            format!("MyFactory: la tarea falló.\n\n{}", step.message),
+            format!("MyFactory: the task failed.\n\n{}", step.message),
         )],
         "task.cancelled" => vec![action(
             Kind::Comment,
-            "MyFactory: la tarea se canceló.".to_owned(),
+            "MyFactory: the task was cancelled.".to_owned(),
         )],
         "task.retry" => vec![
             action(Kind::Transition, TODO.into()),
             action(
                 Kind::Comment,
-                format!("MyFactory: la tarea vuelve a la cola.\n\n{}", step.message),
+                format!("MyFactory: the task goes back to the queue.\n\n{}", step.message),
             ),
         ],
         _ => Vec::new(),
@@ -91,7 +91,7 @@ pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>
         let after = match store::cursor(&ctx.pool).await {
             Ok(c) => c,
             Err(e) => {
-                tracing::warn!(error = %e, "no se pudo leer el cursor");
+                tracing::warn!(error = %e, "could not read the cursor");
                 0
             }
         };
@@ -115,19 +115,19 @@ pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>
                         Some(Ok(step)) => {
                             if let Err(e) = handle(&ctx, &step).await {
                                 // Sin avanzar el cursor: se repetirá al reconectar.
-                                tracing::warn!(error = %e, step = step.id, "no se pudo guardar la acción");
+                                tracing::warn!(error = %e, step = step.id, "could not save the action");
                                 break;
                             }
                         }
                         Some(Err(s)) => {
-                            tracing::warn!(error = %s.message(), "se cortó la suscripción a myfactory-tracking");
+                            tracing::warn!(error = %s.message(), "the subscription to myfactory-tracking was cut");
                             break;
                         }
                         None => break,
                     }
                 }
             }
-            Err(s) => tracing::warn!(error = %s.message(), "myfactory-tracking no responde"),
+            Err(s) => tracing::warn!(error = %s.message(), "myfactory-tracking is not responding"),
         }
         tokio::select! {
             _ = tokio::time::sleep(ctx.config.reconnect_delay) => {}
@@ -189,10 +189,10 @@ mod tests {
         assert_eq!(integrated.len(), 2);
         assert!(integrated[0].1.contains("commit 01234567"));
         assert_eq!(integrated[1], ("transition".to_owned(), "done".to_owned()));
-        assert!(kinds("task.blocked")[0].1.contains("bloqueada"));
+        assert!(kinds("task.blocked")[0].1.contains("blocked"));
         let retry = kinds("task.retry");
         assert_eq!(retry[0], ("transition".to_owned(), "new".to_owned()));
-        assert!(retry[1].1.contains("vuelve a la cola") && retry[1].1.contains("detalle"));
+        assert!(retry[1].1.contains("back to the queue") && retry[1].1.contains("detalle"));
         assert!(kinds("llm.call").is_empty());
         assert!(kinds("task.review").is_empty());
 

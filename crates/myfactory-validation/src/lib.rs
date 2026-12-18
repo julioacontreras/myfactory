@@ -83,7 +83,7 @@ pub async fn serve(
     if interrupted > 0 {
         tracing::warn!(
             interrupted,
-            "validaciones interrumpidas por el reinicio: quedan con error"
+            "validations interrupted by the restart: marked as error"
         );
     }
     ctx.previews.fail_interrupted();
@@ -105,7 +105,7 @@ pub async fn serve(
         })
     };
     let incoming = myfactory_rpc::uds::bind(socket)?;
-    tracing::info!(socket = %socket.display(), "myfactory-validation escuchando");
+    tracing::info!(socket = %socket.display(), "myfactory-validation listening");
     let shutdown = async move {
         shutdown.await;
         let _ = stop_tx.send(true);
@@ -121,6 +121,6 @@ pub async fn serve(
     ctx.devdata.stop_all(&ctx.runner).await;
     let _ = worker.await;
     let _ = std::fs::remove_file(socket);
-    tracing::info!("myfactory-validation parado");
+    tracing::info!("myfactory-validation stopped");
     Ok(())
 }

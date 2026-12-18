@@ -307,7 +307,7 @@ impl StudentReviewRow {
 pub async fn await_review(pool: &PgPool, id: Uuid, review: &StudentReviewRow) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE tasks SET status = 'awaiting_review', \
-         status_reason = 'El Student pasó el verificador: espera tu revisión', \
+         status_reason = 'The Student passed the verifier: waiting for your review', \
          student_review = $2 WHERE id = $1",
     )
     .bind(id)
@@ -329,10 +329,10 @@ pub async fn decide_student(
     let (decision, reason) = if approve {
         (
             "approved",
-            "Student aprobado: se comprueba sobre main y se integra",
+            "Student approved: checking it on main and integrating",
         )
     } else {
-        ("rejected", "Student rechazado: la programa Claude")
+        ("rejected", "Student rejected: Claude programs it")
     };
     let r = sqlx::query(
         "UPDATE tasks SET status = 'queued', status_reason = $5, queued_at = now(), \
@@ -925,6 +925,10 @@ pub async fn already_done(pool: &PgPool, id: Uuid, reason: &str) -> sqlx::Result
     Ok(())
 }
 
+/// Principio del motivo de espera que guardaban las versiones anteriores
+/// (en español): las filas de instalaciones existentes se siguen reconociendo.
+const LEGACY_WAITING: &str = "esperando recursos";
+
 /// El motivo por el que esperan las tareas de la cola (p. ej. «esperando
 /// recursos: …»); vacío cuando ya no esperan. `start_task` lo borra al
 /// arrancar cada una.
@@ -939,12 +943,14 @@ pub async fn set_waiting_reason(
     sqlx::query(
         "UPDATE tasks SET status_reason = $2, \
          waiting_since = CASE WHEN starts_with(status_reason, $3) \
+                                   OR starts_with(status_reason, $4) \
                               THEN COALESCE(waiting_since, now()) ELSE now() END \
          WHERE id = ANY($1) AND status = 'queued' AND status_reason IS DISTINCT FROM $2",
     )
     .bind(ids)
     .bind(reason)
     .bind(prefix)
+    .bind(LEGACY_WAITING)
     .execute(pool)
     .await?;
     Ok(())
@@ -959,9 +965,11 @@ pub async fn waiting_tasks(
     let row = sqlx::query(
         "SELECT count(*) AS n, min(waiting_since) AS since, \
                 (array_agg(status_reason ORDER BY waiting_since))[1] AS reason \
-         FROM tasks WHERE status = 'queued' AND starts_with(status_reason, $1)",
+         FROM tasks WHERE status = 'queued' \
+           AND (starts_with(status_reason, $1) OR starts_with(status_reason, $2))",
     )
     .bind(prefix)
+    .bind(LEGACY_WAITING)
     .fetch_one(pool)
     .await?;
     Ok((
@@ -1021,9 +1029,10 @@ pub async fn blocked_by_machine(
 pub async fn clear_waiting_reason(pool: &PgPool, prefix: &str) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE tasks SET status_reason = '', waiting_since = NULL WHERE status = 'queued' \
-         AND starts_with(status_reason, $1)",
+         AND (starts_with(status_reason, $1) OR starts_with(status_reason, $2))",
     )
     .bind(prefix)
+    .bind(LEGACY_WAITING)
     .execute(pool)
     .await?;
     Ok(())
@@ -1282,7 +1291,7 @@ pub async fn split(
     )
     .bind(parent.id)
     .bind(format!(
-        "Quebrada en las tareas {}",
+        "Split into tasks {}",
         seqs.iter()
             .map(|s| s.to_string())
             .collect::<Vec<_>>()
@@ -1430,7 +1439,7 @@ pub async fn recover(pool: &PgPool) -> sqlx::Result<u64> {
     .await?;
     let t = sqlx::query(
         "UPDATE tasks SET status = 'queued', queued_at = now(), \
-         status_reason = 'Reanudada tras reiniciar el servicio' \
+         status_reason = 'Resumed after restarting the service' \
          WHERE status IN ('running', 'verifying')",
     )
     .execute(pool)

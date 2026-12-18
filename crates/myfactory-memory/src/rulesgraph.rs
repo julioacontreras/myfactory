@@ -283,7 +283,7 @@ impl RulesPlan {
     /// Borra los nodos de reglas del módulo y escribe los del plan.
     pub fn apply(&self, c: &mut Client) -> anyhow::Result<()> {
         for stmt in SCHEMA {
-            c.run(stmt).with_context(|| format!("falló: {stmt}"))?;
+            c.run(stmt).with_context(|| format!("failed: {stmt}"))?;
         }
         delete(c, &self.module)?;
         for label in LABELS {
@@ -312,7 +312,7 @@ pub fn delete(c: &mut Client, module: &str) -> anyhow::Result<()> {
     for label in LABELS {
         let q = format!("MATCH (x:{label}) WHERE x.path = $p DETACH DELETE x");
         c.run_with(&q, params([("p", s(&dir))]))
-            .with_context(|| format!("falló: {q}"))?;
+            .with_context(|| format!("failed: {q}"))?;
     }
     Ok(())
 }

@@ -502,7 +502,7 @@ pub async fn finish_deploy(
 pub async fn fail_running_deploys(pool: &PgPool) -> sqlx::Result<u64> {
     Ok(sqlx::query(
         "UPDATE deploys SET status = 'failed', \
-         error = 'Se interrumpió por un reinicio de myfactory-ship: vuelve a desplegar', \
+         error = 'Interrupted by a myfactory-ship restart: deploy again', \
          finished_at = now() WHERE status = 'running'",
     )
     .execute(pool)

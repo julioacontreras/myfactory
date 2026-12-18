@@ -29,12 +29,12 @@ pub struct Accessibility {
     pub issues: Vec<Issue>,
 }
 
-pub const IMG_ALT: &str = "Imagen sin texto alternativo (alt)";
-pub const CLICK_NON_INTERACTIVE: &str = "Clic en un elemento no interactivo sin role ni teclado";
-pub const INPUT_LABEL: &str = "Campo de formulario sin etiqueta";
-pub const HTML_LANG: &str = "Página sin idioma (lang en <html>)";
-pub const EMPTY_BUTTON: &str = "Botón sin texto ni aria-label";
-pub const TABINDEX: &str = "tabindex positivo (rompe el orden del teclado)";
+pub const IMG_ALT: &str = "Image without alternative text (alt)";
+pub const CLICK_NON_INTERACTIVE: &str = "Click on a non-interactive element without role or keyboard";
+pub const INPUT_LABEL: &str = "Form field without a label";
+pub const HTML_LANG: &str = "Page without a language (lang on <html>)";
+pub const EMPTY_BUTTON: &str = "Button without text or aria-label";
+pub const TABINDEX: &str = "positive tabindex (breaks the keyboard order)";
 
 fn is_markup(path: &str) -> bool {
     let ext = path.rsplit_once('.').map(|(_, e)| e.to_lowercase());

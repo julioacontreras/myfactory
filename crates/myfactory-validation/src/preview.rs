@@ -65,7 +65,7 @@ impl Previews {
             std::fs::rename(tmp, &path)
         };
         if let Err(e) = write() {
-            tracing::warn!(error = %e, module = %s.module_id, "no se pudo guardar el estado de la vista previa");
+            tracing::warn!(error = %e, module = %s.module_id, "could not save the preview state");
         }
     }
 
@@ -83,7 +83,7 @@ impl Previews {
             };
             if s.status == "building" {
                 s.status = "failed".into();
-                s.error = "Se interrumpió al reiniciarse myfactory-validation".into();
+                s.error = "Interrupted when myfactory-validation restarted".into();
                 s.finished_at = now();
                 self.save(&s);
             }
@@ -181,7 +181,7 @@ struct Target {
 fn memory_err(s: Status) -> Status {
     match s.code() {
         tonic::Code::NotFound | tonic::Code::InvalidArgument => s,
-        _ => Status::unavailable("myfactory-memory no responde"),
+        _ => Status::unavailable("myfactory-memory is not responding"),
     }
 }
 
@@ -198,12 +198,12 @@ async fn target(ctx: &Context, module_id: &str) -> Result<Target, Status> {
         .into_inner();
     if ModuleKind::try_from(m.kind) != Ok(ModuleKind::Frontend) {
         return Err(Status::failed_precondition(
-            "solo los módulos frontend tienen vista previa",
+            "only frontend modules have a preview",
         ));
     }
     if !valid_label(&m.name) {
         return Err(Status::failed_precondition(format!(
-            "el nombre del módulo ({}) no sirve como nombre de host: solo minúsculas, números y guiones",
+            "the module name ({}) is not a valid host name: only lowercase letters, digits and hyphens",
             m.name
         )));
     }
@@ -248,7 +248,7 @@ pub async fn start(ctx: &Arc<Context>, module_id: &str) -> Result<Preview, Statu
         .previews
         .building
         .lock()
-        .expect("mutex sano")
+        .expect("healthy mutex")
         .insert(t.module_id.clone());
     if !started {
         return get(ctx, module_id).await;
@@ -268,7 +268,7 @@ pub async fn start(ctx: &Arc<Context>, module_id: &str) -> Result<Preview, Statu
             &t.module_id,
             "preview.start",
             StepStatus::Started,
-            format!("Vista previa de {}: compilando", t.name),
+            format!("Preview of {}: building", t.name),
         )
         .await;
     let proto = state.to_proto();
@@ -291,17 +291,17 @@ pub async fn start(ctx: &Arc<Context>, module_id: &str) -> Result<Preview, Statu
         ctx.previews
             .building
             .lock()
-            .expect("mutex sano")
+            .expect("healthy mutex")
             .remove(&t.module_id);
         let (status, message) = if state.status == "ready" {
             (
                 StepStatus::Succeeded,
-                format!("Vista previa de {} lista", t.name),
+                format!("Preview of {} ready", t.name),
             )
         } else {
             (
                 StepStatus::Failed,
-                format!("Vista previa de {}: {}", t.name, state.error),
+                format!("Preview of {}: {}", t.name, state.error),
             )
         };
         ctx.tracker
@@ -351,7 +351,7 @@ async fn build(ctx: &Context, t: &Target) -> Result<String, Failure> {
             if !src.is_dir() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::NotFound,
-                    "la carpeta del módulo no está en main",
+                    "the module folder is not in main",
                 ));
             }
             myfactory_sandbox::mirror(&src, &dst)
@@ -367,16 +367,16 @@ async fn build(ctx: &Context, t: &Target) -> Result<String, Failure> {
         })
         .await
     {
-        tracing::warn!(error = %e.message(), "no se pudo devolver el worktree");
+        tracing::warn!(error = %e.message(), "could not return the worktree");
     }
     match copied {
         Ok(Ok(())) => {}
-        Ok(Err(e)) => return Err(fail(format!("no se pudo copiar el módulo: {e}"))),
-        Err(e) => return Err(fail(format!("no se pudo copiar el módulo: {e}"))),
+        Ok(Err(e)) => return Err(fail(format!("could not copy the module: {e}"))),
+        Err(e) => return Err(fail(format!("could not copy the module: {e}"))),
     }
     if myfactory_sandbox::manifest_of(&dst) != Some(Ecosystem::Node) {
         return Err(fail(
-            "no tiene package.json: solo hay vista previa de frontends de Node",
+            "has no package.json: only Node frontends have a preview",
         ));
     }
 
@@ -405,7 +405,7 @@ async fn build(ctx: &Context, t: &Target) -> Result<String, Failure> {
                 }
                 Ok((_, o)) => {
                     return Err((
-                        "La instalación de las dependencias falló".into(),
+                        "Installing the dependencies failed".into(),
                         myfactory_sandbox::tail(&o),
                     ));
                 }
@@ -425,7 +425,7 @@ async fn build(ctx: &Context, t: &Target) -> Result<String, Failure> {
     match runner.docker.run(spec, timeout).await {
         Ok((0, _)) => {}
         Ok((_, o)) => {
-            return Err(("npm run build falló".into(), myfactory_sandbox::tail(&o)));
+            return Err(("npm run build failed".into(), myfactory_sandbox::tail(&o)));
         }
         Err(e) => return Err(fail(format!("sandbox: {e:#}"))),
     }
@@ -435,8 +435,8 @@ async fn build(ctx: &Context, t: &Target) -> Result<String, Failure> {
     let out = ctx.previews.root.join(&t.slug).join(&t.name);
     tokio::task::spawn_blocking(move || publish(&dist, &out))
         .await
-        .map_err(|e| fail(format!("no se pudo publicar: {e}")))?
-        .map_err(|e| fail(format!("no se pudo publicar: {e}")))?;
+        .map_err(|e| fail(format!("could not publish: {e}")))?
+        .map_err(|e| fail(format!("could not publish: {e}")))?;
     Ok(wt.base_commit)
 }
 
@@ -445,7 +445,7 @@ pub fn publish(dist: &Path, out: &Path) -> std::io::Result<()> {
     if !dist.join("index.html").is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            "el build no dejó dist/index.html",
+            "the build did not produce dist/index.html",
         ));
     }
     let parent = out.parent().unwrap_or(out);
@@ -541,7 +541,7 @@ mod tests {
         assert!(publish(&dist, &out).is_err());
         assert!(
             out.join("index.html").exists(),
-            "si falla, se queda la anterior"
+            "if it fails, the previous one stays"
         );
     }
 

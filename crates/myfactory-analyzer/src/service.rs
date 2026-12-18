@@ -25,7 +25,7 @@ pub struct Analyzer {
 
 fn uuid(value: &str, field: &str) -> Result<Uuid, Status> {
     Uuid::parse_str(value)
-        .map_err(|_| Status::invalid_argument(format!("{field} no es un UUID válido")))
+        .map_err(|_| Status::invalid_argument(format!("{field} is not a valid UUID")))
 }
 
 /// Carpeta que se analiza: relativa, sin `..`. Vacía = `legacy`.
@@ -41,15 +41,15 @@ fn root(path: &str) -> Result<String, Status> {
             .all(|p| !p.is_empty() && p != "." && p != ".." && p != ".git");
     if !ok {
         return Err(Status::invalid_argument(
-            "path no es una carpeta válida del workspace",
+            "path is not a valid workspace folder",
         ));
     }
     Ok(path.to_owned())
 }
 
 fn db(e: sqlx::Error) -> Status {
-    tracing::error!(error = %e, "error de Postgres");
-    Status::internal("error de base de datos")
+    tracing::error!(error = %e, "Postgres error");
+    Status::internal("database error")
 }
 
 #[tonic::async_trait]
@@ -72,10 +72,10 @@ impl AnalyzerService for Analyzer {
             .await
             .map_err(|s| match s.code() {
                 Code::NotFound | Code::InvalidArgument => s,
-                _ => Status::unavailable("myfactory-memory no responde"),
+                _ => Status::unavailable("myfactory-memory is not responding"),
             })?;
         let requested_by = if req.requested_by.is_empty() {
-            "usuario".to_owned()
+            "user".to_owned()
         } else {
             req.requested_by.chars().take(100).collect()
         };
@@ -90,7 +90,7 @@ impl AnalyzerService for Analyzer {
                     &row.id.to_string(),
                     "analysis.queued",
                     StepStatus::Started,
-                    format!("Análisis de {root}/ en cola (pedido por {requested_by})"),
+                    format!("Analysis of {root}/ queued (requested by {requested_by})"),
                 ),
             )
             .await;
@@ -107,7 +107,7 @@ impl AnalyzerService for Analyzer {
         let row = store::get(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("el análisis no existe"))?;
+            .ok_or_else(|| Status::not_found("the analysis does not exist"))?;
         Ok(Response::new(row.to_proto()))
     }
 
@@ -137,8 +137,8 @@ impl AnalyzerService for Analyzer {
         let (pdf, commit, project_id) = store::pdf(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("el análisis no existe"))?;
-        let pdf = pdf.ok_or_else(|| Status::not_found("este análisis no tiene informe en PDF"))?;
+            .ok_or_else(|| Status::not_found("the analysis does not exist"))?;
+        let pdf = pdf.ok_or_else(|| Status::not_found("this analysis has no PDF report"))?;
         // Nombre del proyecto para el fichero; si no responde, el id.
         let name = self
             .ctx
@@ -161,7 +161,7 @@ impl AnalyzerService for Analyzer {
             .collect::<Vec<_>>()
             .join("-");
         Ok(Response::new(AnalysisReport {
-            file_name: format!("auditoria-{slug}-{}.pdf", &commit[..commit.len().min(8)]),
+            file_name: format!("audit-{slug}-{}.pdf", &commit[..commit.len().min(8)]),
             pdf,
         }))
     }
@@ -183,13 +183,13 @@ impl AnalyzerService for Analyzer {
             .await
             .map_err(|s| match s.code() {
                 Code::NotFound | Code::InvalidArgument => s,
-                _ => Status::unavailable("myfactory-memory no responde"),
+                _ => Status::unavailable("myfactory-memory is not responding"),
             })?
             .into_inner();
         // Uno importado conserva su código: no tiene reglas de las que generar.
         if module.imported {
             return Err(Status::failed_precondition(format!(
-                "el módulo {} se importó sin migrar: conserva su código y no tiene reglas",
+                "module {} was imported without migrating: it keeps its code and has no rules",
                 module.name
             )));
         }
@@ -197,12 +197,12 @@ impl AnalyzerService for Analyzer {
         let migrated = !module.source_path.is_empty() && !module.analysis_id.is_empty();
         if !migrated && myfactory_rules::plan::is_blank(&module.plan_markdown) {
             return Err(Status::failed_precondition(
-                "el módulo no tiene plan: escríbelo y sus reglas saldrán de él",
+                "the module has no plan: write it and its rules will come from it",
             ));
         }
         let project_id = uuid(&module.project_id, "project_id")?;
         let requested_by = if req.requested_by.is_empty() {
-            "usuario".to_owned()
+            "user".to_owned()
         } else {
             req.requested_by.chars().take(100).collect()
         };
@@ -219,7 +219,7 @@ impl AnalyzerService for Analyzer {
                     "rules.queued",
                     StepStatus::Started,
                     format!(
-                        "Extracción de reglas de {} en cola (pedida por {requested_by})",
+                        "Rules extraction of {} queued (requested by {requested_by})",
                         module.name
                     ),
                 ),
@@ -238,7 +238,7 @@ impl AnalyzerService for Analyzer {
         let row = rules_store::get(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("la extracción no existe"))?;
+            .ok_or_else(|| Status::not_found("the extraction does not exist"))?;
         Ok(Response::new(row.to_proto()))
     }
 
@@ -249,7 +249,7 @@ impl AnalyzerService for Analyzer {
         let req = request.into_inner();
         let module_id = uuid(&req.module_id, "module_id")?;
         let by = if req.requested_by.is_empty() {
-            "usuario".to_owned()
+            "user".to_owned()
         } else {
             req.requested_by.chars().take(100).collect()
         };
@@ -257,7 +257,7 @@ impl AnalyzerService for Analyzer {
             .await
             .map_err(db)?
             .ok_or_else(|| {
-                Status::failed_precondition("el módulo no tiene una extracción en cola o en marcha")
+                Status::failed_precondition("the module has no queued or running extraction")
             })?;
         tracker::record_best_effort(
             &self.ctx.tracker,
@@ -266,7 +266,7 @@ impl AnalyzerService for Analyzer {
                 &row.id.to_string(),
                 "rules.stop",
                 StepStatus::Progress,
-                format!("Extracción de reglas parada por {by}"),
+                format!("Rules extraction stopped by {by}"),
             ),
         )
         .await;

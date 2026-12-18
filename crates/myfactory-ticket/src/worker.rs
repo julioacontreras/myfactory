@@ -31,7 +31,7 @@ pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>
                 continue;
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "no se pudo leer la cola"),
+            Err(e) => tracing::warn!(error = %e, "could not read the queue"),
         }
         tokio::select! {
             _ = ctx.wake.notified() => {}
@@ -54,7 +54,7 @@ async fn process(ctx: &Arc<Ctx>, a: Action) {
         Ok(Outcome::Done) => store::finish(&ctx.pool, a.id, "done", "").await,
         Ok(Outcome::Skipped) => store::finish(&ctx.pool, a.id, "skipped", "").await,
         Err(JiraError::Retry(e)) => {
-            tracing::warn!(action = a.id, error = %e, "Jira falló; se reintentará");
+            tracing::warn!(action = a.id, error = %e, "Jira failed; it will be retried");
             match store::retry_later(&ctx.pool, &a, &e).await {
                 Ok(true) => Ok(()),
                 Ok(false) => {
@@ -70,7 +70,7 @@ async fn process(ctx: &Arc<Ctx>, a: Action) {
         }
     };
     if let Err(e) = saved {
-        tracing::error!(error = %e, "no se pudo guardar el resultado de la acción");
+        tracing::error!(error = %e, "could not save the action result");
     }
 }
 
@@ -101,7 +101,7 @@ async fn execute(ctx: &Arc<Ctx>, a: &Action) -> Result<Outcome, JiraError> {
             // Plan creado por el tablero: ya tiene su issue en Jira.
             if crate::board::is_board_plan(&ctx.pool, a.target_id)
                 .await
-                .map_err(retry("base de datos"))?
+                .map_err(retry("database"))?
             {
                 return Ok(Outcome::Skipped);
             }
@@ -110,7 +110,7 @@ async fn execute(ctx: &Arc<Ctx>, a: &Action) -> Result<Outcome, JiraError> {
         Kind::Transition | Kind::Comment => {
             let Some(t) = store::ticket(&ctx.pool, a.target_id)
                 .await
-                .map_err(retry("base de datos"))?
+                .map_err(retry("database"))?
                 .filter(|t| t.state == "created")
             else {
                 return Ok(Outcome::Skipped);
@@ -132,11 +132,11 @@ async fn execute(ctx: &Arc<Ctx>, a: &Action) -> Result<Outcome, JiraError> {
                 // integrada ya no se sigue.
                 store::set_category(&ctx.pool, t.task_id, &a.payload)
                     .await
-                    .map_err(retry("base de datos"))?;
+                    .map_err(retry("database"))?;
                 if a.payload == crate::listener::DONE {
                     store::stop_watching(&ctx.pool, t.task_id, None)
                         .await
-                        .map_err(retry("base de datos"))?;
+                        .map_err(retry("database"))?;
                 }
             }
             r.map(|_| Outcome::Done)
@@ -154,7 +154,7 @@ async fn create_plan(ctx: &Arc<Ctx>, a: &Action, cfg: &Config) -> Result<Outcome
         })
         .await
         .map_err(|s| match s.code() {
-            tonic::Code::NotFound => JiraError::Permanent("el plan ya no existe".into()),
+            tonic::Code::NotFound => JiraError::Permanent("the plan no longer exists".into()),
             _ => JiraError::Retry(format!("myfactory-code: {}", s.message())),
         })?
         .into_inner();
@@ -175,7 +175,7 @@ async fn create_plan(ctx: &Arc<Ctx>, a: &Action, cfg: &Config) -> Result<Outcome
         };
         if store::ticket(&ctx.pool, task_id)
             .await
-            .map_err(retry("base de datos"))?
+            .map_err(retry("database"))?
             .is_some_and(|t| t.state == "created")
         {
             continue;
@@ -197,16 +197,16 @@ async fn create_plan(ctx: &Arc<Ctx>, a: &Action, cfg: &Config) -> Result<Outcome
             description: if request.is_empty() {
                 task.description.clone()
             } else {
-                format!("Cambio pedido: {request}\n\n{}", task.description)
+                format!("Requested change: {request}\n\n{}", task.description)
             },
             acceptance: task.acceptance_criteria.clone(),
             files: task.files.clone(),
             labels,
             footer: format!(
-                "Creado por MyFactory{} · tarea {} del plan · complejidad {}",
+                "Created by MyFactory{} · plan task {} · complexity {}",
                 module
                     .as_ref()
-                    .map(|m| format!(" · módulo {m}"))
+                    .map(|m| format!(" · module {m}"))
                     .unwrap_or_default(),
                 task.seq,
                 task.complexity
@@ -231,13 +231,13 @@ async fn create_plan(ctx: &Arc<Ctx>, a: &Action, cfg: &Config) -> Result<Outcome
                 row.state = "created".into();
                 store::save_ticket(&ctx.pool, &row)
                     .await
-                    .map_err(retry("base de datos"))?;
+                    .map_err(retry("database"))?;
                 let mut step = tracker::step(
                     &a.project_id.to_string(),
                     &task.id,
                     "ticket.created",
                     StepStatus::Succeeded,
-                    format!("Ticket {} creado para la tarea {}", row.issue_key, task.seq),
+                    format!("Ticket {} created for task {}", row.issue_key, task.seq),
                 );
                 step.module_id = plan.module_id.clone();
                 step.details = myfactory_rpc::json::json_to_struct(&serde_json::json!({
@@ -251,9 +251,9 @@ async fn create_plan(ctx: &Arc<Ctx>, a: &Action, cfg: &Config) -> Result<Outcome
                 row.error = e.clone();
                 store::save_ticket(&ctx.pool, &row)
                     .await
-                    .map_err(retry("base de datos"))?;
+                    .map_err(retry("database"))?;
                 // Si fallan las credenciales o el proyecto, fallarán todas: se para.
-                if e.contains("credenciales") || e.contains("permiso") || e.contains("no existe") {
+                if e.contains("credentials") || e.contains("permission") || e.contains("does not exist") {
                     return Err(JiraError::Permanent(e));
                 }
             }
@@ -271,7 +271,7 @@ pub async fn config(ctx: &Ctx, project_id: Uuid) -> Result<Option<Config>, JiraE
 
 /// Valores JIRA_* en claro. El token debe ser secreto.
 async fn jira_values(ctx: &Ctx, project_id: Uuid) -> Result<BTreeMap<String, String>, JiraError> {
-    project_values(ctx, project_id, "JIRA_", jira::TOKEN, "el token de Jira").await
+    project_values(ctx, project_id, "JIRA_", jira::TOKEN, "the Jira token").await
 }
 
 /// Configuración de Telegram del proyecto (`None` si no la tiene).
@@ -285,7 +285,7 @@ pub async fn telegram_config(
         project_id,
         "TELEGRAM_",
         telegram::BOT_TOKEN,
-        "el token de Telegram",
+        "the Telegram token",
     )
     .await
     .map_err(|e| e.to_string())?;
@@ -300,7 +300,7 @@ pub async fn github_token(ctx: &Ctx, project_id: Uuid) -> Result<Option<String>,
         project_id,
         "GITHUB_",
         github::TOKEN,
-        "el token de GitHub",
+        "the GitHub token",
     )
     .await
     .map_err(|e| e.to_string())?;
@@ -330,7 +330,7 @@ async fn project_values(
         })
         .await
         .map_err(|s| match s.code() {
-            tonic::Code::NotFound => JiraError::Permanent("el proyecto ya no existe".into()),
+            tonic::Code::NotFound => JiraError::Permanent("the project no longer exists".into()),
             _ => JiraError::Retry(format!("myfactory-memory: {}", s.message())),
         })?
         .into_inner()
@@ -345,7 +345,7 @@ async fn project_values(
         let value = if v.is_secret {
             let identity = ctx.identity.as_ref().ok_or_else(|| {
                 JiraError::Permanent(format!(
-                    "myfactory-ticket no tiene la clave privada age (AGE_PRIVATE_KEY_FILE): no puede descifrar {what}"
+                    "myfactory-ticket does not have the age private key (AGE_PRIVATE_KEY_FILE): it cannot decrypt {what}"
                 ))
             })?;
             let sealed = ctx
@@ -375,11 +375,11 @@ async fn project_values(
 /// Descifra un valor cifrado con age (binario o en texto ASCII).
 pub fn decrypt(identity: &age::x25519::Identity, sealed: &[u8]) -> anyhow::Result<String> {
     let decryptor = age::Decryptor::new(age::armor::ArmoredReader::new(sealed))
-        .context("el secreto no tiene formato age")?;
+        .context("the secret is not in age format")?;
     let mut reader = decryptor
         .decrypt(std::iter::once(identity as &dyn age::Identity))
-        .context("no se pudo descifrar el secreto con la clave privada de MyFactory")?;
+        .context("could not decrypt the secret with the MyFactory private key")?;
     let mut out = Vec::new();
     reader.read_to_end(&mut out)?;
-    String::from_utf8(out).context("el secreto no es texto")
+    String::from_utf8(out).context("the secret is not text")
 }

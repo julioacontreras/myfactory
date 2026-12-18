@@ -61,7 +61,7 @@ pub fn json_to_value(v: &serde_json::Value) -> Value {
         serde_json::Value::Array(a) => Kind::ListValue(ListValue {
             values: a.iter().map(json_to_value).collect(),
         }),
-        serde_json::Value::Object(_) => Kind::StructValue(json_to_struct(v).expect("es un objeto")),
+        serde_json::Value::Object(_) => Kind::StructValue(json_to_struct(v).expect("is an object")),
     };
     Value { kind: Some(kind) }
 }

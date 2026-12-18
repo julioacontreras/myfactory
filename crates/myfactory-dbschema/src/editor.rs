@@ -273,7 +273,7 @@ pub fn plan(name: &str, from: &Schema, to: &Schema, renames: &Renames) -> Plan {
                     issues.push(Issue {
                         level: Level::Error,
                         at: format!("{}.{}", t.id(), c.name),
-                        message: format!("usa el enum {id}, que se quita"),
+                        message: format!("uses the enum {id}, which is removed"),
                     });
                 }
             }
@@ -348,7 +348,7 @@ fn rename_issues(from: &Schema, r: &Renames) -> Vec<Issue> {
             out.push(Issue {
                 level: Level::Error,
                 at: t.from.clone(),
-                message: "se renombra, pero no está en el schema guardado".into(),
+                message: "is renamed, but it is not in the saved schema".into(),
             });
         }
     }
@@ -369,7 +369,7 @@ fn rename_issues(from: &Schema, r: &Renames) -> Vec<Issue> {
             out.push(Issue {
                 level: Level::Error,
                 at: format!("{}.{}", c.table, c.from),
-                message: "se renombra, pero no está en el schema guardado".into(),
+                message: "is renamed, but it is not in the saved schema".into(),
             });
         }
         renamed.insert((c.table.clone(), c.to.clone()));
@@ -383,7 +383,7 @@ fn rename_issues(from: &Schema, r: &Renames) -> Vec<Issue> {
             out.push(Issue {
                 level: Level::Error,
                 at: e.from.clone(),
-                message: "se renombra, pero no está en el schema guardado".into(),
+                message: "is renamed, but it is not in the saved schema".into(),
             });
         }
     }

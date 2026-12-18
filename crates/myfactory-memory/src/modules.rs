@@ -142,7 +142,7 @@ pub fn kind_to_db(kind: i32) -> Result<&'static str> {
         Ok(ModuleKind::Frontend) => Ok("frontend"),
         Ok(ModuleKind::Api) => Ok("api"),
         Ok(ModuleKind::Service) => Ok("service"),
-        _ => Err(invalid("kind debe ser frontend, api o service")),
+        _ => Err(invalid("kind must be frontend, api or service")),
     }
 }
 
@@ -151,18 +151,18 @@ pub fn validate_name(name: &str) -> Result<String> {
     let name = name.trim();
     if !SLUG.is_match(name) {
         return Err(invalid(format!(
-            "el nombre del módulo '{name}' no es válido: usa minúsculas, números y guiones, \
-             empieza por una letra y no pases de 40 caracteres"
+            "the module name '{name}' is not valid: use lowercase letters, digits and hyphens, \
+             start with a letter and do not exceed 40 characters"
         )));
     }
     if name == LEGACY_DIR {
         return Err(invalid(format!(
-            "'{LEGACY_DIR}' está reservado para el código importado"
+            "'{LEGACY_DIR}' is reserved for imported code"
         )));
     }
     if name == crate::databases::DATABASES_DIR {
         return Err(invalid(format!(
-            "'{}' está reservado para las bases de datos del legacy",
+            "'{}' is reserved for the legacy databases",
             crate::databases::DATABASES_DIR
         )));
     }
@@ -171,7 +171,7 @@ pub fn validate_name(name: &str) -> Result<String> {
 
 fn validate_plan(plan: &str) -> Result<()> {
     if plan.len() > MAX_PLAN_BYTES {
-        return Err(invalid("el plan supera 1 MiB"));
+        return Err(invalid("the plan exceeds 1 MiB"));
     }
     Ok(())
 }
@@ -182,7 +182,7 @@ fn validate_source(source: &str) -> Result<String> {
     if !source.is_empty() && source != LEGACY_DIR && !source.starts_with(&format!("{LEGACY_DIR}/"))
     {
         return Err(invalid(format!(
-            "source_path debe estar dentro de {LEGACY_DIR}/"
+            "source_path must be inside {LEGACY_DIR}/"
         )));
     }
     Ok(source)
@@ -198,7 +198,7 @@ where
     .bind(id)
     .fetch_optional(executor)
     .await?
-    .ok_or_else(|| not_found("el módulo no existe"))?;
+    .ok_or_else(|| not_found("the module does not exist"))?;
     Ok(ModuleRow::from_row(&row)?)
 }
 
@@ -219,7 +219,7 @@ fn prepare(m: &NewModule) -> Result<Prepared> {
     let source_path = validate_source(&m.source_path)?;
     if m.imported && source_path.is_empty() {
         return Err(invalid(
-            "un módulo importado necesita source_path: la carpeta de legacy/ que se copia",
+            "an imported module needs source_path: the legacy/ folder that is copied",
         ));
     }
     Ok(Prepared {
@@ -265,7 +265,7 @@ where
     match inserted {
         Ok(r) => Ok(ModuleRow::from_row(&r)?),
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Err(Error::AlreadyExists(
-            format!("ya existe un módulo llamado {name}"),
+            format!("a module named {name} already exists"),
         )),
         Err(e) => Err(e.into()),
     }
@@ -279,11 +279,11 @@ impl Modules {
     async fn create(&self, req: CreateModulesRequest) -> Result<CreateModulesResponse> {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         if req.modules.is_empty() {
-            return Err(invalid("modules es obligatorio"));
+            return Err(invalid("modules is required"));
         }
         if req.modules.len() > MAX_MODULES {
             return Err(invalid(format!(
-                "como máximo {MAX_MODULES} módulos por petición"
+                "at most {MAX_MODULES} modules per request"
             )));
         }
         let mut new = req
@@ -293,12 +293,12 @@ impl Modules {
             .collect::<Result<Vec<_>>>()?;
         for (i, m) in new.iter().enumerate() {
             if new[..i].iter().any(|o| o.name == m.name) {
-                return Err(invalid(format!("el nombre '{}' está repetido", m.name)));
+                return Err(invalid(format!("the name '{}' is repeated", m.name)));
             }
         }
         if new.iter().filter(|m| m.from_project_plan).count() > 1 {
             return Err(invalid(
-                "el plan anterior del proyecto solo se puede asignar a un módulo",
+                "the project's previous plan can only be assigned to one module",
             ));
         }
 
@@ -317,7 +317,7 @@ impl Modules {
                     .filter(|p| !p.trim().is_empty())
                     .ok_or_else(|| {
                         Error::FailedPrecondition(
-                            "el proyecto no tiene un plan anterior pendiente".into(),
+                            "the project has no pending previous plan".into(),
                         )
                     })?;
             }
@@ -331,7 +331,7 @@ impl Modules {
                 == 0;
             if taken {
                 return Err(Error::AlreadyExists(format!(
-                    "ya existe {}/ en el repositorio",
+                    "{}/ already exists in the repository",
                     m.name
                 )));
             }
@@ -343,7 +343,7 @@ impl Modules {
                     .is_none()
             {
                 return Err(not_found(format!(
-                    "la carpeta {} no existe en el repositorio",
+                    "folder {} does not exist in the repository",
                     m.source_path
                 )));
             }
@@ -384,7 +384,7 @@ impl Modules {
                 Ok(r) => rows.push(ModuleRow::from_row(&r)?),
                 Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
                     return Err(Error::AlreadyExists(format!(
-                        "ya existe un módulo llamado {}",
+                        "a module named {} already exists",
                         m.name
                     )));
                 }
@@ -403,9 +403,9 @@ impl Modules {
         // Un solo commit con todas las carpetas, sin ficheros en disco.
         let names: Vec<&str> = new.iter().map(|m| m.name.as_str()).collect();
         let message = if names.len() == 1 {
-            format!("Módulo {} creado", names[0])
+            format!("Module {} created", names[0])
         } else {
-            format!("Módulos creados: {}", names.join(", "))
+            format!("Modules created: {}", names.join(", "))
         };
         let commit = self.commit_ops(&repo, &main, &ops, &message).await?;
         let changed = git::changed_paths(&repo, &main, &commit).await?;
@@ -422,15 +422,15 @@ impl Modules {
                 "module.create",
                 StepStatus::Succeeded,
                 if row.source_path.is_empty() {
-                    format!("Módulo {} ({}) creado por {who}", row.name, row.kind)
+                    format!("Module {} ({}) created by {who}", row.name, row.kind)
                 } else if row.imported {
                     format!(
-                        "Módulo {} ({}) importado por {who} desde {}, sin migrar",
+                        "Module {} ({}) imported by {who} from {}, not migrated",
                         row.name, row.kind, row.source_path
                     )
                 } else {
                     format!(
-                        "Módulo {} ({}) creado por {who} a partir de {}",
+                        "Module {} ({}) created by {who} from {}",
                         row.name, row.kind, row.source_path
                     )
                 },
@@ -517,7 +517,7 @@ impl Modules {
         .bind(kind.map(base_port).unwrap_or(0))
         .fetch_optional(&self.ctx.pool)
         .await?
-        .ok_or_else(|| not_found("el módulo no existe"))?;
+        .ok_or_else(|| not_found("the module does not exist"))?;
         let row = ModuleRow::from_row(&row)?;
         let mut changed = Vec::new();
         if kind.is_some() {
@@ -527,14 +527,14 @@ impl Modules {
             changed.push("plan");
         }
         if analysis.is_some() {
-            changed.push("análisis");
+            changed.push("analysis");
         }
         if !changed.is_empty() {
             let mut step = tracker::step(
                 &row.project_id.to_string(),
                 "module.update",
                 StepStatus::Succeeded,
-                format!("Módulo {} actualizado: {}", row.name, changed.join(", ")),
+                format!("Module {} updated: {}", row.name, changed.join(", ")),
             );
             step.module_id = row.id.to_string();
             tracker::record_best_effort(&self.ctx.tracker, step).await;
@@ -552,7 +552,7 @@ impl Modules {
         let project = load(&mut *tx, module.project_id).await?;
         let module = load_module(&mut *tx, id).await?;
         if module.name == name {
-            return Err(invalid("el módulo ya se llama así"));
+            return Err(invalid("the module already has that name"));
         }
         let repo = project.repo();
         let main = git::head(&repo).await?;
@@ -562,7 +562,7 @@ impl Modules {
             == 0;
         if taken {
             return Err(Error::AlreadyExists(format!(
-                "ya existe {name}/ en el repositorio"
+                "{name}/ already exists in the repository"
             )));
         }
         let updated = sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -576,7 +576,7 @@ impl Modules {
             Ok(r) => ModuleRow::from_row(&r)?,
             Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
                 return Err(Error::AlreadyExists(format!(
-                    "ya existe un módulo llamado {name}"
+                    "a module named {name} already exists"
                 )));
             }
             Err(e) => return Err(e.into()),
@@ -604,7 +604,7 @@ impl Modules {
                 &repo,
                 &main,
                 &ops,
-                &format!("Módulo {} renombrado a {name}", module.name),
+                &format!("Module {} renamed to {name}", module.name),
             )
             .await?;
         let changed = git::changed_paths(&repo, &main, &commit).await?;
@@ -619,7 +619,7 @@ impl Modules {
             &module.project_id.to_string(),
             "module.rename",
             StepStatus::Succeeded,
-            format!("Módulo {} renombrado a {name} por {who}", module.name),
+            format!("Module {} renamed to {name} by {who}", module.name),
         );
         step.module_id = module.id.to_string();
         step.commit = commit.clone();
@@ -651,7 +651,7 @@ impl Modules {
                 &repo,
                 &main,
                 &ops,
-                &format!("Módulo {} borrado", module.name),
+                &format!("Module {} deleted", module.name),
             )
             .await?;
         let changed = git::changed_paths(&repo, &main, &commit).await?;
@@ -666,7 +666,7 @@ impl Modules {
             &module.project_id.to_string(),
             "module.delete",
             StepStatus::Succeeded,
-            format!("Módulo {} borrado por {who}", module.name),
+            format!("Module {} deleted by {who}", module.name),
         );
         step.module_id = module.id.to_string();
         step.commit = commit.clone();
@@ -691,7 +691,7 @@ impl Modules {
         let files = Self::read_rules(&repo, &main, &module.name).await?;
         if files.is_empty() {
             return Err(Error::FailedPrecondition(format!(
-                "el módulo {} no tiene reglas en {dir}/",
+                "module {} has no rules in {dir}/",
                 module.name
             )));
         }
@@ -710,7 +710,7 @@ impl Modules {
         if !report.is_valid() {
             let errors: Vec<String> = report.errors().take(20).map(ToString::to_string).collect();
             return Err(Error::FailedPrecondition(format!(
-                "las reglas de {} no son válidas:\n{}",
+                "the rules of {} are not valid:\n{}",
                 module.name,
                 errors.join("\n")
             )));
@@ -735,7 +735,7 @@ impl Modules {
             &row.project_id.to_string(),
             "module.rules_approved",
             StepStatus::Succeeded,
-            format!("Reglas de {} aprobadas por {who}", row.name),
+            format!("Rules of {} approved by {who}", row.name),
         );
         step.module_id = row.id.to_string();
         step.commit = main;
@@ -785,12 +785,12 @@ impl Modules {
     pub async fn save_rules(&self, req: SaveRulesRequest) -> Result<SaveRulesResponse> {
         let id = parse_uuid(&req.module_id, "module_id")?;
         if req.files.is_empty() {
-            return Err(invalid("files es obligatorio"));
+            return Err(invalid("files is required"));
         }
         for (name, content) in &req.files {
             if !myfactory_rules::FILES.contains(&name.as_str()) {
                 return Err(invalid(format!(
-                    "{name} no es un fichero de reglas: solo {}",
+                    "{name} is not a rules file: only {}",
                     myfactory_rules::FILES.join(", ")
                 )));
             }
@@ -830,7 +830,7 @@ impl Modules {
                 .collect();
             if !changed.is_empty() {
                 return Err(Error::FailedPrecondition(format!(
-                    "{} de {} ha cambiado desde que lo abriste: recarga y vuelve a hacer los cambios",
+                    "{} of {} has changed since you opened it: reload and make the changes again",
                     changed.join(", "),
                     module.name
                 )));
@@ -856,7 +856,7 @@ impl Modules {
         if !report.is_valid() {
             let errors: Vec<String> = report.errors().take(30).map(ToString::to_string).collect();
             return Err(invalid(format!(
-                "las reglas no son válidas; no se ha guardado nada:\n{}",
+                "the rules are not valid; nothing was saved:\n{}",
                 errors.join("\n")
             )));
         }
@@ -882,12 +882,12 @@ impl Modules {
         let names: Vec<&str> = files.keys().map(String::as_str).collect();
         let message = match opts.message.as_deref().map(str::trim) {
             Some(m) if !m.is_empty() => format!(
-                "rules: {}: {} (por {who})",
+                "rules: {}: {} (by {who})",
                 module.name,
                 m.chars().take(200).collect::<String>()
             ),
             _ => format!(
-                "rules: {} editadas por {who} ({})",
+                "rules: {} edited by {who} ({})",
                 module.name,
                 names.join(", ")
             ),
@@ -903,16 +903,16 @@ impl Modules {
             "module.rules_edited",
             StepStatus::Succeeded,
             if changed.is_empty() {
-                format!("Reglas de {} guardadas por {who} sin cambios", module.name)
+                format!("Rules of {} saved by {who} without changes", module.name)
             } else if modules_with_rules_changes(&changed).is_empty() {
                 format!(
-                    "Reglas de {} editadas por {who} ({}): siguen aprobadas",
+                    "Rules of {} edited by {who} ({}): still approved",
                     module.name,
                     names.join(", ")
                 )
             } else {
                 format!(
-                    "Reglas de {} editadas por {who}: hay que volver a aprobarlas",
+                    "Rules of {} edited by {who}: they need approval again",
                     module.name
                 )
             },

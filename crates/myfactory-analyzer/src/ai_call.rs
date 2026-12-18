@@ -57,7 +57,7 @@ impl Caller {
                 project_id: project_id.to_string(),
             })
             .await
-            .map_err(|s| format!("no se pudieron leer los ajustes de IA: {}", s.message()))?
+            .map_err(|s| format!("could not read the AI settings: {}", s.message()))?
             .into_inner();
         let effective = settings
             .effective
@@ -65,15 +65,15 @@ impl Caller {
             .map(myfactory_rpc::json::struct_to_json)
             .unwrap_or_default();
         let settings = LlmSettings::from_json(&effective)
-            .map_err(|e| format!("ajustes de IA no válidos: {e}"))?;
+            .map_err(|e| format!("invalid AI settings: {e}"))?;
         let choice = settings
             .choose(purpose)
             .or_else(|_| settings.choose(LIGHT_PURPOSE))
             .or_else(|_| settings.choose(EXTRACT_PURPOSE))
-            .map_err(|e| format!("sin modelo para {purpose}: {e}"))?;
+            .map_err(|e| format!("no model for {purpose}: {e}"))?;
         let provider = ctx.providers.get(&choice.provider).ok_or_else(|| {
             format!(
-                "el proveedor {} no está configurado: sin propuestas de la IA",
+                "provider {} is not configured: no AI proposals",
                 choice.provider
             )
         })?;
@@ -98,10 +98,10 @@ impl Caller {
     pub async fn ask(&mut self, prompt: String) -> Result<Option<Value>, Warning> {
         let spent = project_spend(&self.ctx, self.project_id)
             .await
-            .map_err(|e| format!("no se pudo leer el gasto de IA: {e:#}"))?;
+            .map_err(|e| format!("could not read the AI spend: {e:#}"))?;
         if self.budget_micros > 0 && spent >= self.budget_micros {
             return Err(format!(
-                "se agotó el presupuesto del proyecto (${:.2})",
+                "the project budget is used up (${:.2})",
                 self.budget_usd
             ));
         }
@@ -130,13 +130,13 @@ impl Caller {
                 r.usage.clone(),
                 r.model.clone(),
                 StepStatus::Progress,
-                format!("{} con {}", self.label, r.model),
+                format!("{} with {}", self.label, r.model),
             ),
             Err(e) => (
                 Default::default(),
                 self.choice.model.clone(),
                 StepStatus::Failed,
-                format!("{} con {} falló: {e}", self.label, self.choice.model),
+                format!("{} with {} failed: {e}", self.label, self.choice.model),
             ),
         };
         let mut step = tracker::step(
@@ -159,14 +159,14 @@ impl Caller {
         });
         tracker::record_best_effort(&self.ctx.tracker, step).await;
 
-        let r = response.map_err(|e| format!("la IA no respondió ({e})"))?;
+        let r = response.map_err(|e| format!("the AI did not respond ({e})"))?;
         if let StopReason::Refusal { .. } = r.stop_reason {
-            return Err("la IA rechazó responder".into());
+            return Err("the AI refused to respond".into());
         }
         match parse_json(&r.text()) {
             Ok(v) => Ok(Some(v)),
             Err(e) => {
-                tracing::warn!(error = %e, label = self.label, "respuesta de la IA no válida");
+                tracing::warn!(error = %e, label = self.label, "invalid AI response");
                 Ok(None)
             }
         }

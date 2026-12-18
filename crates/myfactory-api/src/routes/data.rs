@@ -30,7 +30,7 @@ use crate::state::AppState;
 const TAG: &str = "data";
 
 fn json(text: &str) -> Result<Value, ApiError> {
-    serde_json::from_str(text).map_err(|e| anyhow::anyhow!("respuesta no es JSON: {e}").into())
+    serde_json::from_str(text).map_err(|e| anyhow::anyhow!("response is not JSON: {e}").into())
 }
 
 /// Las tablas del servicio: `connector` ({name, url_hint}), `tables`
@@ -261,7 +261,7 @@ async fn module_by_name(s: &AppState, project_id: &str, name: &str) -> ApiResult
         .modules
         .into_iter()
         .find(|m| m.name == name)
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("no hay módulo {name}")))
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("no module {name}")))
 }
 
 /// El `src/generated/schema.sql` del módulo en main, si está.
@@ -303,7 +303,7 @@ async fn check(s: &AppState, project_id: &str, module: &str) -> ApiResult<Migrat
     let Some(vocabulary) = set.vocabulary.clone() else {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
-            format!("{module} no tiene vocabulario: no hay tablas que comprobar"),
+            format!("{module} has no vocabulary: there are no tables to check"),
         ));
     };
     let dev = s
@@ -316,7 +316,7 @@ async fn check(s: &AppState, project_id: &str, module: &str) -> ApiResult<Migrat
         .await?
         .into_inner();
     let live: myfactory_dbschema::Schema = serde_json::from_str(&dev.schema_json)
-        .map_err(|e| anyhow::anyhow!("el schema de develop no se entiende: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("the develop schema cannot be parsed: {e}"))?;
     let d = drift(module, &vocabulary, &live);
 
     let status = if d.behind() {
@@ -331,7 +331,7 @@ async fn check(s: &AppState, project_id: &str, module: &str) -> ApiResult<Migrat
     } else if m.rules_commit.is_empty() {
         (
             "rules_unapproved",
-            "sus reglas cambiaron y no están aprobadas: apruébalas, regenera su código y valida"
+            "its rules changed and are not approved: approve them, regenerate its code and validate"
                 .to_owned(),
         )
     } else {
@@ -342,27 +342,27 @@ async fn check(s: &AppState, project_id: &str, module: &str) -> ApiResult<Migrat
         if expected.is_some() && expected != current {
             (
                 "code_stale",
-                "su código es anterior a sus reglas: hay que regenerarlo y validar".to_owned(),
+                "its code is older than its rules: regenerate it and validate".to_owned(),
             )
         } else {
             (
                 "db_stale",
-                "su código está al día, pero la base de datos es de una validación anterior: \
-                 hay que validar otra vez"
+                "its code is up to date, but the database comes from an earlier validation: \
+                 validate again"
                     .to_owned(),
             )
         }
     };
     let message = match status {
-        "ok" => format!("la base de datos de develop de {module} está al día con su vocabulario"),
+        "ok" => format!("the develop database of {module} is up to date with its vocabulary"),
         "types" => format!(
-            "en la base de datos de develop de {module}, {} columnas tienen otro tipo que en el \
-             vocabulario ({}); validar no lo cambia: {why}",
+            "in the develop database of {module}, {} columns have a different type than in the \
+             vocabulary ({}); validating does not change it: {why}",
             d.type_mismatches.len(),
             d.type_mismatches
                 .iter()
                 .map(|t| format!(
-                    "{}.{}: {} en vez de {}",
+                    "{}.{}: {} instead of {}",
                     t.table, t.column, t.actual, t.expected
                 ))
                 .collect::<Vec<_>>()
@@ -372,7 +372,7 @@ async fn check(s: &AppState, project_id: &str, module: &str) -> ApiResult<Migrat
             let mut missing: Vec<String> = d
                 .missing_tables
                 .iter()
-                .map(|t| format!("tabla {t}"))
+                .map(|t| format!("table {t}"))
                 .collect();
             missing.extend(
                 d.missing_columns
@@ -380,11 +380,11 @@ async fn check(s: &AppState, project_id: &str, module: &str) -> ApiResult<Migrat
                     .map(|c| format!("{}.{}", c.table, c.column)),
             );
             format!(
-                "a la base de datos de develop de {module} {} ({}): {why}",
+                "the develop database of {module} {} ({}): {why}",
                 if missing.len() == 1 {
-                    "le falta 1 cosa".to_owned()
+                    "is missing 1 thing".to_owned()
                 } else {
-                    format!("le faltan {} cosas", missing.len())
+                    format!("is missing {} things", missing.len())
                 },
                 missing.join(", ")
             )
@@ -485,7 +485,7 @@ async fn sources(
     if dbs.is_empty() {
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
-            format!("{module} no tiene migración generada: pulsa Generar migración primero"),
+            format!("{module} has no generated migration: press Generate migration first"),
         ));
     }
     let checks_name = format!("{module}.checks.json");
@@ -515,17 +515,17 @@ async fn sources(
             files.iter().find(|f| f.path == path)
         };
         let sql = file(&sql_name).ok_or_else(|| {
-            anyhow::anyhow!("no se pudo leer databases/{db}/migration/{sql_name}")
+            anyhow::anyhow!("could not read databases/{db}/migration/{sql_name}")
         })?;
         if sql.truncated {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
-                format!("databases/{db}/migration/{sql_name} es demasiado grande para leerlo"),
+                format!("databases/{db}/migration/{sql_name} is too large to read"),
             ));
         }
         let checks = match file(&checks_name) {
             Some(f) if !f.truncated => serde_json::from_slice::<Checks>(&f.content)
-                .map_err(|e| anyhow::anyhow!("{checks_name} de {db} no se entiende: {e}"))?,
+                .map_err(|e| anyhow::anyhow!("{checks_name} of {db} cannot be parsed: {e}"))?,
             _ => Checks::default(),
         };
         out.push(Source {
@@ -556,7 +556,7 @@ fn renamed_terms(
                 && *term != c.term
             {
                 found.push(format!(
-                    "{} de {}: el enlace la conectó con {module}.{term} y el script la copia a {module}.{}",
+                    "{} of {}: the link connected it to {module}.{term} and the script copies it to {module}.{}",
                     c.legacy_table, src.database, c.term
                 ));
             }
@@ -566,9 +566,9 @@ fn renamed_terms(
         return None;
     }
     Some(format!(
-        "La migración de {module} no usa los nombres del enlace ({}). Las reglas de {module} se \
-         volvieron a extraer y le cambiaron el nombre al término. Vuelve a extraer sus reglas \
-         (conservan el nombre del enlace), regenera su código y genera otra vez la migración",
+        "The migration of {module} does not use the link names ({}). The rules of {module} were \
+         extracted again and the term was renamed. Extract its rules again \
+         (they keep the link name), regenerate its code and generate the migration again",
         found.join("; ")
     ))
 }
@@ -685,9 +685,9 @@ mod tests {
         )]
         .into();
         let m = renamed_terms("booking", &[source("booking_reschedule_history")], &names)
-            .expect("no cuadra");
+            .expect("does not match");
         assert!(
-            m.contains("el enlace la conectó con booking.booking_reschedule y el script la copia a booking.booking_reschedule_history"),
+            m.contains("the link connected it to booking.booking_reschedule and the script copies it to booking.booking_reschedule_history"),
             "{m}"
         );
         assert_eq!(

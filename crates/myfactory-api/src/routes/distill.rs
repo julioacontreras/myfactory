@@ -435,7 +435,7 @@ pub async fn set_example_status(
     Json(b): Json<SetExampleStatus>,
 ) -> ApiResult<Json<DistillExample>> {
     let status = ex_status_pb(&b.status)
-        .ok_or_else(|| ApiError::bad_request("status debe ser approved, quarantined o rejected"))?;
+        .ok_or_else(|| ApiError::bad_request("status must be approved, quarantined or rejected"))?;
     let e = s
         .distill
         .clone()
@@ -634,7 +634,7 @@ pub async fn claim_job(
         .any(|k| !matches!(k.as_str(), "train" | "serve"))
     {
         return Err(ApiError::bad_request(
-            "el entrenador solo pide trabajos train y serve",
+            "the trainer only requests train and serve jobs",
         ));
     }
     let r = s

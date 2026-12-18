@@ -85,7 +85,7 @@ fn code_in_statement_is_rejected() {
             "Si $order->total < config('shop.min') se lanza una excepción".into();
     });
     assert!(
-        has_error(&r, "rules.json", "rules[1].statement", "parece código"),
+        has_error(&r, "rules.json", "rules[1].statement", "looks like code"),
         "{r}"
     );
 }
@@ -100,7 +100,7 @@ fn condition_must_be_feel_over_vocabulary() {
             &r,
             "rules.json",
             "rules[1].condition",
-            "expresión no válida"
+            "invalid expression"
         ),
         "{r}"
     );
@@ -113,7 +113,7 @@ fn condition_must_be_feel_over_vocabulary() {
             &r,
             "rules.json",
             "rules[1].condition",
-            "no tiene el atributo `amount`"
+            "has no attribute `amount`"
         ),
         "{r}"
     );
@@ -122,7 +122,7 @@ fn condition_must_be_feel_over_vocabulary() {
             &r,
             "rules.json",
             "rules[1].condition",
-            "`shop_config` no es un término"
+            "`shop_config` is not a vocabulary term"
         ),
         "{r}"
     );
@@ -136,7 +136,7 @@ fn condition_must_be_feel_over_vocabulary() {
             &r,
             "rules.json",
             "rules[1].condition",
-            "`customer` no tiene el atributo `name`"
+            "`customer` has no attribute `name`"
         ),
         "{r}"
     );
@@ -148,7 +148,7 @@ fn rule_kind_shape() {
         v["rules"][1].as_object_mut().unwrap().remove("condition");
     });
     assert!(
-        has_error(&r, "rules.json", "rules[1]", "necesita `condition`"),
+        has_error(&r, "rules.json", "rules[1]", "needs `condition`"),
         "{r}"
     );
 
@@ -156,7 +156,7 @@ fn rule_kind_shape() {
         v["rules"][0]["target"] = "order".into();
     });
     assert!(
-        has_error(&r, "rules.json", "rules[0].target", "es un término"),
+        has_error(&r, "rules.json", "rules[0].target", "is a term"),
         "{r}"
     );
 }
@@ -180,7 +180,7 @@ fn provenance_rules() {
             &r,
             "rules.json",
             "rules[1].trace[0]",
-            "no es un fichero de legacy"
+            "is not a file of legacy"
         ),
         "{r}"
     );
@@ -194,7 +194,7 @@ fn provenance_rules() {
             &r,
             "rules.json",
             "rules[1].trace[0]",
-            "no es un fichero de legacy"
+            "is not a file of legacy"
         ),
         "{r}"
     );
@@ -203,7 +203,7 @@ fn provenance_rules() {
         v["rules"][1]["trace"] = serde_json::json!([]);
     });
     assert!(
-        has_error(&r, "rules.json", "rules[1].trace", "falta el origen"),
+        has_error(&r, "rules.json", "rules[1].trace", "missing the source"),
         "{r}"
     );
 
@@ -220,7 +220,7 @@ fn ids_are_checked() {
     let r = check_with("rules.json", |v| {
         v["rules"][2]["id"] = "R-002".into();
     });
-    assert!(has_error(&r, "rules.json", "rules[2]", "repetido"), "{r}");
+    assert!(has_error(&r, "rules.json", "rules[2]", "duplicate"), "{r}");
 
     let r = check_with("operations.json", |v| {
         v["operations"][0]["id"] = "confirm_order".into();
@@ -242,7 +242,7 @@ fn overlapping_rows_in_unique_table() {
             &r,
             "decisions.json",
             "decisions[0].rows[2]",
-            "se solapa con la fila 1"
+            "overlaps with row 1"
         ),
         "{r}"
     );
@@ -265,7 +265,7 @@ fn decision_cells_match_column_types() {
             &r,
             "decisions.json",
             "decisions[0].rows[1].inputs[1]",
-            "no es del tipo"
+            "is not of the type"
         ),
         "{r}"
     );
@@ -278,7 +278,7 @@ fn decision_cells_match_column_types() {
             &r,
             "decisions.json",
             "decisions[0].rows[0]",
-            "1 celdas de entrada"
+            "1 input cells"
         ),
         "{r}"
     );
@@ -295,7 +295,7 @@ fn cross_references() {
             &r,
             "operations.json",
             "operations[0].rules",
-            "`R-404` no existe"
+            "`R-404` does not exist"
         ),
         "{r}"
     );
@@ -304,7 +304,7 @@ fn cross_references() {
             &r,
             "operations.json",
             "operations[0].writes",
-            "`invoice` no es un término"
+            "`invoice` is not a vocabulary term"
         ),
         "{r}"
     );
@@ -317,7 +317,7 @@ fn cross_references() {
             &r,
             "rules.json",
             "rules[1].applies_to",
-            "`CancelOrder` no existe"
+            "`CancelOrder` does not exist"
         ),
         "{r}"
     );
@@ -329,7 +329,7 @@ fn cross_references() {
     assert!(r.is_valid(), "{r}");
     assert!(
         r.warnings().any(|i| i.file == "operations.json"
-            && i.message.contains("`R-002` no lista `ConfirmOrder`")),
+            && i.message.contains("`R-002` does not list `ConfirmOrder`")),
         "{r}"
     );
 }
@@ -383,7 +383,7 @@ fn missing_vocabulary_and_unknown_files() {
             .any(|i| i.file == "code.json" && i.severity == Severity::Error)
     );
     let r = validate(&set, &Options::default());
-    assert!(has_error(&r, "vocabulary.json", "", "falta"), "{r}");
+    assert!(has_error(&r, "vocabulary.json", "", "missing"), "{r}");
 }
 
 // ---------------------------------------------------------------------
@@ -602,7 +602,7 @@ fn screens_reference_vocabulary_rules_and_operations() {
             &r,
             "screens.json",
             "screens[0].actions[1].operation",
-            "<módulo>/ConfirmOrder"
+            "<module>/ConfirmOrder"
         ),
         "{r}"
     );
@@ -611,7 +611,7 @@ fn screens_reference_vocabulary_rules_and_operations() {
             &r,
             "screens.json",
             "screens[0].actions[1].navigates_to",
-            "`cart` no existe"
+            "`cart` does not exist"
         ),
         "{r}"
     );
@@ -676,16 +676,16 @@ fn scenarios_are_checked() {
             &r,
             f,
             "scenarios[0].steps[0].call",
-            "no está en operations.json"
+            "is not in operations.json"
         ),
         "{r}"
     );
     assert!(
-        has_error(&r, f, "scenarios[0].steps[1].call", "MÉTODO /ruta"),
+        has_error(&r, f, "scenarios[0].steps[1].call", "METHOD /route"),
         "{r}"
     );
     assert!(
-        has_error(&r, f, "scenarios[0].steps[2]", "o `call` o `sql`"),
+        has_error(&r, f, "scenarios[0].steps[2]", "either `call` or `sql`"),
         "{r}"
     );
     assert!(
@@ -693,7 +693,7 @@ fn scenarios_are_checked() {
         "{r}"
     );
     assert!(
-        has_error(&r, f, "scenarios[0].steps[4]", "no lleva `expect`"),
+        has_error(&r, f, "scenarios[0].steps[4]", "has no `expect`"),
         "{r}"
     );
     assert!(
@@ -705,7 +705,7 @@ fn scenarios_are_checked() {
             &r,
             f,
             "scenarios[0].steps[5].capture.Token",
-            "empieza por `$`"
+            "starts with `$`"
         ),
         "{r}"
     );
@@ -724,13 +724,13 @@ fn legacy_table_and_column() {
         v["terms"][0]["table"] = "orders".into();
         v["terms"][1]["attributes"][0]["column"] = "x".into();
     });
-    assert!(has_error(&r, f, "terms[0].table", "esquema.tabla"), "{r}");
+    assert!(has_error(&r, f, "terms[0].table", "schema.table"), "{r}");
     assert!(
         has_error(
             &r,
             f,
             "terms[1].attributes[0].column",
-            "la `table` de su término"
+            "its term's `table`"
         ),
         "{r}"
     );
@@ -739,7 +739,7 @@ fn legacy_table_and_column() {
         v["terms"][1]["table"] = "public.orders".into();
     });
     assert!(
-        has_error(&r, f, "terms[1].table", "ya es del término"),
+        has_error(&r, f, "terms[1].table", "already belongs to term"),
         "{r}"
     );
     let r = check_with("operations.json", |v| {
@@ -750,7 +750,7 @@ fn legacy_table_and_column() {
             &r,
             "operations.json",
             "operations[0].input[0].column",
-            "solo va en el vocabulario"
+            "only goes in the vocabulary"
         ),
         "{r}"
     );
@@ -801,8 +801,8 @@ fn config_json_round_trip_and_duplicates() {
         .into_iter()
         .map(|i| i.message)
         .collect();
-    assert!(msgs.iter().any(|m| m.contains("repetido")), "{msgs:?}");
-    assert!(msgs.iter().any(|m| m.contains("secreto")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("duplicate")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("secret")), "{msgs:?}");
 }
 
 /// El ejemplo como un módulo `api`: sus operaciones son públicas.
@@ -873,7 +873,7 @@ fn endpoints_are_checked() {
     assert!(issues.is_empty(), "{issues:?}");
     let r = validate(&set, &Options::default());
     assert!(
-        has_error(&r, "endpoints.json", "endpoints[3]", "repetido"),
+        has_error(&r, "endpoints.json", "endpoints[3]", "duplicate"),
         "{r}"
     );
     let warned = |path: &str, msg: &str| {
@@ -881,8 +881,8 @@ fn endpoints_are_checked() {
             i.file == "endpoints.json" && i.path.starts_with(path) && i.message.contains(msg)
         })
     };
-    assert!(warned("endpoints[0]", "no existe"), "{r}");
-    assert!(warned("endpoints[1]", "no es un endpoint"), "{r}");
+    assert!(warned("endpoints[0]", "does not exist"), "{r}");
+    assert!(warned("endpoints[1]", "is not an endpoint"), "{r}");
 }
 
 #[test]
@@ -892,7 +892,7 @@ fn opaque_internal_output_is_rejected() {
         v["operations"][1]["output"] = opaque.clone();
     });
     assert!(
-        has_error(&r, "operations.json", "operations[1].output", "texto opaco"),
+        has_error(&r, "operations.json", "operations[1].output", "opaque text"),
         "{r}"
     );
 
@@ -902,7 +902,7 @@ fn opaque_internal_output_is_rejected() {
             serde_json::json!([{ "id": "access_token", "type": "string" }]);
     });
     assert!(
-        !has_error(&r, "operations.json", "operations[1].output", "texto opaco"),
+        !has_error(&r, "operations.json", "operations[1].output", "opaque text"),
         "{r}"
     );
 
@@ -912,7 +912,7 @@ fn opaque_internal_output_is_rejected() {
         v["operations"][1]["output"] = opaque.clone();
     });
     assert!(
-        !has_error(&r, "operations.json", "operations[1].output", "texto opaco"),
+        !has_error(&r, "operations.json", "operations[1].output", "opaque text"),
         "{r}"
     );
 }

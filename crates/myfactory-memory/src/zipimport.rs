@@ -288,7 +288,7 @@ fn language_junk(paths: &[PathBuf]) -> BTreeSet<PathBuf> {
 pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extracted> {
     let file = File::open(zip_path).map_err(|e| Error::Internal(e.into()))?;
     let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| invalid(format!("el zip no es válido: {e}")))?;
+        zip::ZipArchive::new(file).map_err(|e| invalid(format!("the zip is not valid: {e}")))?;
 
     // 1. Revisión de todas las entradas, sin escribir nada: rutas válidas y
     //    descarte de lo que no es código del proyecto.
@@ -298,13 +298,13 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
     for index in 0..archive.len() {
         let entry = archive
             .by_index_raw(index)
-            .map_err(|e| invalid(format!("entrada {index} del zip no válida: {e}")))?;
+            .map_err(|e| invalid(format!("invalid zip entry {index}: {e}")))?;
         let name = entry
             .name()
             .map(|n| n.into_owned())
             .unwrap_or_else(|_| format!("entrada {index}"));
         let Some(path) = entry.enclosed_name() else {
-            return Err(invalid(format!("ruta no permitida en el zip: {name}")));
+            return Err(invalid(format!("path not allowed in the zip: {name}")));
         };
         if entry.is_dir() || entry.is_symlink() {
             continue;
@@ -334,14 +334,14 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
         }
         if size > limits.max_file_bytes {
             return Err(invalid(format!(
-                "{name} supera el tamaño máximo por fichero ({} bytes)",
+                "{name} exceeds the maximum file size ({} bytes)",
                 limits.max_file_bytes
             )));
         }
         declared_total = declared_total.saturating_add(size);
         if declared_total > limits.max_total_bytes {
             return Err(invalid(format!(
-                "el contenido del zip supera {} bytes",
+                "the zip content exceeds {} bytes",
                 limits.max_total_bytes
             )));
         }
@@ -351,13 +351,13 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
         });
         if planned.len() > limits.max_files {
             return Err(invalid(format!(
-                "el zip tiene más de {} ficheros",
+                "the zip has more than {} files",
                 limits.max_files
             )));
         }
     }
     if planned.is_empty() {
-        return Err(invalid("el zip no tiene ficheros"));
+        return Err(invalid("the zip has no files"));
     }
     let root = strip_common_root(&mut planned);
     // Las carpetas anidadas en otra descartada no aportan nada al informe.
@@ -378,7 +378,7 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
     for p in &planned {
         let mut entry = archive
             .by_index(p.index)
-            .map_err(|e| invalid(format!("no se pudo leer {}: {e}", p.target.display())))?;
+            .map_err(|e| invalid(format!("could not read {}: {e}", p.target.display())))?;
         let out_path = dest.join(&p.target);
         if let Some(parent) = out_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| Error::Internal(e.into()))?;
@@ -392,7 +392,7 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
         loop {
             let n = limited.read(&mut buf).map_err(|e| {
                 invalid(format!(
-                    "no se pudo descomprimir {}: {e}",
+                    "could not decompress {}: {e}",
                     p.target.display()
                 ))
             })?;
@@ -402,7 +402,7 @@ pub fn extract(zip_path: &Path, dest: &Path, limits: ZipLimits) -> Result<Extrac
             written += n as u64;
             if written > cap {
                 return Err(invalid(format!(
-                    "{} es más grande de lo que declara el zip o supera los límites",
+                    "{} is larger than the zip declares or exceeds the limits",
                     p.target.display()
                 )));
             }
@@ -480,7 +480,7 @@ pub fn collect_dir(src: &Path, dest: &Path, limits: ZipLimits) -> Result<Extract
         }
         if size > limits.max_file_bytes {
             return Err(invalid(format!(
-                "{} supera el tamaño máximo por fichero ({} bytes)",
+                "{} exceeds the maximum file size ({} bytes)",
                 path.display(),
                 limits.max_file_bytes
             )));
@@ -488,20 +488,20 @@ pub fn collect_dir(src: &Path, dest: &Path, limits: ZipLimits) -> Result<Extract
         total = total.saturating_add(size);
         if total > limits.max_total_bytes {
             return Err(invalid(format!(
-                "el contenido del repositorio supera {} bytes",
+                "the repository content exceeds {} bytes",
                 limits.max_total_bytes
             )));
         }
         keep.push(path);
         if keep.len() > limits.max_files {
             return Err(invalid(format!(
-                "el repositorio tiene más de {} ficheros",
+                "the repository has more than {} files",
                 limits.max_files
             )));
         }
     }
     if keep.is_empty() {
-        return Err(invalid("el repositorio no tiene ficheros"));
+        return Err(invalid("the repository has no files"));
     }
 
     // 3. Se mueven (mismo volumen: sin copiar).
@@ -752,7 +752,7 @@ mod tests {
         let z = make_zip(&[("../../etc/passwd", b"root")]);
         let dest = tempfile::tempdir().unwrap();
         let err = extract(z.path(), dest.path(), ZipLimits::default()).unwrap_err();
-        assert!(err.to_string().contains("ruta no permitida"), "{err}");
+        assert!(err.to_string().contains("path not allowed"), "{err}");
         assert!(files(dest.path()).is_empty());
     }
 
@@ -773,7 +773,7 @@ mod tests {
         let z = make_zip(&[("big.bin", b"12345")]);
         let dest = tempfile::tempdir().unwrap();
         let err = extract(z.path(), dest.path(), limits).unwrap_err();
-        assert!(err.to_string().contains("tamaño máximo"), "{err}");
+        assert!(err.to_string().contains("maximum file size"), "{err}");
 
         let limits = ZipLimits {
             max_total_bytes: 5,
@@ -793,6 +793,6 @@ mod tests {
         let mut f = tempfile::NamedTempFile::new().unwrap();
         f.write_all(b"esto no es un zip").unwrap();
         let err = extract(f.path(), dest.path(), ZipLimits::default()).unwrap_err();
-        assert!(err.to_string().contains("no es válido"), "{err}");
+        assert!(err.to_string().contains("is not valid"), "{err}");
     }
 }

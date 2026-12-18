@@ -79,7 +79,7 @@ where
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = cmd.spawn().context("no se pudo ejecutar git")?;
+    let mut child = cmd.spawn().context("could not run git")?;
     if let Some(input) = stdin {
         let mut pipe = child.stdin.take().expect("stdin configurado");
         pipe.write_all(input).await?;
@@ -103,7 +103,7 @@ where
     let out = run_raw(dir, &args, None).await?;
     if out.status != 0 {
         bail!(
-            "git {} falló ({}): {}",
+            "git {} failed ({}): {}",
             args.iter()
                 .map(|a| a.to_string_lossy())
                 .collect::<Vec<_>>()
@@ -188,7 +188,7 @@ pub async fn is_ancestor(repo: &Path, ancestor: &str, commit: &str) -> anyhow::R
     match out.status {
         0 => Ok(true),
         1 => Ok(false),
-        _ => bail!("git merge-base falló: {}", out.stderr),
+        _ => bail!("git merge-base failed: {}", out.stderr),
     }
 }
 
@@ -290,7 +290,7 @@ pub async fn commit_replacing_dir(
             )
             .await?;
         }
-        _ => bail!("git diff --cached falló: {}", staged.stderr),
+        _ => bail!("git diff --cached failed: {}", staged.stderr),
     }
     Ok(run(worktree, ["rev-parse", "HEAD"]).await?.stdout_str())
 }
@@ -331,7 +331,7 @@ pub async fn commit_tree_ops(
             TreeOp::EmptyDir { path } => {
                 let blob = run_raw(worktree, ["hash-object", "-w", "--stdin"], Some(b"")).await?;
                 if blob.status != 0 {
-                    bail!("git hash-object falló: {}", blob.stderr);
+                    bail!("git hash-object failed: {}", blob.stderr);
                 }
                 run(
                     worktree,
@@ -355,7 +355,7 @@ pub async fn commit_tree_ops(
                 let blob =
                     run_raw(worktree, ["hash-object", "-w", "--stdin"], Some(content)).await?;
                 if blob.status != 0 {
-                    bail!("git hash-object falló: {}", blob.stderr);
+                    bail!("git hash-object failed: {}", blob.stderr);
                 }
                 run(
                     worktree,
@@ -380,7 +380,7 @@ pub async fn commit_tree_ops(
             )
             .await?;
         }
-        _ => bail!("git diff --cached falló: {}", staged.stderr),
+        _ => bail!("git diff --cached failed: {}", staged.stderr),
     }
     Ok(run(worktree, ["rev-parse", "HEAD"]).await?.stdout_str())
 }
@@ -397,7 +397,7 @@ pub async fn commit_all(worktree: &Path, message: &str) -> anyhow::Result<String
             )
             .await?;
         }
-        _ => bail!("git diff --cached falló: {}", staged.stderr),
+        _ => bail!("git diff --cached failed: {}", staged.stderr),
     }
     Ok(run(worktree, ["rev-parse", "HEAD"]).await?.stdout_str())
 }
@@ -435,7 +435,7 @@ pub async fn merge_tree(repo: &Path, ours: &str, theirs: &str) -> anyhow::Result
             paths.dedup();
             Ok(Merge::Conflict { paths })
         }
-        _ => bail!("git merge-tree falló: {}", out.stderr),
+        _ => bail!("git merge-tree failed: {}", out.stderr),
     }
 }
 
@@ -556,7 +556,7 @@ pub async fn read_blob(
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .context("no se pudo ejecutar git")?;
+        .context("could not run git")?;
     let mut buf = Vec::with_capacity(max as usize);
     child
         .stdout
@@ -579,7 +579,7 @@ pub async fn archive_zip(repo: &Path, commit: &str, prefix: &str) -> anyhow::Res
     )
     .await?;
     if out.status != 0 {
-        bail!("git archive falló: {}", out.stderr);
+        bail!("git archive failed: {}", out.stderr);
     }
     Ok(out.stdout)
 }

@@ -232,7 +232,7 @@ pub fn verify(schema: &Schema, split: &Split, modules: &[ModuleInput]) -> Report
                     Some(&term.id),
                     None,
                     format!(
-                        "el término {} sale de {id}, que no está en esta base de datos",
+                        "term {} comes from {id}, which is not in this database",
                         term.id
                     ),
                 ));
@@ -247,8 +247,8 @@ pub fn verify(schema: &Schema, split: &Split, modules: &[ModuleInput]) -> Report
                     None,
                     None,
                     None,
-                    "sus reglas no se pueden bajar a IR (tienen problemas o están incompletas): \
-                     se verifica solo el vocabulario y no se sabe qué lee y qué escribe"
+                    "its rules cannot be lowered to IR (they have problems or are incomplete): \
+                     only the vocabulary is verified and it is unknown what it reads and writes"
                         .into(),
                 ));
                 // Sin IR: todo lo del vocabulario cuenta como leído.
@@ -279,7 +279,7 @@ pub fn verify(schema: &Schema, split: &Split, modules: &[ModuleInput]) -> Report
                     Some(&term.id),
                     None,
                     format!(
-                        "escribe {} en {id}, que el reparto da a {o}: dale la tabla o que {o} la escriba por su contrato",
+                        "it writes {} in {id}, which the split gives to {o}: give it the table or have {o} write it through its contract",
                         term.id
                     ),
                 )),
@@ -289,7 +289,7 @@ pub fn verify(schema: &Schema, split: &Split, modules: &[ModuleInput]) -> Report
                     Some(id),
                     Some(&term.id),
                     None,
-                    format!("lee {} de {id}, que es de {o}: pídelo por el contrato de {o}", term.id),
+                    format!("it reads {} from {id}, which belongs to {o}: request it through the contract of {o}", term.id),
                 )),
                 Some(_) => {}
                 None => mine.push(issue(
@@ -298,7 +298,7 @@ pub fn verify(schema: &Schema, split: &Split, modules: &[ModuleInput]) -> Report
                     Some(id),
                     Some(&term.id),
                     None,
-                    format!("usa {id}, que no tiene dueño en el reparto"),
+                    format!("it uses {id}, which has no owner in the split"),
                 )),
             }
             // Columnas.
@@ -315,7 +315,7 @@ pub fn verify(schema: &Schema, split: &Split, modules: &[ModuleInput]) -> Report
                         Some(&term.id),
                         Some(&col),
                         format!(
-                            "{}.{} sale de la columna {col}, que no está en {id}",
+                            "{}.{} comes from column {col}, which is not in {id}",
                             term.id, a.id
                         ),
                     ));
@@ -331,7 +331,7 @@ pub fn verify(schema: &Schema, split: &Split, modules: &[ModuleInput]) -> Report
                         Some(&term.id),
                         Some(&col),
                         format!(
-                            "{}.{} es {} y la columna {col} es {}",
+                            "{}.{} is {} and column {col} is {}",
                             term.id,
                             a.id,
                             vt_name(a.value_type),
@@ -355,7 +355,7 @@ pub fn verify(schema: &Schema, split: &Split, modules: &[ModuleInput]) -> Report
                             Some(&term.id),
                             Some(&c.name),
                             format!(
-                                "{} escribe en {id}, pero ningún atributo de {} sale de {} (NOT NULL y sin DEFAULT)",
+                                "{} writes to {id}, but no attribute of {} comes from {} (NOT NULL and no DEFAULT)",
                                 m.module, term.id, c.name
                             ),
                         ));
@@ -373,8 +373,8 @@ pub fn verify(schema: &Schema, split: &Split, modules: &[ModuleInput]) -> Report
                 None,
                 None,
                 format!(
-                    "el reparto le da {} tablas, pero su vocabulario no dice de qué tabla sale ningún término: \
-                     vuelve a extraer sus reglas con el reparto",
+                    "the split gives it {} tables, but its vocabulary does not say which table any term comes from: \
+                     extract its rules again with the split",
                     owned.len()
                 ),
             ));
@@ -387,7 +387,7 @@ pub fn verify(schema: &Schema, split: &Split, modules: &[ModuleInput]) -> Report
                     None,
                     None,
                     format!(
-                        "el reparto le da {t}, pero ningún término de su vocabulario sale de ella"
+                        "the split gives it {t}, but no term of its vocabulary comes from it"
                     ),
                 ));
             }
@@ -400,7 +400,7 @@ pub fn verify(schema: &Schema, split: &Split, modules: &[ModuleInput]) -> Report
                 None,
                 Some(&fk.columns.join(", ")),
                 format!(
-                    "{} ({}) apunta a {} de {}: aquí solo se guarda el id y se pide por su contrato",
+                    "{} ({}) points to {} of {}: only the id is stored here and it is requested through its contract",
                     fk.table,
                     fk.columns.join(", "),
                     fk.ref_table,

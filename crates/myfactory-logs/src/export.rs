@@ -39,7 +39,7 @@ pub fn parse_args(args: &[String]) -> anyhow::Result<Args> {
     while let Some(flag) = it.next() {
         let value = it
             .next()
-            .with_context(|| format!("falta el valor de {flag}"))?;
+            .with_context(|| format!("missing value for {flag}"))?;
         match flag.as_str() {
             "--project-id" => project_id = Some(Uuid::parse_str(value).context("--project-id")?),
             "--module-id" => module_id = Some(Uuid::parse_str(value).context("--module-id")?),
@@ -51,13 +51,13 @@ pub fn parse_args(args: &[String]) -> anyhow::Result<Args> {
                 )
             }
             "--limit" => limit = value.parse().context("--limit")?,
-            other => bail!("argumento desconocido: {other}"),
+            other => bail!("unknown argument: {other}"),
         }
     }
     Ok(Args {
-        project_id: project_id.context("falta --project-id")?,
-        module_id: module_id.context("falta --module-id")?,
-        since: since.context("falta --since")?,
+        project_id: project_id.context("missing --project-id")?,
+        module_id: module_id.context("missing --module-id")?,
+        since: since.context("missing --since")?,
         limit: limit.clamp(1, MAX_LIMIT),
     })
 }

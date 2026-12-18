@@ -134,7 +134,7 @@ impl crate::LlmProvider for Claude {
                         } => Duration::from_secs((*s).min(60)),
                         _ => Duration::from_secs(2u64.pow(attempt + 1)),
                     };
-                    tracing::warn!(error = %e, attempt, ?wait, "reintento de la llamada a Claude");
+                    tracing::warn!(error = %e, attempt, ?wait, "retrying the Claude call");
                     tokio::time::sleep(wait).await;
                     attempt += 1;
                 }
@@ -277,7 +277,7 @@ pub fn parse_response(
     let model = v["model"].as_str().unwrap_or(requested_model).to_owned();
     let content_json = v["content"]
         .as_array()
-        .ok_or_else(|| LlmError::Decode("falta content".into()))?;
+        .ok_or_else(|| LlmError::Decode("missing content".into()))?;
     let mut content = Vec::new();
     for b in content_json {
         match b["type"].as_str() {

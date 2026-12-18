@@ -3,7 +3,7 @@
 
 use myfactory_proto::code::v1::{BlockedTask, BuildMemory, Health};
 
-use crate::sandbox::{OUT_OF_MEMORY, SANDBOX_DOWN};
+use crate::sandbox::{LEGACY_OUT_OF_MEMORY, LEGACY_SANDBOX_DOWN, OUT_OF_MEMORY, SANDBOX_DOWN};
 use crate::store::{self, timestamp};
 use crate::{Ctx, cleanup, runner};
 
@@ -27,8 +27,12 @@ pub async fn health(ctx: &Ctx) -> sqlx::Result<Health> {
     h.waiting_since = since.map(timestamp);
     h.waiting_reason = reason;
     h.blocked_by_machine =
-        store::blocked_by_machine(&ctx.pool, &[OUT_OF_MEMORY, SANDBOX_DOWN], BLOCKED_HOURS)
-            .await?
+        store::blocked_by_machine(
+            &ctx.pool,
+            &[OUT_OF_MEMORY, SANDBOX_DOWN, LEGACY_OUT_OF_MEMORY, LEGACY_SANDBOX_DOWN],
+            BLOCKED_HOURS,
+        )
+        .await?
             .into_iter()
             .map(|t| BlockedTask {
                 task_id: t.id.to_string(),

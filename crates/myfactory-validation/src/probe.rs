@@ -133,7 +133,7 @@ pub fn judge_grpc(expect: &Expect, r: &grpc::CallResult) -> (bool, String) {
 /// ¿Pasa un resultado HTTP? `None` = no respondió a tiempo.
 pub fn judge_http(expect: &Expect, resp: Option<(u16, &str)>) -> (bool, String) {
     let Some((status, text)) = resp else {
-        return (false, "no respondió a tiempo".into());
+        return (false, "did not respond in time".into());
     };
     let body: Option<Value> = serde_json::from_str(text).ok();
     let reason = body
@@ -144,7 +144,7 @@ pub fn judge_http(expect: &Expect, resp: Option<(u16, &str)>) -> (bool, String) 
     let route_missing = (status == 404 && reason.is_none()) || status == 405;
     let actual = match &reason {
         Some(r) => format!("{status} {r}"),
-        None if route_missing => format!("{status} (la ruta no existe)"),
+        None if route_missing => format!("{status} (the route does not exist)"),
         None => format!("{status} {}", short(text, 300)),
     };
     let passed = match expect {
@@ -162,7 +162,7 @@ pub fn judge_http(expect: &Expect, resp: Option<(u16, &str)>) -> (bool, String) 
         Expect::Steps => false,
     };
     let actual = match (expect, passed) {
-        (Expect::JsonEquals { .. }, false) if status == 200 => "200 con otro documento".into(),
+        (Expect::JsonEquals { .. }, false) if status == 200 => "200 with a different document".into(),
         _ => actual,
     };
     (passed, actual)
@@ -193,14 +193,14 @@ pub async fn run(plan: &Plan) -> Vec<Outcome> {
     let http = reqwest::Client::builder()
         .timeout(timeout)
         .build()
-        .expect("cliente HTTP");
+        .expect("HTTP client");
     // Cada módulo: listo o no, y su contrato si es gRPC.
     let mut ready: BTreeMap<String, Result<Option<prost_reflect::DescriptorPool>, String>> =
         BTreeMap::new();
     for t in &plan.targets {
         let state = if !wait_ready(&t.address, ready_timeout).await {
             Err(format!(
-                "{} no escucha en {} tras {} s",
+                "{} is not listening on {} after {} s",
                 t.module,
                 t.address,
                 ready_timeout.as_secs()
@@ -208,7 +208,7 @@ pub async fn run(plan: &Plan) -> Vec<Outcome> {
         } else if t.transport == Transport::Grpc {
             grpc::compile(&t.protos, &t.includes)
                 .map(Some)
-                .map_err(|e| format!("no se pudo compilar el .proto de {}: {e:#}", t.module))
+                .map_err(|e| format!("could not compile the .proto of {}: {e:#}", t.module))
         } else {
             Ok(None)
         };
@@ -227,7 +227,7 @@ pub async fn run(plan: &Plan) -> Vec<Outcome> {
         let state = ready.get(&c.module);
         let (Some(target), Some(state)) = (target, state) else {
             o.skipped = true;
-            o.actual = "el módulo no está en esta fase".into();
+            o.actual = "the module is not in this phase".into();
             out.push(o);
             continue;
         };
@@ -270,7 +270,7 @@ pub async fn run(plan: &Plan) -> Vec<Outcome> {
                         Some((s, text))
                     }
                     Err(e) if e.is_timeout() => None,
-                    Err(e) => Some((0, format!("sin respuesta: {e}"))),
+                    Err(e) => Some((0, format!("no response: {e}"))),
                 };
                 let (p, a) = match &resp {
                     Some((0, e)) => (false, e.clone()),
@@ -286,7 +286,7 @@ pub async fn run(plan: &Plan) -> Vec<Outcome> {
                 },
                 Ok(Some(pool)),
             ) => match grpc::connect(&target.address, timeout).await {
-                Err(e) => (false, format!("no se pudo conectar: {e:#}"), false),
+                Err(e) => (false, format!("could not connect: {e:#}"), false),
                 Ok(ch) => match grpc::call(pool, ch, service, method, body, &tid).await {
                     Err(e) => (false, format!("{e:#}"), true),
                     Ok(r) => {
@@ -295,7 +295,7 @@ pub async fn run(plan: &Plan) -> Vec<Outcome> {
                     }
                 },
             },
-            (Request::Grpc { .. }, _) => (false, "sin contrato gRPC".into(), true),
+            (Request::Grpc { .. }, _) => (false, "no gRPC contract".into(), true),
             (Request::Scenario { .. }, _) => (false, String::new(), true),
         };
         o.ms = start.elapsed().as_millis() as i64;
@@ -394,7 +394,7 @@ fn expect_text(e: &myfactory_rules::StepExpect) -> String {
         parts.push(r.clone());
     }
     if !e.has.is_empty() {
-        parts.push(format!("con {}", e.has.join(", ")));
+        parts.push(format!("with {}", e.has.join(", ")));
     }
     parts.join(" ")
 }
@@ -416,7 +416,7 @@ pub async fn run_scenario(
             out.push(StepOut {
                 label: step.label.clone(),
                 skipped: true,
-                actual: "no se ejecutó: falló un paso anterior".into(),
+                actual: "not run: a previous step failed".into(),
                 ..Default::default()
             });
             continue;
@@ -453,8 +453,8 @@ pub async fn run_scenario(
                     req = req.json(b);
                 }
                 match req.send().await {
-                    Err(e) if e.is_timeout() => Err("no respondió a tiempo".into()),
-                    Err(e) => Err(format!("sin respuesta: {e}")),
+                    Err(e) if e.is_timeout() => Err("did not respond in time".into()),
+                    Err(e) => Err(format!("no response: {e}")),
                     Ok(r) => {
                         let status = r.status().as_u16();
                         let text = r.text().await.unwrap_or_default();
@@ -479,7 +479,7 @@ pub async fn run_scenario(
                         if !status_ok || !reason_ok {
                             Err(so.actual.clone())
                         } else if !missing.is_empty() {
-                            Err(format!("{}: falta {}", so.actual, missing.join(", ")))
+                            Err(format!("{}: missing {}", so.actual, missing.join(", ")))
                         } else {
                             Ok(json)
                         }
@@ -494,9 +494,9 @@ pub async fn run_scenario(
                     format!("{query} ← [{}]", args.join(", "))
                 };
                 so.expected = if step.capture.is_empty() {
-                    "al menos una fila".into()
+                    "at least one row".into()
                 } else {
-                    "una fila".into()
+                    "one row".into()
                 };
                 let r = sql(url, query, &args, !step.capture.is_empty()).await;
                 if let Ok(v) = &r {
@@ -519,7 +519,7 @@ pub async fn run_scenario(
                 if missing.is_empty() {
                     so.passed = true;
                 } else {
-                    so.actual = format!("{}: no trae {}", so.actual, missing.join(", "));
+                    so.actual = format!("{}: does not include {}", so.actual, missing.join(", "));
                     failed = Some(format!("{}: {}", step.label, so.actual));
                 }
             }
@@ -544,7 +544,7 @@ async fn sql(url: &str, query: &str, args: &[String], rows: bool) -> Result<Valu
     use sqlx::{Column, Connection, Row};
     let mut conn = sqlx::PgConnection::connect(url)
         .await
-        .map_err(|e| format!("no se pudo conectar a la base de datos: {e}"))?;
+        .map_err(|e| format!("could not connect to the database: {e}"))?;
     // La escribe la persona en scenarios.json y corre en la base de datos
     // desechable de la validación.
     let mut q = sqlx::query(sqlx::AssertSqlSafe(query.to_owned()));
@@ -555,13 +555,13 @@ async fn sql(url: &str, query: &str, args: &[String], rows: bool) -> Result<Valu
         let r = q.execute(&mut conn).await.map_err(|e| e.to_string())?;
         let n = r.rows_affected();
         if n == 0 {
-            return Err("no cambió ninguna fila".into());
+            return Err("no row changed".into());
         }
         return Ok(serde_json::json!({ "rows": n }));
     }
     let all = q.fetch_all(&mut conn).await.map_err(|e| e.to_string())?;
     let Some(row) = all.first() else {
-        return Err("no devolvió ninguna fila".into());
+        return Err("no row returned".into());
     };
     let mut obj = serde_json::Map::new();
     for (i, col) in row.columns().iter().enumerate() {
@@ -579,7 +579,7 @@ async fn sql(url: &str, query: &str, args: &[String], rows: bool) -> Result<Valu
             v
         } else {
             Some(Value::String(format!(
-                "(tipo no legible: usa {}::text)",
+                "(unreadable type: use {}::text)",
                 col.name()
             )))
         };
@@ -595,7 +595,7 @@ pub async fn wait_main(args: &[String]) -> anyhow::Result<()> {
         args.first().and_then(|s| s.parse::<u64>().ok()),
         &args[1.min(args.len())..],
     ) else {
-        anyhow::bail!("uso: myfactory-validation wait <segundos> <host:puerto>...");
+        anyhow::bail!("usage: myfactory-validation wait <seconds> <host:port>...");
     };
     let timeout = Duration::from_secs(secs.max(1));
     let mut missing = Vec::new();
@@ -605,10 +605,10 @@ pub async fn wait_main(args: &[String]) -> anyhow::Result<()> {
         }
     }
     if missing.is_empty() {
-        println!("listos: {}", addrs.join(", "));
+        println!("ready: {}", addrs.join(", "));
         Ok(())
     } else {
-        eprintln!("no escuchan tras {secs} s: {}", missing.join(", "));
+        eprintln!("not listening after {secs} s: {}", missing.join(", "));
         std::process::exit(1);
     }
 }
@@ -621,7 +621,7 @@ pub async fn main(plan_path: &str, out_path: &str) -> anyhow::Result<()> {
     std::fs::write(&tmp, serde_json::to_vec_pretty(&results)?)?;
     std::fs::rename(&tmp, out_path)?;
     let failed = results.iter().filter(|r| !r.passed && !r.skipped).count();
-    println!("{} casos, {failed} fallan", results.len());
+    println!("{} cases, {failed} fail", results.len());
     Ok(())
 }
 
@@ -640,7 +640,7 @@ mod tests {
         assert!(!judge_http(&biz, Some((404, ""))).0);
         let (ok, actual) = judge_http(&Expect::NoServerError, Some((404, "")));
         assert!(!ok);
-        assert!(actual.contains("no existe"), "{actual}");
+        assert!(actual.contains("does not exist"), "{actual}");
         assert!(judge_http(&Expect::NoServerError, Some((422, r#"{"reason":"X"}"#))).0);
         assert!(
             !judge_http(

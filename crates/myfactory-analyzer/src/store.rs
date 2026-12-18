@@ -225,8 +225,8 @@ pub async fn save_facts(
     source_path: &str,
     facts: &crate::analysis::facts::FactSet,
 ) -> sqlx::Result<()> {
-    let json = serde_json::to_value(facts).expect("los hechos siempre se serializan");
-    let counts = serde_json::to_value(facts.counts()).expect("un mapa siempre se serializa");
+    let json = serde_json::to_value(facts).expect("facts always serialize");
+    let counts = serde_json::to_value(facts.counts()).expect("a map always serializes");
     sqlx::query(
         "INSERT INTO facts (analysis_id, part_path, source_path, facts, counts) \
          VALUES ($1, $2, $3, $4, $5) \

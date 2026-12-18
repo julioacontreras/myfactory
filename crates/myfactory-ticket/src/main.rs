@@ -25,35 +25,35 @@ async fn main() -> anyhow::Result<()> {
     myfactory_rpc::uds::healthcheck_command("myfactory-ticket").await;
     myfactory_rpc::init_tracing();
 
-    let database_url = env("DATABASE_URL").context("falta DATABASE_URL")?;
+    let database_url = env("DATABASE_URL").context("DATABASE_URL is missing")?;
     let socket_dir = env("SOCKET_DIR").unwrap_or_else(|| "/run/myfactory".into());
     let socket = |name| myfactory_rpc::uds::socket_path(&socket_dir, name);
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&database_url)
         .await
-        .context("no se pudo conectar a Postgres")?;
+        .context("could not connect to Postgres")?;
     myfactory_ticket::MIGRATOR
         .run(&pool)
         .await
-        .context("fallaron las migraciones")?;
+        .context("the migrations failed")?;
 
     let identity = match env("AGE_PRIVATE_KEY_FILE") {
         Some(path) => {
             let text = std::fs::read_to_string(&path)
-                .with_context(|| format!("no se pudo leer {path}"))?;
+                .with_context(|| format!("could not read {path}"))?;
             let line = text
                 .lines()
                 .map(str::trim)
                 .find(|l| l.starts_with("AGE-SECRET-KEY-"))
-                .context("AGE_PRIVATE_KEY_FILE no tiene una clave privada age")?;
+                .context("AGE_PRIVATE_KEY_FILE does not contain an age private key")?;
             Some(
                 line.parse::<age::x25519::Identity>()
-                    .map_err(|e| anyhow::anyhow!("clave privada age no válida: {e}"))?,
+                    .map_err(|e| anyhow::anyhow!("invalid age private key: {e}"))?,
             )
         }
         None => {
-            tracing::warn!("sin AGE_PRIVATE_KEY_FILE: no se podrá usar Jira");
+            tracing::warn!("no AGE_PRIVATE_KEY_FILE: Jira cannot be used");
             None
         }
     };

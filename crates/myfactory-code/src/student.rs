@@ -215,7 +215,7 @@ async fn read_at(
                 }
             }
             Err(s) if s.code() == tonic::Code::NotFound => {}
-            Err(s) => anyhow::bail!("no se pudo leer {p}: {}", s.message()),
+            Err(s) => anyhow::bail!("could not read {p}: {}", s.message()),
         }
     }
     Ok((resolved, out))
@@ -234,18 +234,18 @@ pub async fn build_input(
 ) -> anyhow::Result<(String, String)> {
     let (_, set) = crate::rules::load(ctx, project, base_commit, module).await?;
     let ir = myfactory_ir::lower(module, &set)
-        .map_err(|_| anyhow::anyhow!("las reglas de {module} tienen problemas de tipos"))?;
+        .map_err(|_| anyhow::anyhow!("the rules of {module} have type problems"))?;
     let op_ir = ir
         .operations
         .iter()
         .find(|o| o.fn_name == op)
-        .ok_or_else(|| anyhow::anyhow!("{op} no es una operación de las reglas de {module}"))?;
+        .ok_or_else(|| anyhow::anyhow!("{op} is not an operation in the rules of {module}"))?;
     let path = op_path(module, op);
     let stub = myfactory_codegen_rust::generate(module, &set)?
         .into_iter()
         .find(|f| f.path == path)
         .map(|f| f.content)
-        .ok_or_else(|| anyhow::anyhow!("{path} no lo escribe el programador"))?;
+        .ok_or_else(|| anyhow::anyhow!("{path} is not written by the programmer"))?;
     let contract = set
         .operation(&op_ir.id)
         .map(|o| clean(serde_json::to_value(o).unwrap_or_default()))
@@ -323,7 +323,7 @@ pub async fn build_input(
                 .map(|e| e.path),
         ),
         Err(s) if s.code() == tonic::Code::NotFound => {}
-        Err(s) => tracing::warn!(error = %s.message(), "no se pudo listar src/support/"),
+        Err(s) => tracing::warn!(error = %s.message(), "could not list src/support/"),
     }
     let (_, support_files) = read_at(ctx, project, base_commit, &support_paths).await?;
     let support = support_api(
@@ -710,7 +710,7 @@ pub async fn active_version(ctx: &Ctx) -> Option<Active> {
             })
         }
         Err(e) => {
-            tracing::warn!(error = %e.message(), "myfactory-distill no responde: sin Student");
+            tracing::warn!(error = %e.message(), "myfactory-distill is not responding: no Student");
             None
         }
     }
@@ -741,7 +741,7 @@ pub async fn program(
     }
     if let Err(e) = tools_ctx.workspace.write(&run.path, &first.file) {
         return Ok(Attempt::Blocked(format!(
-            "el Student no pudo escribir {}: {e}",
+            "the Student could not write {}: {e}",
             run.path
         )));
     }
@@ -769,7 +769,7 @@ pub async fn program(
         }
         if let Err(e) = tools_ctx.workspace.write(&run.path, &second.file) {
             return Ok(Attempt::Blocked(format!(
-                "el Student no pudo escribir {}: {e}",
+                "the Student could not write {}: {e}",
                 run.path
             )));
         }
@@ -780,7 +780,7 @@ pub async fn program(
         }
     }
     Ok(Attempt::Done(format!(
-        "El Student ({}, versión {}) escribió {}",
+        "The Student ({}, version {}) wrote {}",
         choice.model, run.version, run.path
     )))
 }
@@ -889,7 +889,7 @@ async fn program_fn(
         }
     }
     Ok(Attempt::Done(format!(
-        "El Student ({}, versión {}) escribió `{}` en {}",
+        "The Student ({}, version {}) wrote `{}` in {}",
         choice.model, run.version, run.target, run.path
     )))
 }
@@ -905,7 +905,7 @@ fn write_fn(
         .workspace
         .write(&run.path, &file)
         .map(|_| ())
-        .map_err(|e| format!("el Student no pudo escribir {}: {e}", run.path))
+        .map_err(|e| format!("the Student could not write {}: {e}", run.path))
 }
 
 /// Guarda un intento rechazado del Student. Devuelve su id.
@@ -937,7 +937,7 @@ pub async fn record_failure(
     {
         Ok(f) => Some(f.into_inner().id),
         Err(e) => {
-            tracing::warn!(error = %e.message(), "no se pudo guardar el intento del Student");
+            tracing::warn!(error = %e.message(), "could not save the Student attempt");
             None
         }
     }
@@ -964,10 +964,10 @@ pub struct Capture {
 /// Por qué una tarea no vale como ejemplo, si no vale.
 pub fn skip_reason(kind: &str, module: &str, changed: &[String]) -> Option<String> {
     if !matches!(kind, "service" | "api") {
-        return Some(format!("el módulo es {kind}: solo service y api"));
+        return Some(format!("the module is {kind}: only service and api"));
     }
     if captured_ops(module, changed).is_empty() {
-        return Some("el commit no toca solo ficheros de src/ops/ (y sus tests)".into());
+        return Some("the commit does not touch only files in src/ops/ (and their tests)".into());
     }
     None
 }
@@ -981,7 +981,7 @@ pub async fn capture(ctx: &Ctx, c: Capture) -> anyhow::Result<Vec<dpb::Example>>
         return Ok(Vec::new());
     };
     if let Some(why) = skip_reason(&c.kind, &c.module, &c.changed) {
-        tracing::debug!(task = %c.task_id, why, "la tarea no es un ejemplo");
+        tracing::debug!(task = %c.task_id, why, "the task is not an example");
         return Ok(Vec::new());
     }
     let mut checks = c.checks.clone();
@@ -1007,7 +1007,7 @@ pub async fn capture(ctx: &Ctx, c: Capture) -> anyhow::Result<Vec<dpb::Example>>
         {
             Ok(r) => r,
             Err(e) => {
-                tracing::debug!(task = %c.task_id, op, error = %e, "la operación no es un ejemplo");
+                tracing::debug!(task = %c.task_id, op, error = %e, "the operation is not an example");
                 continue;
             }
         };
@@ -1080,7 +1080,7 @@ pub async fn backfill(
                 }
             }
             Err(e) => {
-                tracing::warn!(error = %e, task = %t.id, "backfill: no se pudo guardar el ejemplo");
+                tracing::warn!(error = %e, task = %t.id, "backfill: could not save the example");
                 skipped += 1;
             }
         }

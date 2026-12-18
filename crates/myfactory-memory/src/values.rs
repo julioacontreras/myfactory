@@ -86,21 +86,21 @@ fn validate_name(name: &str) -> Result<()> {
         Ok(())
     } else {
         Err(invalid(
-            "name debe empezar por letra o _ y tener solo letras, números, _, . o - (máximo 128)",
+            "name must start with a letter or _ and contain only letters, digits, _, . or - (max 128)",
         ))
     }
 }
 
 fn validate_field(value: &str, field: &str) -> Result<()> {
     if value.chars().count() > MAX_FIELD_LEN || value.chars().any(char::is_control) {
-        return Err(invalid(format!("{field} no es válido")));
+        return Err(invalid(format!("{field} is not valid")));
     }
     Ok(())
 }
 
 fn require_requester(requested_by: &str) -> Result<()> {
     if requested_by.trim().is_empty() {
-        return Err(invalid("requested_by es obligatorio"));
+        return Err(invalid("requested_by is required"));
     }
     validate_field(requested_by, "requested_by")
 }
@@ -129,7 +129,7 @@ impl Values {
                 .await?;
         found
             .map(Some)
-            .ok_or_else(|| not_found("el módulo no existe en este proyecto"))
+            .ok_or_else(|| not_found("the module does not exist in this project"))
     }
 
     /// Registra un paso de auditoría; si falla, la operación no debe seguir.
@@ -148,8 +148,8 @@ impl Values {
         );
         step.details = myfactory_rpc::json::json_to_struct(&details);
         self.ctx.tracker.record(step).await.map_err(|e| {
-            tracing::error!(error = %e, action, "no se pudo registrar la auditoría");
-            Error::Unavailable("no se pudo registrar la auditoría en myfactory-tracking".into())
+            tracing::error!(error = %e, action, "could not record the audit entry");
+            Error::Unavailable("could not record the audit entry in myfactory-tracking".into())
         })
     }
 
@@ -159,7 +159,7 @@ impl Values {
         validate_field(&req.destination, "destination")?;
         validate_field(&req.environment, "environment")?;
         if req.value.is_empty() {
-            return Err(invalid("value es obligatorio"));
+            return Err(invalid("value is required"));
         }
         if req.value.len() > MAX_VALUE_BYTES {
             return Err(invalid(format!("value supera {MAX_VALUE_BYTES} bytes")));
@@ -167,10 +167,10 @@ impl Values {
         if req.is_secret {
             require_requester(&req.requested_by)?;
             if !looks_encrypted(&req.value) {
-                return Err(invalid("un secreto debe llegar cifrado con age"));
+                return Err(invalid("a secret must arrive encrypted with age"));
             }
         } else if std::str::from_utf8(&req.value).is_err() {
-            return Err(invalid("un valor que no es secreto debe ser texto UTF-8"));
+            return Err(invalid("a non-secret value must be UTF-8 text"));
         }
 
         let mut tx = self.ctx.pool.begin().await?;
@@ -256,18 +256,18 @@ impl Values {
         .bind(module_id)
         .fetch_optional(&self.ctx.pool)
         .await?
-        .ok_or_else(|| not_found("el valor no existe"))?;
+        .ok_or_else(|| not_found("the value does not exist"))?;
         let row = ValueRow::from_row(&row)?;
         if !row.is_secret {
             return Err(Error::FailedPrecondition(
-                "no es un secreto; su valor está en ListValues".into(),
+                "it is not a secret; its value is in ListValues".into(),
             ));
         }
         // Sin registro de la lectura, no se entrega el secreto.
         self.audit(
             project_id,
             "secret.read",
-            format!("Secreto {} leído por {}", req.name, req.requested_by),
+            format!("Secret {} read by {}", req.name, req.requested_by),
             serde_json::json!({"name": req.name, "module_id": req.module_id, "requested_by": req.requested_by}),
         )
         .await?;
@@ -291,7 +291,7 @@ impl Values {
         .bind(module_id)
         .fetch_optional(&mut *tx)
         .await?;
-        let is_secret = is_secret.ok_or_else(|| not_found("el valor no existe"))?;
+        let is_secret = is_secret.ok_or_else(|| not_found("the value does not exist"))?;
         if is_secret {
             require_requester(&req.requested_by)?;
         }

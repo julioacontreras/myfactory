@@ -59,7 +59,7 @@ fn validate_name(name: &str) -> Result<String> {
     let name = name.trim();
     if !SLUG.is_match(name) {
         return Err(invalid(format!(
-            "el nombre '{name}' no es válido: usa minúsculas, números y guiones y empieza por una letra"
+            "the name '{name}' is not valid: use lowercase letters, digits and hyphens and start with a letter"
         )));
     }
     Ok(name.to_owned())
@@ -70,7 +70,7 @@ fn validate_name(name: &str) -> Result<String> {
 pub fn validate_url(url: &str, allow_file: bool) -> Result<String> {
     let url = url.trim().trim_end_matches('/');
     let bad =
-        || invalid("la URL debe ser HTTPS, sin usuario ni clave: https://github.com/org/repo");
+        || invalid("the URL must be HTTPS, without user or password: https://github.com/org/repo");
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(bad());
     }
@@ -95,7 +95,7 @@ fn validate_branch(branch: &str) -> Result<String> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/')));
     if !ok {
-        return Err(invalid(format!("la rama '{branch}' no es válida")));
+        return Err(invalid(format!("branch '{branch}' is not valid")));
     }
     Ok(branch.to_owned())
 }
@@ -103,7 +103,7 @@ fn validate_branch(branch: &str) -> Result<String> {
 fn validate_username(username: &str) -> Result<String> {
     let username = username.trim();
     if username.len() > 100 || username.chars().any(|c| c == ':' || c.is_control()) {
-        return Err(invalid("el usuario no es válido"));
+        return Err(invalid("the user is not valid"));
     }
     Ok(username.to_owned())
 }
@@ -220,13 +220,13 @@ impl Workspace {
         .bind(name)
         .fetch_optional(&self.ctx.pool)
         .await?
-        .ok_or_else(|| not_found(format!("el repositorio {name} no existe")))?;
+        .ok_or_else(|| not_found(format!("repository {name} does not exist")))?;
         let sealed: Option<Vec<u8>> = row.try_get("token_enc")?;
         let auth = match sealed {
             Some(sealed) => {
                 let token = connectors::decrypt(&self.git_identity()?, &sealed).map_err(|_| {
                     Error::FailedPrecondition(
-                        "no se pudo descifrar el token (¿cambió la clave de conectores?): vuelve a guardarlo"
+                        "could not decrypt the token (did the connectors key change?): save it again"
                             .into(),
                     )
                 })?;
@@ -288,7 +288,7 @@ impl Workspace {
         let scrub = |s: &str| auth.map_or_else(|| s.to_owned(), |a| a.scrub(s));
         let out = tokio::time::timeout(timeout, git::run_raw_env(dir, args, None, &env))
             .await
-            .map_err(|_| format!("el remoto no respondió en {} s", timeout.as_secs()))?
+            .map_err(|_| format!("the remote did not respond in {} s", timeout.as_secs()))?
             .map_err(|e| scrub(&format!("{e:#}")))?;
         if out.status != 0 {
             let msg = scrub(&out.stderr);
@@ -296,12 +296,12 @@ impl Workspace {
                 || msg.contains("could not read Username")
                 || msg.contains("403")
             {
-                format!("el remoto rechazó las credenciales: {msg}")
+                format!("the remote rejected the credentials: {msg}")
             } else {
                 msg
             };
             return Err(if msg.is_empty() {
-                format!("git terminó con el código {}", out.status)
+                format!("git exited with code {}", out.status)
             } else {
                 msg
             });
@@ -332,7 +332,7 @@ impl Workspace {
         let username = validate_username(&req.username)?;
         let token = req.token.trim();
         if token.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(invalid("el token no es válido"));
+            return Err(invalid("the token is not valid"));
         }
         // token: Some(nuevo) | None con clear_token = quitarlo | None = conservarlo.
         let sealed = if token.is_empty() {
@@ -379,7 +379,7 @@ impl Workspace {
             .execute(&self.ctx.pool)
             .await?;
         if done.rows_affected() == 0 {
-            return Err(not_found(format!("el repositorio {} no existe", req.name)));
+            return Err(not_found(format!("repository {} does not exist", req.name)));
         }
         Ok(())
     }
@@ -411,17 +411,17 @@ impl Workspace {
                     .unwrap_or_default()
                     .to_owned();
                 if sha.is_empty() {
-                    Err(format!("el remoto no tiene {refname}"))
+                    Err(format!("the remote has no {refname}"))
                 } else {
                     Ok(sha)
                 }
             })
             .map_err(|e| {
-                if e.starts_with("git terminó con el código 2") {
+                if e.starts_with("git exited with code 2") {
                     if repo.branch.is_empty() {
-                        "el remoto no tiene rama por defecto (HEAD)".to_owned()
+                        "the remote has no default branch (HEAD)".to_owned()
                     } else {
-                        format!("la rama {} no existe en el remoto", repo.branch)
+                        format!("branch {} does not exist on the remote", repo.branch)
                     }
                 } else {
                     e
@@ -456,7 +456,7 @@ impl Workspace {
                 let _ = self.git_repo_result(project_id, &name, Err(&msg)).await;
                 Err(match e {
                     Error::Internal(_) => {
-                        Error::FailedPrecondition(format!("no se pudo traer {name}: {msg}"))
+                        Error::FailedPrecondition(format!("could not fetch {name}: {msg}"))
                     }
                     other => other,
                 })
@@ -515,7 +515,7 @@ impl Workspace {
                 staging.path(),
                 &import_dir,
                 None,
-                &format!("Traído {} @ {short} en {import_dir}", repo.url),
+                &format!("Fetched {} @ {short} into {import_dir}", repo.url),
             )
             .await?;
 
@@ -524,12 +524,12 @@ impl Workspace {
             "workspace.import",
             StepStatus::Succeeded,
             format!(
-                "Traído {} @ {short} en {import_dir} ({} ficheros{})",
+                "Fetched {} @ {short} into {import_dir} ({} files{})",
                 repo.url,
                 collected.file_count,
                 if collected.skipped_files > 0 {
                     format!(
-                        "; descartados {} de dependencias, builds y temporales",
+                        "; discarded {} from dependencies, builds and temporary files",
                         collected.skipped_files
                     )
                 } else {

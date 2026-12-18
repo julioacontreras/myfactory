@@ -134,7 +134,7 @@ impl crate::LlmProvider for Local {
                 }
                 Err(e) if e.is_retryable() && attempt < self.config.max_retries => {
                     let wait = Duration::from_secs(2u64.pow(attempt + 1));
-                    tracing::warn!(error = %e, attempt, ?wait, "reintento de la llamada al modelo local");
+                    tracing::warn!(error = %e, attempt, ?wait, "retrying the local model call");
                     tokio::time::sleep(wait).await;
                     attempt += 1;
                 }
@@ -231,7 +231,7 @@ pub fn request_body(r: &Request, model: &str) -> Value {
 pub fn parse_response(v: &Value, requested_model: &str) -> Result<Response, LlmError> {
     let choice = v["choices"]
         .get(0)
-        .ok_or_else(|| LlmError::Decode("falta choices".into()))?;
+        .ok_or_else(|| LlmError::Decode("missing choices".into()))?;
     let msg = &choice["message"];
     let mut content = Vec::new();
     if let Some(t) = msg["content"].as_str().filter(|t| !t.is_empty()) {

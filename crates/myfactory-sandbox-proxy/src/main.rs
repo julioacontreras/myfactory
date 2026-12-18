@@ -43,7 +43,7 @@ async fn main() -> anyhow::Result<()> {
         policy.max_seconds = v.parse()?;
     }
     let docker = env("DOCKER_SOCKET").unwrap_or_else(|| "/var/run/docker.sock".into());
-    tracing::info!(?policy, "reglas del sandbox");
+    tracing::info!(?policy, "sandbox rules");
     let proxy = Arc::new(server::Proxy {
         policy,
         docker: docker.into(),
@@ -53,7 +53,7 @@ async fn main() -> anyhow::Result<()> {
         match proxy.ensure_network().await {
             Ok(()) => break,
             Err(e) if attempt < 10 => {
-                tracing::warn!(error = format!("{e:#}"), "Docker aún no responde");
+                tracing::warn!(error = format!("{e:#}"), "Docker is not responding yet");
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             }
             Err(e) => return Err(e),

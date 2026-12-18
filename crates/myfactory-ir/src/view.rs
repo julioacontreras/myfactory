@@ -15,13 +15,13 @@ use crate::model::*;
 /// `Customer`, `[OrderLine]`).
 pub fn type_text(ir: &Ir, t: &IrType) -> String {
     match t {
-        IrType::String => "texto".into(),
-        IrType::Integer => "entero".into(),
+        IrType::String => "text".into(),
+        IrType::Integer => "integer".into(),
         IrType::Decimal => "decimal".into(),
-        IrType::Boolean => "booleano".into(),
-        IrType::Date => "fecha".into(),
-        IrType::DateTime => "fecha y hora".into(),
-        IrType::Duration => "duración".into(),
+        IrType::Boolean => "boolean".into(),
+        IrType::Date => "date".into(),
+        IrType::DateTime => "date and time".into(),
+        IrType::Duration => "duration".into(),
         IrType::Enum(n) => n.clone(),
         IrType::Ref(term) => ir
             .type_def(term)
@@ -164,7 +164,7 @@ fn step_text(s: &StepIr) -> String {
     };
     let or_fail = |e: &Option<String>| {
         e.as_ref()
-            .map(|e| format!(" (si no: {e})"))
+            .map(|e| format!(" (otherwise: {e})"))
             .unwrap_or_default()
     };
     match s {
@@ -175,16 +175,16 @@ fn step_text(s: &StepIr) -> String {
             error,
         } => match by {
             LoadBy::Key(k) => format!(
-                "{var} ← cargar {term} por clave {}{}",
+                "{var} ← load {term} by key {}{}",
                 expr_text(k),
                 or_fail(error)
             ),
             LoadBy::Filter(f) => format!(
-                "{var} ← cargar {term} donde {}{}",
+                "{var} ← load {term} where {}{}",
                 filter(f),
                 or_fail(error)
             ),
-            LoadBy::Single => format!("{var} ← cargar {term}{}", or_fail(error)),
+            LoadBy::Single => format!("{var} ← load {term}{}", or_fail(error)),
         },
         StepIr::List {
             var,
@@ -192,9 +192,9 @@ fn step_text(s: &StepIr) -> String {
             filter: f,
         } => {
             if f.is_empty() {
-                format!("{var} ← listar {term}")
+                format!("{var} ← list {term}")
             } else {
-                format!("{var} ← listar {term} donde {}", filter(f))
+                format!("{var} ← list {term} where {}", filter(f))
             }
         }
         StepIr::Create {
@@ -203,22 +203,22 @@ fn step_text(s: &StepIr) -> String {
             values,
             gen_id,
         } => format!(
-            "{var} ← crear {term} {{{}}}{}",
+            "{var} ← create {term} {{{}}}{}",
             values
                 .iter()
                 .map(|(f, v)| format!("{}: {}", f.name, expr_text(v)))
                 .collect::<Vec<_>>()
                 .join(", "),
-            if *gen_id { " (id nuevo)" } else { "" }
+            if *gen_id { " (new id)" } else { "" }
         ),
         StepIr::Check {
             rule_fn,
             args: a,
             error,
         } => {
-            format!("comprobar {rule_fn}({}) (si no: {error})", args(a))
+            format!("check {rule_fn}({}) (otherwise: {error})", args(a))
         }
-        StepIr::Fail { when, error } => format!("fallar con {error} si {}", expr_text(when)),
+        StepIr::Fail { when, error } => format!("fail with {error} if {}", expr_text(when)),
         StepIr::Derive {
             rule_fn,
             args: a,
@@ -236,22 +236,22 @@ fn step_text(s: &StepIr) -> String {
         } => format!(
             "{var} ← {decision_fn}({}){}{}",
             args(a),
-            if *collect { " (todas las filas)" } else { "" },
+            if *collect { " (all rows)" } else { "" },
             or_fail(error)
         ),
         StepIr::Set { var, field, value } => format!("{var}.{} ← {}", field.name, expr_text(value)),
         StepIr::Append { var, field, value } => {
-            format!("añadir {} a {var}.{}", expr_text(value), field.name)
+            format!("append {} to {var}.{}", expr_text(value), field.name)
         }
         StepIr::Save { var, term, key } => {
-            format!("guardar {var} ({term}) con clave {}", expr_text(key))
+            format!("save {var} ({term}) with key {}", expr_text(key))
         }
         StepIr::Delete { var, term, key } => {
-            format!("borrar {var} ({term}) con clave {}", expr_text(key))
+            format!("delete {var} ({term}) with key {}", expr_text(key))
         }
-        StepIr::Call { name } => format!("llamar {name} (lo escribe el programador)"),
+        StepIr::Call { name } => format!("call {name} (written by the programmer)"),
         StepIr::Return { fields } => format!(
-            "responder {{{}}}",
+            "respond {{{}}}",
             fields
                 .iter()
                 .map(|(f, v)| match v {

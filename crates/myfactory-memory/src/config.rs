@@ -141,9 +141,9 @@ impl Config {
         }
         if let Ok(path) = std::env::var("LLM_DEFAULTS_FILE") {
             let text = std::fs::read_to_string(&path)
-                .map_err(|e| anyhow::anyhow!("no se pudo leer LLM_DEFAULTS_FILE {path}: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("could not read LLM_DEFAULTS_FILE {path}: {e}"))?;
             c.llm_defaults = serde_json::from_str(&text)
-                .map_err(|e| anyhow::anyhow!("LLM_DEFAULTS_FILE no es JSON válido: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("LLM_DEFAULTS_FILE is not valid JSON: {e}"))?;
         }
         crate::llm::validate_defaults(&c.llm_defaults)?;
         c.connectors_key_file = std::env::var("CONNECTORS_AGE_KEY_FILE")
@@ -151,7 +151,7 @@ impl Config {
             .filter(|p| !p.trim().is_empty())
             .map(PathBuf::from);
         if c.connectors_key_file.is_none() {
-            tracing::warn!("sin CONNECTORS_AGE_KEY_FILE: no se podrán guardar conectores");
+            tracing::warn!("no CONNECTORS_AGE_KEY_FILE: connectors cannot be saved");
         }
         Ok(c)
     }
@@ -162,7 +162,7 @@ fn env_u64(name: &str) -> anyhow::Result<Option<u64>> {
         Ok(v) => v
             .parse()
             .map(Some)
-            .map_err(|_| anyhow::anyhow!("{name} debe ser un número entero")),
+            .map_err(|_| anyhow::anyhow!("{name} must be an integer")),
         Err(_) => Ok(None),
     }
 }

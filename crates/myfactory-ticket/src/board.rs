@@ -72,11 +72,17 @@ pub struct TaskRow {
     pub finished_at: Option<DateTime<Utc>>,
     /// External: el trabajo está en `branch`; solo falta subirlo.
     pub ship_pending: bool,
+    /// `task` (issue de Jira) o `release` («Send to production»).
+    pub kind: String,
+    /// task: cuándo entró en una release.
+    pub released_at: Option<DateTime<Utc>>,
 }
+
+pub const RELEASE: &str = "release";
 
 const TASK_COLUMNS: &str = "id, project_id, issue_key, url, summary, description, labels, \
      board_column, resolve_in, external_path, plan_id, branch, commit_sha, result, error, \
-     created_at, started_at, finished_at, ship_pending";
+     created_at, started_at, finished_at, ship_pending, kind, released_at";
 
 fn ts(t: DateTime<Utc>) -> prost_types::Timestamp {
     prost_types::Timestamp {
@@ -107,6 +113,8 @@ impl TaskRow {
             started_at: r.try_get("started_at")?,
             finished_at: r.try_get("finished_at")?,
             ship_pending: r.try_get("ship_pending")?,
+            kind: r.try_get("kind")?,
+            released_at: r.try_get("released_at")?,
         })
     }
 
@@ -131,6 +139,8 @@ impl TaskRow {
             started_at: self.started_at.map(ts),
             finished_at: self.finished_at.map(ts),
             ship_pending: self.ship_pending,
+            kind: self.kind.clone(),
+            released_at: self.released_at.map(ts),
         }
     }
 }
@@ -228,6 +238,73 @@ pub async fn insert_found(
     .bind(&labels)
     .fetch_optional(pool)
     .await
+}
+
+/// Tasks «Done» del proyecto que aún no han ido a producción.
+pub async fn unreleased_done(pool: &PgPool, project_id: Uuid) -> sqlx::Result<Vec<TaskRow>> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TASK_COLUMNS} FROM board_tasks WHERE project_id = $1 AND kind = 'task' \
+         AND board_column = 'done' AND released_at IS NULL ORDER BY finished_at"
+    )))
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(TaskRow::from_row)
+    .collect()
+}
+
+/// Hay una release esperando o en curso (una bloqueada no cuenta: se reintenta).
+pub async fn release_open(pool: &PgPool, project_id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM board_tasks WHERE project_id = $1 AND kind = 'release' \
+         AND board_column IN ('todo', 'doing'))",
+    )
+    .bind(project_id)
+    .fetch_one(pool)
+    .await
+}
+
+/// Apunta en «To do» una release con las tasks que lleva.
+pub async fn insert_release(
+    pool: &PgPool,
+    project_id: Uuid,
+    tasks: &[TaskRow],
+) -> sqlx::Result<Uuid> {
+    let id = Uuid::now_v7();
+    let key = format!("RELEASE-{}", Utc::now().format("%Y%m%d-%H%M%S"));
+    let keys: Vec<&str> = tasks.iter().map(|t| t.issue_key.as_str()).collect();
+    let description = tasks
+        .iter()
+        .map(|t| format!("{}: {}", t.issue_key, t.summary))
+        .collect::<Vec<_>>()
+        .join("\n");
+    sqlx::query(
+        "INSERT INTO board_tasks (id, project_id, issue_key, summary, description, kind, labels, \
+         label_removed) VALUES ($1, $2, $3, $4, $5, 'release', $6, true)",
+    )
+    .bind(id)
+    .bind(project_id)
+    .bind(key)
+    .bind(format!("Send to production ({} tasks)", tasks.len()))
+    .bind(description)
+    .bind(&keys.iter().map(|k| k.to_string()).collect::<Vec<_>>())
+    .execute(pool)
+    .await?;
+    Ok(id)
+}
+
+/// La release salió bien: las tasks «Done» que llevaba quedan como enviadas.
+async fn mark_released(pool: &PgPool, project_id: Uuid, keys: &[String]) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE board_tasks SET released_at = now() WHERE project_id = $1 AND kind = 'task' \
+         AND board_column = 'done' AND released_at IS NULL AND issue_key = ANY($2)",
+    )
+    .bind(project_id)
+    .bind(keys)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Issues del proyecto a los que aún hay que quitar la etiqueta.
@@ -523,14 +600,14 @@ pub fn pick_module(labels: &[String], modules: &[ModuleChoice]) -> Result<Module
         [m] if m.changeable => return Ok((*m).clone()),
         [m] => {
             return Err(format!(
-                "el módulo {} no tiene las reglas aprobadas: apruébalas en Modules",
+                "module {} does not have its rules approved: approve them in Modules",
                 m.name
             ));
         }
         [] => {}
         many => {
             return Err(format!(
-                "el issue tiene etiquetas de varios módulos ({}): deja solo una",
+                "the issue has labels of several modules ({}): keep only one",
                 many.iter()
                     .map(|m| m.name.as_str())
                     .collect::<Vec<_>>()
@@ -541,9 +618,9 @@ pub fn pick_module(labels: &[String], modules: &[ModuleChoice]) -> Result<Module
     let changeable: Vec<&ModuleChoice> = modules.iter().filter(|m| m.changeable).collect();
     match changeable.as_slice() {
         [m] => Ok((*m).clone()),
-        [] => Err("el proyecto no tiene ningún módulo con las reglas aprobadas".into()),
+        [] => Err("the project has no module with approved rules".into()),
         _ => Err(format!(
-            "falta saber el módulo: pon en el issue una etiqueta con su nombre ({})",
+            "the module is unknown: add a label with its name to the issue ({})",
             changeable
                 .iter()
                 .map(|m| m.name.as_str())
@@ -572,25 +649,25 @@ pub fn plan_outcome(plan: &Plan) -> PlanOutcome {
         .filter(|t| matches!(t.status(), Blocked | Failed | Cancelled))
         .map(|t| {
             let what = match t.status() {
-                Blocked => "bloqueada",
-                Failed => "falló",
-                _ => "cancelada",
+                Blocked => "blocked",
+                Failed => "failed",
+                _ => "cancelled",
             };
-            format!("tarea {} ({}) {what}", t.seq, t.title)
+            format!("task {} ({}) {what}", t.seq, t.title)
         })
         .collect();
     match plan.status() {
         PlanStatus::Proposed => {
             if plan.tasks.is_empty() {
-                PlanOutcome::Blocked("el planificador no propuso ninguna tarea".into())
+                PlanOutcome::Blocked("the planner proposed no task".into())
             } else {
                 PlanOutcome::Approve
             }
         }
         PlanStatus::Failed => PlanOutcome::Blocked(if plan.error.is_empty() {
-            "el planificador falló".into()
+            "the planner failed".into()
         } else {
-            format!("el planificador falló: {}", plan.error)
+            format!("the planner failed: {}", plan.error)
         }),
         _ if !stuck.is_empty() => PlanOutcome::Blocked(stuck.join("; ")),
         PlanStatus::Done => {
@@ -600,7 +677,7 @@ pub fn plan_outcome(plan: &Plan) -> PlanOutcome {
                 .filter(|t| t.status() == Integrated)
                 .count();
             PlanOutcome::Done(format!(
-                "Plan {} terminado: {done} tarea(s) integrada(s) en main en el módulo {}",
+                "Plan {} finished: {done} task(s) integrated into main in module {}",
                 plan.id, plan.module_name
             ))
         }
@@ -627,11 +704,11 @@ pub async fn run(ctx: Arc<Ctx>, mut shutdown: tokio::sync::watch::Receiver<bool>
         if last_import.is_none_or(|t| t.elapsed() >= ctx.config.board_interval) {
             last_import = Some(tokio::time::Instant::now());
             if let Err(e) = import_all(&ctx).await {
-                tracing::warn!(error = %e, "no se pudieron leer las tasks de Jira");
+                tracing::warn!(error = %e, "could not read the Jira tasks");
             }
         }
         if let Err(e) = tick(&ctx).await {
-            tracing::warn!(error = %e, "no se pudo avanzar el tablero");
+            tracing::warn!(error = %e, "could not advance the board");
         }
         tokio::select! {
             _ = tokio::time::sleep(ctx.config.board_tick) => {}
@@ -653,7 +730,7 @@ pub async fn import_project(ctx: &Ctx, project_id: Uuid) -> sqlx::Result<()> {
     let error = match import_from_jira(ctx, project_id).await {
         Ok(n) => {
             if n > 0 {
-                tracing::info!(project = %project_id, nuevas = n, "tasks nuevas de Jira");
+                tracing::info!(project = %project_id, nuevas = n, "new tasks from Jira");
                 ctx.board_wake.notify_one();
             }
             String::new()
@@ -684,7 +761,7 @@ impl From<JiraError> for Failure {
 async fn import_from_jira(ctx: &Ctx, project_id: Uuid) -> Result<usize, Failure> {
     let Some(cfg) = worker::config(ctx, project_id).await? else {
         return Err(Failure::Jira(
-            "el proyecto no tiene Jira configurado (Ticket → Settings)".into(),
+            "the project has no Jira configured (Ticket → Settings)".into(),
         ));
     };
     let mut new = 0;
@@ -699,7 +776,7 @@ async fn import_from_jira(ctx: &Ctx, project_id: Uuid) -> Result<usize, Failure>
                     &id.to_string(),
                     "board.imported",
                     StepStatus::Succeeded,
-                    format!("Task {} recogida de Jira: {}", issue.key, issue.summary),
+                    format!("Task {} picked up from Jira: {}", issue.key, issue.summary),
                 ),
             )
             .await;
@@ -712,8 +789,8 @@ async fn import_from_jira(ctx: &Ctx, project_id: Uuid) -> Result<usize, Failure>
         match ctx.jira.remove_label(&cfg, &key, TODO_LABEL).await {
             Ok(()) => mark_label_removed(&ctx.pool, id).await?,
             Err(e) => {
-                tracing::warn!(issue = %key, error = %e, "no se pudo quitar la etiqueta");
-                first_error.get_or_insert(format!("{key}: no se pudo quitar la etiqueta: {e}"));
+                tracing::warn!(issue = %key, error = %e, "could not remove the label");
+                first_error.get_or_insert(format!("{key}: could not remove the label: {e}"));
             }
         }
     }
@@ -732,7 +809,7 @@ pub async fn tick(ctx: &Ctx) -> sqlx::Result<()> {
             &t,
             "blocked",
             "",
-            "myfactory-runner dejó de dar señales: ¿se paró? Vuelve a ponerla en To do",
+            "myfactory-runner stopped sending signals: did it stop? Move it back to To do",
             "",
             "",
         )
@@ -761,16 +838,16 @@ pub async fn tick(ctx: &Ctx) -> sqlx::Result<()> {
 /// que entra en el tablero, la task vive en MyFactory.
 pub async fn started(ctx: &Ctx, t: &TaskRow) {
     let how = if t.resolve_in == EXTERNAL {
-        format!("con Claude Code en {}", t.external_path)
+        format!("with Claude Code in {}", t.external_path)
     } else {
-        "con un plan de myfactory-code".to_owned()
+        "with a myfactory-code plan".to_owned()
     };
     record(
         ctx,
         t,
         "board.started",
         StepStatus::Progress,
-        format!("{} en curso {how}", t.issue_key),
+        format!("{} in progress {how}", t.issue_key),
     )
     .await;
 }
@@ -801,7 +878,7 @@ async fn start_internal(ctx: &Ctx, t: &TaskRow) -> sqlx::Result<()> {
                         t,
                         "blocked",
                         "",
-                        "myfactory-code no devolvió el plan",
+                        "myfactory-code did not return the plan",
                         "",
                         "",
                     )
@@ -810,7 +887,7 @@ async fn start_internal(ctx: &Ctx, t: &TaskRow) -> sqlx::Result<()> {
             }
         }
         Err(s) => {
-            let e = format!("myfactory-code no pudo crear el plan: {}", s.message());
+            let e = format!("myfactory-code could not create the plan: {}", s.message());
             finish(ctx, t, "blocked", "", &e, "", "").await
         }
     }
@@ -860,14 +937,14 @@ async fn follow_plan(ctx: &Ctx, t: &TaskRow) -> sqlx::Result<()> {
                 t,
                 "blocked",
                 "",
-                "el plan de myfactory-code ya no existe",
+                "the myfactory-code plan no longer exists",
                 "",
                 "",
             )
             .await;
         }
         Err(s) => {
-            tracing::warn!(task = %t.issue_key, error = %s.message(), "myfactory-code no responde");
+            tracing::warn!(task = %t.issue_key, error = %s.message(), "myfactory-code is not responding");
             return Ok(());
         }
     };
@@ -885,7 +962,7 @@ async fn follow_plan(ctx: &Ctx, t: &TaskRow) -> sqlx::Result<()> {
                 })
                 .await
             {
-                let e = format!("no se pudo aprobar el plan: {}", s.message());
+                let e = format!("could not approve the plan: {}", s.message());
                 return finish(ctx, t, "blocked", "", &e, "", "").await;
             }
             Ok(())
@@ -908,12 +985,15 @@ pub async fn finish(
     if !close(&ctx.pool, t.id, column, result, error, branch, commit).await? {
         return Ok(());
     }
+    if t.kind == RELEASE && column == "done" {
+        mark_released(&ctx.pool, t.project_id, &t.labels).await?;
+    }
     let (status, message) = if column == "done" {
-        (StepStatus::Succeeded, format!("{} resuelta", t.issue_key))
+        (StepStatus::Succeeded, format!("{} resolved", t.issue_key))
     } else {
         (
             StepStatus::Failed,
-            format!("{} bloqueada: {error}", t.issue_key),
+            format!("{} blocked: {error}", t.issue_key),
         )
     };
     record(ctx, t, &format!("board.{column}"), status, message).await;
@@ -935,19 +1015,19 @@ async fn notify(ctx: &Ctx, t: &TaskRow, column: &str, detail: &str) {
         Ok(Some(cfg)) => cfg,
         Ok(None) => return,
         Err(e) => {
-            tracing::warn!(task = %t.issue_key, error = %e, "Telegram mal configurado");
+            tracing::warn!(task = %t.issue_key, error = %e, "Telegram misconfigured");
             return;
         }
     };
     let text = crate::telegram::message(&t.issue_key, &t.summary, &t.url, column, detail);
     if let Err(e) = ctx.telegram.send(&cfg, &text).await {
-        tracing::warn!(task = %t.issue_key, error = %e, "no se pudo avisar por Telegram");
+        tracing::warn!(task = %t.issue_key, error = %e, "could not notify via Telegram");
     }
 }
 
 async fn record(ctx: &Ctx, t: &TaskRow, action: &str, status: StepStatus, message: String) {
     if let Err(e) = append_log(&ctx.pool, t.id, std::slice::from_ref(&message)).await {
-        tracing::warn!(task = %t.issue_key, error = %e, "no se pudo apuntar en el log");
+        tracing::warn!(task = %t.issue_key, error = %e, "could not write to the log");
     }
     let mut step = tracker::step(
         &t.project_id.to_string(),
@@ -990,17 +1070,17 @@ mod tests {
         assert!(
             pick_module(&l(&["web", "pagos"]), &mods)
                 .unwrap_err()
-                .contains("varios")
+                .contains("several")
         );
         assert!(
             pick_module(&l(&["viejo"]), &mods)
                 .unwrap_err()
-                .contains("reglas")
+                .contains("rules")
         );
         assert!(
             pick_module(&l(&["otra"]), &mods)
                 .unwrap_err()
-                .contains("etiqueta")
+                .contains("label")
         );
         // Un solo módulo que admite cambios: no hace falta etiqueta.
         assert_eq!(
@@ -1059,11 +1139,11 @@ mod tests {
         );
         assert!(matches!(
             plan_outcome(&plan(PlanStatus::Running, &[Integrated, Blocked])),
-            PlanOutcome::Blocked(r) if r.contains("tarea 2")
+            PlanOutcome::Blocked(r) if r.contains("task 2")
         ));
         assert!(matches!(
             plan_outcome(&plan(PlanStatus::Done, &[Integrated, Integrated])),
-            PlanOutcome::Done(s) if s.contains("2 tarea")
+            PlanOutcome::Done(s) if s.contains("2 task")
         ));
         assert!(matches!(
             plan_outcome(&plan(PlanStatus::Failed, &[])),

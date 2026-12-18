@@ -200,7 +200,7 @@ pub async fn stop(pool: &PgPool, module_id: Uuid, by: &str) -> sqlx::Result<Opti
          WHERE module_id = $1 AND status IN ('queued', 'running') RETURNING {COLUMNS}"
     )))
     .bind(module_id)
-    .bind(format!("Parada por {by}"))
+    .bind(format!("Stopped by {by}"))
     .fetch_optional(pool)
     .await?;
     row.as_ref().map(ExtractionRow::from_row).transpose()

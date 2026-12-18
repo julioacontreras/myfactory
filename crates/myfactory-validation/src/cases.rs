@@ -141,16 +141,16 @@ pub enum Expect {
 impl Expect {
     pub fn describe(&self) -> String {
         match self {
-            Expect::NoServerError => "sin fallo del servidor".into(),
+            Expect::NoServerError => "no server error".into(),
             Expect::Business {
                 reason,
                 http_status,
             } => format!("error {reason} ({http_status})"),
-            Expect::NotBusiness { reason } => format!("sin el error {reason}"),
-            Expect::Invalid => "entrada no válida (400 / INVALID_ARGUMENT)".into(),
-            Expect::JsonEquals { .. } => "el OpenAPI generado".into(),
-            Expect::CleanError => "un error limpio a tiempo".into(),
-            Expect::Steps => "que pase cada paso".into(),
+            Expect::NotBusiness { reason } => format!("without the error {reason}"),
+            Expect::Invalid => "invalid input (400 / INVALID_ARGUMENT)".into(),
+            Expect::JsonEquals { .. } => "the generated OpenAPI".into(),
+            Expect::CleanError => "a clean error in time".into(),
+            Expect::Steps => "every step to pass".into(),
         }
     }
 }
@@ -396,7 +396,7 @@ impl Builder<'_> {
             self.push(
                 &op.id,
                 "minimal",
-                "Petición mínima válida".into(),
+                "Minimal valid request".into(),
                 r,
                 Expect::NoServerError,
             );
@@ -406,13 +406,13 @@ impl Builder<'_> {
         let bad = match t {
             Transport::Http => self
                 .request(op, &req, base.clone(), Some("[1]".into()))
-                .map(|r| (r, "El cuerpo no es un objeto JSON".to_owned())),
+                .map(|r| (r, "The body is not a JSON object".to_owned())),
             Transport::Grpc => req.fields.iter().find_map(|f| {
                 let v = malformed(f, t)?;
                 let mut body = base.clone();
                 body.insert(f.name.clone(), v);
                 self.request(op, &req, body, None)
-                    .map(|r| (r, format!("{} con un valor no válido", f.name)))
+                    .map(|r| (r, format!("{} with an invalid value", f.name)))
             }),
         };
         if let Some((r, d)) = bad {
@@ -439,7 +439,7 @@ impl Builder<'_> {
                 self.push(
                     &op.id,
                     "not_found",
-                    format!("{term} con una clave que no existe ({field})"),
+                    format!("{term} with a key that does not exist ({field})"),
                     r,
                     Expect::Business {
                         reason,
@@ -562,7 +562,7 @@ pub fn cases(ir: &Ir, transport: Transport, openapi: Option<&str>) -> Vec<Case> 
         b.push(
             "openapi",
             "contract",
-            "/openapi.json es el generado desde las reglas".into(),
+            "/openapi.json is the one generated from the rules".into(),
             Request::Http {
                 method: "GET".into(),
                 path: "/openapi.json".into(),
@@ -590,7 +590,7 @@ pub fn service_down(cases: &[Case], ir: &Ir) -> Vec<Case> {
         .map(|c| Case {
             id: format!("{}-down", c.id),
             kind: "service_down".into(),
-            description: "Con sus servicios parados".into(),
+            description: "With its services stopped".into(),
             expect: Expect::CleanError,
             ..c.clone()
         })

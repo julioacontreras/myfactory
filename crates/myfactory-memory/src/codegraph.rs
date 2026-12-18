@@ -45,7 +45,7 @@ pub const SCHEMA: &[&str] = &[
 
 pub fn ensure_schema(c: &mut Client) -> anyhow::Result<()> {
     for stmt in SCHEMA {
-        c.run(stmt).with_context(|| format!("falló: {stmt}"))?;
+        c.run(stmt).with_context(|| format!("failed: {stmt}"))?;
     }
     Ok(())
 }
@@ -84,7 +84,7 @@ fn dir_prefix(prefix: &str) -> String {
 pub(crate) fn run_batches(c: &mut Client, query: &str, rows: &[Value]) -> anyhow::Result<()> {
     for chunk in rows.chunks(BATCH) {
         c.run_with(query, params([("rows", Value::List(chunk.to_vec()))]))
-            .with_context(|| format!("falló: {query}"))?;
+            .with_context(|| format!("failed: {query}"))?;
     }
     Ok(())
 }
@@ -174,7 +174,7 @@ impl CodePlan {
             "MATCH (f:File)-[r:IMPORTS]->() WHERE f.path STARTS WITH $p DELETE r",
             "MATCH (f:File)-[r:USES]->() WHERE f.path STARTS WITH $p DELETE r",
         ] {
-            c.run_with(q, p()).with_context(|| format!("falló: {q}"))?;
+            c.run_with(q, p()).with_context(|| format!("failed: {q}"))?;
         }
 
         // 2. Se escribe lo nuevo. Solo se enlaza a ficheros que ya están en el
@@ -220,7 +220,7 @@ impl CodePlan {
             "MATCH (x:Package) OPTIONAL MATCH (f:File)-[u:USES]->(x) \
              WITH x, count(u) AS n WHERE n = 0 DETACH DELETE x",
         )
-        .context("falló el borrado de paquetes sin uso")?;
+        .context("deleting unused packages failed")?;
         c.run_with(
             "MERGE (m:Meta {key: 'code'}) SET m.commit = $commit",
             params([("commit", s(commit))]),
@@ -287,7 +287,7 @@ pub fn read(
     let pp = dir_prefix(&root);
     let p = || params([("p", s(&pp)), ("root", s(&root))]);
     let rows = |c: &mut Client, q: &str| -> anyhow::Result<Vec<Vec<String>>> {
-        let r = c.run_with(q, p()).with_context(|| format!("falló: {q}"))?;
+        let r = c.run_with(q, p()).with_context(|| format!("failed: {q}"))?;
         Ok(r.records()
             .map(|rec| rec.iter().map(|(_, v)| text(Some(v))).collect())
             .collect())
@@ -368,7 +368,7 @@ pub fn read(
                     f.path AS path ORDER BY path, line",
             p(),
         )
-        .context("falló la lectura de endpoints")?;
+        .context("reading endpoints failed")?;
     for rec in endpoints.records() {
         let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
         let (method, route) = (text(get("method")), text(get("route")));
@@ -408,7 +408,7 @@ pub fn read(
                         x.path AS path ORDER BY path, line",
                 p(),
             )
-            .context("falló la lectura de símbolos")?;
+            .context("reading symbols failed")?;
         for rec in symbols.records() {
             let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
             if !push(
@@ -497,7 +497,7 @@ pub fn find(
              ORDER BY path, line LIMIT $limit",
             p(),
         )
-        .context("falló la búsqueda de símbolos")?;
+        .context("symbol search failed")?;
     for rec in r.records() {
         let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
         hits.push(SymbolHit {
@@ -515,7 +515,7 @@ pub fn find(
              ORDER BY path, line LIMIT $limit",
             p(),
         )
-        .context("falló la búsqueda de endpoints")?;
+        .context("endpoint search failed")?;
     for rec in r.records() {
         let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
         hits.push(SymbolHit {
@@ -548,7 +548,7 @@ pub fn find(
         };
         let r = c
             .run_with(&q, p())
-            .with_context(|| format!("falló la búsqueda de {kind}"))?;
+            .with_context(|| format!("{kind} search failed"))?;
         for rec in r.records() {
             let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
             let route = text(get("route"));
@@ -575,7 +575,7 @@ pub fn find(
                     x.references AS refs, x.path AS path ORDER BY path, key LIMIT $limit",
             p(),
         )
-        .context("falló la búsqueda de tablas")?;
+        .context("table search failed")?;
     for rec in r.records() {
         let get = |k: &str| rec.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
         let refs: Vec<String> = match get("refs") {

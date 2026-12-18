@@ -13,13 +13,13 @@ use tonic::transport::{Channel, Endpoint, Uri};
 /// Errores al preparar o usar un socket.
 #[derive(Debug, thiserror::Error)]
 pub enum UdsError {
-    #[error("no se pudo preparar el socket {path}: {source}")]
+    #[error("could not prepare the socket {path}: {source}")]
     Bind {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("error de transporte gRPC: {0}")]
+    #[error("gRPC transport error: {0}")]
     Transport(#[from] tonic::transport::Error),
 }
 
@@ -88,7 +88,7 @@ pub async fn shutdown_signal() {
         _ = ctrl_c => {},
         _ = terminate => {},
     }
-    tracing::info!("señal de parada recibida");
+    tracing::info!("stop signal received");
 }
 
 /// Comprueba el health check gRPC estándar de un servicio (lo usa el
@@ -105,7 +105,7 @@ pub async fn check_health(path: impl AsRef<Path>) -> anyhow::Result<()> {
         }),
     )
     .await
-    .map_err(|_| anyhow::anyhow!("sin respuesta en 3 s"))??
+    .map_err(|_| anyhow::anyhow!("no response in 3 s"))??
     .into_inner();
     if response.status() == ServingStatus::Serving {
         Ok(())
@@ -124,7 +124,7 @@ pub async fn healthcheck_command(service: &str) {
     match check_health(socket_path(dir, service)).await {
         Ok(()) => std::process::exit(0),
         Err(e) => {
-            eprintln!("{service} no está sano: {e:#}");
+            eprintln!("{service} is not healthy: {e:#}");
             std::process::exit(1)
         }
     }

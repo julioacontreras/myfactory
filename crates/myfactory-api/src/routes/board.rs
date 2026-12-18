@@ -90,6 +90,23 @@ pub async fn requeue_task(
     Ok(Json(r.into()))
 }
 
+/// «Send to production»: pasa lo que hay en `develop` a `main` y despliega en
+/// prod, con todo lo que está en «Done». Lo ejecuta myfactory-runner.
+#[utoipa::path(post, path = "/api/projects/{project_id}/board/release", tag = TAG,
+    responses((status = 200, body = BoardTask), (status = 409, body = ErrorBody)))]
+pub async fn request_release(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+) -> ApiResult<Json<BoardTask>> {
+    let r = s
+        .tickets
+        .clone()
+        .request_release(tk::RequestReleaseRequest { project_id })
+        .await?
+        .into_inner();
+    Ok(Json(r.into()))
+}
+
 /// Quita la task del tablero (no toca Jira).
 #[utoipa::path(post, path = "/api/projects/{project_id}/board/tasks/{task_id}/discard", tag = TAG,
     responses((status = 200, body = BoardTask), (status = 409, body = ErrorBody)))]

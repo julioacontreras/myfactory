@@ -21,11 +21,11 @@ pub const PROJECT: &str = "JIRA_PROJECT_KEY";
 pub const ISSUE_TYPE: &str = "JIRA_ISSUE_TYPE";
 
 static PROJECT_KEY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9_]{1,19}$").expect("regex válida"));
+    LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9_]{1,19}$").expect("valid regex"));
 static ISSUE_KEY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9_]{1,19}-[0-9]{1,9}$").expect("regex válida"));
+    LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9_]{1,19}-[0-9]{1,9}$").expect("valid regex"));
 static HOST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$").expect("regex válida")
+    Regex::new(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$").expect("valid regex")
 });
 
 /// Configuración de Jira de un proyecto, ya validada.
@@ -44,7 +44,7 @@ impl std::fmt::Debug for Config {
         f.debug_struct("Config")
             .field("base_url", &self.base_url)
             .field("email", &self.email)
-            .field("token", &"[oculto]")
+            .field("token", &"[hidden]")
             .field("project_key", &self.project_key)
             .finish()
     }
@@ -64,29 +64,29 @@ pub fn config(values: &BTreeMap<String, String>) -> Result<Option<Config>, Strin
         return Ok(None);
     }
     if !missing.is_empty() {
-        return Err(format!("faltan valores de Jira: {}", missing.join(", ")));
+        return Err(format!("missing Jira values: {}", missing.join(", ")));
     }
     let url = get(URL).expect("comprobado").trim_end_matches('/');
     let base_url = validate_url(url).ok_or(format!(
-        "{URL} debe ser la dirección de tu Jira, como https://empresa.atlassian.net"
+        "{URL} must be the address of your Jira, like https://company.atlassian.net"
     ))?;
     let email = get(EMAIL).expect("comprobado");
     if !email.contains('@') || email.len() > 200 || email.chars().any(char::is_whitespace) {
-        return Err(format!("{EMAIL} no es un correo válido"));
+        return Err(format!("{EMAIL} is not a valid email"));
     }
     let token = get(TOKEN).expect("comprobado");
     if token.chars().any(char::is_control) || token.len() > 500 {
-        return Err(format!("{TOKEN} no es un API token válido"));
+        return Err(format!("{TOKEN} is not a valid API token"));
     }
     let project_key = get(PROJECT).expect("comprobado");
     if !PROJECT_KEY.is_match(project_key) {
         return Err(format!(
-            "{PROJECT} debe ser la clave del proyecto de Jira, en mayúsculas (por ejemplo, TIENDA)"
+            "{PROJECT} must be the Jira project key, in uppercase (for example, SHOP)"
         ));
     }
     let issue_type = get(ISSUE_TYPE).unwrap_or("Task");
     if issue_type.len() > 60 || issue_type.chars().any(char::is_control) {
-        return Err(format!("{ISSUE_TYPE} no es un tipo de incidencia válido"));
+        return Err(format!("{ISSUE_TYPE} is not a valid issue type"));
     }
     Ok(Some(Config {
         base_url,
@@ -184,11 +184,11 @@ pub fn issue_body(cfg: &Config, issue: &NewIssue) -> Value {
         content.push(paragraph(p));
     }
     if !issue.acceptance.is_empty() {
-        content.push(heading("Criterios de aceptación"));
+        content.push(heading("Acceptance criteria"));
         content.push(bullets(&issue.acceptance));
     }
     if !issue.files.is_empty() {
-        content.push(heading("Ficheros previstos"));
+        content.push(heading("Planned files"));
         content.push(bullets(&issue.files));
     }
     if !issue.footer.is_empty() {
@@ -406,7 +406,7 @@ impl HttpJira {
         let resp = req
             .send()
             .await
-            .map_err(|e| JiraError::Retry(format!("no se pudo conectar con Jira: {e}")))?;
+            .map_err(|e| JiraError::Retry(format!("could not connect to Jira: {e}")))?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if status.is_success() {
@@ -444,10 +444,10 @@ impl HttpJira {
             .filter(|d| !d.is_empty())
             .unwrap_or_else(|| text.chars().take(300).collect());
         let msg = match status.as_u16() {
-            401 => "Jira rechazó las credenciales (JIRA_EMAIL y JIRA_API_TOKEN)".to_owned(),
-            403 => format!("la cuenta de Jira no tiene permiso: {detail}"),
-            404 => format!("no existe en Jira: {detail}"),
-            _ => format!("Jira respondió {status}: {detail}"),
+            401 => "Jira rejected the credentials (JIRA_EMAIL and JIRA_API_TOKEN)".to_owned(),
+            403 => format!("the Jira account has no permission: {detail}"),
+            404 => format!("does not exist in Jira: {detail}"),
+            _ => format!("Jira answered {status}: {detail}"),
         };
         if status.as_u16() == 429 || status.is_server_error() {
             JiraError::Retry(msg)
@@ -471,7 +471,7 @@ impl Jira for HttpJira {
         let key = v["key"].as_str().unwrap_or_default();
         if !valid_issue_key(key) {
             return Err(JiraError::Permanent(format!(
-                "Jira no devolvió una clave de ticket válida: {key}"
+                "Jira did not return a valid ticket key: {key}"
             )));
         }
         Ok(key.to_owned())
@@ -480,7 +480,7 @@ impl Jira for HttpJira {
     async fn move_to(&self, cfg: &Config, key: &str, category: &str) -> Result<bool, JiraError> {
         if !valid_issue_key(key) {
             return Err(JiraError::Permanent(format!(
-                "clave de ticket no válida: {key}"
+                "invalid ticket key: {key}"
             )));
         }
         let issue = self
@@ -510,7 +510,7 @@ impl Jira for HttpJira {
             .and_then(|t| t["id"].as_str())
             .ok_or_else(|| {
                 JiraError::Permanent(format!(
-                    "el flujo de trabajo de {key} no tiene una transición a la categoría {category}"
+                    "the workflow of {key} has no transition to the category {category}"
                 ))
             })?;
         self.send(
@@ -526,7 +526,7 @@ impl Jira for HttpJira {
     async fn comment(&self, cfg: &Config, key: &str, text: &str) -> Result<(), JiraError> {
         if !valid_issue_key(key) {
             return Err(JiraError::Permanent(format!(
-                "clave de ticket no válida: {key}"
+                "invalid ticket key: {key}"
             )));
         }
         self.send(
@@ -566,7 +566,7 @@ impl Jira for HttpJira {
     async fn exists(&self, cfg: &Config, key: &str) -> Result<bool, JiraError> {
         if !valid_issue_key(key) {
             return Err(JiraError::Permanent(format!(
-                "clave de ticket no válida: {key}"
+                "invalid ticket key: {key}"
             )));
         }
         let resp = self
@@ -579,7 +579,7 @@ impl Jira for HttpJira {
             .header("Accept", "application/json")
             .send()
             .await
-            .map_err(|e| JiraError::Retry(format!("no se pudo conectar con Jira: {e}")))?;
+            .map_err(|e| JiraError::Retry(format!("could not connect to Jira: {e}")))?;
         let status = resp.status();
         if status.is_success() {
             return Ok(true);
@@ -632,7 +632,7 @@ impl Jira for HttpJira {
     async fn remove_label(&self, cfg: &Config, key: &str, label: &str) -> Result<(), JiraError> {
         if !valid_issue_key(key) {
             return Err(JiraError::Permanent(format!(
-                "clave de ticket no válida: {key}"
+                "invalid ticket key: {key}"
             )));
         }
         self.send(

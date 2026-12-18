@@ -39,17 +39,17 @@ pub struct Coder {
 
 fn uuid(value: &str, field: &str) -> Result<Uuid, Status> {
     Uuid::parse_str(value)
-        .map_err(|_| Status::invalid_argument(format!("{field} no es un UUID válido")))
+        .map_err(|_| Status::invalid_argument(format!("{field} is not a valid UUID")))
 }
 
 fn db(e: sqlx::Error) -> Status {
-    tracing::error!(error = %e, "error de Postgres");
-    Status::internal("error de base de datos")
+    tracing::error!(error = %e, "Postgres error");
+    Status::internal("database error")
 }
 
 fn who(s: &str) -> String {
     if s.trim().is_empty() {
-        "usuario".into()
+        "user".into()
     } else {
         s.chars().take(100).collect()
     }
@@ -58,7 +58,7 @@ fn who(s: &str) -> String {
 fn memory_error(s: Status) -> Status {
     match s.code() {
         Code::NotFound | Code::InvalidArgument => s,
-        _ => Status::unavailable("myfactory-memory no responde"),
+        _ => Status::unavailable("myfactory-memory is not responding"),
     }
 }
 
@@ -67,7 +67,7 @@ impl Coder {
         let plan = store::get_plan(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("el plan no existe"))?;
+            .ok_or_else(|| Status::not_found("the plan does not exist"))?;
         let tasks = store::tasks_of(&self.ctx.pool, id).await.map_err(db)?;
         Ok(plan.to_proto(tasks.iter().map(store::TaskRow::to_proto).collect()))
     }
@@ -76,7 +76,7 @@ impl Coder {
         store::get_task(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("la tarea no existe"))
+            .ok_or_else(|| Status::not_found("the task does not exist"))
     }
 
     async fn step(&self, project: &str, job: &str, action: &str, status: StepStatus, msg: String) {
@@ -109,7 +109,7 @@ impl CodeService for Coder {
             .into_inner();
         if req.module_id.is_empty() {
             return Err(Status::invalid_argument(
-                "module_id es obligatorio: el plan es de un módulo",
+                "module_id is required: the plan belongs to a module",
             ));
         }
         let module_id = uuid(&req.module_id, "module_id")?;
@@ -118,7 +118,7 @@ impl CodeService for Coder {
         let request = req.request.trim().to_owned();
         if request.chars().count() > MAX_REQUEST_CHARS {
             return Err(Status::invalid_argument(format!(
-                "el cambio pedido es demasiado largo (máximo {MAX_REQUEST_CHARS} caracteres)"
+                "the requested change is too long (maximum {MAX_REQUEST_CHARS} characters)"
             )));
         }
         let module = self
@@ -133,7 +133,7 @@ impl CodeService for Coder {
             .map_err(memory_error)?
             .into_inner();
         if module.project_id != req.project_id {
-            return Err(Status::invalid_argument("el módulo no es de este proyecto"));
+            return Err(Status::invalid_argument("the module does not belong to this project"));
         }
         // Todo módulo se escribe desde sus reglas (salen de su plan o de su
         // legacy): tienen que existir y estar aprobadas.
@@ -160,18 +160,18 @@ impl CodeService for Coder {
         let has_rules = files.iter().any(|f| f.starts_with(&rules_dir));
         if !has_rules {
             let from = if module.source_path.is_empty() {
-                "su plan".to_owned()
+                "its plan".to_owned()
             } else {
-                format!("{} y su plan", module.source_path)
+                format!("{} and its plan", module.source_path)
             };
             return Err(Status::failed_precondition(format!(
-                "el módulo {} aún no tiene reglas: se escriben desde {from}; revísalas y apruébalas antes de generar",
+                "module {} has no rules yet: they are written from {from}; review and approve them before generating",
                 module.name
             )));
         }
         if module.rules_commit.is_empty() {
             return Err(Status::failed_precondition(format!(
-                "las reglas de {} no están aprobadas: revísalas y apruébalas antes de generar",
+                "the rules of {} are not approved: review and approve them before generating",
                 module.name
             )));
         }
@@ -185,13 +185,13 @@ impl CodeService for Coder {
                 .map_err(db)?
             {
                 Some((status, left)) if status == "running" || status == "paused" => format!(
-                    "su plan aún no ha terminado ({left} tareas sin integrar): termínalo en Modules (reintenta las bloqueadas) y luego pide cambios"
+                    "its plan has not finished yet ({left} tasks not integrated): finish it in Modules (retry the blocked ones) and then request changes"
                 ),
-                Some(_) => "su plan está esperando aprobación: apruébalo en Modules y, cuando termine, pide cambios".to_owned(),
-                None => "genera primero el módulo y luego pide cambios".to_owned(),
+                Some(_) => "its plan is awaiting approval: approve it in Modules and, when it finishes, request changes".to_owned(),
+                None => "generate the module first and then request changes".to_owned(),
             };
             return Err(Status::failed_precondition(format!(
-                "el módulo {} aún no tiene código: {why}",
+                "module {} has no code yet: {why}",
                 module.name
             )));
         }
@@ -245,7 +245,7 @@ impl CodeService for Coder {
         .map_err(db)?;
         if !created && plan.request != request {
             return Err(Status::failed_precondition(format!(
-                "el módulo {} ya tiene un plan planificándose: espera a que termine",
+                "module {} already has a plan being planned: wait for it to finish",
                 module.name
             )));
         }
@@ -258,13 +258,13 @@ impl CodeService for Coder {
                 StepStatus::Started,
                 if request.is_empty() {
                     format!(
-                        "Plan del módulo {} en cola (pedido por {})",
+                        "Plan for module {} queued (requested by {})",
                         module.name,
                         who(&req.requested_by)
                     )
                 } else {
                     format!(
-                        "Cambio en {} en cola (pedido por {}): {}",
+                        "Change to {} queued (requested by {}): {}",
                         module.name,
                         who(&req.requested_by),
                         preview(&request)
@@ -315,10 +315,10 @@ impl CodeService for Coder {
         let plan = store::get_plan(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("el plan no existe"))?;
+            .ok_or_else(|| Status::not_found("the plan does not exist"))?;
         if plan.status != "proposed" {
             return Err(Status::failed_precondition(
-                "el plan no tiene tareas pendientes de aprobación",
+                "the plan has no tasks pending approval",
             ));
         }
         let tasks = store::tasks_of(&self.ctx.pool, id).await.map_err(db)?;
@@ -328,7 +328,7 @@ impl CodeService for Coder {
             .any(|t| matches!(t.status.as_str(), "running" | "verifying"))
         {
             return Err(Status::failed_precondition(
-                "todavía hay tareas parándose: espera a que terminen de pararse",
+                "some tasks are still stopping: wait for them to finish stopping",
             ));
         }
         // Las integradas (de antes de parar el plan) ya están hechas.
@@ -349,7 +349,7 @@ impl CodeService for Coder {
         };
         if let Some(bad) = approved.iter().find(|s| !all.contains(s)) {
             return Err(Status::invalid_argument(format!(
-                "la tarea {bad} no existe"
+                "task {bad} does not exist"
             )));
         }
         // Una tarea aprobada no puede depender de otra que no se aprueba.
@@ -360,19 +360,19 @@ impl CodeService for Coder {
                 .find(|d| !approved.contains(d) && !done.contains(d))
             {
                 return Err(Status::invalid_argument(format!(
-                    "la tarea {} depende de la {d}, que no está aprobada",
+                    "task {} depends on task {d}, which is not approved",
                     t.seq
                 )));
             }
         }
         if let Some((seq, c)) = req.max_cycles.iter().find(|(_, c)| !(1..=20).contains(*c)) {
             return Err(Status::invalid_argument(format!(
-                "la tarea {seq} tiene {c} ciclos: tienen que ser de 1 a 20"
+                "task {seq} has {c} cycles: they must be from 1 to 20"
             )));
         }
         if let Some(seq) = req.max_cycles.keys().find(|s| !all.contains(s)) {
             return Err(Status::invalid_argument(format!(
-                "la tarea {seq} no está pendiente de aprobación"
+                "task {seq} is not pending approval"
             )));
         }
         let max_cycles: std::collections::HashMap<i32, i32> = req
@@ -390,7 +390,7 @@ impl CodeService for Coder {
             &plan.id.to_string(),
             "plan.approved",
             StepStatus::Progress,
-            format!("{n} tareas aprobadas por {}", who(&req.approved_by)),
+            format!("{n} tasks approved by {}", who(&req.approved_by)),
         )
         .await;
         self.ctx.wake.notify_waiters();
@@ -403,10 +403,10 @@ impl CodeService for Coder {
         let plan = store::get_plan(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("el plan no existe"))?;
+            .ok_or_else(|| Status::not_found("the plan does not exist"))?;
         let Some((back, stopping)) = store::stop_plan(&self.ctx.pool, id).await.map_err(db)? else {
             return Err(Status::failed_precondition(
-                "solo se para un plan en marcha, pausado o terminado",
+                "only a running, paused or finished plan can be stopped",
             ));
         };
         self.step(
@@ -416,12 +416,12 @@ impl CodeService for Coder {
             StepStatus::Progress,
             if stopping > 0 {
                 format!(
-                    "Plan parado por {}: {back} tareas vuelven a estar pendientes y {stopping} se están parando",
+                    "Plan stopped by {}: {back} tasks are pending again and {stopping} are stopping",
                     who(&req.stopped_by)
                 )
             } else {
                 format!(
-                    "Plan parado por {}: {back} tareas vuelven a estar pendientes de aprobación",
+                    "Plan stopped by {}: {back} tasks are pending approval again",
                     who(&req.stopped_by)
                 )
             },
@@ -439,10 +439,10 @@ impl CodeService for Coder {
         let plan = store::get_plan(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("el plan no existe"))?;
+            .ok_or_else(|| Status::not_found("the plan does not exist"))?;
         if !store::pause_plan(&self.ctx.pool, id).await.map_err(db)? {
             return Err(Status::failed_precondition(
-                "solo se pausa un plan en marcha",
+                "only a running plan can be paused",
             ));
         }
         let running = store::tasks_of(&self.ctx.pool, id)
@@ -458,12 +458,12 @@ impl CodeService for Coder {
             StepStatus::Progress,
             if running > 0 {
                 format!(
-                    "Plan pausado por {}: no se lanzan más tareas; {running} en marcha terminan",
+                    "Plan paused by {}: no more tasks are started; {running} running ones will finish",
                     who(&req.paused_by)
                 )
             } else {
                 format!(
-                    "Plan pausado por {}: no se lanzan más tareas",
+                    "Plan paused by {}: no more tasks are started",
                     who(&req.paused_by)
                 )
             },
@@ -481,10 +481,10 @@ impl CodeService for Coder {
         let plan = store::get_plan(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("el plan no existe"))?;
+            .ok_or_else(|| Status::not_found("the plan does not exist"))?;
         if !store::resume_plan(&self.ctx.pool, id).await.map_err(db)? {
             return Err(Status::failed_precondition(
-                "solo se reanuda un plan pausado",
+                "only a paused plan can be resumed",
             ));
         }
         self.step(
@@ -492,7 +492,7 @@ impl CodeService for Coder {
             &plan.id.to_string(),
             "plan.resumed",
             StepStatus::Progress,
-            format!("Plan reanudado por {}", who(&req.resumed_by)),
+            format!("Plan resumed by {}", who(&req.resumed_by)),
         )
         .await;
         self.ctx.wake.notify_waiters();
@@ -508,11 +508,11 @@ impl CodeService for Coder {
         let task = self.task(id).await?;
         if task.status != "skipped" {
             return Err(Status::failed_precondition(
-                "solo se empiezan tareas que no se aprobaron",
+                "only tasks that were not approved can be started",
             ));
         }
         if task.split_requested {
-            return Err(Status::failed_precondition("la tarea se está quebrando"));
+            return Err(Status::failed_precondition("the task is being split"));
         }
         // Sus dependencias tienen que estar hechas o en camino.
         let tasks = store::tasks_of(&self.ctx.pool, task.plan_id)
@@ -525,7 +525,7 @@ impl CodeService for Coder {
                 .any(|t| t.seq == **d && started.contains(&t.status.as_str()))
         }) {
             return Err(Status::failed_precondition(format!(
-                "la tarea {} depende de la {d}, que no está integrada ni en marcha: empieza antes la {d}",
+                "task {} depends on task {d}, which is neither integrated nor running: start task {d} first",
                 task.seq
             )));
         }
@@ -541,7 +541,7 @@ impl CodeService for Coder {
             "task.queued",
             StepStatus::Progress,
             format!(
-                "Tarea {} puesta en marcha por {}",
+                "Task {} started by {}",
                 task.seq,
                 who(&req.requested_by)
             ),
@@ -560,21 +560,21 @@ impl CodeService for Coder {
         let task = self.task(id).await?;
         if !["blocked", "failed", "cancelled"].contains(&task.status.as_str()) {
             return Err(Status::failed_precondition(
-                "solo se reintentan tareas bloqueadas, fallidas o canceladas",
+                "only blocked, failed or cancelled tasks can be retried",
             ));
         }
         if task.split_requested {
-            return Err(Status::failed_precondition("la tarea se está quebrando"));
+            return Err(Status::failed_precondition("the task is being split"));
         }
         if req.max_cycles != 0 && !(1..=20).contains(&req.max_cycles) {
             return Err(Status::invalid_argument(
-                "los ciclos de un reintento van de 1 a 20",
+                "a retry's cycles go from 1 to 20",
             ));
         }
         let plan = store::get_plan(&self.ctx.pool, task.plan_id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("el plan no existe"))?;
+            .ok_or_else(|| Status::not_found("the plan does not exist"))?;
         // Un reintento concede otro presupuesto de tarea completo.
         let extra = myfactory_llm::settings::LlmSettings::from_json(&plan.llm_settings)
             .map(|s| (s.limits.task_cost_usd * 1e6) as i64)
@@ -597,14 +597,14 @@ impl CodeService for Coder {
             StepStatus::Progress,
             if req.max_cycles > 0 {
                 format!(
-                    "Tarea {} reintentada por {} con {} ciclos",
+                    "Task {} retried by {} with {} cycles",
                     task.seq,
                     who(&req.requested_by),
                     req.max_cycles
                 )
             } else {
                 format!(
-                    "Tarea {} reintentada por {}",
+                    "Task {} retried by {}",
                     task.seq,
                     who(&req.requested_by)
                 )
@@ -622,18 +622,18 @@ impl CodeService for Coder {
         let req = request.into_inner();
         let id = uuid(&req.task_id, "task_id")?;
         if !(1..=20).contains(&req.max_cycles) {
-            return Err(Status::invalid_argument("los ciclos van de 1 a 20"));
+            return Err(Status::invalid_argument("cycles go from 1 to 20"));
         }
         let task = self.task(id).await?;
         match task.status.as_str() {
             "proposed" => {
                 return Err(Status::failed_precondition(
-                    "los ciclos de una tarea propuesta se eligen al aprobar el plan",
+                    "the cycles of a proposed task are chosen when approving the plan",
                 ));
             }
             "integrated" | "split" => {
                 return Err(Status::failed_precondition(
-                    "la tarea ya terminó: sus ciclos no se pueden cambiar",
+                    "the task has already finished: its cycles cannot be changed",
                 ));
             }
             _ => {}
@@ -647,7 +647,7 @@ impl CodeService for Coder {
             "task.cycles",
             StepStatus::Progress,
             format!(
-                "Tarea {}: {} ciclos, por {}",
+                "Task {}: {} cycles, by {}",
                 task.seq,
                 req.max_cycles,
                 who(&req.requested_by)
@@ -666,7 +666,7 @@ impl CodeService for Coder {
         let task = self.task(id).await?;
         if matches!(task.status.as_str(), "integrated" | "split") {
             return Err(Status::failed_precondition(
-                "la tarea ya terminó: su modelo no se puede cambiar",
+                "the task has already finished: its model cannot be changed",
             ));
         }
         let profile = req.profile.trim();
@@ -676,12 +676,12 @@ impl CodeService for Coder {
             let plan = store::get_plan(&self.ctx.pool, task.plan_id)
                 .await
                 .map_err(db)?
-                .ok_or_else(|| Status::not_found("el plan de la tarea no existe"))?;
+                .ok_or_else(|| Status::not_found("the task's plan does not exist"))?;
             let settings = LlmSettings::from_json(&plan.llm_settings)
                 .map_err(|e| Status::internal(e.to_string()))?;
             if profile == LOCAL_PROFILE || !settings.profiles.contains_key(profile) {
                 return Err(Status::invalid_argument(format!(
-                    "perfil no válido: {profile}"
+                    "invalid profile: {profile}"
                 )));
             }
         }
@@ -694,10 +694,10 @@ impl CodeService for Coder {
             "task.profile",
             StepStatus::Progress,
             format!(
-                "Tarea {}: {}, por {}",
+                "Task {}: {}, by {}",
                 task.seq,
                 if profile.is_empty() {
-                    "perfil según los ajustes".to_owned()
+                    "profile from the settings".to_owned()
                 } else {
                     format!("perfil {profile}")
                 },
@@ -722,14 +722,14 @@ impl CodeService for Coder {
             .map_err(db)?
         {
             return Err(Status::failed_precondition(format!(
-                "la tarea {} no espera revisión del Student (está {})",
+                "task {} is not awaiting Student review (it is {})",
                 task.seq, task.status
             )));
         }
         let what = if req.approve {
-            "aprobó el trabajo del Student: se comprueba sobre main y se integra"
+            "approved the Student's work: it is checked on main and integrated"
         } else {
-            "rechazó el trabajo del Student: la programa Claude"
+            "rejected the Student's work: Claude programs it"
         };
         self.step(
             &task.project_id.to_string(),
@@ -737,9 +737,9 @@ impl CodeService for Coder {
             "task.student_review",
             StepStatus::Progress,
             if note.is_empty() {
-                format!("Tarea {}: {by} {what}", task.seq)
+                format!("Task {}: {by} {what}", task.seq)
             } else {
-                format!("Tarea {}: {by} {what}. Motivo: {note}", task.seq)
+                format!("Task {}: {by} {what}. Reason: {note}", task.seq)
             },
         )
         .await;
@@ -762,7 +762,7 @@ impl CodeService for Coder {
         let req = request.into_inner();
         let project_id = uuid(&req.project_id, "project_id")?;
         if self.ctx.distill.is_none() {
-            return Err(Status::unavailable("myfactory-distill no está configurado"));
+            return Err(Status::unavailable("myfactory-distill is not configured"));
         }
         let settings = self
             .ctx
@@ -785,7 +785,7 @@ impl CodeService for Coder {
             .unwrap_or(false);
         if !collect {
             return Err(Status::failed_precondition(
-                "el proyecto no deja que sus tareas entrenen: activa distill.collect en sus ajustes de IA",
+                "the project does not let its tasks train: enable distill.collect in its AI settings",
             ));
         }
         let tasks = store::integrated_from_rules(&self.ctx.pool, project_id)
@@ -803,8 +803,8 @@ impl CodeService for Coder {
                     "distill.backfill",
                     StepStatus::Succeeded,
                     format!(
-                        "Ejemplos de las tareas ya integradas: {new} nuevos, {dup} ya estaban y \
-                         {skipped} tareas no valen (tocan algo más que src/ops/ y sus tests)"
+                        "Examples from already integrated tasks: {new} new, {dup} already there and \
+                         {skipped} tasks not usable (they touch more than src/ops/ and its tests)"
                     ),
                 ),
             )
@@ -819,7 +819,7 @@ impl CodeService for Coder {
     ) -> Result<Response<FreeMemoryResponse>, Status> {
         let summary = crate::cleanup::free_memory(&self.ctx)
             .await
-            .map_err(|e| Status::unavailable(format!("no se pudo liberar memoria: {e:#}")))?;
+            .map_err(|e| Status::unavailable(format!("could not free memory: {e:#}")))?;
         Ok(Response::new(FreeMemoryResponse { summary }))
     }
 
@@ -839,7 +839,7 @@ impl CodeService for Coder {
             "task.cancel",
             StepStatus::Progress,
             format!(
-                "Cancelación de la tarea {} pedida por {}",
+                "Cancellation of task {} requested by {}",
                 task.seq,
                 who(&req.requested_by)
             ),
@@ -857,11 +857,11 @@ impl CodeService for Coder {
         let id = uuid(&req.task_id, "task_id")?;
         let task = self.task(id).await?;
         if task.split_requested {
-            return Err(Status::failed_precondition("la tarea ya se está quebrando"));
+            return Err(Status::failed_precondition("the task is already being split"));
         }
         if !store::SPLITTABLE.contains(&task.status.as_str()) {
             return Err(Status::failed_precondition(
-                "no se puede quebrar una tarea integrada o ya quebrada",
+                "an integrated or already split task cannot be split",
             ));
         }
         let hint: String = req.hint.trim().chars().take(2000).collect();
@@ -870,7 +870,7 @@ impl CodeService for Coder {
             .map_err(db)?
         {
             return Err(Status::failed_precondition(
-                "la tarea cambió de estado: vuelve a intentarlo",
+                "the task changed state: try again",
             ));
         }
         let running = ["running", "verifying"].contains(&task.status.as_str());
@@ -880,10 +880,10 @@ impl CodeService for Coder {
             "task.split",
             StepStatus::Progress,
             format!(
-                "{} pidió quebrar la tarea {}{}",
+                "{} requested splitting task {}{}",
                 who(&req.requested_by),
                 task.seq,
-                if running { ": se para primero" } else { "" }
+                if running { ": it is stopped first" } else { "" }
             ),
         )
         .await;

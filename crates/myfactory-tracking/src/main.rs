@@ -15,7 +15,7 @@ async fn main() -> anyhow::Result<()> {
     myfactory_rpc::uds::healthcheck_command("myfactory-tracking").await;
     myfactory_rpc::init_tracing();
 
-    let database_url = std::env::var("DATABASE_URL").context("falta DATABASE_URL")?;
+    let database_url = std::env::var("DATABASE_URL").context("missing DATABASE_URL")?;
     let socket_dir = std::env::var("SOCKET_DIR").unwrap_or_else(|_| "/run/myfactory".into());
     let max_connections = std::env::var("DATABASE_MAX_CONNECTIONS")
         .ok()
@@ -26,11 +26,11 @@ async fn main() -> anyhow::Result<()> {
         .max_connections(max_connections)
         .connect(&database_url)
         .await
-        .context("no se pudo conectar a Postgres")?;
+        .context("could not connect to Postgres")?;
     myfactory_tracking::MIGRATOR
         .run(&pool)
         .await
-        .context("fallaron las migraciones")?;
+        .context("migrations failed")?;
 
     let socket = myfactory_rpc::uds::socket_path(&socket_dir, "myfactory-tracking");
     myfactory_tracking::serve(pool, &socket, myfactory_rpc::uds::shutdown_signal()).await

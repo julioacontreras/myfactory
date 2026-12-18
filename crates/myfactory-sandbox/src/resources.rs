@@ -110,7 +110,7 @@ pub fn shortfall(needs: Needs, free: Free) -> Option<String> {
         && d < needs.disk_bytes
     {
         out.push(format!(
-            "{} de disco libres de {} (SANDBOX_MIN_DISK_GB)",
+            "{} of free disk out of {} (SANDBOX_MIN_DISK_GB)",
             gb(d),
             gb(needs.disk_bytes)
         ));
@@ -119,17 +119,17 @@ pub fn shortfall(needs: Needs, free: Free) -> Option<String> {
         && m < needs.mem_bytes
     {
         out.push(format!(
-            "{} de memoria libres de {} (SANDBOX_MEMORY_MB)",
+            "{} of free memory out of {} (SANDBOX_MEMORY_MB)",
             gb(m),
             gb(needs.mem_bytes)
         ));
     }
-    (!out.is_empty()).then(|| format!("esperando recursos: {}", out.join(" y ")))
+    (!out.is_empty()).then(|| format!("waiting for resources: {}", out.join(" and ")))
 }
 
-/// `3,1 GB`.
+/// `3.1 GB`.
 pub fn gb(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / GB as f64).replace('.', ",")
+    format!("{:.1} GB", bytes as f64 / GB as f64)
 }
 
 #[cfg(test)]
@@ -150,13 +150,13 @@ mod tests {
         assert_eq!(shortfall(NEEDS, free(20 * GB, 5 * GB)), None);
         assert_eq!(
             shortfall(NEEDS, free(26 * 1024 * 1024, 5 * GB)).as_deref(),
-            Some("esperando recursos: 0,0 GB de disco libres de 10,0 GB (SANDBOX_MIN_DISK_GB)")
+            Some("waiting for resources: 0.0 GB of free disk out of 10.0 GB (SANDBOX_MIN_DISK_GB)")
         );
         assert_eq!(
             shortfall(NEEDS, free(3 * GB + GB / 10, 2 * GB)).as_deref(),
             Some(
-                "esperando recursos: 3,1 GB de disco libres de 10,0 GB (SANDBOX_MIN_DISK_GB) y \
-                 2,0 GB de memoria libres de 4,0 GB (SANDBOX_MEMORY_MB)"
+                "waiting for resources: 3.1 GB of free disk out of 10.0 GB (SANDBOX_MIN_DISK_GB) and \
+                 2.0 GB of free memory out of 4.0 GB (SANDBOX_MEMORY_MB)"
             )
         );
         // Lo que no se pudo medir no frena.

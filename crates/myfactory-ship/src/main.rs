@@ -36,7 +36,7 @@ fn api_key() -> anyhow::Result<Option<String>> {
             return Ok(None);
         }
         let key = std::fs::read_to_string(&path)
-            .with_context(|| format!("no se pudo leer {path}"))?
+            .with_context(|| format!("could not read {path}"))?
             .trim()
             .to_owned();
         return Ok((!key.is_empty()).then_some(key));
@@ -51,13 +51,13 @@ async fn main() -> anyhow::Result<()> {
     if args.get(1).map(String::as_str) == Some("generate") {
         let root = args
             .get(2)
-            .context("uso: myfactory-ship generate <carpeta> <módulo:tipo>...")?;
+            .context("usage: myfactory-ship generate <folder> <module:type>...")?;
         let modules: Vec<(String, String)> = args[3..]
             .iter()
             .map(|m| {
                 m.split_once(':')
                     .map(|(n, k)| (n.to_owned(), k.to_owned()))
-                    .context("cada módulo va como nombre:tipo")
+                    .context("each module goes as name:type")
             })
             .collect::<anyhow::Result<_>>()?;
         let result = myfactory_ship::worker::generate_local(std::path::Path::new(root), &modules)?;
@@ -66,18 +66,18 @@ async fn main() -> anyhow::Result<()> {
     }
     myfactory_rpc::init_tracing();
 
-    let database_url = env("DATABASE_URL").context("falta DATABASE_URL")?;
+    let database_url = env("DATABASE_URL").context("DATABASE_URL is missing")?;
     let socket_dir = env("SOCKET_DIR").unwrap_or_else(|| "/run/myfactory".into());
     let socket = |name| myfactory_rpc::uds::socket_path(&socket_dir, name);
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&database_url)
         .await
-        .context("no se pudo conectar a Postgres")?;
+        .context("could not connect to Postgres")?;
     myfactory_ship::MIGRATOR
         .run(&pool)
         .await
-        .context("fallaron las migraciones")?;
+        .context("the migrations failed")?;
 
     let mut providers = myfactory_llm::Providers::new();
     match api_key()? {
@@ -89,7 +89,7 @@ async fn main() -> anyhow::Result<()> {
             providers = providers.with("claude", Arc::new(Claude::new(c)?));
         }
         None => tracing::warn!(
-            "sin clave de API de Claude: los datos que las plantillas no deducen quedarán sin completar"
+            "no Claude API key: the data the templates cannot infer will be left incomplete"
         ),
     }
 
@@ -98,19 +98,19 @@ async fn main() -> anyhow::Result<()> {
     let identity = match env("AGE_PRIVATE_KEY_FILE") {
         Some(path) => {
             let text = std::fs::read_to_string(&path)
-                .with_context(|| format!("no se pudo leer {path}"))?;
+                .with_context(|| format!("could not read {path}"))?;
             let line = text
                 .lines()
                 .map(str::trim)
                 .find(|l| l.starts_with("AGE-SECRET-KEY-"))
-                .context("AGE_PRIVATE_KEY_FILE no tiene una clave privada age")?;
+                .context("AGE_PRIVATE_KEY_FILE does not contain an age private key")?;
             Some(
                 line.parse::<age::x25519::Identity>()
-                    .map_err(|e| anyhow::anyhow!("clave privada age no válida: {e}"))?,
+                    .map_err(|e| anyhow::anyhow!("invalid age private key: {e}"))?,
             )
         }
         None => {
-            tracing::warn!("sin AGE_PRIVATE_KEY_FILE: no se podrá desplegar");
+            tracing::warn!("no AGE_PRIVATE_KEY_FILE: deployments will not be possible");
             None
         }
     };

@@ -99,6 +99,6 @@ pub fn step(
 pub async fn record_best_effort(tracker: &Arc<dyn Tracker>, step: RecordStepRequest) {
     let action = step.action.clone();
     if let Err(e) = tracker.record(step).await {
-        tracing::warn!(error = %e, action, "no se pudo registrar el paso en myfactory-tracking");
+        tracing::warn!(error = %e, action, "could not record the step in myfactory-tracking");
     }
 }

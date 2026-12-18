@@ -144,7 +144,7 @@ pub async fn get_module_ir(
         .map(struct_to_json)
         .unwrap_or(Value::Null);
     let legacy = if module.source_path.is_empty() {
-        json!({"source": null, "note": "Módulo nuevo: sus reglas salen de su plan, no de un legacy."})
+        json!({"source": null, "note": "New module: its rules come from its plan, not from a legacy."})
     } else {
         json!({
             "source": module.source_path,

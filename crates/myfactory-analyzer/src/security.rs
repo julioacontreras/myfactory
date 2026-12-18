@@ -340,14 +340,14 @@ pub async fn scan(root: &Path, config: &TrivyConfig) -> Security {
         Err(_) => {
             return Security::unavailable(
                 "trivy",
-                format!("Trivy tardó más de {} s", config.timeout.as_secs()),
+                format!("Trivy took more than {} s", config.timeout.as_secs()),
             );
         }
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Security::unavailable("trivy", "Trivy no está instalado en este entorno");
+            return Security::unavailable("trivy", "Trivy is not installed in this environment");
         }
         Ok(Err(e)) => {
-            return Security::unavailable("trivy", format!("no se pudo ejecutar Trivy: {e}"));
+            return Security::unavailable("trivy", format!("could not run Trivy: {e}"));
         }
         Ok(Ok(o)) => o,
     };
@@ -358,18 +358,18 @@ pub async fn scan(root: &Path, config: &TrivyConfig) -> Security {
             .rev()
             .find(|l| !l.trim().is_empty())
             .unwrap_or("");
-        tracing::warn!(stderr = %stderr, "Trivy falló");
+        tracing::warn!(stderr = %stderr, "Trivy failed");
         return Security::unavailable(
             "trivy",
             format!(
-                "Trivy falló: {}",
+                "Trivy failed: {}",
                 last.chars().take(300).collect::<String>()
             ),
         );
     }
     match parse(&output.stdout) {
         Ok(s) => s,
-        Err(e) => Security::unavailable("trivy", format!("salida de Trivy no válida: {e}")),
+        Err(e) => Security::unavailable("trivy", format!("invalid Trivy output: {e}")),
     }
 }
 
@@ -468,6 +468,6 @@ mod tests {
         )
         .await;
         assert!(!s.available);
-        assert!(s.error.contains("no está instalado"), "{}", s.error);
+        assert!(s.error.contains("is not installed"), "{}", s.error);
     }
 }

@@ -75,7 +75,7 @@ fn file_schema(name: &str) -> Value {
         .into_iter()
         .find(|(n, _)| *n == name)
         .map(|(_, v)| v)
-        .unwrap_or_else(|| panic!("myfactory-rules no tiene el esquema {name}"))
+        .unwrap_or_else(|| panic!("myfactory-rules has no schema {name}"))
 }
 
 /// La lista `key` de un fichero (`{"type": "array", "items": ...}`) y sus
@@ -88,7 +88,7 @@ fn list_of(file: &str, key: &str, defs: &mut Map<String, Value>) -> Value {
         }
     }
     let items = schema["properties"][key]["items"].clone();
-    assert!(!items.is_null(), "{file} no tiene la lista {key}");
+    assert!(!items.is_null(), "{file} has no list {key}");
     json!({"type": "array", "items": items})
 }
 

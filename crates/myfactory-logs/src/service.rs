@@ -65,7 +65,7 @@ impl Logs {
 
 fn uuid(v: &str, field: &str) -> Result<Uuid, Status> {
     Uuid::parse_str(v)
-        .map_err(|_| Status::invalid_argument(format!("{field} no es un UUID válido")))
+        .map_err(|_| Status::invalid_argument(format!("{field} is not a valid UUID")))
 }
 
 fn opt_uuid(v: &str, field: &str) -> Result<Option<Uuid>, Status> {
@@ -87,8 +87,8 @@ fn from_ts(t: &Option<prost_types::Timestamp>) -> Option<DateTime<Utc>> {
 }
 
 fn db(e: sqlx::Error) -> Status {
-    tracing::error!(error = %e, "error de Postgres");
-    Status::internal("error de base de datos")
+    tracing::error!(error = %e, "Postgres error");
+    Status::internal("database error")
 }
 
 fn source(v: i32) -> Option<LogSource> {
@@ -152,7 +152,7 @@ impl LogsService for Logs {
         let total: usize = req.batches.iter().map(|b| b.lines.len()).sum();
         if total > MAX_INGEST_LINES {
             return Err(Status::invalid_argument(format!(
-                "demasiadas líneas en un lote ({total}; como mucho {MAX_INGEST_LINES})"
+                "too many lines in a batch ({total}; at most {MAX_INGEST_LINES})"
             )));
         }
         let mut out = IngestResponse::default();
@@ -163,7 +163,7 @@ impl LogsService for Logs {
                 module_id: opt_uuid(&b.module_id, "module_id")?,
                 module: b.module.trim().chars().take(100).collect(),
                 source: source(b.source)
-                    .ok_or_else(|| Status::invalid_argument("source no válido"))?,
+                    .ok_or_else(|| Status::invalid_argument("invalid source"))?,
                 source_id: b.source_id.chars().take(100).collect(),
                 container: b.container.chars().take(128).collect(),
             };
@@ -186,7 +186,7 @@ impl LogsService for Logs {
         if let Some(l) = &min_level
             && !parse::LEVELS.contains(&l.as_str())
         {
-            return Err(Status::invalid_argument("min_level no válido"));
+            return Err(Status::invalid_argument("invalid min_level"));
         }
         let filter = Filter {
             project_id: Some(project_id),
@@ -224,7 +224,7 @@ impl LogsService for Logs {
         let req = request.into_inner();
         let project_id = uuid(&req.project_id, "project_id")?;
         let tracking_id = non_empty(&req.tracking_id)
-            .ok_or_else(|| Status::invalid_argument("tracking_id es obligatorio"))?;
+            .ok_or_else(|| Status::invalid_argument("tracking_id is required"))?;
         let lines = self
             .store
             .flow(project_id, &tracking_id, MAX_FLOW_LINES)

@@ -90,7 +90,7 @@ impl Drop for Kill {
 #[tokio::test]
 async fn cases_pass_against_generated_service_and_api() {
     if std::env::var("TEST_CARGO_BUILD").is_err() {
-        eprintln!("sin TEST_CARGO_BUILD: no se compila");
+        eprintln!("no TEST_CARGO_BUILD: not compiling");
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

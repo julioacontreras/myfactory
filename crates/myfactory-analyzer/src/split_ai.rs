@@ -217,7 +217,7 @@ pub async fn suggest(
         PURPOSE,
         SYSTEM,
         answer_schema(&modules),
-        "Reparto de tablas",
+        "Table split",
     )
     .await?;
     let mut total = 0;
@@ -225,7 +225,7 @@ pub async fn suggest(
         let answer = caller
             .ask(prompt(schema, split, chunk, usage))
             .await
-            .map_err(|w| format!("{w}: {total} propuestas de la IA"))?;
+            .map_err(|w| format!("{w}: {total} AI proposals"))?;
         if let Some(v) = answer {
             total += apply(split, chunk, &v, &modules);
         }

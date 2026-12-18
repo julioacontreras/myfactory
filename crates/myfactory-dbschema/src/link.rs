@@ -160,7 +160,7 @@ pub fn seed_columns(table: &Table, term: &TargetTerm) -> Vec<ColumnLink> {
             .column
             .as_deref()
             .filter(|c| table.column(c).is_some())
-            .map(|c| (c.to_owned(), "lo dice el vocabulario"));
+            .map(|c| (c.to_owned(), "the vocabulary says so"));
         let by_name = || {
             let wanted: Vec<String> = if a.value_type == "ref" {
                 vec![norm(&format!("{}_id", a.id)), norm(&a.id)]
@@ -204,7 +204,7 @@ pub fn seed(schema: &Schema, owner: impl Fn(&str) -> Option<String>, targets: &[
                 legacy_db: String::new(),
                 legacy_table: id,
                 module: None,
-                reason: "sin módulo dueño en el reparto".into(),
+                reason: "no owner module in the split".into(),
             });
             continue;
         };
@@ -216,7 +216,7 @@ pub fn seed(schema: &Schema, owner: impl Fn(&str) -> Option<String>, targets: &[
             link.unlinked.push(Unlinked {
                 legacy_db: String::new(),
                 legacy_table: id,
-                reason: format!("{module} no tiene vocabulario: extrae primero sus reglas"),
+                reason: format!("{module} has no vocabulary: extract its rules first"),
                 module: Some(module),
             });
             continue;
@@ -225,7 +225,7 @@ pub fn seed(schema: &Schema, owner: impl Fn(&str) -> Option<String>, targets: &[
             .terms
             .iter()
             .find(|x| x.table.as_deref() == Some(id.as_str()))
-            .map(|x| (x, "lo dice el vocabulario"));
+            .map(|x| (x, "the vocabulary says so"));
         let by_name = || {
             let k = entity_key(&t.name)?;
             let mut found = target
@@ -250,7 +250,7 @@ pub fn seed(schema: &Schema, owner: impl Fn(&str) -> Option<String>, targets: &[
                 legacy_db: String::new(),
                 legacy_table: id,
                 module: Some(module),
-                reason: "ningún término con ese nombre".into(),
+                reason: "no term with that name".into(),
             }),
         }
     }
@@ -338,22 +338,22 @@ fn check_with<'a>(
             Some(schema) => {
                 let t = schema.table(&l.legacy_table);
                 if t.is_none() {
-                    out.push(format!("{id}: no está en el schema"));
+                    out.push(format!("{id}: not in the schema"));
                 }
                 t
             }
             None => {
-                out.push(format!("{id}: la base de datos {} no existe", l.legacy_db));
+                out.push(format!("{id}: database {} does not exist", l.legacy_db));
                 None
             }
         };
         let Some(target) = targets.iter().find(|t| t.module == l.module) else {
-            out.push(format!("{id}: el módulo {} no existe", l.module));
+            out.push(format!("{id}: module {} does not exist", l.module));
             continue;
         };
         let Some(term) = target.term(&l.term) else {
             out.push(format!(
-                "{id}: el término {} no está en el vocabulario de {}",
+                "{id}: term {} is not in the vocabulary of {}",
                 l.term, l.module
             ));
             continue;
@@ -368,23 +368,23 @@ fn check_with<'a>(
             if let Some(t) = table
                 && t.column(&c.legacy_column).is_none()
             {
-                out.push(format!("{id}: la columna {} no existe", c.legacy_column));
+                out.push(format!("{id}: column {} does not exist", c.legacy_column));
             }
             if term.attribute(&c.attribute).is_none() {
                 out.push(format!(
-                    "{id}: {} no es un atributo de {}",
+                    "{id}: {} is not an attribute of {}",
                     c.attribute, l.term
                 ));
             }
             if !cols.insert(&c.legacy_column) {
                 out.push(format!(
-                    "{id}: la columna {} está dos veces",
+                    "{id}: column {} appears twice",
                     c.legacy_column
                 ));
             }
             if !attrs.insert(&c.attribute) {
                 out.push(format!(
-                    "{id}: el atributo {}.{} sale de dos columnas",
+                    "{id}: attribute {}.{} comes from two columns",
                     l.term, c.attribute
                 ));
             }
@@ -393,7 +393,7 @@ fn check_with<'a>(
     for ((module, term), tables) in terms {
         if tables.len() > 1 {
             out.push(format!(
-                "{module}.{term}: sale de varias tablas ({}); solo puede salir de una",
+                "{module}.{term}: comes from several tables ({}); it can only come from one",
                 tables.join(", ")
             ));
         }
@@ -500,7 +500,7 @@ mod tests {
 
         let clientes = link.table("public.tbl_clientes").unwrap();
         assert_eq!(clientes.term, "customer");
-        assert_eq!(clientes.reason, "lo dice el vocabulario");
+        assert_eq!(clientes.reason, "the vocabulary says so");
         assert_eq!(clientes.columns[0].legacy_column, "nombre");
 
         let audit = link
@@ -508,7 +508,7 @@ mod tests {
             .iter()
             .find(|u| u.legacy_table == "public.audit")
             .unwrap();
-        assert!(audit.reason.contains("extrae primero"), "{}", audit.reason);
+        assert!(audit.reason.contains("extract its rules first"), "{}", audit.reason);
         assert!(check(&link, &schema, &targets()).is_empty());
     }
 
@@ -554,20 +554,20 @@ mod tests {
             columns: vec![],
         });
         let problems = check(&link, &schema, &targets()).join("\n");
-        assert!(problems.contains("la columna nope no existe"), "{problems}");
+        assert!(problems.contains("column nope does not exist"), "{problems}");
         assert!(
-            problems.contains("user.email sale de dos columnas"),
+            problems.contains("user.email comes from two columns"),
             "{problems}"
         );
         assert!(
-            problems.contains("shop.order: sale de varias tablas"),
+            problems.contains("shop.order: comes from several tables"),
             "{problems}"
         );
         assert!(
-            problems.contains("public.ghost: no está en el schema"),
+            problems.contains("public.ghost: not in the schema"),
             "{problems}"
         );
-        assert!(problems.contains("el término nope no está"), "{problems}");
+        assert!(problems.contains("term nope is not"), "{problems}");
         // audit estaba en unlinked y ahora también enlazada.
         assert!(problems.contains("public.audit: repetida"), "{problems}");
     }
@@ -609,11 +609,11 @@ mod tests {
             .push(row("nope", "public.users", "customer", "email"));
         let problems = check_multi(&link, &schemas, &targets()).join("\n");
         assert!(
-            problems.contains("legacy2.public.users: no está en el schema"),
+            problems.contains("legacy2.public.users: not in the schema"),
             "{problems}"
         );
         assert!(
-            problems.contains("la base de datos nope no existe"),
+            problems.contains("database nope does not exist"),
             "{problems}"
         );
         assert!(!problems.contains("repetida"), "{problems}");

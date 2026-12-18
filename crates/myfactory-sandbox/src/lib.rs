@@ -331,7 +331,7 @@ impl DockerClient {
         }
         let id = serde_json::from_slice::<Value>(&b)?["Id"]
             .as_str()
-            .ok_or_else(|| anyhow::anyhow!("Docker no devolvió el id"))?
+            .ok_or_else(|| anyhow::anyhow!("Docker did not return the id"))?
             .to_owned();
         let result = async {
             let (s, b) = self
@@ -382,10 +382,10 @@ impl DockerClient {
                 .await?;
             let mut output = demux(&logs);
             if code == -1 {
-                output.push_str(&format!("\n[parado: superó {} s]", timeout.as_secs()));
+                output.push_str(&format!("\n[stopped: exceeded {} s]", timeout.as_secs()));
             }
             if oom_killed {
-                output.push_str("\n[parado: se quedó sin memoria (SANDBOX_MEMORY_MB)]");
+                output.push_str("\n[stopped: out of memory (SANDBOX_MEMORY_MB)]");
             }
             Ok(RunOutcome {
                 code,
@@ -468,7 +468,7 @@ impl DockerClient {
         }
         let id = serde_json::from_slice::<Value>(&b)?["Id"]
             .as_str()
-            .ok_or_else(|| anyhow::anyhow!("Docker no devolvió el id"))?
+            .ok_or_else(|| anyhow::anyhow!("Docker did not return the id"))?
             .to_owned();
         let (s, b) = self
             .request(Method::POST, &format!("/containers/{id}/start"), None)

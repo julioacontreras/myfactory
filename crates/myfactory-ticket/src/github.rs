@@ -21,7 +21,7 @@ pub async fn check(token: &str) -> Result<String, String> {
         .header("accept", "application/vnd.github+json")
         .send()
         .await
-        .map_err(|e| format!("GitHub no responde: {e}"))?;
+        .map_err(|e| format!("GitHub is not responding: {e}"))?;
     let status = response.status();
     // Solo los tokens clásicos dicen sus permisos.
     let scopes = response
@@ -31,11 +31,11 @@ pub async fn check(token: &str) -> Result<String, String> {
         .map(str::to_owned);
     if !status.is_success() {
         return Err(match status.as_u16() {
-            401 => format!("GitHub rechazó {TOKEN}: no es válido o ha caducado"),
+            401 => format!("GitHub rejected {TOKEN}: it is invalid or expired"),
             403 => {
-                format!("GitHub no deja usar {TOKEN} (403): ¿falta autorizarlo en la organización?")
+                format!("GitHub does not allow using {TOKEN} (403): does it need to be authorized in the organization?")
             }
-            _ => format!("GitHub respondió {status}"),
+            _ => format!("GitHub answered {status}"),
         });
     }
     let login = response
@@ -52,20 +52,20 @@ pub async fn check(token: &str) -> Result<String, String> {
 fn verdict(login: &str, scopes: Option<&str>) -> Result<String, String> {
     let Some(scopes) = scopes else {
         return Ok(format!(
-            "Conectado como {login}. Es un token fine-grained: comprueba que tiene los repositorios del proyecto con Contents y Actions en «Read and write»"
+            "Connected as {login}. It is a fine-grained token: check that it has the project repositories with Contents and Actions set to “Read and write”"
         ));
     };
     let has = |s: &str| scopes.split(',').any(|x| x.trim() == s);
     if !has("repo") {
         return Err(format!(
-            "{TOKEN} es de {login}, pero le falta el permiso «repo»: sin él no se puede subir ni desplegar"
+            "{TOKEN} belongs to {login}, but it lacks the “repo” scope: without it you cannot push or deploy"
         ));
     }
     Ok(if has("workflow") {
-        format!("Conectado como {login}, con permiso para subir cambios y lanzar las actions")
+        format!("Connected as {login}, with permission to push changes and run the actions")
     } else {
         format!(
-            "Conectado como {login}. Puede subir cambios y lanzar las actions; sin el permiso «workflow» no podrá subir cambios en los propios archivos de .github/workflows"
+            "Connected as {login}. It can push changes and run the actions; without the “workflow” scope it cannot push changes to the .github/workflows files themselves"
         )
     })
 }
@@ -81,11 +81,11 @@ mod tests {
                 .unwrap()
                 .contains("ana")
         );
-        assert!(verdict("ana", Some("repo")).unwrap().contains("«workflow»"));
+        assert!(verdict("ana", Some("repo")).unwrap().contains("“workflow”"));
         assert!(
             verdict("ana", Some("read:org, gist"))
                 .unwrap_err()
-                .contains("«repo»")
+                .contains("“repo”")
         );
         assert!(verdict("ana", Some("")).is_err());
         assert!(verdict("ana", None).unwrap().contains("fine-grained"));

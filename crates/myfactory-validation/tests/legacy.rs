@@ -42,7 +42,7 @@ fn read(path: &std::path::Path) -> Vec<CaseOut> {
 #[tokio::test]
 async fn restore_migrate_and_count_rows() {
     let Ok(admin) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("TEST_DATABASE_URL no definida: prueba saltada");
+        eprintln!("TEST_DATABASE_URL not set: test skipped");
         return;
     };
     let tools = ["pg_dump", "pg_restore"].iter().all(|b| {
@@ -52,7 +52,7 @@ async fn restore_migrate_and_count_rows() {
             .is_ok()
     });
     if !tools {
-        eprintln!("sin pg_dump/pg_restore: prueba saltada");
+        eprintln!("no pg_dump/pg_restore: test skipped");
         return;
     }
     let dir = tempfile::tempdir().unwrap();

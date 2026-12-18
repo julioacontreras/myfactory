@@ -8,13 +8,13 @@ use std::str::FromStr;
 
 pub fn parse_recipient(key: &str) -> anyhow::Result<age::x25519::Recipient> {
     age::x25519::Recipient::from_str(key.trim())
-        .map_err(|e| anyhow::anyhow!("clave pública age no válida: {e}"))
+        .map_err(|e| anyhow::anyhow!("invalid age public key: {e}"))
 }
 
 /// Cifra `plaintext` para la clave pública `key` (formato binario de age).
 pub fn encrypt(plaintext: &[u8], key: &str) -> anyhow::Result<Vec<u8>> {
     let recipient = parse_recipient(key)?;
-    age::encrypt(&recipient, plaintext).map_err(|e| anyhow::anyhow!("no se pudo cifrar: {e}"))
+    age::encrypt(&recipient, plaintext).map_err(|e| anyhow::anyhow!("could not encrypt: {e}"))
 }
 
 /// Crea un par de claves age en `dir`: `age.key` (privada, permisos 0600) y
@@ -25,7 +25,7 @@ pub fn keygen(dir: &std::path::Path) -> anyhow::Result<()> {
     let key = dir.join("age.key");
     let public = dir.join("age.pub");
     if key.exists() || public.exists() {
-        anyhow::bail!("ya existen claves en {}; no se sobrescriben", dir.display());
+        anyhow::bail!("keys already exist in {}; not overwriting them", dir.display());
     }
     std::fs::create_dir_all(dir)?;
     let identity = age::x25519::Identity::generate();
@@ -40,7 +40,7 @@ pub fn keygen(dir: &std::path::Path) -> anyhow::Result<()> {
     writeln!(f, "{}", identity.to_string().expose_secret())?;
     std::fs::write(&public, format!("{}\n", identity.to_public()))?;
     println!(
-        "clave privada: {}\nclave pública: {}",
+        "private key: {}\npublic key: {}",
         key.display(),
         public.display()
     );

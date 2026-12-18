@@ -36,7 +36,7 @@ impl Encoder for DynEncoder {
     type Error = Status;
     fn encode(&mut self, item: DynamicMessage, dst: &mut EncodeBuf<'_>) -> Result<(), Status> {
         item.encode(dst)
-            .map_err(|e| Status::internal(format!("no se pudo codificar: {e}")))
+            .map_err(|e| Status::internal(format!("could not encode: {e}")))
     }
 }
 
@@ -46,7 +46,7 @@ impl Decoder for DynDecoder {
     fn decode(&mut self, src: &mut DecodeBuf<'_>) -> Result<Option<DynamicMessage>, Status> {
         DynamicMessage::decode(self.0.clone(), src)
             .map(Some)
-            .map_err(|e| Status::internal(format!("respuesta que no encaja con el .proto: {e}")))
+            .map_err(|e| Status::internal(format!("response does not match the .proto: {e}")))
     }
 }
 
@@ -87,17 +87,17 @@ pub async fn call(
 ) -> anyhow::Result<CallResult> {
     let svc = pool
         .get_service_by_name(service)
-        .ok_or_else(|| anyhow::anyhow!("el .proto no tiene el servicio {service}"))?;
+        .ok_or_else(|| anyhow::anyhow!("the .proto has no service {service}"))?;
     let m = svc
         .methods()
         .find(|m| m.name() == method)
-        .ok_or_else(|| anyhow::anyhow!("el .proto no tiene la rpc {method}"))?;
+        .ok_or_else(|| anyhow::anyhow!("the .proto has no rpc {method}"))?;
     let msg = DynamicMessage::deserialize(m.input(), body.clone())
-        .map_err(|e| anyhow::anyhow!("la petición no encaja con {}: {e}", m.input().name()))?;
+        .map_err(|e| anyhow::anyhow!("the request does not match {}: {e}", m.input().name()))?;
     let mut grpc = tonic::client::Grpc::new(channel);
     grpc.ready()
         .await
-        .map_err(|e| anyhow::anyhow!("el servicio no está listo: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("the service is not ready: {e}"))?;
     let path = PathAndQuery::from_str(&format!("/{service}/{method}"))?;
     let mut req = tonic::Request::new(msg);
     if let Ok(v) = MetadataValue::try_from(tracking_id) {

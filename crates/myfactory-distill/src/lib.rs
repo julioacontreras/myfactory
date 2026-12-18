@@ -107,7 +107,7 @@ pub async fn freeze(ctx: &Ctx, requested_by: &str, format: &str) -> Result<Datas
     let format = if format.is_empty() { "file" } else { format };
     if !FORMATS.contains(&format) {
         return Err(Status::invalid_argument(format!(
-            "formato de dataset desconocido: {format} (file o fn)"
+            "unknown dataset format: {format} (file or fn)"
         )));
     }
     let (mut d, examples) = ctx
@@ -115,8 +115,8 @@ pub async fn freeze(ctx: &Ctx, requested_by: &str, format: &str) -> Result<Datas
         .freeze_dataset(requested_by, format)
         .await
         .map_err(|e| {
-            tracing::error!(error = %e, "no se pudo congelar el dataset");
-            Status::internal("error de base de datos")
+            tracing::error!(error = %e, "could not freeze the dataset");
+            Status::internal("database error")
         })?;
     let w = write_dataset(&ctx.config.models_dir, &d, &examples)?;
     (d.train, d.valid, d.benchmark) = (w.train, w.valid, w.benchmark);
@@ -124,21 +124,21 @@ pub async fn freeze(ctx: &Ctx, requested_by: &str, format: &str) -> Result<Datas
         .set_dataset_counts(d.id, w.train, w.valid, w.benchmark)
         .await
         .map_err(|e| {
-            tracing::error!(error = %e, "no se pudo guardar el tamaño del dataset");
-            Status::internal("error de base de datos")
+            tracing::error!(error = %e, "could not save the dataset size");
+            Status::internal("database error")
         })?;
     tracker::record(
         ctx,
         "distill.dataset",
         true,
         format!(
-            "Dataset {} ({format}): {} de entrenamiento, {} de validación y {} de benchmark{}",
+            "Dataset {} ({format}): {} training, {} validation and {} benchmark{}",
             d.version(),
             d.train,
             d.valid,
             d.benchmark,
             if w.skipped > 0 {
-                format!("; {} ejemplos sin función que derivar", w.skipped)
+                format!("; {} examples without a function to derive", w.skipped)
             } else {
                 String::new()
             }
@@ -154,8 +154,8 @@ fn write_dataset(
     examples: &[store::ExampleRow],
 ) -> Result<dataset::Written, Status> {
     dataset::write(dir, d, examples).map_err(|e| {
-        tracing::error!(error = %e, dir = %dir.display(), "no se pudo escribir el dataset");
-        Status::internal(format!("no se pudo escribir el dataset en MODELS_DIR: {e}"))
+        tracing::error!(error = %e, dir = %dir.display(), "could not write the dataset");
+        Status::internal(format!("could not write the dataset to MODELS_DIR: {e}"))
     })
 }
 
@@ -184,7 +184,7 @@ pub async fn start_version(
                 ctx.store
                     .dataset_examples(dataset, s)
                     .await
-                    .map_err(|_| Status::internal("error de base de datos"))?,
+                    .map_err(|_| Status::internal("database error"))?,
             );
         }
         write_dataset(&ctx.config.models_dir, dataset, &all)?;
@@ -213,24 +213,24 @@ pub async fn start_version(
         )
         .await
         .map_err(|e| {
-            tracing::error!(error = %e, "no se pudo crear la versión");
-            Status::internal("error de base de datos")
+            tracing::error!(error = %e, "could not create the version");
+            Status::internal("database error")
         })?;
     tracker::record(
         ctx,
         "distill.train",
         true,
         format!(
-            "Versión {} encolada: {} sobre {}{}",
+            "Version {} queued: {} on {}{}",
             m.version(),
             if trained {
-                "entrenar"
+                "train"
             } else {
-                "probar sin entrenar"
+                "test without training"
             },
             base_model,
             if trained {
-                format!(" con el dataset {}", dataset.version())
+                format!(" with dataset {}", dataset.version())
             } else {
                 String::new()
             }
@@ -264,7 +264,7 @@ pub async fn learning_round(ctx: &Ctx) -> anyhow::Result<()> {
     }
     let stale = s.requeue_stale(ctx.config.stale_job_minutes).await?;
     if stale > 0 {
-        tracing::warn!(stale, "trabajos perdidos vuelven a la cola");
+        tracing::warn!(stale, "lost jobs go back to the queue");
     }
     if ctx.config.min_new_examples <= 0 || s.busy(&["train", "evaluate"]).await? {
         return Ok(());
@@ -299,7 +299,7 @@ pub async fn learning_round(ctx: &Ctx) -> anyhow::Result<()> {
 pub async fn learning_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<bool>) {
     loop {
         if let Err(e) = learning_round(&ctx).await {
-            tracing::error!(error = %e, "falló la vuelta del aprendizaje continuo");
+            tracing::error!(error = %e, "the continuous learning round failed");
         }
         tokio::select! {
             _ = tokio::time::sleep(ctx.config.check_interval) => {}

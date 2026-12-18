@@ -46,7 +46,7 @@ async fn project_settings(ctx: &Ctx, project: &str) -> anyhow::Result<LlmSetting
             project_id: project.to_owned(),
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudieron leer los ajustes de IA: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not read the AI settings: {}", s.message()))?
         .into_inner();
     let effective = s
         .effective
@@ -65,20 +65,20 @@ async fn module_kind(ctx: &Ctx, project: &str, module: &str) -> anyhow::Result<S
             project_id: project.to_owned(),
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudieron listar los módulos: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not list the modules: {}", s.message()))?
         .into_inner()
         .modules;
     let m = modules
         .into_iter()
         .find(|m| m.path == module)
-        .ok_or_else(|| anyhow::anyhow!("el módulo {module} no existe"))?;
+        .ok_or_else(|| anyhow::anyhow!("module {module} does not exist"))?;
     if m.rules_commit.is_empty() {
-        anyhow::bail!("las reglas de {module} no están aprobadas");
+        anyhow::bail!("the rules of {module} are not approved");
     }
     Ok(match ModuleKind::try_from(m.kind) {
         Ok(ModuleKind::Api) => "api",
         Ok(ModuleKind::Service) => "service",
-        _ => anyhow::bail!("{module} no es un service ni una api"),
+        _ => anyhow::bail!("{module} is neither a service nor an api"),
     }
     .to_owned())
 }
@@ -92,7 +92,7 @@ async fn operations(
 ) -> anyhow::Result<Vec<(String, String, student::TaskText)>> {
     let (_, set) = rules::load(ctx, project, "", module).await?;
     let ir = myfactory_ir::lower(module, &set)
-        .map_err(|_| anyhow::anyhow!("las reglas de {module} tienen problemas de tipos"))?;
+        .map_err(|_| anyhow::anyhow!("the rules of {module} have type problems"))?;
     let files = myfactory_codegen_rust::generate(module, &set)?;
     let mut out = Vec::new();
     for op in &ir.operations {
@@ -159,7 +159,7 @@ async fn one(
             ttl_seconds: (timeout.as_secs() + 1800) as i32,
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not request the worktree: {}", s.message()))?
         .into_inner();
     let result = async {
         let path = student::op_path(module, op);
@@ -270,7 +270,7 @@ pub async fn run(ctx: &Arc<Ctx>, job: Uuid, payload: &Value) -> anyhow::Result<V
     let p: Payload = serde_json::from_value(payload.clone())?;
     let settings = project_settings(ctx, &p.project_id).await?;
     if !settings.distill.collect {
-        anyhow::bail!("el proyecto no deja que sus tareas entrenen (distill.collect)");
+        anyhow::bail!("the project does not let its tasks train (distill.collect)");
     }
     let kind = module_kind(ctx, &p.project_id, &p.module).await?;
     let ops = operations(ctx, &p.project_id, &p.module).await?;
@@ -293,7 +293,7 @@ pub async fn run(ctx: &Arc<Ctx>, job: Uuid, payload: &Value) -> anyhow::Result<V
         {
             Ok(true) => saved += 1,
             Ok(false) => {}
-            Err(e) => tracing::warn!(error = %e, op, "teacher: la operación no dio ejemplo"),
+            Err(e) => tracing::warn!(error = %e, op, "teacher: the operation produced no example"),
         }
     }
     Ok(json!({"tried": tried, "saved": saved}))

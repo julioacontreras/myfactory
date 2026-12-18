@@ -56,11 +56,14 @@ describe("healthAlerts", () => {
     const waiting = {
       ...ok,
       waiting_tasks: 2,
-      waiting_reason: "esperando recursos: 3,1 GB de disco libres de 10,0 GB (SANDBOX_MIN_DISK_GB)",
+      waiting_reason: "waiting for resources: 3.1 GB of free disk out of 10.0 GB (SANDBOX_MIN_DISK_GB)",
     };
     expect(healthAlerts({ ...waiting, waiting_since: "2026-11-30T11:45:00Z" }, now)).toEqual([]);
     const [a] = healthAlerts({ ...waiting, waiting_since: "2026-11-30T10:50:00Z" }, now);
-    expect(a!.text).toBe("2 tasks have been waiting for resources for 1 h 10 min: 3,1 GB de disco libres de 10,0 GB (SANDBOX_MIN_DISK_GB).");
+    expect(a!.text).toBe("2 tasks have been waiting for resources for 1 h 10 min: 3.1 GB of free disk out of 10.0 GB (SANDBOX_MIN_DISK_GB).");
+    // Reasons already stored with the old Spanish prefix keep working.
+    const [old] = healthAlerts({ ...waiting, waiting_reason: "esperando recursos: 3,1 GB", waiting_since: "2026-11-30T10:50:00Z" }, now);
+    expect(old!.text).toContain("for 1 h 10 min: 3,1 GB.");
   });
 
   it("alerts on low resources and not on what could not be measured", () => {
@@ -78,6 +81,11 @@ describe("healthAlerts", () => {
     expect(
       offersFreeMemory(
         healthAlerts({ ...ok, blocked_by_machine: [blocked(3, "el sandbox se quedó sin memoria compilando")] }, now),
+      ),
+    ).toBe(true);
+    expect(
+      offersFreeMemory(
+        healthAlerts({ ...ok, blocked_by_machine: [blocked(3, "the sandbox ran out of memory during the build")] }, now),
       ),
     ).toBe(true);
     expect(

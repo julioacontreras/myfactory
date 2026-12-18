@@ -354,11 +354,11 @@ pub fn link_names(terms: &mut [Value], names: &BTreeMap<String, String>) -> Vec<
             .any(|t| t.get("id").and_then(Value::as_str) == Some(want.as_str()));
         if taken {
             notes.push(format!(
-                "{id}: el enlace llama {want} a la tabla {table}, pero ya hay otro término {want}"
+                "{id}: the link calls table {table} {want}, but there is already another term {want}"
             ));
             continue;
         }
-        notes.push(format!("{id} → {want} (el nombre del enlace de {table})"));
+        notes.push(format!("{id} → {want} (the link name of {table})"));
         terms[i]["id"] = Value::String(want.clone());
         renames.push((id, want.clone()));
     }
@@ -432,7 +432,7 @@ pub fn check_tables(set: &mut RuleSet, tables: &[myfactory_dbschema::Table]) -> 
                             && t.column(c).is_none()
                         {
                             dropped.push(format!(
-                                "{}.{}: columna {c} no está en {}",
+                                "{}.{}: column {c} is not in {}",
                                 term.id,
                                 a.id,
                                 t.id()
@@ -443,7 +443,7 @@ pub fn check_tables(set: &mut RuleSet, tables: &[myfactory_dbschema::Table]) -> 
                 }
                 None => {
                     if let Some(id) = term.table.take() {
-                        dropped.push(format!("{}: la tabla {id} no es de este módulo", term.id));
+                        dropped.push(format!("{}: table {id} does not belong to this module", term.id));
                     }
                     for a in &mut term.attributes {
                         a.column = None;
@@ -747,7 +747,7 @@ async fn ask_json_once(
             );
             let text = ask.ask(SYSTEM, again, schema).await?;
             parse_json(&text)
-                .map_err(|e| CallError::Other(anyhow::anyhow!("el modelo no devolvió JSON: {e}")))
+                .map_err(|e| CallError::Other(anyhow::anyhow!("the model did not return JSON: {e}")))
         }
     }
 }
@@ -817,7 +817,7 @@ async fn ask_chunk(
                 let ls: Vec<String> = chunk.lines().map(str::to_owned).collect();
                 if ls.len() < 2 {
                     return Err(CallError::Other(anyhow::anyhow!(
-                        "un solo hecho da una respuesta demasiado larga"
+                        "a single fact gives a response that is too long"
                     )));
                 }
                 let (a, b) = ls.split_at(ls.len() / 2);
@@ -1104,7 +1104,7 @@ fn drop_broken_flows(
             out.push((
                 file.to_owned(),
                 format!(
-                    "{} (su flujo)",
+                    "{} (its flow)",
                     op.get("id").and_then(Value::as_str).unwrap_or("?")
                 ),
                 msgs.clone(),
@@ -2014,7 +2014,7 @@ pub async fn extract(
     let from_plan = input.facts.facts.is_empty();
     if from_plan && plan.is_none() {
         return Err(CallError::Other(anyhow::anyhow!(
-            "el módulo {} no tiene hechos de legacy ni plan: escribe su plan",
+            "module {} has no legacy facts and no plan: write its plan",
             input.module
         )));
     }
@@ -2070,7 +2070,7 @@ pub async fn extract(
     let intro_screens = intro("componentes, formularios y sus validaciones, llamadas a la API");
 
     // 1. Vocabulario.
-    progress("Reglas: vocabulario".into());
+    progress("Rules: vocabulary".into());
     ask.set_pass("vocabulario", Tier::Light);
     // El vocabulario sale de todo lo que nombra datos: tipos, accesos a
     // datos, operaciones (también las rutas de los endpoints: `/orders`),
@@ -2123,11 +2123,11 @@ pub async fn extract(
     // Y el nombre que le dio el enlace, aunque el modelo eligiera otro: las
     // operaciones y las reglas ya se escriben con él.
     for note in link_names(&mut terms, input.names) {
-        tracing::info!(module = input.module, "vocabulario: {note}");
+        tracing::info!(module = input.module, "vocabulary: {note}");
     }
     if terms.is_empty() {
         return Err(CallError::Other(anyhow::anyhow!(
-            "no se encontró ningún término del dominio en los hechos de {}/ ({} hechos útiles)",
+            "no domain term was found in the facts of {}/ ({} useful facts)",
             input.source,
             vocab_lines.len()
         )));
@@ -2138,7 +2138,7 @@ pub async fn extract(
     // 2. Operaciones.
     let mut ops: Vec<Value> = Vec::new();
     if input.kind != Kind::Frontend {
-        progress("Reglas: operaciones".into());
+        progress("Rules: operations".into());
         ask.set_pass("operaciones", Tier::Light);
         // Los endpoints ya dicen qué operaciones hay (sin LLM): el agente
         // recibe una línea por endpoint y las llamadas de fuera, no todas las
@@ -2205,7 +2205,7 @@ pub async fn extract(
     meter.mark("operaciones", ask.spent());
 
     // 3. Reglas y decisiones.
-    progress("Reglas: reglas y decisiones".into());
+    progress("Rules: rules and decisions".into());
     ask.set_pass("reglas y decisiones", Tier::Deep);
     let rule_lines = pick(&|d| {
         matches!(
@@ -2239,7 +2239,7 @@ pub async fn extract(
     // 3b. Flujos (service y api): qué hace cada operación, paso a paso, para
     // generar su código sin LLM.
     if matches!(input.kind, Kind::Service | Kind::Api) && !ops.is_empty() {
-        progress("Reglas: flujos de las operaciones".into());
+        progress("Rules: operation flows".into());
         ask.set_pass("flujos", Tier::Deep);
         let vocab = vocabulary_summary(&terms);
         let rules_text = rules_summary(&rules);
@@ -2284,7 +2284,7 @@ pub async fn extract(
             )
         });
         if !screen_lines.is_empty() {
-            progress("Reglas: pantallas".into());
+            progress("Rules: screens".into());
             ask.set_pass("pantallas", Tier::Deep);
             let vocab = vocabulary_summary(&terms);
             let rule_list = rules
@@ -2350,7 +2350,7 @@ pub async fn extract(
     }
 
     // Validación: corregir con el modelo y, lo que quede, descartar.
-    progress("Reglas: validación".into());
+    progress("Rules: validation".into());
     ask.set_pass("reparación", Tier::Light);
     let mut repaired = 0;
     let mut requests = Vec::new();
@@ -2394,7 +2394,7 @@ pub async fn extract(
     let fatal = file_errors(&report);
     if !fatal.is_empty() || !report.is_valid() {
         return Err(CallError::Other(anyhow::anyhow!(
-            "las reglas no pasan el validador:\n{}",
+            "the rules do not pass the validator:\n{}",
             report
                 .errors()
                 .map(ToString::to_string)
@@ -2411,12 +2411,12 @@ pub async fn extract(
     let (set, _) = to_ruleset(&files);
     if set.vocabulary.as_ref().is_none_or(|v| v.terms.is_empty()) {
         return Err(CallError::Other(anyhow::anyhow!(
-            "no quedó ningún término válido en el vocabulario"
+            "no valid term was left in the vocabulary"
         )));
     }
 
     meter.mark_always("validación y reparación", ask.spent());
-    progress("Reglas: cobertura".into());
+    progress("Rules: coverage".into());
     let covered = coverage(&input.facts.facts, &set);
     meter.mark("cobertura", ask.spent());
     let needs_review = count_needs_review(&set);
@@ -2991,7 +2991,7 @@ mod tests {
         assert_eq!(terms[2]["id"], "doctor");
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(
-            notes[1].contains("ya hay otro término booking"),
+            notes[1].contains("already another term booking"),
             "{notes:?}"
         );
         let tables =
@@ -3098,7 +3098,7 @@ mod tests {
         let Err(CallError::Other(e)) = extract(&mut fake, &input, &|_| {}).await else {
             panic!("tenía que fallar");
         };
-        assert!(e.to_string().contains("escribe su plan"), "{e}");
+        assert!(e.to_string().contains("write its plan"), "{e}");
         assert!(fake.prompts.is_empty(), "no se llama al modelo");
     }
 
@@ -3211,18 +3211,18 @@ mod tests {
         // A: solo errores de su flujo. B: también de la operación.
         errors.insert(
             (myfactory_rules::OPERATIONS.to_owned(), 0),
-            vec!["operations[0].flow[0]: `x` no es una variable del flujo".to_owned()],
+            vec!["operations[0].flow[0]: `x` is not a flow variable".to_owned()],
         );
         errors.insert(
             (myfactory_rules::OPERATIONS.to_owned(), 1),
             vec![
-                "operations[1].flow[0]: mal".to_owned(),
-                "operations[1].id: id no válido".to_owned(),
+                "operations[1].flow[0]: bad".to_owned(),
+                "operations[1].id: invalid id".to_owned(),
             ],
         );
         let dropped = drop_broken_flows(&mut files, &errors);
         assert_eq!(dropped.len(), 1);
-        assert_eq!(dropped[0].1, "A (su flujo)");
+        assert_eq!(dropped[0].1, "A (its flow)");
         let ops = &files[myfactory_rules::OPERATIONS]["operations"];
         assert!(ops[0].get("flow").is_none());
         assert!(ops[1].get("flow").is_some(), "B se descarta entera después");
@@ -3728,7 +3728,7 @@ mod tests {
         );
         let ops = &errors[&(myfactory_rules::OPERATIONS.to_owned(), 0)];
         assert!(
-            ops.iter().any(|m| m.contains("usa `settings`")),
+            ops.iter().any(|m| m.contains("uses `settings`")),
             "{errors:?}"
         );
     }

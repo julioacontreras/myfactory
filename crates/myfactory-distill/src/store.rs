@@ -288,7 +288,7 @@ impl Store {
     pub async fn reject_same_output(&self) -> sqlx::Result<u64> {
         let r = sqlx::query(
             "UPDATE examples e SET status = 'rejected', \
-             status_reason = 'duplicado: la misma salida que otro ejemplo de la operación' \
+             status_reason = 'duplicate: the same output as another example of the operation' \
              WHERE e.status IN ('candidate', 'approved') AND EXISTS ( \
                SELECT 1 FROM examples o WHERE o.status = 'approved' AND o.id < e.id \
                AND o.project_id = e.project_id AND o.module = e.module \

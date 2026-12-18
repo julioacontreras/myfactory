@@ -550,7 +550,7 @@ pub fn eligible(input: &str, current: &str) -> Result<String, String> {
         .map(|(h, b)| format!("{h}\n{b}"))
         .unwrap_or_default();
     if asks_for_tests(&task) {
-        return Err("los criterios de aceptación piden tests y el Student no los escribe".into());
+        return Err("the acceptance criteria ask for tests and the Student does not write them".into());
     }
     let named: Vec<String> = stubs(current)?
         .into_iter()
@@ -558,9 +558,9 @@ pub fn eligible(input: &str, current: &str) -> Result<String, String> {
         .collect();
     match named.as_slice() {
         [one] => Ok(one.clone()),
-        [] => Err("la tarea no nombra ninguna función pendiente del fichero".into()),
+        [] => Err("the task does not name any pending function of the file".into()),
         many => Err(format!(
-            "la tarea nombra varias funciones pendientes ({}): el Student rellena una",
+            "the task names several pending functions ({}): the Student fills in one",
             many.join(", ")
         )),
     }
@@ -921,13 +921,13 @@ mod tests {
         let tests = input(
             "Implementa `total`.\n\nCriterios de aceptación:\n- Un test r_001_... comprueba la suma",
         );
-        assert!(eligible(&tests, STUB).unwrap_err().contains("piden tests"));
+        assert!(eligible(&tests, STUB).unwrap_err().contains("ask for tests"));
         let both = input("Implementa `check` y `total`.");
         assert!(eligible(&both, STUB).unwrap_err().contains("check, total"));
         assert!(
             eligible(&input("Implementa `totals`."), STUB)
                 .unwrap_err()
-                .contains("no nombra")
+                .contains("does not name")
         );
         assert!(!asks_for_tests(
             "Criterios de aceptación:\n- cargo build y cargo test pasan"

@@ -177,15 +177,15 @@ pub fn apply_link(
                 .find(|t| t.table.as_deref() == Some(l.legacy_table.as_str()))
                 .map(|t| {
                     format!(
-                        "; se migra a {}, que es el término que sale de esa tabla en las reglas",
+                        "; it is migrated to {}, which is the term that comes from that table in the rules",
                         t.id
                     )
                 })
-                .unwrap_or_else(|| "; no se migra".to_owned());
+                .unwrap_or_else(|| "; it is not migrated".to_owned());
             missing.push(format!(
-                "el enlace pone {} en el término {}, que no está en el vocabulario de {module} \
-                 (las reglas le cambiaron el nombre){instead}. Vuelve a extraer las reglas: \
-                 conservan el nombre del enlace",
+                "the link puts {} in term {}, which is not in the vocabulary of {module} \
+                 (the rules renamed it){instead}. Extract the rules again: \
+                 they keep the link's name",
                 l.legacy_table, l.term
             ));
             continue;
@@ -212,12 +212,12 @@ fn validate_name(name: &str) -> Result<String> {
     let name = name.trim();
     if !SLUG.is_match(name) {
         return Err(invalid(format!(
-            "el nombre de la base de datos '{name}' no es válido: usa minúsculas, números y guiones y empieza por una letra"
+            "the database name '{name}' is not valid: use lowercase letters, digits and hyphens and start with a letter"
         )));
     }
     // `connect` es una ruta de la API (POST .../databases/connect).
     if name == "connect" {
-        return Err(invalid("'connect' está reservado: elige otro nombre"));
+        return Err(invalid("'connect' is reserved: choose another name"));
     }
     Ok(name.to_owned())
 }
@@ -241,7 +241,7 @@ where
     .bind(name)
     .fetch_optional(executor)
     .await?
-    .ok_or_else(|| not_found(format!("la base de datos {name} no existe")))?;
+    .ok_or_else(|| not_found(format!("database {name} does not exist")))?;
     Ok(Row_::from_row(&row)?)
 }
 
@@ -256,7 +256,7 @@ async fn read(repo: &std::path::Path, commit: &str, path: &str) -> Result<Option
     .await?
     {
         Some((_, true)) => Err(Error::FailedPrecondition(format!(
-            "{path} es demasiado grande"
+            "{path} is too large"
         ))),
         Some((bytes, false)) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
         None => Ok(None),
@@ -333,7 +333,7 @@ impl Databases {
             }
             let imported = async {
                 let mut link: myfactory_dbschema::Link = serde_json::from_str(text)
-                    .map_err(|e| invalid(format!("{LINK_FILE} no es válido: {e}")))?;
+                    .map_err(|e| invalid(format!("{LINK_FILE} is not valid: {e}")))?;
                 links::normalize(&mut link, Scope::Database(name))?;
                 // En un punto de guardado: si falla, se sigue con las demás.
                 let mut sp = sqlx::Acquire::begin(&mut *tx).await?;
@@ -344,7 +344,7 @@ impl Databases {
             }
             .await;
             if let Err(e) = imported {
-                tracing::warn!(database = %name, error = %e, "no se pudo pasar link.json a Postgres");
+                tracing::warn!(database = %name, error = %e, "could not move link.json to Postgres");
             }
         }
         let commit = self
@@ -353,7 +353,7 @@ impl Databases {
                 &repo,
                 &main,
                 &ops,
-                "databases: el enlace pasa de link.json a la base de datos de myfactory",
+                "databases: the link moves from link.json to the myfactory database",
             )
             .await?;
         tx.commit().await?;
@@ -378,7 +378,7 @@ impl Databases {
             Err(e) => Err(e.to_string()),
         };
         if let Err(e) = result {
-            tracing::warn!(database = %name, error = %e, "no se pudo actualizar el enlace en el grafo");
+            tracing::warn!(database = %name, error = %e, "could not update the link in the graph");
         }
     }
 
@@ -390,7 +390,7 @@ impl Databases {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let name = validate_name(&req.name)?;
         if req.split_json.len() as u64 > MAX_SPLIT_BYTES {
-            return Err(invalid("el reparto supera 16 MiB"));
+            return Err(invalid("the split exceeds 16 MiB"));
         }
         load_db(&self.ctx.pool, project_id, &name).await?;
         let project = load(&self.ctx.pool, project_id).await?;
@@ -401,14 +401,14 @@ impl Databases {
                 .await?
                 .ok_or_else(|| {
                     Error::FailedPrecondition(
-                        "aún no hay reparto guardado: analiza la base de datos o envía uno".into(),
+                        "no split saved yet: analyze the database or send one".into(),
                     )
                 })?
         } else {
             req.split_json
         };
         let split: myfactory_dbschema::Split = serde_json::from_str(&text)
-            .map_err(|e| invalid(format!("el reparto no es válido: {e}")))?;
+            .map_err(|e| invalid(format!("the split is not valid: {e}")))?;
         let (schema, mut names) = self
             .schema_and_modules(&repo, &main, project_id, &name)
             .await?;
@@ -437,7 +437,7 @@ impl Databases {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let name = validate_name(&req.name)?;
         if req.split_json.len() as u64 > MAX_SPLIT_BYTES {
-            return Err(invalid("el reparto supera 16 MiB"));
+            return Err(invalid("the split exceeds 16 MiB"));
         }
         load_db(&self.ctx.pool, project_id, &name).await?;
         let project = load(&self.ctx.pool, project_id).await?;
@@ -449,7 +449,7 @@ impl Databases {
         let module = req.module.trim().to_owned();
         if !names.contains(&module) {
             return Err(Error::NotFound(format!(
-                "el proyecto no tiene el módulo {module}"
+                "the project has no module {module}"
             )));
         }
         let text = if req.split_json.trim().is_empty() {
@@ -459,7 +459,7 @@ impl Databases {
         };
         let split = match text {
             Some(t) => serde_json::from_str(&t)
-                .map_err(|e| invalid(format!("el reparto no es válido: {e}")))?,
+                .map_err(|e| invalid(format!("the split is not valid: {e}")))?,
             None => myfactory_dbschema::Split {
                 version: "dbschema/v1".into(),
                 tables: Vec::new(),
@@ -470,7 +470,7 @@ impl Databases {
         let input = module_input(&repo, &main, module.clone()).await?;
         if input.vocabulary.is_none() {
             return Err(Error::FailedPrecondition(format!(
-                "{module} aún no tiene vocabulario: extrae o escribe primero sus reglas"
+                "{module} has no vocabulary yet: extract or write its rules first"
             )));
         }
         let report = crate::splitlink::link(&schema, &split, &input);
@@ -494,7 +494,7 @@ impl Databases {
         for name in [&from, &to] {
             let sql = read(&repo, &main, &format!("{}/{SCHEMA_FILE}", dir(name)))
                 .await?
-                .ok_or_else(|| not_found(format!("{name} no tiene {SCHEMA_FILE}")))?;
+                .ok_or_else(|| not_found(format!("{name} has no {SCHEMA_FILE}")))?;
             schemas.push(sql);
         }
         let (diff, sql) = tokio::task::spawn_blocking(move || {
@@ -521,7 +521,7 @@ impl Databases {
         let sql = read(&repo, &main, &format!("{}/{SCHEMA_FILE}", dir(&row.name)))
             .await?
             .ok_or_else(|| {
-                Error::FailedPrecondition(format!("{}/{SCHEMA_FILE} no está en main", dir(name)))
+                Error::FailedPrecondition(format!("{}/{SCHEMA_FILE} is not in main", dir(name)))
             })?;
         Ok((row, sql))
     }
@@ -546,19 +546,19 @@ impl Databases {
     ) -> Result<(myfactory_dbschema::Schema, myfactory_dbschema::Renames)> {
         if schema_json.len() > MAX_SCHEMA_BYTES {
             return Err(invalid(format!(
-                "el schema supera {} MiB",
+                "the schema exceeds {} MiB",
                 MAX_SCHEMA_BYTES / 1024 / 1024
             )));
         }
         let mut schema: myfactory_dbschema::Schema = serde_json::from_str(schema_json)
-            .map_err(|e| invalid(format!("el schema no es válido: {e}")))?;
+            .map_err(|e| invalid(format!("the schema is not valid: {e}")))?;
         schema.version = myfactory_dbschema::VERSION.into();
         schema.tables.sort_by_key(myfactory_dbschema::Table::id);
         let renames = if renames_json.trim().is_empty() {
             Default::default()
         } else {
             serde_json::from_str(renames_json)
-                .map_err(|e| invalid(format!("los renombres no son válidos: {e}")))?
+                .map_err(|e| invalid(format!("the renames are not valid: {e}")))?
         };
         Ok((schema, renames))
     }
@@ -587,14 +587,14 @@ impl Databases {
         let name = validate_name(&req.name)?;
         if req.base_commit.trim().is_empty() {
             return Err(invalid(
-                "falta base_commit: el commit del schema que se editó",
+                "missing base_commit: the commit of the schema that was edited",
             ));
         }
         let (to, renames) = Self::edited(&req.schema_json, &req.renames_json)?;
         let (row, previous) = self.saved_schema(project_id, &name).await?;
         if row.schema_commit != req.base_commit.trim() {
             return Err(Error::FailedPrecondition(format!(
-                "el schema de {name} ha cambiado desde que lo abriste (ahora {}): recarga y vuelve a hacer los cambios",
+                "the schema of {name} has changed since you opened it (now {}): reload and make the changes again",
                 short_commit(&row.schema_commit)
             )));
         }
@@ -615,15 +615,15 @@ impl Databases {
                 .map(|i| format!("{}: {}", i.at, i.message))
                 .collect();
             return Err(invalid(format!(
-                "el schema tiene errores: {}",
+                "the schema has errors: {}",
                 errors.join("; ")
             )));
         }
         if plan.empty {
-            return Err(invalid("no hay cambios que guardar"));
+            return Err(invalid("there are no changes to save"));
         }
         if tables == 0 {
-            return Err(invalid("el schema debe tener al menos una tabla"));
+            return Err(invalid("the schema must have at least one table"));
         }
         let who = who(&req.requested_by);
         let stamp = Utc::now().format("%Y%m%d%H%M%S");
@@ -631,9 +631,9 @@ impl Databases {
         let change_path = format!("{}/{CHANGES_DIR}/{stamp}.sql", dir(&name));
         let note = req.message.trim().chars().take(200).collect::<String>();
         let message = if note.is_empty() {
-            format!("databases: {name} editado ({tables} tablas) por {who}")
+            format!("databases: {name} edited ({tables} tables) by {who}")
         } else {
-            format!("databases: {name}: {note} (por {who})")
+            format!("databases: {name}: {note} (by {who})")
         };
         let row = self
             .commit_schema(SchemaCommit {
@@ -656,7 +656,7 @@ impl Databases {
                 message,
                 action: "database.schema_edited",
                 summary: format!(
-                    "Schema de la base de datos {name} editado: {tables} tablas, por {who}"
+                    "Schema of database {name} edited: {tables} tables, by {who}"
                 ),
             })
             .await?;
@@ -673,11 +673,11 @@ impl Databases {
             "" | "upload" => "upload",
             "legacy" => "legacy",
             "connection" => "connection",
-            other => return Err(invalid(format!("source no válido: {other}"))),
+            other => return Err(invalid(format!("invalid source: {other}"))),
         };
         if req.sql.len() > MAX_SCHEMA_BYTES {
             return Err(invalid(format!(
-                "el DDL supera {} MiB",
+                "the DDL exceeds {} MiB",
                 MAX_SCHEMA_BYTES / 1024 / 1024
             )));
         }
@@ -686,7 +686,7 @@ impl Databases {
             let sql = crate::pgdump::to_sql(&req.sql, &self.ctx.config.pg_restore).await?;
             if sql.len() > MAX_SCHEMA_BYTES {
                 return Err(invalid(format!(
-                    "el DDL de la copia supera {} MiB",
+                    "the DDL of the dump exceeds {} MiB",
                     MAX_SCHEMA_BYTES / 1024 / 1024
                 )));
             }
@@ -695,12 +695,12 @@ impl Databases {
             req.sql
         };
         let sql = String::from_utf8(sql).map_err(|_| {
-            invalid("el DDL debe ser SQL en texto UTF-8 o una copia de pg_dump (-Fc o -Ft)")
+            invalid("the DDL must be SQL in UTF-8 text or a pg_dump dump (-Fc or -Ft)")
         })?;
         let parsed = myfactory_dbschema::parse(&sql);
         if parsed.schema.tables.is_empty() {
             return Err(invalid(format!(
-                "no hay ninguna tabla en el DDL ({} sentencias leídas): sube un `pg_dump --schema-only`",
+                "there is no table in the DDL ({} statements read): upload a `pg_dump --schema-only`",
                 parsed.statements
             )));
         }
@@ -720,11 +720,11 @@ impl Databases {
                 }],
                 paths: vec![path],
                 message: format!(
-                    "databases: schema de {name} ({tables} tablas, {source}) por {who}"
+                    "databases: schema of {name} ({tables} tables, {source}) by {who}"
                 ),
                 action: "database.schema_imported",
                 summary: format!(
-                    "Schema de la base de datos {name}: {tables} tablas ({source}), por {who}"
+                    "Schema of database {name}: {tables} tables ({source}), by {who}"
                 ),
             })
             .await?;
@@ -748,10 +748,10 @@ impl Databases {
         let first = stream
             .next()
             .await
-            .ok_or_else(|| invalid("falta el primer mensaje con los metadatos"))?
-            .map_err(|s| invalid(format!("error al recibir la copia: {}", s.message())))?;
+            .ok_or_else(|| invalid("missing the first message with the metadata"))?
+            .map_err(|s| invalid(format!("error receiving the dump: {}", s.message())))?;
         let Some(Payload::Metadata(meta)) = first.payload else {
-            return Err(invalid("el primer mensaje debe llevar los metadatos"));
+            return Err(invalid("the first message must carry the metadata"));
         };
         let project_id = parse_uuid(&meta.project_id, "project_id")?;
         let name = validate_name(&meta.name)?;
@@ -759,31 +759,31 @@ impl Databases {
 
         // A un fichero temporal junto al destino (se borra solo si algo falla).
         let target = dump_path(&self.ctx.config.data_dir, project_id, &name);
-        let parent = target.parent().expect("dump_path tiene carpeta");
+        let parent = target.parent().expect("dump_path has a folder");
         tokio::fs::create_dir_all(parent)
             .await
-            .context("no se pudo crear la carpeta de datos")?;
+            .context("could not create the data folder")?;
         let tmp = tempfile::Builder::new()
             .prefix(".upload-")
             .tempfile_in(parent)
-            .context("no se pudo crear el fichero temporal")?
+            .context("could not create the temporary file")?
             .into_temp_path();
         let mut file = tokio::fs::File::create(&tmp)
             .await
-            .context("no se pudo escribir la copia")?;
+            .context("could not write the dump")?;
         let max = self.ctx.config.dump_max_bytes;
         let mut size: u64 = 0;
         let mut head: Vec<u8> = Vec::new();
         while let Some(msg) = stream.next().await {
             let msg =
-                msg.map_err(|s| invalid(format!("error al recibir la copia: {}", s.message())))?;
+                msg.map_err(|s| invalid(format!("error receiving the dump: {}", s.message())))?;
             let Some(Payload::Data(data)) = msg.payload else {
-                return Err(invalid("solo el primer mensaje lleva metadatos"));
+                return Err(invalid("only the first message carries metadata"));
             };
             size += data.len() as u64;
             if size > max {
                 return Err(invalid(format!(
-                    "la copia supera {} MiB (DATABASE_DUMP_MAX_BYTES)",
+                    "the dump exceeds {} MiB (DATABASE_DUMP_MAX_BYTES)",
                     max / 1024 / 1024
                 )));
             }
@@ -792,13 +792,13 @@ impl Databases {
             }
             file.write_all(&data)
                 .await
-                .context("no se pudo escribir la copia")?;
+                .context("could not write the dump")?;
         }
-        file.flush().await.context("no se pudo escribir la copia")?;
+        file.flush().await.context("could not write the dump")?;
         drop(file);
         if !crate::pgdump::is_archive(&head) {
             return Err(invalid(
-                "no es una copia de pg_dump en formato propio (-Fc) ni tar (-Ft)",
+                "it is not a pg_dump dump in custom (-Fc) or tar (-Ft) format",
             ));
         }
         let config = &self.ctx.config.pg_restore;
@@ -806,7 +806,7 @@ impl Databases {
         let data = crate::pgdump::has_data(&tmp, config).await?;
         if sql.len() > MAX_SCHEMA_BYTES {
             return Err(invalid(format!(
-                "el DDL de la copia supera {} MiB",
+                "the DDL of the dump exceeds {} MiB",
                 MAX_SCHEMA_BYTES / 1024 / 1024
             )));
         }
@@ -824,7 +824,7 @@ impl Databases {
             return Ok(db);
         }
         tmp.persist(&target)
-            .map_err(|e| Error::Internal(anyhow::anyhow!("no se pudo guardar la copia: {e}")))?;
+            .map_err(|e| Error::Internal(anyhow::anyhow!("could not save the dump: {e}")))?;
         sqlx::query("UPDATE databases SET dump_bytes = $3 WHERE project_id = $1 AND name = $2")
             .bind(project_id)
             .bind(&name)
@@ -848,15 +848,15 @@ impl Databases {
         let path = dump_path(&self.ctx.config.data_dir, project_id, &row.name);
         if row.dump_bytes == 0 {
             return Err(not_found(format!(
-                "{} no tiene copia con datos: sube un pg_dump -Fc o -Ft con datos",
+                "{} has no dump with data: upload a pg_dump -Fc or -Ft with data",
                 row.name
             )));
         }
         let mut file = tokio::fs::File::open(&path).await.map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
-                not_found(format!("la copia de {} ya no está", row.name))
+                not_found(format!("the dump of {} is gone", row.name))
             } else {
-                Error::Internal(anyhow::anyhow!("no se pudo abrir la copia: {e}"))
+                Error::Internal(anyhow::anyhow!("could not open the dump: {e}"))
             }
         })?;
         let (tx, rx) = tokio::sync::mpsc::channel(4);
@@ -868,7 +868,7 @@ impl Databases {
                     Ok(n) => Ok(DatabaseDumpChunk {
                         payload: Some(Payload::Data(buf[..n].to_vec())),
                     }),
-                    Err(e) => Err(Status::internal(format!("no se pudo leer la copia: {e}"))),
+                    Err(e) => Err(Status::internal(format!("could not read the dump: {e}"))),
                 };
                 let stop = msg.is_err();
                 if tx.send(msg).await.is_err() || stop {
@@ -929,7 +929,7 @@ impl Databases {
             Ok(changed) => sync_graph(&self.ctx, project, main, commit, &changed).await,
             Err(e) => tracing::warn!(
                 error = format!("{e:#}"),
-                "no se pudo calcular el diff para el grafo"
+                "could not compute the diff for the graph"
             ),
         }
     }
@@ -945,7 +945,7 @@ impl Databases {
         let sql = read(repo, commit, &format!("{}/{SCHEMA_FILE}", dir(name)))
             .await?
             .ok_or_else(|| {
-                Error::FailedPrecondition(format!("{}/{SCHEMA_FILE} no está en main", dir(name)))
+                Error::FailedPrecondition(format!("{}/{SCHEMA_FILE} is not in main", dir(name)))
             })?;
         let schema = myfactory_dbschema::parse(&sql).schema;
         let modules: Vec<String> =
@@ -960,10 +960,10 @@ impl Databases {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let name = validate_name(&req.name)?;
         if req.split_json.len() as u64 > MAX_SPLIT_BYTES {
-            return Err(invalid("el reparto supera 16 MiB"));
+            return Err(invalid("the split exceeds 16 MiB"));
         }
         let mut split: myfactory_dbschema::Split = serde_json::from_str(&req.split_json)
-            .map_err(|e| invalid(format!("el reparto no es válido: {e}")))?;
+            .map_err(|e| invalid(format!("the split is not valid: {e}")))?;
         let who = who(&req.requested_by);
         let mut tx = lock::project(&self.ctx.pool, project_id).await?;
         load_db(&mut *tx, project_id, &name).await?;
@@ -976,7 +976,7 @@ impl Databases {
         let problems = myfactory_dbschema::check(&schema, &split, &modules);
         if !problems.is_empty() {
             return Err(invalid(format!(
-                "el reparto no es válido; no se ha guardado nada:\n{}",
+                "the split is not valid; nothing was saved:\n{}",
                 problems.into_iter().take(30).collect::<Vec<_>>().join("\n")
             )));
         }
@@ -996,7 +996,7 @@ impl Databases {
                 &repo,
                 &main,
                 &ops,
-                &format!("databases: reparto de {name} por {who}"),
+                &format!("databases: split of {name} by {who}"),
             )
             .await?;
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -1013,7 +1013,7 @@ impl Databases {
             &project_id.to_string(),
             "database.split_saved",
             StepStatus::Succeeded,
-            format!("Reparto de {name} guardado por {who}: hay que aprobarlo"),
+            format!("Split of {name} saved by {who}: it needs approval"),
         );
         step.commit = commit.clone();
         tracker::record_best_effort(&self.ctx.tracker, step).await;
@@ -1042,10 +1042,10 @@ impl Databases {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let name = validate_name(&req.name)?;
         if req.link_json.len() as u64 > MAX_SPLIT_BYTES {
-            return Err(invalid("el enlace supera 16 MiB"));
+            return Err(invalid("the link exceeds 16 MiB"));
         }
         let mut link: myfactory_dbschema::Link = serde_json::from_str(&req.link_json)
-            .map_err(|e| invalid(format!("el enlace no es válido: {e}")))?;
+            .map_err(|e| invalid(format!("the link is not valid: {e}")))?;
         links::normalize(&mut link, Scope::Database(&name))?;
         let who = who(&req.requested_by);
         self.import_link_files(project_id).await?;
@@ -1061,7 +1061,7 @@ impl Databases {
         let problems = myfactory_dbschema::link::check(&link, &schema, &targets);
         if !problems.is_empty() {
             return Err(invalid(format!(
-                "el enlace no es válido; no se ha guardado nada:\n{}",
+                "the link is not valid; nothing was saved:\n{}",
                 problems.into_iter().take(30).collect::<Vec<_>>().join("\n")
             )));
         }
@@ -1073,7 +1073,7 @@ impl Databases {
             "database.link_saved",
             StepStatus::Succeeded,
             format!(
-                "Enlace de {name} guardado por {who}: {} tablas con término",
+                "Link of {name} saved by {who}: {} tables with a term",
                 link.tables.len()
             ),
         );
@@ -1117,7 +1117,7 @@ impl Databases {
         if exists {
             Ok(())
         } else {
-            Err(not_found(format!("el módulo {module} no existe")))
+            Err(not_found(format!("module {module} does not exist")))
         }
     }
 
@@ -1201,10 +1201,10 @@ impl Databases {
         let project_id = parse_uuid(&req.project_id, "project_id")?;
         let module = req.module.trim().to_owned();
         if req.link_json.len() as u64 > MAX_SPLIT_BYTES {
-            return Err(invalid("el enlace supera 16 MiB"));
+            return Err(invalid("the link exceeds 16 MiB"));
         }
         let mut link: myfactory_dbschema::Link = serde_json::from_str(&req.link_json)
-            .map_err(|e| invalid(format!("el enlace no es válido: {e}")))?;
+            .map_err(|e| invalid(format!("the link is not valid: {e}")))?;
         links::normalize(&mut link, Scope::Module(&module))?;
         self.module_exists(project_id, &module).await?;
         let who = who(&req.requested_by);
@@ -1223,7 +1223,7 @@ impl Databases {
         let problems = myfactory_dbschema::check_multi(&link, &schemas, &targets);
         if !problems.is_empty() {
             return Err(invalid(format!(
-                "el enlace no es válido; no se ha guardado nada:\n{}",
+                "the link is not valid; nothing was saved:\n{}",
                 problems.into_iter().take(30).collect::<Vec<_>>().join("\n")
             )));
         }
@@ -1239,7 +1239,7 @@ impl Databases {
             "database.module_links_saved",
             StepStatus::Succeeded,
             format!(
-                "Enlace de {module} guardado por {who}: {} tablas legacy de {} bases de datos",
+                "Link of {module} saved by {who}: {} legacy tables from {} databases",
                 link.tables.len(),
                 link.tables
                     .iter()
@@ -1272,18 +1272,18 @@ impl Databases {
             .await?
             .ok_or_else(|| {
                 Error::FailedPrecondition(
-                    "no hay reparto guardado: guárdalo antes de aprobarlo".into(),
+                    "no split saved: save it before approving it".into(),
                 )
             })?;
         let split: myfactory_dbschema::Split = serde_json::from_str(&text)
-            .map_err(|e| Error::FailedPrecondition(format!("split.json no es válido: {e}")))?;
+            .map_err(|e| Error::FailedPrecondition(format!("split.json is not valid: {e}")))?;
         let (schema, modules) = self
             .schema_and_modules(&repo, &main, project_id, &name)
             .await?;
         let problems = myfactory_dbschema::check(&schema, &split, &modules);
         if !problems.is_empty() {
             return Err(Error::FailedPrecondition(format!(
-                "el reparto ya no encaja con el schema o los módulos:\n{}",
+                "the split no longer fits the schema or the modules:\n{}",
                 problems.into_iter().take(30).collect::<Vec<_>>().join("\n")
             )));
         }
@@ -1307,7 +1307,7 @@ impl Databases {
                 &repo,
                 &main,
                 &ops,
-                &format!("databases: reparto de {name} aprobado por {who} (DDL por servicio)"),
+                &format!("databases: split of {name} approved by {who} (DDL per service)"),
             )
             .await?;
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -1327,7 +1327,7 @@ impl Databases {
             "database.split_approved",
             StepStatus::Succeeded,
             format!(
-                "Reparto de {name} aprobado por {who}: DDL de {} servicios",
+                "Split of {name} approved by {who}: DDL of {} services",
                 split.modules().len()
             ),
         );
@@ -1348,7 +1348,7 @@ impl Databases {
         let row = load_db(&mut *tx, project_id, &name).await?;
         if row.split_commit.is_empty() {
             return Err(Error::FailedPrecondition(
-                "el reparto no está aprobado: apruébalo antes de preparar la migración".into(),
+                "the split is not approved: approve it before preparing the migration".into(),
             ));
         }
         let project = load(&mut *tx, project_id).await?;
@@ -1356,9 +1356,9 @@ impl Databases {
         let main = git::head(&repo).await?;
         let text = read(&repo, &main, &format!("{}/{SPLIT_FILE}", dir(&name)))
             .await?
-            .ok_or_else(|| Error::FailedPrecondition("no hay split.json".into()))?;
+            .ok_or_else(|| Error::FailedPrecondition("there is no split.json".into()))?;
         let split: myfactory_dbschema::Split = serde_json::from_str(&text)
-            .map_err(|e| Error::FailedPrecondition(format!("split.json no es válido: {e}")))?;
+            .map_err(|e| Error::FailedPrecondition(format!("split.json is not valid: {e}")))?;
         let sql = read(&repo, &main, &format!("{}/{SCHEMA_FILE}", dir(&name)))
             .await?
             .unwrap_or_default();
@@ -1471,7 +1471,7 @@ impl Databases {
                 &repo,
                 &main,
                 &ops,
-                &format!("databases: plan de migración de {name} ({written} servicios) por {who}"),
+                &format!("databases: migration plan of {name} ({written} services) by {who}"),
             )
             .await?;
         tx.commit().await?;
@@ -1479,7 +1479,7 @@ impl Databases {
             &project_id.to_string(),
             "database.migration_written",
             StepStatus::Succeeded,
-            format!("Plan de migración de {name}: {written} servicios, por {who}"),
+            format!("Migration plan of {name}: {written} services, by {who}"),
         );
         step.commit = commit.clone();
         tracker::record_best_effort(&self.ctx.tracker, step).await;
@@ -1703,7 +1703,7 @@ impl Databases {
             let mut warnings = p.warnings.clone();
             for i in p.ignored.iter().filter(|i| i.unparsed) {
                 warnings.push(format!(
-                    "{} × {} sin entender ({})",
+                    "{} × {} not understood ({})",
                     i.kind, i.count, i.sample
                 ));
             }
@@ -1731,7 +1731,7 @@ impl Databases {
             .find(|c| c.kind == req.kind && c.path == req.path)
             .ok_or_else(|| {
                 not_found(format!(
-                    "no hay una base de datos {} en {}",
+                    "there is no database {} in {}",
                     req.kind, req.path
                 ))
             })?;
@@ -1755,13 +1755,13 @@ impl Databases {
         let url = req.url.trim();
         if !(url.starts_with("postgres://") || url.starts_with("postgresql://")) {
             return Err(invalid(
-                "la URL debe ser de PostgreSQL: postgres://usuario:clave@host:5432/bd",
+                "the URL must be a PostgreSQL one: postgres://user:password@host:5432/db",
             ));
         }
         let ddl = myfactory_dbschema::introspect::introspect(url)
             .await
             .map_err(|e| {
-                Error::FailedPrecondition(format!("no se pudo leer la base de datos: {e}"))
+                Error::FailedPrecondition(format!("could not read the database: {e}"))
             })?;
         self.import(ImportDatabaseSchemaRequest {
             project_id: req.project_id,
@@ -1801,7 +1801,7 @@ impl Databases {
             let current = load_db(&mut *tx, c.project_id, c.name).await?;
             if current.schema_commit != base {
                 return Err(Error::FailedPrecondition(format!(
-                    "el schema de {} ha cambiado desde que lo abriste (ahora {}): recarga y vuelve a hacer los cambios",
+                    "the schema of {} has changed since you opened it (now {}): reload and make the changes again",
                     c.name,
                     short_commit(&current.schema_commit)
                 )));
@@ -2161,10 +2161,10 @@ mod tests {
         let missing = apply_link(&mut vocab, &renamed, "tienda");
         assert_eq!(missing.len(), 1, "{missing:?}");
         assert!(
-            missing[0].contains("término pedido, que no está en el vocabulario de tienda"),
+            missing[0].contains("term pedido, which is not in the vocabulary of tienda"),
             "{missing:?}"
         );
-        assert!(missing[0].contains("se migra a order"), "{missing:?}");
+        assert!(missing[0].contains("it is migrated to order"), "{missing:?}");
     }
 
     #[test]

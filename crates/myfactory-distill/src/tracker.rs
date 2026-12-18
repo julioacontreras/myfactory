@@ -30,7 +30,7 @@ pub async fn record_project(
         ..Default::default()
     };
     if let Err(e) = client.clone().record_step(step).await {
-        tracing::warn!(error = %e, action, "no se pudo registrar el paso en Tracking");
+        tracing::warn!(error = %e, action, "could not record the step in Tracking");
     }
 }
 

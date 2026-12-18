@@ -174,9 +174,9 @@ pub const MAX_SPLIT: usize = 6;
 /// Las subtareas de una tarea quebrada: entre 2 y [`MAX_SPLIT`].
 pub fn check_split(tasks: &[NewTask]) -> Result<(), String> {
     match tasks.len() {
-        0 | 1 => Err("hay que quebrarla en al menos 2 subtareas".into()),
+        0 | 1 => Err("it must be split into at least 2 subtasks".into()),
         n if n > MAX_SPLIT => Err(format!(
-            "demasiadas subtareas ({n}); el máximo es {MAX_SPLIT}"
+            "too many subtasks ({n}); the maximum is {MAX_SPLIT}"
         )),
         _ => Ok(()),
     }
@@ -438,13 +438,13 @@ pub async fn plan(
         match resp.stop_reason {
             StopReason::Refusal { category } => {
                 return Err(CallError::Limit(format!(
-                    "el modelo rechazó planificar ({})",
-                    category.unwrap_or_else(|| "sin categoría".into())
+                    "the model refused to plan ({})",
+                    category.unwrap_or_else(|| "no category".into())
                 )));
             }
             StopReason::MaxTokens => {
                 return Err(CallError::Limit(
-                    "el plan es demasiado largo para una respuesta: divídelo".into(),
+                    "the plan is too long for one response: split it".into(),
                 ));
             }
             _ => {}
@@ -462,7 +462,7 @@ pub async fn plan(
         }
     }
     Err(CallError::Other(anyhow::anyhow!(
-        "el planificador no dio un plan válido: {last}"
+        "the planner did not return a valid plan: {last}"
     )))
 }
 
@@ -876,11 +876,11 @@ fn tools_message(timed: &[Value]) -> String {
     }
     let errors = timed.iter().filter(|t| t["error"] == true).count();
     let mut s = format!(
-        "Herramientas: {}",
+        "Tools: {}",
         parts
             .iter()
             .map(|(n, c, ms)| {
-                let secs = format!("{:.1} s", *ms as f64 / 1000.0).replace('.', ",");
+                let secs = format!("{:.1} s", *ms as f64 / 1000.0);
                 if *c > 1 {
                     format!("{n} ×{c} {secs}")
                 } else {
@@ -891,7 +891,7 @@ fn tools_message(timed: &[Value]) -> String {
             .join(", ")
     );
     if errors > 0 {
-        s.push_str(&format!(" ({errors} con error)"));
+        s.push_str(&format!(" ({errors} with errors)"));
     }
     s
 }
@@ -915,7 +915,7 @@ pub async fn program(
             return Ok(Attempt::Cancelled);
         }
         if tokio::time::Instant::now() >= deadline {
-            return Ok(Attempt::Blocked("se agotó el tiempo de la tarea".into()));
+            return Ok(Attempt::Blocked("the task ran out of time".into()));
         }
         let mut req = Request::new(&choice.model, PROGRAMMER_SYSTEM);
         req.messages = conversation.clone();
@@ -930,8 +930,8 @@ pub async fn program(
             StopReason::Refusal { category } => {
                 // No se ejecuta nada de un turno rechazado ni se añade al historial.
                 return Ok(Attempt::Blocked(format!(
-                    "el modelo rechazó continuar ({})",
-                    category.clone().unwrap_or_else(|| "sin categoría".into())
+                    "the model refused to continue ({})",
+                    category.clone().unwrap_or_else(|| "no category".into())
                 )));
             }
             StopReason::PauseTurn => {
@@ -990,7 +990,7 @@ pub async fn program(
                 turns += 1;
                 if turns >= max_turns {
                     return Ok(Attempt::Blocked(format!(
-                        "agotó los {max_turns} turnos de herramientas del intento"
+                        "used up the attempt's {max_turns} tool turns"
                     )));
                 }
             }
@@ -1049,12 +1049,12 @@ pub async fn review(
     let resp = caller.call(choice, req).await?;
     if let StopReason::Refusal { category } = resp.stop_reason {
         return Err(CallError::Limit(format!(
-            "el modelo rechazó revisar ({})",
-            category.unwrap_or_else(|| "sin categoría".into())
+            "the model refused to review ({})",
+            category.unwrap_or_else(|| "no category".into())
         )));
     }
     serde_json::from_str(&resp.text())
-        .map_err(|e| CallError::Other(anyhow::anyhow!("revisión no válida: {e}")))
+        .map_err(|e| CallError::Other(anyhow::anyhow!("invalid review: {e}")))
 }
 
 pub const UNCHANGED_SYSTEM: &str = "Eres el revisor de código de una fábrica de software. \
@@ -1087,12 +1087,12 @@ pub async fn review_unchanged(
     let resp = caller.call(choice, req).await?;
     if let StopReason::Refusal { category } = resp.stop_reason {
         return Err(CallError::Limit(format!(
-            "el modelo rechazó revisar ({})",
-            category.unwrap_or_else(|| "sin categoría".into())
+            "the model refused to review ({})",
+            category.unwrap_or_else(|| "no category".into())
         )));
     }
     serde_json::from_str(&resp.text())
-        .map_err(|e| CallError::Other(anyhow::anyhow!("revisión no válida: {e}")))
+        .map_err(|e| CallError::Other(anyhow::anyhow!("invalid review: {e}")))
 }
 
 #[cfg(test)]
@@ -1294,7 +1294,7 @@ mod tests {
         ];
         assert_eq!(
             tools_message(&timed),
-            "Herramientas: read_file ×2 0,0 s, run_checks 45,2 s (1 con error)"
+            "Tools: read_file ×2 0.0 s, run_checks 45.2 s (1 with errors)"
         );
     }
 

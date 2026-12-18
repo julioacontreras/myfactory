@@ -26,13 +26,13 @@ fn ts(t: DateTime<Utc>) -> prost_types::Timestamp {
 }
 
 fn db(e: sqlx::Error) -> Status {
-    tracing::error!(error = %e, "error de Postgres");
-    Status::internal("error de base de datos")
+    tracing::error!(error = %e, "Postgres error");
+    Status::internal("database error")
 }
 
 fn uuid(v: &str, field: &str) -> Result<Uuid, Status> {
     Uuid::parse_str(v)
-        .map_err(|_| Status::invalid_argument(format!("{field} no es un UUID válido")))
+        .map_err(|_| Status::invalid_argument(format!("{field} is not a valid UUID")))
 }
 
 fn opt_uuid(v: &str, field: &str) -> Result<Option<Uuid>, Status> {
@@ -237,11 +237,11 @@ impl Distill {
             (&req.output, "output"),
         ] {
             if v.trim().is_empty() {
-                return Err(Status::invalid_argument(format!("{f} es obligatorio")));
+                return Err(Status::invalid_argument(format!("{f} is required")));
             }
         }
         let origin =
-            origin_db(req.origin).ok_or_else(|| Status::invalid_argument("origin no válido"))?;
+            origin_db(req.origin).ok_or_else(|| Status::invalid_argument("invalid origin"))?;
         let content_hash = split::content_hash(&req.system, &req.input, &req.output);
         let (status, reason) =
             match secrets::find(&format!("{}\n{}\n{}", req.system, req.input, req.output)) {
@@ -381,7 +381,7 @@ impl Distill {
             "distill.evaluated",
             true,
             format!(
-                "Versión {} evaluada: {} de {} casos pasan",
+                "Version {} evaluated: {} of {} cases pass",
                 model.version(),
                 summary["passed"],
                 summary["cases"]
@@ -394,7 +394,7 @@ impl Distill {
             if let Some(fresh) = fresh
                 && promote::improves(&fresh.metrics, active.as_ref().map(|a| &a.metrics))
             {
-                self.activate(&fresh, "promoción automática").await?;
+                self.activate(&fresh, "automatic promotion").await?;
             }
         }
         Ok(())
@@ -410,7 +410,7 @@ impl Distill {
             &self.ctx,
             "distill.activate",
             true,
-            format!("Versión {} activa ({who})", m.version()),
+            format!("Version {} active ({who})", m.version()),
         )
         .await;
         Ok(())
@@ -446,7 +446,7 @@ impl DistillService for Distill {
                 "distill.example",
                 true,
                 format!(
-                    "Ejemplo {} de {}/{} ({}, {})",
+                    "Example {} from {}/{} ({}, {})",
                     row.origin, row.module, row.operation, row.status, row.split
                 ),
             )
@@ -512,7 +512,7 @@ impl DistillService for Distill {
             .get_example(id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("el ejemplo no existe"))?;
+            .ok_or_else(|| Status::not_found("the example does not exist"))?;
         Ok(Response::new(example_pb(row, false)))
     }
 
@@ -523,14 +523,14 @@ impl DistillService for Distill {
         let r = request.into_inner();
         let id = uuid(&r.id, "id")?;
         let status =
-            status_db(r.status).ok_or_else(|| Status::invalid_argument("status no válido"))?;
+            status_db(r.status).ok_or_else(|| Status::invalid_argument("invalid status"))?;
         let row = self
             .ctx
             .store
             .set_example_status(id, status, &r.reason)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("el ejemplo no existe"))?;
+            .ok_or_else(|| Status::not_found("the example does not exist"))?;
         Ok(Response::new(example_pb(row, false)))
     }
 
@@ -612,10 +612,10 @@ impl DistillService for Distill {
             .get_dataset(opt_uuid(&r.dataset_id, "dataset_id")?)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::failed_precondition("no hay ningún dataset: congela uno"))?;
+            .ok_or_else(|| Status::failed_precondition("there is no dataset: freeze one"))?;
         if r.train && dataset.train == 0 {
             return Err(Status::failed_precondition(format!(
-                "el dataset {} no tiene ejemplos de entrenamiento",
+                "dataset {} has no training examples",
                 dataset.version()
             )));
         }
@@ -623,7 +623,7 @@ impl DistillService for Distill {
             self.ctx.config.hyperparams.clone()
         } else {
             serde_json::from_str(&r.hyperparams)
-                .map_err(|e| Status::invalid_argument(format!("hyperparams no es JSON: {e}")))?
+                .map_err(|e| Status::invalid_argument(format!("hyperparams is not JSON: {e}")))?
         };
         let base = if r.base_model.trim().is_empty() {
             self.ctx.config.base_model.clone()
@@ -655,16 +655,16 @@ impl DistillService for Distill {
             .get_model(id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("la versión no existe"))?;
+            .ok_or_else(|| Status::not_found("the version does not exist"))?;
         if !matches!(m.status.as_str(), "evaluated" | "retired") {
             return Err(Status::failed_precondition(format!(
-                "solo se activa una versión evaluada; {} está {}",
+                "only an evaluated version can be activated; {} is {}",
                 m.version(),
                 m.status
             )));
         }
         let who = if r.requested_by.is_empty() {
-            "a mano".to_owned()
+            "manually".to_owned()
         } else {
             r.requested_by
         };
@@ -690,7 +690,7 @@ impl DistillService for Distill {
             .get_model(id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("la versión no existe"))?;
+            .ok_or_else(|| Status::not_found("the version does not exist"))?;
         if m.status == "active" {
             // Sin versión activa el Student deja de programar.
             self.ctx
@@ -736,7 +736,7 @@ impl DistillService for Distill {
         let r = request.into_inner();
         uuid(&r.project_id, "project_id")?;
         if r.module.trim().is_empty() {
-            return Err(Status::invalid_argument("module es obligatorio"));
+            return Err(Status::invalid_argument("module is required"));
         }
         let limit = if r.limit <= 0 { 5 } else { r.limit.min(50) };
         let id = self
@@ -757,7 +757,7 @@ impl DistillService for Distill {
             "distill.teacher",
             true,
             format!(
-                "Encolado: Claude programa hasta {limit} operaciones de {} para tener ejemplos",
+                "Queued: Claude programs up to {limit} operations of {} to get examples",
                 r.module.trim()
             ),
         )
@@ -770,7 +770,7 @@ impl DistillService for Distill {
             .map_err(db)?
             .into_iter()
             .find(|j| j.id == id)
-            .ok_or_else(|| Status::internal("el trabajo no aparece"))?;
+            .ok_or_else(|| Status::internal("the job does not show up"))?;
         Ok(Response::new(job_pb(job)))
     }
 
@@ -780,7 +780,7 @@ impl DistillService for Distill {
     ) -> Result<Response<pb::ClaimJobResponse>, Status> {
         let r = request.into_inner();
         if r.kinds.is_empty() {
-            return Err(Status::invalid_argument("kinds es obligatorio"));
+            return Err(Status::invalid_argument("kinds is required"));
         }
         let job = self
             .ctx
@@ -803,7 +803,7 @@ impl DistillService for Distill {
             json!({})
         } else {
             serde_json::from_str(&r.result)
-                .map_err(|e| Status::invalid_argument(format!("result no es JSON: {e}")))?
+                .map_err(|e| Status::invalid_argument(format!("result is not JSON: {e}")))?
         };
         let job = self
             .ctx
@@ -812,7 +812,7 @@ impl DistillService for Distill {
             .await
             .map_err(db)?
             .ok_or_else(|| {
-                Status::failed_precondition("el trabajo no existe o no está en marcha")
+                Status::failed_precondition("the job does not exist or is not running")
             })?;
         let model = match job.model_version_id {
             Some(m) => self.ctx.store.get_model(m).await.map_err(db)?,
@@ -829,7 +829,7 @@ impl DistillService for Distill {
                     &self.ctx,
                     &format!("distill.{}", job.kind),
                     false,
-                    format!("Versión {}: {} falló: {}", m.version(), job.kind, r.error),
+                    format!("Version {}: {} failed: {}", m.version(), job.kind, r.error),
                 )
                 .await;
             }
@@ -844,13 +844,13 @@ impl DistillService for Distill {
                     r.ok,
                     if r.ok {
                         format!(
-                            "Ejemplos del Teacher en {}: {} de {} operaciones pasaron todo",
+                            "Teacher examples in {}: {} of {} operations passed everything",
                             job.payload["module"].as_str().unwrap_or(""),
                             result["saved"],
                             result["tried"]
                         )
                     } else {
-                        format!("Ejemplos del Teacher: falló: {}", r.error)
+                        format!("Teacher examples: failed: {}", r.error)
                     },
                 )
                 .await;
@@ -861,9 +861,9 @@ impl DistillService for Distill {
                     "distill.serve",
                     r.ok,
                     match (&m, r.ok) {
-                        (Some(m), true) => format!("El Student sirve la versión {}", m.version()),
-                        (None, true) => "El Student está parado: no hay versión activa".to_owned(),
-                        (_, false) => format!("No se pudo servir la versión: {}", r.error),
+                        (Some(m), true) => format!("The Student serves version {}", m.version()),
+                        (None, true) => "The Student is stopped: there is no active version".to_owned(),
+                        (_, false) => format!("Could not serve the version: {}", r.error),
                     },
                 )
                 .await;

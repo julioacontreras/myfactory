@@ -17,8 +17,8 @@ export const NEAR_LIMIT = 0.9;
 /** Current alarms, most severe first. Empty if all is well. */
 export function healthAlerts(h: FactoryHealth, now: number = Date.now()): Alert[] {
   const out: Alert[] = [];
-  // "sin memoria" comes from the backend (task block reason).
-  const memBlocked = h.blocked_by_machine.filter((t) => t.reason.includes("sin memoria"));
+  // "out of memory" (or the older "sin memoria") comes from the backend (task block reason).
+  const memBlocked = h.blocked_by_machine.filter((t) => /out of memory|sin memoria/.test(t.reason));
   if (memBlocked.length > 0) {
     out.push({
       level: "danger",
@@ -40,8 +40,8 @@ export function healthAlerts(h: FactoryHealth, now: number = Date.now()): Alert[
     if (minutes >= WAITING_MINUTES) {
       out.push({
         level: "warn",
-        // "esperando recursos: " is the backend's prefix for the waiting reason.
-        text: `${plural(h.waiting_tasks, "task has", "tasks have")} been waiting for resources for ${formatMinutes(minutes)}: ${h.waiting_reason.replace(/^esperando recursos: /, "")}.`,
+        // "waiting for resources: " (older: "esperando recursos: ") is the backend's prefix for the waiting reason.
+        text: `${plural(h.waiting_tasks, "task has", "tasks have")} been waiting for resources for ${formatMinutes(minutes)}: ${h.waiting_reason.replace(/^(waiting for resources|esperando recursos): /, "")}.`,
       });
     }
   }

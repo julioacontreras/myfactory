@@ -58,27 +58,27 @@ fn to_proto(r: &sqlx::postgres::PgRow) -> sqlx::Result<Connector> {
 pub fn identity(path: Option<&std::path::Path>) -> Result<age::x25519::Identity> {
     let path = path.ok_or_else(|| {
         Error::FailedPrecondition(
-            "no hay clave de conectores (CONNECTORS_AGE_KEY_FILE): ejecuta scripts/setup.sh".into(),
+            "no connectors key (CONNECTORS_AGE_KEY_FILE): run scripts/setup.sh".into(),
         )
     })?;
     let text = std::fs::read_to_string(path).map_err(|e| {
-        Error::FailedPrecondition(format!("no se pudo leer la clave de conectores: {e}"))
+        Error::FailedPrecondition(format!("could not read the connectors key: {e}"))
     })?;
     text.lines()
         .map(str::trim)
         .find(|l| l.starts_with("AGE-SECRET-KEY-"))
         .ok_or_else(|| {
-            Error::FailedPrecondition("la clave de conectores no es una clave age".into())
+            Error::FailedPrecondition("the connectors key is not an age key".into())
         })?
         .parse::<age::x25519::Identity>()
-        .map_err(|e| Error::FailedPrecondition(format!("la clave de conectores no es válida: {e}")))
+        .map_err(|e| Error::FailedPrecondition(format!("the connectors key is not valid: {e}")))
 }
 
 pub fn encrypt(identity: &age::x25519::Identity, plaintext: &str) -> Result<Vec<u8>> {
     let recipient = identity.to_public();
     let encryptor =
         age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
-            .map_err(|e| Error::Internal(anyhow::anyhow!("no se pudo cifrar: {e}")))?;
+            .map_err(|e| Error::Internal(anyhow::anyhow!("could not encrypt: {e}")))?;
     let mut out = Vec::new();
     let mut w = encryptor
         .wrap_output(&mut out)
@@ -92,7 +92,7 @@ pub fn encrypt(identity: &age::x25519::Identity, plaintext: &str) -> Result<Vec<
 pub fn decrypt(identity: &age::x25519::Identity, sealed: &[u8]) -> Result<String> {
     let fail = || {
         Error::FailedPrecondition(
-            "no se pudo descifrar la URL del conector (¿cambió la clave de conectores?): vuelve a guardarla".into(),
+            "could not decrypt the connector URL (did the connectors key change?): save it again".into(),
         )
     };
     let decryptor = age::Decryptor::new(sealed).map_err(|_| fail())?;
@@ -109,11 +109,11 @@ pub fn url_hint(url: &str) -> Result<String> {
     let url = url.trim();
     if !(url.starts_with("postgres://") || url.starts_with("postgresql://")) {
         return Err(invalid(
-            "la URL debe ser de PostgreSQL: postgres://usuario:clave@host:5432/bd",
+            "the URL must be a PostgreSQL one: postgres://user:password@host:5432/db",
         ));
     }
     let o = PgConnectOptions::from_str(url)
-        .map_err(|_| invalid("la URL no es válida: postgres://usuario:clave@host:5432/bd"))?;
+        .map_err(|_| invalid("the URL is not valid: postgres://user:password@host:5432/db"))?;
     Ok(format!(
         "{}@{}:{}/{}",
         o.get_username(),
@@ -132,11 +132,11 @@ fn validate_name(name: &str) -> Result<String> {
     let name = name.trim();
     if !SLUG.is_match(name) {
         return Err(invalid(format!(
-            "el nombre del conector '{name}' no es válido: usa minúsculas, números y guiones y empieza por una letra"
+            "the connector name '{name}' is not valid: use lowercase letters, digits and hyphens and start with a letter"
         )));
     }
     if name == "connect" {
-        return Err(invalid("'connect' está reservado: elige otro nombre"));
+        return Err(invalid("'connect' is reserved: choose another name"));
     }
     Ok(name.to_owned())
 }
@@ -154,7 +154,7 @@ impl Databases {
         .bind(name)
         .fetch_optional(&self.ctx.pool)
         .await?
-        .ok_or_else(|| not_found(format!("el conector {name} no existe")))?;
+        .ok_or_else(|| not_found(format!("connector {name} does not exist")))?;
         Ok((to_proto(&row)?, row.try_get("url_enc")?))
     }
 
@@ -213,11 +213,11 @@ impl Databases {
                 .fetch_one(&self.ctx.pool)
                 .await?;
                 if !exists {
-                    return Err(invalid(format!("el módulo '{m}' no existe")));
+                    return Err(invalid(format!("module '{m}' does not exist")));
                 }
                 m
             }
-            _ => return Err(invalid("kind debe ser legacy o service")),
+            _ => return Err(invalid("kind must be legacy or service")),
         };
         let url = req.url.trim();
         let sealed = if url.is_empty() {
@@ -261,11 +261,11 @@ impl Databases {
         let row = match row {
             Ok(r) => r,
             Err(sqlx::Error::RowNotFound) => {
-                return Err(invalid("falta la URL del conector"));
+                return Err(invalid("missing the connector URL"));
             }
             Err(sqlx::Error::Database(d)) if d.code().as_deref() == Some("23505") => {
                 return Err(Error::AlreadyExists(format!(
-                    "{module} ya tiene un conector de servicio"
+                    "{module} already has a service connector"
                 )));
             }
             Err(e) => return Err(e.into()),
@@ -295,7 +295,7 @@ impl Databases {
             .execute(&self.ctx.pool)
             .await?;
         if done.rows_affected() == 0 {
-            return Err(not_found(format!("el conector {} no existe", req.name)));
+            return Err(not_found(format!("connector {} does not exist", req.name)));
         }
         Ok(())
     }
@@ -310,7 +310,7 @@ impl Databases {
             let mut conn =
                 tokio::time::timeout(TEST_TIMEOUT, sqlx::PgConnection::connect_with(&options))
                     .await
-                    .map_err(|_| format!("no respondió en {} s", TEST_TIMEOUT.as_secs()))?
+                    .map_err(|_| format!("did not respond in {} s", TEST_TIMEOUT.as_secs()))?
                     .map_err(|e| e.to_string())?;
             sqlx::query("SELECT 1")
                 .execute(&mut conn)
@@ -331,7 +331,7 @@ impl Databases {
         let (c, sealed) = self.connector_row(project_id, &name).await?;
         if c.kind != LEGACY {
             return Err(invalid(
-                "solo se lee el schema de un conector legacy; el de un servicio sale de su vocabulario",
+                "only a legacy connector's schema is read; a service's comes from its vocabulary",
             ));
         }
         let url = decrypt(&self.connector_identity()?, &sealed)?;
@@ -360,7 +360,7 @@ impl Databases {
         let (c, sealed) = self.connector_row(project_id, &name).await?;
         if c.kind != LEGACY {
             return Err(invalid(
-                "solo se guarda la copia de un conector legacy: la base de datos de un servicio se migra, no se copia",
+                "only a legacy connector's dump is saved: a service's database is migrated, not copied",
             ));
         }
         let exists: bool = sqlx::query_scalar(
@@ -372,7 +372,7 @@ impl Databases {
         .await?;
         if !exists {
             return Err(Error::FailedPrecondition(format!(
-                "{name} aún no está leída: pulsa Releer schema primero"
+                "{name} has not been read yet: press Reread schema first"
             )));
         }
         let url = decrypt(&self.connector_identity()?, &sealed)?;
@@ -396,14 +396,14 @@ impl Databases {
     async fn dump_to_disk(&self, project_id: Uuid, name: &str, url: &str) -> Result<()> {
         use anyhow::Context;
         let target = crate::databases::dump_path(&self.ctx.config.data_dir, project_id, name);
-        let parent = target.parent().expect("dump_path tiene carpeta");
+        let parent = target.parent().expect("dump_path has a folder");
         tokio::fs::create_dir_all(parent)
             .await
-            .context("no se pudo crear la carpeta de datos")?;
+            .context("could not create the data folder")?;
         let tmp = tempfile::Builder::new()
             .prefix(".snapshot-")
             .tempfile_in(parent)
-            .context("no se pudo crear el fichero temporal")?
+            .context("could not create the temporary file")?
             .into_temp_path();
         let mut cmd = tokio::process::Command::new(&self.ctx.config.pg_dump_bin);
         cmd.args(["-Fc", "--no-owner", "--no-privileges", "--file"])
@@ -413,13 +413,13 @@ impl Databases {
         let output = match tokio::time::timeout(SNAPSHOT_TIMEOUT, cmd.output()).await {
             Err(_) => {
                 return Err(Error::FailedPrecondition(format!(
-                    "pg_dump tardó más de {} s",
+                    "pg_dump took more than {} s",
                     SNAPSHOT_TIMEOUT.as_secs()
                 )));
             }
             Ok(Err(e)) => {
                 return Err(Error::FailedPrecondition(format!(
-                    "no se pudo ejecutar pg_dump: {e}"
+                    "could not run pg_dump: {e}"
                 )));
             }
             Ok(Ok(o)) => o,
@@ -427,23 +427,23 @@ impl Databases {
         if !output.status.success() {
             let text = String::from_utf8_lossy(&output.stderr);
             return Err(Error::FailedPrecondition(format!(
-                "pg_dump falló: {}",
+                "pg_dump failed: {}",
                 myfactory_dbschema::migrate::short(&text, 600)
             )));
         }
         let size = tokio::fs::metadata(&tmp)
             .await
-            .context("no se pudo leer la copia")?
+            .context("could not read the dump")?
             .len();
         let max = self.ctx.config.dump_max_bytes;
         if size > max {
             return Err(Error::FailedPrecondition(format!(
-                "la copia supera {} MiB (DATABASE_DUMP_MAX_BYTES)",
+                "the dump exceeds {} MiB (DATABASE_DUMP_MAX_BYTES)",
                 max / 1024 / 1024
             )));
         }
         tmp.persist(&target)
-            .map_err(|e| Error::Internal(anyhow::anyhow!("no se pudo guardar la copia: {e}")))?;
+            .map_err(|e| Error::Internal(anyhow::anyhow!("could not save the dump: {e}")))?;
         sqlx::query("UPDATE databases SET dump_bytes = $3 WHERE project_id = $1 AND name = $2")
             .bind(project_id)
             .bind(name)

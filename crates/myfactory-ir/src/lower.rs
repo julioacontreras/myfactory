@@ -206,11 +206,11 @@ impl Lower<'_> {
         let Some(mut term) = root else {
             let msg = if self.scope.is_some() {
                 format!(
-                    "`{}` no es una variable del flujo: usa `input` o una creada antes con `as`",
+                    "`{}` is not a flow variable: use `input` or one created earlier with `as`",
                     parts[0]
                 )
             } else {
-                format!("`{}` no es un término", parts[0])
+                format!("`{}` is not a term", parts[0])
             };
             self.issue(file, at, msg);
             return None;
@@ -226,7 +226,7 @@ impl Lower<'_> {
                     self.issue(
                         file,
                         at,
-                        format!("`{}` es un valor: no tiene atributos", parts[..i].join(".")),
+                        format!("`{}` is a value: it has no attributes", parts[..i].join(".")),
                     );
                     return None;
                 };
@@ -237,7 +237,7 @@ impl Lower<'_> {
                 self.issue(
                     file,
                     at,
-                    format!("`{}` no tiene el atributo `{seg}`", term.id),
+                    format!("`{}` has no attribute `{seg}`", term.id),
                 );
                 return None;
             };
@@ -318,7 +318,7 @@ impl Lower<'_> {
                     self.issue(
                         file,
                         at,
-                        format!("`-` sobre {}: solo números", x.ty.describe()),
+                        format!("`-` on {}: numbers only", x.ty.describe()),
                     );
                     return None;
                 }
@@ -347,7 +347,7 @@ impl Lower<'_> {
                                     file,
                                     at,
                                     format!(
-                                        "`and`/`or` sobre {}: solo condiciones",
+                                        "`and`/`or` on {}: conditions only",
                                         x.ty.describe()
                                     ),
                                 );
@@ -379,7 +379,7 @@ impl Lower<'_> {
                                 file,
                                 at,
                                 format!(
-                                    "operación entre {} y {}: solo números, fechas con duraciones o duraciones",
+                                    "operation between {} and {}: only numbers, dates with durations, or durations",
                                     a.ty.describe(),
                                     b.ty.describe()
                                 ),
@@ -408,7 +408,7 @@ impl Lower<'_> {
                             self.issue(
                                 file,
                                 at,
-                                format!("`<`/`>` sobre {}: no tiene orden", a.ty.describe()),
+                                format!("`<`/`>` on {}: it has no order", a.ty.describe()),
                             );
                             return None;
                         }
@@ -453,7 +453,7 @@ impl Lower<'_> {
                                 file,
                                 at,
                                 format!(
-                                    "`{}` no es una lista ({}): si guarda varios valores, márcalo `many: true` en el vocabulario",
+                                    "`{}` is not a list ({}): if it holds several values, mark it `many: true` in the vocabulary",
                                     parts.join("."),
                                     list.ty.describe()
                                 ),
@@ -464,7 +464,7 @@ impl Lower<'_> {
                             self.issue(
                                 file,
                                 at,
-                                format!("`in` de {} en {}", x.ty.describe(), list.ty.describe()),
+                                format!("`in` of {} in {}", x.ty.describe(), list.ty.describe()),
                             );
                             return None;
                         }
@@ -475,7 +475,7 @@ impl Lower<'_> {
                         }
                     }
                     _ => {
-                        self.issue(file, at, "después de `in` va una lista o un rango");
+                        self.issue(file, at, "`in` must be followed by a list or a range");
                         return None;
                     }
                 }
@@ -512,7 +512,7 @@ impl Lower<'_> {
                                 file,
                                 at,
                                 format!(
-                                    "una lista lleva valores del mismo tipo, y mezcla {} y {}",
+                                    "a list holds values of the same type, and this one mixes {} and {}",
                                     a.describe(),
                                     b.describe()
                                 ),
@@ -528,7 +528,7 @@ impl Lower<'_> {
                 }
             }
             Expr::Range(_) => {
-                self.issue(file, at, "un rango solo va después de `in`");
+                self.issue(file, at, "a range only goes after `in`");
                 return None;
             }
             Expr::Call(name, args) => self.call(file, at, name, args)?,
@@ -552,7 +552,7 @@ impl Lower<'_> {
             self.issue(
                 file,
                 at,
-                format!("compara {} con {}", a.ty.describe(), b.ty.describe()),
+                format!("compares {} with {}", a.ty.describe(), b.ty.describe()),
             );
             return None;
         }
@@ -561,7 +561,7 @@ impl Lower<'_> {
             if let (IrType::Enum(name), ExprKind::Lit(Lit::String(v))) = (&x.ty, &y.kind) {
                 let ok = self.enum_values(name).is_some_and(|vs| vs.contains(v));
                 if !ok {
-                    self.issue(file, at, format!("`{v}` no es un valor de {name}"));
+                    self.issue(file, at, format!("`{v}` is not a value of {name}"));
                     return None;
                 }
             }
@@ -605,7 +605,7 @@ impl Lower<'_> {
             "count" => match list_of(&xs[0]) {
                 Some(_) => (Builtin::Count, IrType::Integer),
                 None => {
-                    self.issue(file, at, "count() necesita una lista");
+                    self.issue(file, at, "count() needs a list");
                     return None;
                 }
             },
@@ -618,7 +618,7 @@ impl Lower<'_> {
                     }
                 }
                 _ => {
-                    self.issue(file, at, format!("{name}() necesita una lista de números"));
+                    self.issue(file, at, format!("{name}() needs a list of numbers"));
                     return None;
                 }
             },
@@ -635,7 +635,7 @@ impl Lower<'_> {
                             self.issue(
                                 file,
                                 at,
-                                format!("{name}() de un solo valor necesita una lista"),
+                                format!("{name}() with a single value needs a list"),
                             );
                             return None;
                         }
@@ -643,7 +643,7 @@ impl Lower<'_> {
                 } else {
                     let first = xs[0].ty.clone();
                     if xs.iter().any(|x| !comparable(&first, &x.ty)) {
-                        self.issue(file, at, format!("{name}() con tipos distintos"));
+                        self.issue(file, at, format!("{name}() with different types"));
                         return None;
                     }
                     if xs.iter().any(|x| x.ty == IrType::Decimal) {
@@ -656,7 +656,7 @@ impl Lower<'_> {
             }
             "abs" | "floor" | "ceiling" => {
                 if !xs[0].ty.is_numeric() {
-                    self.issue(file, at, format!("{name}() necesita un número"));
+                    self.issue(file, at, format!("{name}() needs a number"));
                     return None;
                 }
                 match name {
@@ -667,7 +667,7 @@ impl Lower<'_> {
             }
             "decimal" => {
                 if !xs[0].ty.is_numeric() || xs[1].ty != IrType::Integer {
-                    self.issue(file, at, "decimal(número, escala entera)");
+                    self.issue(file, at, "decimal(number, integer scale)");
                     return None;
                 }
                 (Builtin::Decimal, IrType::Decimal)
@@ -677,7 +677,7 @@ impl Lower<'_> {
             "date" => (Builtin::Date, IrType::Date),
             "duration" => (Builtin::Duration, IrType::Duration),
             other => {
-                self.issue(file, at, format!("función no permitida: {other}"));
+                self.issue(file, at, format!("function not allowed: {other}"));
                 return None;
             }
         };
@@ -696,7 +696,7 @@ impl Lower<'_> {
             self.issue(
                 file,
                 at,
-                format!("una condición es booleana, y esta es {}", x.ty.describe()),
+                format!("a condition is boolean, and this one is {}", x.ty.describe()),
             );
             return None;
         }
@@ -707,7 +707,7 @@ impl Lower<'_> {
         match feel::parse_expr(src) {
             Ok(e) => Some(e),
             Err(e) => {
-                self.issue(file, at, format!("expresión no válida: {e}"));
+                self.issue(file, at, format!("invalid expression: {e}"));
                 None
             }
         }
@@ -760,7 +760,7 @@ impl Lower<'_> {
                             RULES,
                             &format!("{at}.value"),
                             format!(
-                                "calcula {} para un atributo {}",
+                                "computes {} for an attribute of type {}",
                                 value.ty.describe(),
                                 target_ty.describe()
                             ),
@@ -818,7 +818,7 @@ impl Lower<'_> {
         let cell = match feel::parse_unary_tests(src) {
             Ok(c) => c,
             Err(e) => {
-                self.issue(DECISIONS, at, format!("celda no válida: {e}"));
+                self.issue(DECISIONS, at, format!("invalid cell: {e}"));
                 return None;
             }
         };
@@ -929,7 +929,7 @@ impl Lower<'_> {
                                 DECISIONS,
                                 &op,
                                 format!(
-                                    "da {} y la salida es {}",
+                                    "gives {} and the output is {}",
                                     x.ty.describe(),
                                     want.describe()
                                 ),

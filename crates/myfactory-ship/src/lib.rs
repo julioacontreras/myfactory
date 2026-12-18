@@ -117,13 +117,13 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     let requeued = store::requeue_running(&ctx.pool).await?;
     if requeued > 0 {
-        tracing::info!(requeued, "ejecuciones interrumpidas vuelven a la cola");
+        tracing::info!(requeued, "interrupted runs go back to the queue");
     }
     let interrupted = store::fail_running_deploys(&ctx.pool).await?;
     if interrupted > 0 {
         tracing::warn!(
             interrupted,
-            "despliegues interrumpidos por el reinicio: quedan fallidos"
+            "deployments interrupted by the restart: marked as failed"
         );
     }
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);

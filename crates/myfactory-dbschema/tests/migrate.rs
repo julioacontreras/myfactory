@@ -155,7 +155,7 @@ async fn copies_the_legacy_rows_and_leaves_only_the_service_tables() {
             .error
             .as_deref()
             .unwrap()
-            .contains("no tiene copia"),
+            .contains("has no copy"),
         "{r:?}"
     );
     assert!(r.databases[1].ok, "{r:?}");

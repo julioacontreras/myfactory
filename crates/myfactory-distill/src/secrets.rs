@@ -10,22 +10,22 @@ use regex::Regex;
 static KNOWN: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     [
         ("clave privada", r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-        ("clave de AWS", r"\b(AKIA|ASIA)[0-9A-Z]{16}\b"),
-        ("clave de Anthropic", r"\bsk-ant-[A-Za-z0-9_\-]{20,}"),
-        ("clave de OpenAI", r"\bsk-(proj-)?[A-Za-z0-9]{32,}"),
-        ("token de GitHub", r"\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}"),
-        ("token de GitHub", r"\bgithub_pat_[A-Za-z0-9_]{40,}"),
-        ("token de Slack", r"\bxox[abposr]-[A-Za-z0-9\-]{10,}"),
-        ("clave de Google", r"\bAIza[0-9A-Za-z_\-]{35}\b"),
-        ("clave de Stripe", r"\b(sk|rk)_live_[0-9A-Za-z]{20,}"),
-        ("token de Jira o Atlassian", r"\bATATT[A-Za-z0-9_\-=]{20,}"),
+        ("AWS key", r"\b(AKIA|ASIA)[0-9A-Z]{16}\b"),
+        ("Anthropic key", r"\bsk-ant-[A-Za-z0-9_\-]{20,}"),
+        ("OpenAI key", r"\bsk-(proj-)?[A-Za-z0-9]{32,}"),
+        ("GitHub token", r"\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}"),
+        ("GitHub token", r"\bgithub_pat_[A-Za-z0-9_]{40,}"),
+        ("Slack token", r"\bxox[abposr]-[A-Za-z0-9\-]{10,}"),
+        ("Google key", r"\bAIza[0-9A-Za-z_\-]{35}\b"),
+        ("Stripe key", r"\b(sk|rk)_live_[0-9A-Za-z]{20,}"),
+        ("Jira or Atlassian token", r"\bATATT[A-Za-z0-9_\-=]{20,}"),
         ("JWT", r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
         (
-            "URL con contraseña",
+            "URL with a password",
             r"\b[a-z][a-z0-9+.\-]*://[^\s:/@]+:[^\s:/@]{3,}@[^\s/]+",
         ),
         (
-            "contraseña o clave en el código",
+            "password or key in the code",
             r#"(?i)\b(password|passwd|secret|api[_-]?key|token|private[_-]?key)\b\s*[:=]\s*["'][^"'\s]{8,}["']"#,
         ),
     ]
@@ -61,7 +61,7 @@ fn entropy(s: &str) -> f64 {
 pub fn find(text: &str) -> Option<String> {
     for (name, re) in KNOWN.iter() {
         if re.is_match(text) {
-            return Some(format!("posible secreto: {name}"));
+            return Some(format!("possible secret: {name}"));
         }
     }
     for m in TOKEN.find_iter(text) {
@@ -74,7 +74,7 @@ pub fn find(text: &str) -> Option<String> {
         if mixed && entropy(t) >= ENTROPY_BITS {
             let shown: String = t.chars().take(6).collect();
             return Some(format!(
-                "posible secreto: cadena de alta entropía ({shown}…)"
+                "possible secret: high-entropy string ({shown}…)"
             ));
         }
     }

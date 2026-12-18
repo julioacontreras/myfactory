@@ -330,7 +330,7 @@ async fn errors_say_what_to_fix_and_whether_to_retry() {
     .await;
     let client = HttpJira::new().unwrap();
     match client.check(&cfg).await {
-        Err(JiraError::Permanent(e)) => assert!(e.contains("credenciales"), "{e}"),
+        Err(JiraError::Permanent(e)) => assert!(e.contains("credentials"), "{e}"),
         other => panic!("{other:?}"),
     }
 

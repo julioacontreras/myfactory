@@ -269,7 +269,7 @@ impl crate::LlmProvider for ClaudeCode {
         }
         let mut child = cmd.spawn().map_err(|e| {
             LlmError::Transport(format!(
-                "no se pudo ejecutar {}: {e} (¿está instalado Claude Code?)",
+                "could not run {}: {e} (is Claude Code installed?)",
                 self.cfg.binary.display()
             ))
         })?;
@@ -282,7 +282,7 @@ impl crate::LlmProvider for ClaudeCode {
         }
         let out = tokio::time::timeout(self.cfg.timeout, child.wait_with_output())
             .await
-            .map_err(|_| LlmError::Transport("Claude Code no respondió a tiempo".into()))?
+            .map_err(|_| LlmError::Transport("Claude Code did not answer in time".into()))?
             .map_err(|e| LlmError::Transport(e.to_string()))?;
         drop(cleanup);
 
@@ -318,7 +318,7 @@ impl crate::LlmProvider for ClaudeCode {
         let mut stop = StopReason::EndTurn;
         if with_tools {
             let s = v.get("structured_output").ok_or_else(|| {
-                LlmError::Decode("Claude Code no devolvió la respuesta pedida".into())
+                LlmError::Decode("Claude Code did not return the requested response".into())
             })?;
             if let Some(t) = s["text"].as_str().filter(|t| !t.trim().is_empty()) {
                 content.push(Block::Text(t.to_owned()));
@@ -339,7 +339,7 @@ impl crate::LlmProvider for ClaudeCode {
         } else if schema.is_some() {
             let s = v
                 .get("structured_output")
-                .ok_or_else(|| LlmError::Decode("Claude Code no devolvió el JSON pedido".into()))?;
+                .ok_or_else(|| LlmError::Decode("Claude Code did not return the requested JSON".into()))?;
             content.push(Block::Text(s.to_string()));
         } else {
             content.push(Block::Text(
@@ -348,7 +348,7 @@ impl crate::LlmProvider for ClaudeCode {
         }
         tracing::debug!(
             estimated_api_usd = v["total_cost_usd"].as_f64().unwrap_or(0.0),
-            "llamada con la suscripción de Claude Code"
+            "call through the Claude Code subscription"
         );
         let stats = CallStats {
             thinking_tokens: u["output_tokens_details"]["thinking_tokens"].as_u64(),
@@ -429,7 +429,7 @@ mod tests {
     async fn real_cli() {
         use crate::LlmProvider;
         if std::env::var("TEST_CLAUDE_CODE").is_err() {
-            eprintln!("sin TEST_CLAUDE_CODE: prueba con Claude Code saltada");
+            eprintln!("no TEST_CLAUDE_CODE: Claude Code test skipped");
             return;
         }
         let cc = ClaudeCode::new(ClaudeCodeConfig {

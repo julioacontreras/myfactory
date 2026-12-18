@@ -102,19 +102,19 @@ pub fn from_facts(facts: &FactSet) -> ConfigFile {
 fn reason(source: &str, via: &str, file_path: &str) -> String {
     if source == "file" {
         return format!(
-            "no se conocen las claves de `{file_path}`: no está en el repositorio y no hay un tipo con sus campos"
+            "the keys of `{file_path}` are unknown: it is not in the repository and there is no type with its fields"
         );
     }
     if let Some(func) = via.strip_prefix("helper:") {
         let func = func.split(':').next().unwrap_or(func);
         return format!(
-            "lee el nombre que recibe `{func}`, y ninguna llamada a `{func}` le pasa un texto"
+            "it reads the name `{func}` receives, and no call to `{func}` passes it a string"
         );
     }
     if via == "destructuring" {
-        return "copia todo el entorno (`...resto`): no se sabe qué variables usa".into();
+        return "it copies the whole environment (`...rest`): which variables it uses is unknown".into();
     }
-    "el nombre se arma al ejecutar".into()
+    "the name is built at runtime".into()
 }
 
 #[cfg(test)]

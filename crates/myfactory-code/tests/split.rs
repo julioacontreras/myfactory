@@ -107,7 +107,7 @@ async fn quebrar_una_tarea() {
     let by = |seq: i32| tasks.iter().find(|t| t.seq == seq).unwrap();
     assert_eq!(by(1).status, "split");
     assert!(!by(1).split_requested);
-    assert_eq!(by(1).status_reason, "Quebrada en las tareas 3, 4, 5");
+    assert_eq!(by(1).status_reason, "Split into tasks 3, 4, 5");
     assert_eq!(by(2).id, t2);
     assert_eq!(
         by(2).depends_on,

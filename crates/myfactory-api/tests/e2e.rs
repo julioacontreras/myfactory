@@ -377,7 +377,7 @@ async fn projects_and_errors() {
         .unwrap();
     assert_eq!(bad.status(), 400);
     let body: Value = bad.json().await.unwrap();
-    assert!(body["detail"].as_str().unwrap().contains("no ofrece"));
+    assert!(body["detail"].as_str().unwrap().contains("does not offer"));
 
     let del = env
         .http
@@ -1088,7 +1088,7 @@ async fn analysis_proposes_modules_and_a_person_names_them() {
         rules["extraction"]["error"]
             .as_str()
             .unwrap()
-            .contains("proveedor"),
+            .contains("provider"),
         "{rules}"
     );
     assert_eq!(rules["approved"], false);
@@ -1516,7 +1516,7 @@ async fn jira_status_and_check() {
     assert_eq!(check["ok"], false);
     let msg = check["message"].as_str().unwrap();
     assert!(
-        msg.contains("faltan valores de Jira") && msg.contains("JIRA_API_TOKEN"),
+        msg.contains("missing Jira values") && msg.contains("JIRA_API_TOKEN"),
         "{msg}"
     );
 }
@@ -1636,7 +1636,7 @@ async fn rename_and_guard_modules() {
         body["detail"]
             .as_str()
             .unwrap()
-            .contains("se genera código"),
+            .contains("code is being generated"),
         "{body}"
     );
     let r = env

@@ -167,7 +167,7 @@ async fn one_service_from_two_legacy_databases() {
         .unwrap_err();
     assert_eq!(err.code(), Code::InvalidArgument);
     assert!(
-        err.message().contains("la columna mail no existe"),
+        err.message().contains("column mail does not exist"),
         "{}",
         err.message()
     );
@@ -187,7 +187,7 @@ async fn one_service_from_two_legacy_databases() {
         .await
         .unwrap_err();
     assert!(
-        err.message().contains("sale de varias tablas"),
+        err.message().contains("comes from several tables"),
         "{}",
         err.message()
     );
@@ -533,7 +533,7 @@ async fn service_tables_and_rows() {
         .unwrap_err();
     assert_eq!(err.code(), Code::NotFound);
     assert!(
-        err.message().contains("conector de servicio"),
+        err.message().contains("service connector"),
         "{}",
         err.message()
     );

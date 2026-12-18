@@ -49,7 +49,7 @@ impl Pricing {
     /// sin precio cuesta 0 y se avisa en los logs.
     pub fn cost_micros(&self, model: &str, u: &Usage) -> u64 {
         let Some(p) = self.get(model) else {
-            tracing::warn!(model, "modelo sin precio: el coste se registra como 0");
+            tracing::warn!(model, "model without a price: the cost is recorded as 0");
             return 0;
         };
         let cost = u.input_tokens as f64 * p.input

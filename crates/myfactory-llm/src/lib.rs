@@ -35,7 +35,7 @@ pub fn with_subscription(mut providers: Providers) -> anyhow::Result<Providers> 
         let cc: Arc<dyn LlmProvider> = Arc::new(cc);
         providers = providers.with("claude-code", cc.clone());
         if claude_code::is_default() {
-            tracing::info!("la IA va por la suscripción de Claude Code");
+            tracing::info!("AI goes through the Claude Code subscription");
             providers = providers.with("claude", cc);
         }
     }

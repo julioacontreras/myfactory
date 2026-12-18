@@ -40,6 +40,10 @@ service TicketService {
   rpc RequeueBoardTask(BoardTaskRequest) returns (BoardTask);
   // Quita la task del tablero (no toca Jira).
   rpc DiscardBoardTask(BoardTaskRequest) returns (BoardTask);
+  // «Send to production»: crea una task `release` que el runner resuelve
+  // (develop → main y despliegue a prod). Solo con tablero external y con
+  // tasks en «Done» sin enviar.
+  rpc RequestRelease(RequestReleaseRequest) returns (BoardTask);
   // myfactory-runner: toma la task external más antigua de un proyecto sin
   // ninguna en curso y la pasa a «Doing». Sin task, `found` es false.
   rpc ClaimExternalTask(ClaimExternalTaskRequest) returns (ClaimExternalTaskResponse);
@@ -114,6 +118,8 @@ message BoardTask {
   google.protobuf.Timestamp started_at = 17;
   google.protobuf.Timestamp finished_at = 18;
   bool ship_pending = 19;                 // external: hecha y con commit en `branch`; falta subirla
+  string kind = 20;                       // task (issue de Jira) o release (develop → main y prod)
+  google.protobuf.Timestamp released_at = 21;  // task: cuándo se envió a producción
 }
 
 message BoardSettings {
@@ -140,6 +146,10 @@ message SetBoardSettingsRequest {
 }
 
 message SyncBoardNowRequest {
+  string project_id = 1;
+}
+
+message RequestReleaseRequest {
   string project_id = 1;
 }
 

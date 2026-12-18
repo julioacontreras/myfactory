@@ -158,7 +158,7 @@ async fn imported_module_keeps_legacy_code() {
     assert!(
         steps
             .iter()
-            .any(|s| s.action == "module.create" && s.message.contains("sin migrar"))
+            .any(|s| s.action == "module.create" && s.message.contains("not migrated"))
     );
 }
 
@@ -681,7 +681,7 @@ async fn rules_are_approved_and_lose_approval_when_they_change() {
     let err = approve(&mut modules).await.unwrap_err();
     assert_eq!(err.code(), Code::FailedPrecondition);
     assert!(
-        err.message().contains("no tiene reglas"),
+        err.message().contains("has no rules"),
         "{}",
         err.message()
     );
@@ -775,7 +775,7 @@ async fn rules_are_approved_and_lose_approval_when_they_change() {
         .unwrap_err();
     assert_eq!(err.code(), Code::InvalidArgument);
     assert!(
-        err.message().contains("no se ha guardado nada"),
+        err.message().contains("nothing was saved"),
         "{}",
         err.message()
     );

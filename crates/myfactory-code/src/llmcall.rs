@@ -70,7 +70,7 @@ pub async fn project_spend(ctx: &Ctx, project_id: Uuid) -> Result<i64, CallError
         // Tracking puede ir un paso por detrás de lo que ya se guardó aquí.
         Ok(all) => Ok(all.max(local)),
         Err(e) => {
-            tracing::warn!(error = %e, "myfactory-tracking no responde: se usa el gasto de myfactory-code");
+            tracing::warn!(error = %e, "myfactory-tracking is not responding: using myfactory-code's spend");
             Ok(local)
         }
     }
@@ -100,14 +100,14 @@ fn tools_asked(r: &Response) -> String {
 /// Resumen para el mensaje del paso: «21,3 s · 2.455 tokens escritos (1.900
 /// razonando) · pide read_file ×2».
 fn call_summary(r: &Response, ms: u64) -> String {
-    let mut s = format!("{:.1} s", ms as f64 / 1000.0).replace('.', ",");
-    s.push_str(&format!(" · {} tokens escritos", r.usage.output_tokens));
+    let mut s = format!("{:.1} s", ms as f64 / 1000.0);
+    s.push_str(&format!(" · {} tokens written", r.usage.output_tokens));
     if let Some(t) = r.stats.thinking_tokens.filter(|t| *t > 0) {
-        s.push_str(&format!(" ({t} razonando)"));
+        s.push_str(&format!(" ({t} thinking)"));
     }
     let tools = tools_asked(r);
     if !tools.is_empty() {
-        s.push_str(&format!(" · pide {tools}"));
+        s.push_str(&format!(" · requests {tools}"));
     }
     s
 }
@@ -161,7 +161,7 @@ impl Caller {
         let limits = &self.settings.limits;
         if self.job_budget_micros > 0 && self.spent_micros >= self.job_budget_micros {
             return Err(CallError::Limit(format!(
-                "se agotó el presupuesto de la tarea (${:.2})",
+                "the task budget is used up (${:.2})",
                 self.job_budget_micros as f64 / 1e6
             )));
         }
@@ -169,14 +169,14 @@ impl Caller {
         let spent = project_spend(&self.ctx, self.project_id).await?;
         if budget > 0 && spent >= budget {
             return Err(CallError::Limit(format!(
-                "se agotó el presupuesto del proyecto (${:.2})",
+                "the project budget is used up (${:.2})",
                 limits.project_budget_usd
             )));
         }
 
         let provider = self.ctx.providers.get(&choice.provider).ok_or_else(|| {
             CallError::Limit(format!(
-                "el proveedor {} no está configurado (falta su clave de API)",
+                "provider {} is not configured (its API key is missing)",
                 choice.provider
             ))
         })?;
@@ -192,7 +192,7 @@ impl Caller {
                 r.model.clone(),
                 StepStatus::Progress,
                 format!(
-                    "{} con {} · {}",
+                    "{} with {} · {}",
                     choice.purpose,
                     r.model,
                     call_summary(r, ms)
@@ -202,7 +202,7 @@ impl Caller {
                 Default::default(),
                 choice.model.clone(),
                 StepStatus::Failed,
-                format!("{} con {} falló: {e}", choice.purpose, choice.model),
+                format!("{} with {} failed: {e}", choice.purpose, choice.model),
             ),
         };
         let cost = usage.cost_micros_usd as i64;
@@ -217,7 +217,7 @@ impl Caller {
                 Job::Distill(_) => Ok(()),
             };
             if let Err(e) = r {
-                tracing::error!(error = %e, "no se pudo guardar el coste");
+                tracing::error!(error = %e, "could not save the cost");
             }
         }
         let mut step = tracker::step(
@@ -254,7 +254,7 @@ impl Caller {
                     "budget.warning",
                     StepStatus::Progress,
                     format!(
-                        "Se ha gastado el {:.0} % del presupuesto del proyecto (${:.2})",
+                        "{:.0}% of the project budget has been spent (${:.2})",
                         limits.budget_warning_ratio * 100.0,
                         limits.project_budget_usd
                     ),
@@ -292,7 +292,7 @@ mod tests {
         r.stats.api_ms = Some(20_000);
         assert_eq!(
             call_summary(&r, 21_340),
-            "21,3 s · 2455 tokens escritos (1900 razonando) · pide read_file ×2, edit_file"
+            "21.3 s · 2455 tokens written (1900 thinking) · requests read_file ×2, edit_file"
         );
         let d = call_details(&r, 21_340);
         assert_eq!(d["ms"], 21_340);
@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn sin_datos_del_proveedor_no_inventa_nada() {
         let r = scripted::text("m", "hecho", 0);
-        assert_eq!(call_summary(&r, 1_000), "1,0 s · 10 tokens escritos");
+        assert_eq!(call_summary(&r, 1_000), "1.0 s · 10 tokens written");
         assert!(call_details(&r, 1_000)["thinking_tokens"].is_null());
     }
 }

@@ -196,7 +196,7 @@ fn block_term(line: &str) -> Option<&str> {
 pub fn failed_table(message: &str) -> Option<String> {
     static TABLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r#"(?:on table|of relation|for relation) "([^"]+)""#)
-            .expect("regex válida")
+            .expect("valid regex")
     });
     TABLE.captures(message).map(|c| c[1].to_owned())
 }
@@ -277,8 +277,8 @@ pub struct Report {
 /// Lo que se dice de una BD legacy sin copia con datos.
 pub fn no_dump(db: &str) -> String {
     format!(
-        "{db} no tiene copia con datos: guárdala con «Guardar copia con datos» en su conector \
-         legacy o súbela como .dump de pg_dump (-Fc o -Ft) en Import"
+        "{db} has no copy with data: save it with “Save copy with data” in its legacy \
+         connector or upload it as a pg_dump .dump (-Fc or -Ft) in Import"
     )
 }
 
@@ -289,7 +289,7 @@ pub fn restore_warnings(stderr: &str) -> String {
     use std::collections::BTreeSet;
     static EXT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r#"extension "([^"]+)" (is not available|does not exist)"#)
-            .expect("regex válida")
+            .expect("valid regex")
     });
     let mut extensions = BTreeSet::new();
     let mut others = Vec::new();
@@ -320,8 +320,8 @@ pub fn restore_warnings(stderr: &str) -> String {
     if !extensions.is_empty() {
         let list: Vec<&str> = extensions.iter().map(String::as_str).collect();
         out.push(format!(
-            "la base de datos del servicio no tiene la extensión {} ({by_extension} errores): \
-             no se cargan las tablas ni columnas que la usan",
+            "the service database does not have the extension {} ({by_extension} errors): \
+             the tables and columns that use it are not loaded",
             list.join(", ")
         ));
     }
@@ -329,7 +329,7 @@ pub fn restore_warnings(stderr: &str) -> String {
         [] => {}
         [one] => out.push(short(one, 300)),
         [first, rest @ ..] => out.push(format!(
-            "{} errores más; el primero: {}",
+            "{} more errors; the first one: {}",
             rest.len() + 1,
             short(first, 300)
         )),
@@ -341,7 +341,7 @@ pub fn restore_warnings(stderr: &str) -> String {
 /// en el servicio (su código es anterior a sus reglas) o en la copia legacy.
 pub fn script_error(message: &str) -> String {
     static MISSING: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"relation "([^"]+)" does not exist"#).expect("regex válida")
+        regex::Regex::new(r#"relation "([^"]+)" does not exist"#).expect("valid regex")
     });
     let Some(c) = MISSING.captures(message) else {
         return message.to_owned();
@@ -349,13 +349,13 @@ pub fn script_error(message: &str) -> String {
     let table = &c[1];
     let hint = if table.starts_with("legacy") {
         format!(
-            "la copia legacy no tiene la tabla {table}: vuelve a guardar la copia con datos o \
-             revisa el enlace"
+            "the legacy copy does not have the table {table}: save the copy with data again or \
+             check the link"
         )
     } else {
         format!(
-            "el servicio no tiene la tabla {table}: su código es anterior a sus reglas. \
-             Regenera su código (Code) y valida el proyecto antes de migrar"
+            "the service does not have the table {table}: its code is older than its rules. \
+             Regenerate its code (Code) and validate the project before migrating"
         )
     };
     format!("{hint} ({message})")
@@ -405,7 +405,7 @@ mod run {
     async fn connect(url: &str) -> Result<sqlx::PgConnection, String> {
         sqlx::PgConnection::connect(url).await.map_err(|e| {
             format!(
-                "no se pudo conectar a la base de datos del servicio: {}",
+                "could not connect to the service database: {}",
                 scrub(&e.to_string(), url)
             )
         })
@@ -471,9 +471,9 @@ mod run {
         let n = public_objects(&mut conn).await?;
         if n > 0 {
             return Err(format!(
-                "el esquema public de la base de datos del servicio no está vacío ({n} objetos): \
-                 la copia de {db} se carga ahí antes de pasarla a {}, así que no se migra para no \
-                 mezclarla con lo que hay",
+                "the public schema of the service database is not empty ({n} objects): \
+                 the copy of {db} is loaded there before moving it to {}, so it is not migrated \
+                 to avoid mixing it with what is there",
                 legacy_schema(db, "public")
             ));
         }
@@ -486,11 +486,11 @@ mod run {
         let output = match tokio::time::timeout(cfg.timeout, cmd.output()).await {
             Err(_) => {
                 return Err(format!(
-                    "pg_restore tardó más de {} s",
+                    "pg_restore took more than {} s",
                     cfg.timeout.as_secs()
                 ));
             }
-            Ok(Err(e)) => return Err(format!("no se pudo ejecutar pg_restore: {e}")),
+            Ok(Err(e)) => return Err(format!("could not run pg_restore: {e}")),
             Ok(Ok(o)) => o,
         };
         let warnings = if output.status.success() {
@@ -554,7 +554,7 @@ mod run {
                     }
                     Err(e) => {
                         r.error = Some(format!(
-                            "no se pudieron quitar: {}",
+                            "could not be removed: {}",
                             short(&e.to_string(), 500)
                         ));
                     }
@@ -617,7 +617,7 @@ mod run {
             };
             let result = async {
                 if source.database.is_empty() {
-                    return Err("falta el nombre de la base de datos legacy".to_owned());
+                    return Err("the legacy database name is missing".to_owned());
                 }
                 if !dump.is_file() {
                     return Err(no_dump(&source.database));
@@ -626,7 +626,7 @@ mod run {
                 r.tables = tables;
                 r.warnings = warnings;
                 if tables == 0 {
-                    return Err("la copia no dejó ninguna tabla".to_owned());
+                    return Err("the copy left no tables".to_owned());
                 }
                 apply(url, source).await
             }
@@ -647,7 +647,7 @@ mod run {
             if let Ok(mut conn) = connect(url).await
                 && let Err(e) = drop_legacy(&mut conn, &source.database).await
             {
-                let msg = format!("no se pudieron borrar los esquemas legacy: {e}");
+                let msg = format!("could not drop the legacy schemas: {e}");
                 r.ok = false;
                 r.error = Some(match r.error.take() {
                     Some(prev) => format!("{prev}; {msg}"),
@@ -719,8 +719,8 @@ Command was: CREATE INDEX docs_e ON public.docs (e);\n\
 pg_restore: warning: errors ignored on restore: 4\n";
         assert_eq!(
             restore_warnings(stderr),
-            "la base de datos del servicio no tiene la extensión vector (4 errores): \
-             no se cargan las tablas ni columnas que la usan"
+            "the service database does not have the extension vector (4 errors): \
+             the tables and columns that use it are not loaded"
         );
         let other =
             "pg_restore: error: could not execute query: ERROR:  role \"x\" does not exist\n";
@@ -734,12 +734,12 @@ pg_restore: warning: errors ignored on restore: 4\n";
     fn missing_table_says_what_to_do() {
         let e = script_error("relation \"auth.auth_user\" does not exist at line 1428");
         assert!(
-            e.starts_with("el servicio no tiene la tabla auth.auth_user"),
+            e.starts_with("the service does not have the table auth.auth_user"),
             "{e}"
         );
-        assert!(e.contains("Regenera su código"), "{e}");
+        assert!(e.contains("Regenerate its code"), "{e}");
         let e = script_error("relation \"legacy__maia.users\" does not exist");
-        assert!(e.starts_with("la copia legacy no tiene"), "{e}");
+        assert!(e.starts_with("the legacy copy does not have"), "{e}");
         assert_eq!(script_error("syntax error"), "syntax error");
     }
 

@@ -39,12 +39,12 @@ fn full(status: StatusCode, body: Value) -> Response<Body> {
                 .map_err(|never| match never {})
                 .boxed(),
         )
-        .expect("respuesta válida")
+        .expect("valid response")
 }
 
 fn denied(msg: impl Into<String>) -> Response<Body> {
     let msg = msg.into();
-    tracing::warn!(motivo = %msg, "petición rechazada");
+    tracing::warn!(reason = %msg, "request denied");
     full(
         StatusCode::FORBIDDEN,
         json!({"message": format!("sandbox-proxy: {msg}")}),
@@ -59,7 +59,7 @@ impl Proxy {
             hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
         tokio::spawn(async move {
             if let Err(e) = conn.await {
-                tracing::debug!(error = %e, "conexión con Docker cerrada");
+                tracing::debug!(error = %e, "connection to Docker closed");
             }
         });
         Ok(sender.send_request(req).await?)
@@ -105,7 +105,7 @@ impl Proxy {
             Ok(resp) => resp.map(|b| b.boxed()),
             Err(e) => full(
                 StatusCode::BAD_GATEWAY,
-                json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                json!({"message": format!("sandbox-proxy: Docker is not responding: {e}")}),
             ),
         }
     }
@@ -130,12 +130,12 @@ impl Proxy {
                 };
                 match self.docker_json(Method::POST, path).await {
                     Ok((status, v)) => {
-                        tracing::info!(%path, %status, liberado = %v["SpaceReclaimed"], "limpieza de Docker");
+                        tracing::info!(%path, %status, reclaimed = %v["SpaceReclaimed"], "Docker cleanup");
                         full(status, v)
                     }
                     Err(e) => full(
                         StatusCode::BAD_GATEWAY,
-                        json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                        json!({"message": format!("sandbox-proxy: Docker is not responding: {e}")}),
                     ),
                 }
             }
@@ -147,7 +147,7 @@ impl Proxy {
                     Ok((status, v)) => full(status, v),
                     Err(e) => full(
                         StatusCode::BAD_GATEWAY,
-                        json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                        json!({"message": format!("sandbox-proxy: Docker is not responding: {e}")}),
                     ),
                 }
             }
@@ -157,11 +157,11 @@ impl Proxy {
                 }
                 let bytes = match Limited::new(body, MAX_CREATE_BODY).collect().await {
                     Ok(b) => b.to_bytes(),
-                    Err(_) => return denied("cuerpo de creación demasiado grande o no válido"),
+                    Err(_) => return denied("create body too large or invalid"),
                 };
                 let json: Value = match serde_json::from_slice(&bytes) {
                     Ok(v) => v,
-                    Err(_) => return denied("el cuerpo de la creación no es JSON"),
+                    Err(_) => return denied("the create body is not JSON"),
                 };
                 if let Err(e) = self.policy.check_create(&json) {
                     return denied(e);
@@ -175,16 +175,16 @@ impl Proxy {
                         .await
                     {
                         Ok((s, v)) if s.is_success() && is_validation_network(&v) => {}
-                        Ok(_) => return denied(format!("{net} no es una red interna del sandbox")),
+                        Ok(_) => return denied(format!("{net} is not an internal sandbox network")),
                         Err(e) => {
                             return full(
                                 StatusCode::BAD_GATEWAY,
-                                json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                                json!({"message": format!("sandbox-proxy: Docker is not responding: {e}")}),
                             );
                         }
                     }
                 }
-                tracing::info!(image = %json["Image"], "contenedor de sandbox permitido");
+                tracing::info!(image = %json["Image"], "sandbox container allowed");
                 self.forward(
                     parts,
                     Full::new(bytes).map_err(|never| match never {}).boxed(),
@@ -194,16 +194,16 @@ impl Proxy {
             Allowed::CreateNetwork => {
                 let bytes = match Limited::new(body, MAX_CREATE_BODY).collect().await {
                     Ok(b) => b.to_bytes(),
-                    Err(_) => return denied("cuerpo de la red demasiado grande o no válido"),
+                    Err(_) => return denied("network body too large or invalid"),
                 };
                 let json: Value = match serde_json::from_slice(&bytes) {
                     Ok(v) => v,
-                    Err(_) => return denied("el cuerpo de la red no es JSON"),
+                    Err(_) => return denied("the network body is not JSON"),
                 };
                 if let Err(e) = self.policy.check_network_create(&json) {
                     return denied(e);
                 }
-                tracing::info!(network = %json["Name"], "red interna de validación permitida");
+                tracing::info!(network = %json["Name"], "internal validation network allowed");
                 self.forward(
                     parts,
                     Full::new(bytes).map_err(|never| match never {}).boxed(),
@@ -217,13 +217,13 @@ impl Proxy {
                 {
                     Ok((s, v)) if s.is_success() && is_validation_network(&v) => {}
                     Ok((StatusCode::NOT_FOUND, _)) => {
-                        return full(StatusCode::NOT_FOUND, json!({"message": "no existe"}));
+                        return full(StatusCode::NOT_FOUND, json!({"message": "not found"}));
                     }
-                    Ok(_) => return denied("la red no es del sandbox"),
+                    Ok(_) => return denied("the network does not belong to the sandbox"),
                     Err(e) => {
                         return full(
                             StatusCode::BAD_GATEWAY,
-                            json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                            json!({"message": format!("sandbox-proxy: Docker is not responding: {e}")}),
                         );
                     }
                 }
@@ -237,13 +237,13 @@ impl Proxy {
                 {
                     Ok((s, v)) if s.is_success() && is_sandbox(&v) => v,
                     Ok((StatusCode::NOT_FOUND, _)) => {
-                        return full(StatusCode::NOT_FOUND, json!({"message": "no existe"}));
+                        return full(StatusCode::NOT_FOUND, json!({"message": "not found"}));
                     }
-                    Ok(_) => return denied("el contenedor no es del sandbox"),
+                    Ok(_) => return denied("the container does not belong to the sandbox"),
                     Err(e) => {
                         return full(
                             StatusCode::BAD_GATEWAY,
-                            json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                            json!({"message": format!("sandbox-proxy: Docker is not responding: {e}")}),
                         );
                     }
                 };
@@ -257,7 +257,7 @@ impl Proxy {
                             Ok((s, v)) => full(s, v),
                             Err(e) => full(
                                 StatusCode::BAD_GATEWAY,
-                                json!({"message": format!("sandbox-proxy: Docker no responde: {e}")}),
+                                json!({"message": format!("sandbox-proxy: Docker is not responding: {e}")}),
                             ),
                         };
                     }
@@ -299,11 +299,11 @@ impl Proxy {
         if !status.is_success() && status != StatusCode::CONFLICT {
             let b = resp.into_body().collect().await?.to_bytes();
             anyhow::bail!(
-                "no se pudo crear la red {name}: {}",
+                "could not create the network {name}: {}",
                 String::from_utf8_lossy(&b)
             );
         }
-        tracing::info!(network = %name, "red de salida del sandbox creada");
+        tracing::info!(network = %name, "sandbox egress network created");
         Ok(())
     }
 
@@ -317,7 +317,7 @@ impl Proxy {
                 .await
             {
                 Ok((s, _)) if s.is_success() => {
-                    tracing::warn!(container = %id, "contenedor de sandbox parado por tiempo")
+                    tracing::warn!(container = %id, "sandbox container stopped on timeout")
                 }
                 _ => {}
             }
@@ -347,9 +347,9 @@ pub async fn serve(
     if let Some((uid, gid)) = owner
         && let Err(e) = std::os::unix::fs::chown(socket, Some(uid), Some(gid))
     {
-        tracing::warn!(error = %e, "no se pudo cambiar el dueño del socket");
+        tracing::warn!(error = %e, "could not change the socket owner");
     }
-    tracing::info!(socket = %socket.display(), "myfactory-sandbox-proxy escuchando");
+    tracing::info!(socket = %socket.display(), "myfactory-sandbox-proxy listening");
     tokio::pin!(shutdown);
     loop {
         tokio::select! {
@@ -366,7 +366,7 @@ pub async fn serve(
                         .serve_connection(TokioIo::new(stream), service)
                         .await
                     {
-                        tracing::debug!(error = %e, "conexión cerrada");
+                        tracing::debug!(error = %e, "connection closed");
                     }
                 });
             }

@@ -58,7 +58,7 @@ pub async fn remove_orphans(ctx: &Ctx) -> usize {
                 .unwrap_or(0)
         }
         Err(e) => {
-            tracing::warn!(error = %e, "no se pudieron leer las tareas en marcha para limpiar");
+            tracing::warn!(error = %e, "could not read the running tasks to clean up");
             0
         }
     }
@@ -80,12 +80,12 @@ pub async fn hygiene_loop(ctx: Arc<Ctx>, mut stop: tokio::sync::watch::Receiver<
                 .is_some_and(|d| d < r.needs.disk_bytes.saturating_mul(2))
         });
         if low && !recently_cleaned() {
-            tracing::warn!("queda poco disco para el sandbox: se limpia antes de que falte");
+            tracing::warn!("sandbox disk is running low: cleaning up before it runs out");
             free_space(&ctx).await;
         } else {
             let removed = remove_orphans(&ctx).await;
             if removed > 0 {
-                tracing::info!(removed, "copias del sandbox sin tarea en marcha borradas");
+                tracing::info!(removed, "removed sandbox copies without a running task");
             }
         }
     }
@@ -99,32 +99,32 @@ pub async fn free_space(ctx: &Ctx) -> String {
     let mut parts = Vec::new();
     let removed = remove_orphans(ctx).await;
     if removed > 0 {
-        parts.push(format!("{removed} copias del sandbox sin tarea en marcha"));
+        parts.push(format!("{removed} sandbox copies without a running task"));
     }
     match ctx.sandbox.prune().await {
         Ok(0) => {}
         Ok(bytes) => parts.push(format!(
-            "{} de caché de build e imágenes colgantes",
+            "{} of build cache and dangling images",
             gb(bytes)
         )),
-        Err(e) => tracing::warn!(error = format!("{e:#}"), "no se pudo limpiar Docker"),
+        Err(e) => tracing::warn!(error = format!("{e:#}"), "could not clean up Docker"),
     }
     let after = disk_free(&root);
     let summary = match (before, after) {
         (Some(b), Some(a)) => format!(
-            "Limpieza: {} libres (antes {}){}",
+            "Cleanup: {} free (before {}){}",
             gb(a),
             gb(b),
             if parts.is_empty() {
                 String::new()
             } else {
-                format!("; borrado: {}", parts.join(", "))
+                format!("; removed: {}", parts.join(", "))
             }
         ),
-        _ if parts.is_empty() => "Limpieza: nada que borrar".to_owned(),
-        _ => format!("Limpieza: {}", parts.join(", ")),
+        _ if parts.is_empty() => "Cleanup: nothing to remove".to_owned(),
+        _ => format!("Cleanup: {}", parts.join(", ")),
     };
-    tracing::info!(%summary, "limpieza del sandbox");
+    tracing::info!(%summary, "sandbox cleanup");
     if let Ok(mut last) = LAST.lock() {
         *last = Some(Last {
             at: SystemTime::now(),
@@ -150,17 +150,17 @@ pub async fn free_memory(ctx: &Ctx) -> anyhow::Result<String> {
     }
     let after = mem_available();
     let mem = match (before, after) {
-        (Some(b), Some(a)) => format!("{} de memoria libres (antes {})", gb(a), gb(b)),
+        (Some(b), Some(a)) => format!("{} of free memory (before {})", gb(a), gb(b)),
         _ => String::new(),
     };
     let summary = if removed == 0 {
         let running = ctx.sandbox.resources().map_or(0, |r| r.builds_running);
         format!(
-            "No había contenedores del sandbox sin tarea en marcha{}{}",
+            "There were no sandbox containers without a running task{}{}",
             if running == 1 {
-                ": la memoria la usa el build en marcha".to_string()
+                ": the memory is used by the running build".to_string()
             } else if running > 1 {
-                format!(": la memoria la usan los {running} builds en marcha")
+                format!(": the memory is used by the {running} running builds")
             } else {
                 String::new()
             },
@@ -172,11 +172,11 @@ pub async fn free_memory(ctx: &Ctx) -> anyhow::Result<String> {
         )
     } else {
         format!(
-            "{removed} {} del sandbox sin tarea en marcha{}",
+            "{removed} sandbox {} without a running task{}",
             if removed == 1 {
-                "contenedor borrado"
+                "container removed"
             } else {
-                "contenedores borrados"
+                "containers removed"
             },
             if mem.is_empty() {
                 String::new()
@@ -185,6 +185,6 @@ pub async fn free_memory(ctx: &Ctx) -> anyhow::Result<String> {
             }
         )
     };
-    tracing::info!(%summary, "memoria liberada a mano");
+    tracing::info!(%summary, "memory freed manually");
     Ok(summary)
 }

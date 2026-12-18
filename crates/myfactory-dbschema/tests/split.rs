@@ -116,11 +116,11 @@ fn checks_a_saved_split() {
     assert!(
         problems
             .iter()
-            .any(|p| p.contains("public.products: falta")),
+            .any(|p| p.contains("public.products: missing")),
         "{problems:?}"
     );
     assert!(
-        problems.iter().any(|p| p.contains("facturas no existe")),
+        problems.iter().any(|p| p.contains("facturas does not exist")),
         "{problems:?}"
     );
 }

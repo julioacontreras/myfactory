@@ -273,7 +273,7 @@ async fn analyzes_the_imported_code() {
         result["plan_markdown"]
             .as_str()
             .unwrap()
-            .starts_with("# Plan de auth\n")
+            .starts_with("# Plan for auth\n")
     );
     assert_eq!(result["has_pdf"].as_bool(), Some(done.has_pdf));
 
@@ -499,10 +499,10 @@ async fn analyzes_the_imported_code() {
     assert_eq!(
         messages,
         [
-            format!("Reglas (vocabulario) con {light}"),
-            format!("Reglas (operaciones) con {light}"),
-            format!("Reglas (reglas y decisiones) con {model}"),
-            format!("Reglas (flujos) con {model}"),
+            format!("Rules (vocabulario) with {light}"),
+            format!("Rules (operaciones) with {light}"),
+            format!("Rules (reglas y decisiones) with {model}"),
+            format!("Rules (flujos) with {model}"),
         ]
     );
 

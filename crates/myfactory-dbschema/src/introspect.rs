@@ -42,14 +42,14 @@ fn q(s: &str) -> String {
 pub async fn introspect(url: &str) -> Result<String, String> {
     let opts: sqlx::postgres::PgConnectOptions = url
         .parse()
-        .map_err(|e| format!("la URL no es válida: {}", clean(e, url)))?;
+        .map_err(|e| format!("the URL is not valid: {}", clean(e, url)))?;
     let conn = tokio::time::timeout(
         Duration::from_secs(15),
         sqlx::PgConnection::connect_with(&opts),
     )
     .await
-    .map_err(|_| "no responde en 15 s".to_owned())?
-    .map_err(|e| format!("no se pudo conectar: {}", clean(e, url)))?;
+    .map_err(|_| "no response within 15 s".to_owned())?
+    .map_err(|e| format!("could not connect: {}", clean(e, url)))?;
     let mut conn = conn;
     let r = read(&mut conn).await.map_err(|e| clean(e, url));
     let _ = conn.close().await;
@@ -222,14 +222,14 @@ async fn read(conn: &mut sqlx::PgConnection) -> Result<String, sqlx::Error> {
 async fn connect_read_only(url: &str) -> Result<sqlx::PgConnection, String> {
     let opts: sqlx::postgres::PgConnectOptions = url
         .parse()
-        .map_err(|e| format!("la URL no es válida: {}", clean(e, url)))?;
+        .map_err(|e| format!("the URL is not valid: {}", clean(e, url)))?;
     let mut conn = tokio::time::timeout(
         Duration::from_secs(15),
         sqlx::PgConnection::connect_with(&opts),
     )
     .await
-    .map_err(|_| "no responde en 15 s".to_owned())?
-    .map_err(|e| format!("no se pudo conectar: {}", clean(e, url)))?;
+    .map_err(|_| "no response within 15 s".to_owned())?
+    .map_err(|e| format!("could not connect: {}", clean(e, url)))?;
     sqlx::query("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
         .execute(&mut conn)
         .await
@@ -300,7 +300,7 @@ pub async fn table_rows(
 ) -> Result<RowsPage, String> {
     let (schema, name) = table
         .split_once('.')
-        .ok_or_else(|| format!("{table}: debe ser esquema.tabla"))?;
+        .ok_or_else(|| format!("{table}: must be schema.table"))?;
     let from = format!("{}.{}", q(schema), q(name));
     let order = if order_by.is_empty() {
         String::new()

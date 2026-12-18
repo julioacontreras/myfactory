@@ -66,7 +66,7 @@ pub async fn list_modules(
             };
             out.status = Some(crate::models::module_status(Some(e)));
             out.status_detail = match e.status() {
-                an::RulesExtractionStatus::Queued => Some("En cola".into()),
+                an::RulesExtractionStatus::Queued => Some("Queued".into()),
                 an::RulesExtractionStatus::Running => current_step(&s, &e.id).await,
                 an::RulesExtractionStatus::Failed | an::RulesExtractionStatus::Blocked => {
                     e.error.lines().next().map(str::to_owned)
@@ -141,7 +141,7 @@ pub async fn create_modules(
             .await?
             .into_inner();
         if a.project_id != project_id {
-            return Err(ApiError::bad_request("el análisis no es de este proyecto"));
+            return Err(ApiError::bad_request("the analysis does not belong to this project"));
         }
         let result = a.result.as_ref().map(struct_to_json).unwrap_or_default();
         proposals = result["proposed_modules"]
@@ -150,7 +150,7 @@ pub async fn create_modules(
             .unwrap_or_default();
         if proposals.is_empty() {
             return Err(ApiError::bad_request(
-                "el análisis no ha terminado o no propone módulos",
+                "the analysis has not finished or proposes no modules",
             ));
         }
     }
@@ -158,7 +158,7 @@ pub async fn create_modules(
     let mut modules = Vec::with_capacity(body.modules.len());
     for m in body.modules {
         let kind = kind_to_proto(&m.kind)
-            .ok_or_else(|| ApiError::bad_request("kind debe ser frontend, api o service"))?;
+            .ok_or_else(|| ApiError::bad_request("kind must be frontend, api or service"))?;
         let mut new = mem::NewModule {
             name: m.name,
             kind: kind as i32,
@@ -170,7 +170,7 @@ pub async fn create_modules(
         let source = m.source_path.unwrap_or_default();
         if new.imported && (source.is_empty() || analysis_id.is_empty()) {
             return Err(ApiError::bad_request(
-                "importar un módulo necesita el source_path y el analysis_id de su propuesta",
+                "importing a module needs the source_path and the analysis_id of its proposal",
             ));
         }
         if !source.is_empty() {
@@ -178,7 +178,7 @@ pub async fn create_modules(
                 // Solo el plan anterior a los módulos puede partir de legacy/ sin análisis.
                 if !new.from_project_plan {
                     return Err(ApiError::bad_request(
-                        "source_path necesita el analysis_id que propuso el módulo",
+                        "source_path needs the analysis_id that proposed the module",
                     ));
                 }
             } else {
@@ -186,7 +186,7 @@ pub async fn create_modules(
                     .iter()
                     .find(|p| p["source_path"] == source.as_str())
                     .ok_or_else(|| {
-                        ApiError::bad_request(format!("el análisis no propone {source}"))
+                        ApiError::bad_request(format!("the analysis does not propose {source}"))
                     })?;
                 new.analysis = json_to_struct(&p["analysis"]);
                 new.analysis_id = analysis_id.clone();
@@ -229,7 +229,7 @@ pub async fn create_modules(
             })
             .await
         {
-            tracing::warn!(error = %e.message(), "no se pudo pedir el Docker de los módulos nuevos");
+            tracing::warn!(error = %e.message(), "could not request the Docker setup of the new modules");
         }
     }
     Ok((
@@ -266,9 +266,9 @@ pub async fn import_module(
     form: Multipart,
 ) -> ApiResult<(StatusCode, Json<ModuleList>)> {
     let kind = kind_to_proto(&q.kind)
-        .ok_or_else(|| ApiError::bad_request("kind debe ser frontend, api o service"))?;
+        .ok_or_else(|| ApiError::bad_request("kind must be frontend, api or service"))?;
     if q.name.trim().is_empty() {
-        return Err(ApiError::bad_request("name es obligatorio"));
+        return Err(ApiError::bad_request("name is required"));
     }
     let r = crate::routes::workspace::send_zip(
         &s,
@@ -283,7 +283,7 @@ pub async fn import_module(
     .await?;
     let module = r
         .module
-        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory no devolvió el módulo")))?;
+        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory did not return the module")))?;
     // Su análisis y su Docker. Si no se pueden pedir, el módulo ya está
     // creado: se piden después desde Analyze o desde su página.
     if let Err(e) = s
@@ -296,7 +296,7 @@ pub async fn import_module(
         })
         .await
     {
-        tracing::warn!(module = %module.name, error = %e.message(), "no se pudo pedir el análisis del módulo importado");
+        tracing::warn!(module = %module.name, error = %e.message(), "could not request the analysis of the imported module");
     }
     if let Err(e) = s
         .ship
@@ -308,7 +308,7 @@ pub async fn import_module(
         })
         .await
     {
-        tracing::warn!(module = %module.name, error = %e.message(), "no se pudo pedir el Docker del módulo importado");
+        tracing::warn!(module = %module.name, error = %e.message(), "could not request the Docker setup of the imported module");
     }
     Ok((
         StatusCode::CREATED,
@@ -345,7 +345,7 @@ pub async fn update_module(
     let kind = match &body.kind {
         Some(k) => Some(
             kind_to_proto(k)
-                .ok_or_else(|| ApiError::bad_request("kind debe ser frontend, api o service"))?
+                .ok_or_else(|| ApiError::bad_request("kind must be frontend, api or service"))?
                 as i32,
         ),
         None => None,
@@ -354,7 +354,7 @@ pub async fn update_module(
     // no mientras se genera código ni se escriben.
     let before = match &body.plan_markdown {
         Some(_) => {
-            ensure_idle(&s, &module_id, "cambiar el plan de").await?;
+            ensure_idle(&s, &module_id, "change the plan of").await?;
             Some(
                 s.modules
                     .clone()
@@ -410,7 +410,7 @@ pub(crate) async fn queue_rules(s: &AppState, m: &mem::Module) -> bool {
     {
         Ok(_) => true,
         Err(e) => {
-            tracing::warn!(module = %m.name, error = %e.message(), "no se pudo encolar la escritura de reglas");
+            tracing::warn!(module = %m.name, error = %e.message(), "could not queue the rules writing");
             false
         }
     }
@@ -441,8 +441,8 @@ async fn ensure_idle(s: &AppState, module_id: &str, what: &str) -> ApiResult<()>
             ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 format!(
-                    "no se puede comprobar si hay una generación en marcha (myfactory-code: {}); \
-                     inténtalo más tarde",
+                    "cannot check whether a generation is running (myfactory-code: {}); \
+                     try again later",
                     e.message()
                 ),
             )
@@ -459,8 +459,8 @@ async fn ensure_idle(s: &AppState, module_id: &str, what: &str) -> ApiResult<()>
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             format!(
-                "no se puede {what} el módulo {} mientras se genera código en él: espera a que \
-                 terminen o cancela sus tareas",
+                "cannot {what} module {} while code is being generated in it: wait for its tasks \
+                 to finish or cancel them",
                 module.name
             ),
         ));
@@ -478,8 +478,8 @@ async fn ensure_idle(s: &AppState, module_id: &str, what: &str) -> ApiResult<()>
             ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 format!(
-                    "no se puede comprobar si se están extrayendo sus reglas (myfactory-analyzer: \
-                     {}); inténtalo más tarde",
+                    "cannot check whether its rules are being extracted (myfactory-analyzer: \
+                     {}); try again later",
                     e.message()
                 ),
             )
@@ -497,8 +497,8 @@ async fn ensure_idle(s: &AppState, module_id: &str, what: &str) -> ApiResult<()>
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             format!(
-                "no se puede {what} el módulo {} mientras se extraen sus reglas: espera a que \
-                 termine",
+                "cannot {what} module {} while its rules are being extracted: wait for it \
+                 to finish",
                 module.name
             ),
         ));
@@ -530,7 +530,7 @@ pub async fn rename_module(
         .into_inner();
     let module = r
         .module
-        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory no devolvió el módulo")))?;
+        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory did not return the module")))?;
     Ok(Json(module.into()))
 }
 
@@ -566,7 +566,7 @@ pub async fn save_module_rules(
     Path(module_id): Path<String>,
     Json(body): Json<ModuleRulesIn>,
 ) -> ApiResult<Json<ModuleRulesSaved>> {
-    ensure_idle(&s, &module_id, "editar las reglas de").await?;
+    ensure_idle(&s, &module_id, "edit the rules of").await?;
     let files = body
         .files
         .into_iter()
@@ -591,7 +591,7 @@ pub async fn save_module_rules(
         .into_inner();
     let module = r
         .module
-        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory no devolvió el módulo")))?;
+        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory did not return the module")))?;
     Ok(Json(ModuleRulesSaved {
         module: module.into(),
         commit: r.commit,
@@ -666,7 +666,7 @@ pub async fn save_module_schema(
     Path(module_id): Path<String>,
     Json(body): Json<SchemaSaveIn>,
 ) -> ApiResult<Json<ModuleRulesSaved>> {
-    ensure_idle(&s, &module_id, "editar el schema de").await?;
+    ensure_idle(&s, &module_id, "edit the schema of").await?;
     let r = s
         .modules
         .clone()
@@ -682,7 +682,7 @@ pub async fn save_module_schema(
         .into_inner();
     let module = r
         .module
-        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory no devolvió el módulo")))?;
+        .ok_or_else(|| ApiError::from(anyhow::anyhow!("myfactory-memory did not return the module")))?;
     Ok(Json(ModuleRulesSaved {
         module: module.into(),
         commit: r.commit,
@@ -855,7 +855,7 @@ pub async fn get_module_endpoints(
         .into_inner();
     if module.kind() != mem::ModuleKind::Api {
         return Err(ApiError::bad_request(
-            "solo un módulo api tiene endpoints que elegir",
+            "only an api module has endpoints to choose",
         ));
     }
     let (commit, files) = read_rules_files(&s, &module).await?;
@@ -942,7 +942,7 @@ pub async fn save_module_endpoints(
     Path(module_id): Path<String>,
     Json(body): Json<ModuleEndpointsIn>,
 ) -> ApiResult<Json<ModuleEndpointsSaved>> {
-    ensure_idle(&s, &module_id, "elegir los endpoints de").await?;
+    ensure_idle(&s, &module_id, "choose the endpoints of").await?;
     let module = s
         .modules
         .clone()
@@ -953,7 +953,7 @@ pub async fn save_module_endpoints(
         .into_inner();
     if module.kind() != mem::ModuleKind::Api {
         return Err(ApiError::bad_request(
-            "solo un módulo api tiene endpoints que elegir",
+            "only an api module has endpoints to choose",
         ));
     }
     let chosen =

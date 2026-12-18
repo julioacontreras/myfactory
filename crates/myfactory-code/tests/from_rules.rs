@@ -265,7 +265,7 @@ async fn service_module_is_written_from_its_rules_in_rust() {
     let e = code.create_plan(plan_request()).await.unwrap_err();
     assert_eq!(e.code(), tonic::Code::FailedPrecondition);
     assert!(
-        e.message().contains("aún no tiene reglas"),
+        e.message().contains("has no rules yet"),
         "{}",
         e.message()
     );
@@ -309,7 +309,7 @@ async fn service_module_is_written_from_its_rules_in_rust() {
     let e = code.create_plan(plan_request()).await.unwrap_err();
     assert_eq!(e.code(), tonic::Code::FailedPrecondition);
     assert!(
-        e.message().contains("no están aprobadas"),
+        e.message().contains("are not approved"),
         "{}",
         e.message()
     );

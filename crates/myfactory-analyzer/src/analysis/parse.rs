@@ -93,7 +93,7 @@ static TAGS: LazyLock<Vec<(Lang, Query)>> = LazyLock::new(|| {
         .iter()
         .map(|&l| {
             let q = Query::new(&l.language(), &l.tags_source())
-                .unwrap_or_else(|e| panic!("consulta de símbolos de {l:?} no válida: {e}"));
+                .unwrap_or_else(|e| panic!("invalid symbol query for {l:?}: {e}"));
             (l, q)
         })
         .collect()

@@ -198,7 +198,7 @@ pub async fn services(ctx: &Ctx, project: &str, commit: &str, own: &str, kind: &
     {
         Ok(r) => r.into_inner().modules,
         Err(s) => {
-            tracing::warn!(error = %s.message(), "no se pudieron leer los módulos del proyecto");
+            tracing::warn!(error = %s.message(), "could not read the project's modules");
             return String::new();
         }
     };
@@ -264,7 +264,7 @@ pub async fn load(
             recursive: false,
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudieron listar {dir}/: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not list {dir}/: {}", s.message()))?
         .into_inner()
         .entries;
     let paths: Vec<String> = entries
@@ -273,7 +273,7 @@ pub async fn load(
         .map(|e| e.path)
         .collect();
     if paths.is_empty() {
-        anyhow::bail!("{dir}/ no tiene reglas en el commit {commit}");
+        anyhow::bail!("{dir}/ has no rules at commit {commit}");
     }
     let read = ctx
         .memory
@@ -285,19 +285,19 @@ pub async fn load(
             paths,
         })
         .await
-        .map_err(|s| anyhow::anyhow!("no se pudieron leer las reglas: {}", s.message()))?
+        .map_err(|s| anyhow::anyhow!("could not read the rules: {}", s.message()))?
         .into_inner();
     let mut files = BTreeMap::new();
     for f in read.files {
         if f.truncated {
-            anyhow::bail!("{} es demasiado grande para leerlo", f.path);
+            anyhow::bail!("{} is too large to read", f.path);
         }
         let name = f.path.rsplit('/').next().unwrap_or_default().to_owned();
         files.insert(name, String::from_utf8_lossy(&f.content).into_owned());
     }
     let (set, issues) = RuleSet::parse(&files);
     if let Some(i) = issues.first() {
-        anyhow::bail!("las reglas no se pueden leer: {i}");
+        anyhow::bail!("the rules cannot be read: {i}");
     }
     Ok((files, set))
 }
@@ -328,7 +328,7 @@ pub async fn write_generated(
     set: &RuleSet,
 ) -> anyhow::Result<(String, usize)> {
     let files = myfactory_codegen_rust::generate(module, set)
-        .map_err(|e| anyhow::anyhow!("no se pudo generar el código desde las reglas: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("could not generate the code from the rules: {e}"))?;
     commit_in_worktree(
         ctx,
         project,
@@ -364,7 +364,7 @@ pub async fn commit_in_worktree(
                 ttl_seconds: 0,
             })
             .await
-            .map_err(|s| anyhow::anyhow!("no se pudo pedir el worktree: {}", s.message()))?
+            .map_err(|s| anyhow::anyhow!("could not request the worktree: {}", s.message()))?
             .into_inner();
         let result = match write(Path::new(&wt.path)) {
             Ok(n) => ctx
@@ -378,7 +378,7 @@ pub async fn commit_in_worktree(
                 })
                 .await
                 .map(|r| (r.into_inner().result, n))
-                .map_err(|s| anyhow::anyhow!("no se pudo integrar ({message}): {}", s.message())),
+                .map_err(|s| anyhow::anyhow!("could not integrate ({message}): {}", s.message())),
             Err(e) => Err(e),
         };
         let _ = ctx
@@ -390,10 +390,10 @@ pub async fn commit_in_worktree(
         match result? {
             (Some(integrate_response::Result::Success(s)), n) => return Ok((s.commit, n)),
             (Some(integrate_response::Result::Conflict(_)), _) => continue,
-            (None, _) => anyhow::bail!("respuesta de integración vacía"),
+            (None, _) => anyhow::bail!("empty integration response"),
         }
     }
-    anyhow::bail!("da conflicto con main dos veces seguidas ({message})")
+    anyhow::bail!("conflicts with main twice in a row ({message})")
 }
 
 /// Escribe los ficheros generados en `root` según su política (los de las
@@ -409,7 +409,7 @@ pub fn write_files(root: &Path, files: &[myfactory_codegen_rust::File]) -> anyho
         };
         std::fs::create_dir_all(full.parent().expect("tiene carpeta"))
             .and_then(|()| std::fs::write(&full, content))
-            .map_err(|e| anyhow::anyhow!("no se pudo escribir {}: {e}", f.path))?;
+            .map_err(|e| anyhow::anyhow!("could not write {}: {e}", f.path))?;
         written += 1;
     }
     Ok(written)

@@ -285,12 +285,12 @@ fn validate_finds_each_problem() {
                 "falta «{needle}» en {issues:#?}"
             )
         };
-    has("public.orders.id: hay dos columnas");
-    has("clave primaria: la columna nope no existe");
-    has("orders_by_date: la columna ghost no existe");
-    has("hay dos índices llamados orders_by_date");
-    has("la tabla public.nowhere no existe");
-    has("tiene 2 columnas y apunta a 1");
+    has("public.orders.id: there are two columns");
+    has("primary key: column nope does not exist");
+    has("orders_by_date: column ghost does not exist");
+    has("there are two indexes named orders_by_date");
+    has("table public.nowhere does not exist");
+    has("has 2 columns and points to 1");
 }
 
 #[test]
@@ -302,7 +302,7 @@ fn dropping_a_table_warns_about_views_and_enum_users_fail() {
     assert!(
         p.issues
             .iter()
-            .any(|i| i.level == Level::Error && i.message.contains("usa el enum public.estado")),
+            .any(|i| i.level == Level::Error && i.message.contains("uses the enum public.estado")),
         "{:?}",
         p.issues
     );

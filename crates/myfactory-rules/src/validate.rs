@@ -24,7 +24,7 @@ use crate::{
 
 /// Comienzo del aviso de una regla que usa términos que no lista en
 /// `terms`; tras él van los términos, separados por `, `.
-pub const UNLISTED_TERMS: &str = "usa y no lista: ";
+pub const UNLISTED_TERMS: &str = "uses but does not list: ";
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -67,7 +67,7 @@ impl fmt::Display for Issue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let sev = match self.severity {
             Severity::Error => "error",
-            Severity::Warning => "aviso",
+            Severity::Warning => "warning",
         };
         if self.path.is_empty() {
             write!(f, "{sev}: {}: {}", self.file, self.message)
@@ -270,7 +270,7 @@ impl<'a> V<'a> {
                 self.err(
                     file,
                     "version",
-                    format!("versión `{ver}` no admitida: se espera `{VERSION}`"),
+                    format!("version `{ver}` not supported: expected `{VERSION}`"),
                 );
             }
         }
@@ -279,14 +279,14 @@ impl<'a> V<'a> {
             .iter()
             .any(|(f, v)| *f != CONFIG && *f != ENDPOINTS && v.is_some());
         if self.set.vocabulary.is_none() && others {
-            self.err(VOCABULARY, "", "falta: las reglas, decisiones, operaciones y pantallas se escriben sobre el vocabulario");
+            self.err(VOCABULARY, "", "missing: rules, decisions, operations and screens are written on top of the vocabulary");
         }
     }
 
     /// Formato de un id.
     fn id_format(&mut self, file: &str, path: &str, id: &str, re: &Regex, what: &str) {
         if !re.is_match(id) {
-            self.err(file, path, format!("id `{id}` no válido: {what}"));
+            self.err(file, path, format!("invalid id `{id}`: {what}"));
         }
         self.forbidden(file, path, id);
     }
@@ -296,7 +296,7 @@ impl<'a> V<'a> {
         let mut seen = BTreeSet::new();
         for (path, id) in items {
             if !seen.insert(id) {
-                self.err(file, &path, format!("id `{id}` repetido"));
+                self.err(file, &path, format!("duplicate id `{id}`"));
             }
         }
     }
@@ -310,21 +310,21 @@ impl<'a> V<'a> {
             .cloned()
             .collect();
         for w in hits {
-            self.err(file, path, format!("contiene `{w}`, un nombre del legacy: describe el dominio, no la implementación"));
+            self.err(file, path, format!("contains `{w}`, a legacy name: describe the domain, not the implementation"));
         }
     }
 
     /// Un texto para personas: no vacío y sin código.
     fn text(&mut self, file: &str, path: &str, s: &str) {
         if s.trim().is_empty() {
-            self.err(file, path, "está vacío");
+            self.err(file, path, "is empty");
             return;
         }
         if let Some(m) = CODE.find(s) {
             self.err(
                 file,
                 path,
-                format!("parece código (`{}`): escríbelo en lenguaje natural; la lógica va en `condition` o en una tabla de decisión", m.as_str()),
+                format!("looks like code (`{}`): write it in natural language; the logic goes in `condition` or in a decision table", m.as_str()),
             );
         }
         self.forbidden(file, path, s);
@@ -345,14 +345,14 @@ impl<'a> V<'a> {
             (Status::Extracted, _) => self.err(
                 file,
                 &format!("{path}.status"),
-                "con confianza media o baja el estado es `needs_review`",
+                "with medium or low confidence the status is `needs_review`",
             ),
         }
         if trace.is_empty() && status != Status::Edited {
             self.err(
                 file,
                 &format!("{path}.trace"),
-                "falta el origen en legacy/ (solo puede faltar si una persona lo editó)",
+                "missing the source in legacy/ (it may only be missing if a person edited it)",
             );
         }
         for (i, t) in trace.iter().enumerate() {
@@ -368,11 +368,11 @@ impl<'a> V<'a> {
                 self.err(
                     file,
                     &p,
-                    format!("`{}` no es un fichero de legacy/<importación>/", t.file),
+                    format!("`{}` is not a file of legacy/<import>/", t.file),
                 );
             }
             if t.line == 0 {
-                self.err(file, &p, "las líneas empiezan en 1");
+                self.err(file, &p, "lines start at 1");
             }
             if let Some(f) = &t.fact
                 && !FACT_ID.is_match(f)
@@ -380,7 +380,7 @@ impl<'a> V<'a> {
                 self.err(
                     file,
                     &p,
-                    format!("id de hecho `{f}` no válido (`branch:412`)"),
+                    format!("invalid fact id `{f}` (`branch:412`)"),
                 );
             }
         }
@@ -391,30 +391,30 @@ impl<'a> V<'a> {
 
     fn resolve(&self, path: &[String]) -> Result<Resolved<'a>, String> {
         let Some(voc) = &self.set.vocabulary else {
-            return Err("no hay vocabulario".into());
+            return Err("there is no vocabulary".into());
         };
         let find = |id: &str| voc.terms.iter().find(|t| t.id == id);
         let Some(mut term) = find(&path[0]) else {
-            return Err(format!("`{}` no es un término del vocabulario", path[0]));
+            return Err(format!("`{}` is not a vocabulary term", path[0]));
         };
         let mut cur = Resolved::Term;
         for (i, seg) in path.iter().enumerate().skip(1) {
             if let Resolved::Attr(a) = cur {
                 let prefix = path[..i].join(".");
                 if a.value_type != ValueType::Ref {
-                    return Err(format!("`{prefix}` es un valor, no tiene atributos"));
+                    return Err(format!("`{prefix}` is a value, it has no attributes"));
                 }
                 term = a
                     .reference
                     .as_deref()
                     .and_then(find)
-                    .ok_or_else(|| format!("`{prefix}` apunta a un término que no existe"))?;
+                    .ok_or_else(|| format!("`{prefix}` points to a term that does not exist"))?;
             }
             let attr = term
                 .attributes
                 .iter()
                 .find(|a| a.id == *seg)
-                .ok_or_else(|| format!("`{}` no tiene el atributo `{seg}`", term.id))?;
+                .ok_or_else(|| format!("`{}` has no attribute `{seg}`", term.id))?;
             cur = Resolved::Attr(attr);
         }
         Ok(cur)
@@ -423,7 +423,7 @@ impl<'a> V<'a> {
     fn resolve_str(&self, path: &str) -> Result<Resolved<'a>, String> {
         let parts: Vec<String> = path.split('.').map(str::to_owned).collect();
         if parts.iter().any(String::is_empty) {
-            return Err(format!("`{path}` no es una ruta del vocabulario"));
+            return Err(format!("`{path}` is not a vocabulary path"));
         }
         self.resolve(&parts)
     }
@@ -433,7 +433,7 @@ impl<'a> V<'a> {
         let e = match feel::parse_expr(src) {
             Ok(e) => e,
             Err(e) => {
-                self.err(file, path, format!("expresión no válida: {e}"));
+                self.err(file, path, format!("invalid expression: {e}"));
                 return None;
             }
         };
@@ -460,37 +460,37 @@ impl<'a> V<'a> {
         match a.value_type {
             ValueType::Enum => {
                 if a.values.is_empty() {
-                    self.err(file, path, "un enum necesita `values`");
+                    self.err(file, path, "an enum needs `values`");
                 }
                 let mut seen = BTreeSet::new();
                 for v in &a.values {
                     if !SNAKE.is_match(v) {
-                        self.err(file, path, format!("valor `{v}` no válido: snake_case"));
+                        self.err(file, path, format!("invalid value `{v}`: snake_case"));
                     }
                     if !seen.insert(v) {
-                        self.err(file, path, format!("valor `{v}` repetido"));
+                        self.err(file, path, format!("duplicate value `{v}`"));
                     }
                 }
             }
-            _ if !a.values.is_empty() => self.err(file, path, "`values` solo va con `type: enum`"),
+            _ if !a.values.is_empty() => self.err(file, path, "`values` only goes with `type: enum`"),
             _ => {}
         }
         match (a.value_type, &a.reference) {
             (ValueType::Ref, None) => self.err(
                 file,
                 path,
-                "un `ref` necesita el término al que apunta (`ref`)",
+                "a `ref` needs the term it points to (`ref`)",
             ),
             (ValueType::Ref, Some(r)) => {
                 if self.set.term(r).is_none() {
                     self.err(
                         file,
                         path,
-                        format!("`ref: {r}` no es un término del vocabulario"),
+                        format!("`ref: {r}` is not a vocabulary term"),
                     );
                 }
             }
-            (_, Some(_)) => self.err(file, path, "`ref` solo va con `type: ref`"),
+            (_, Some(_)) => self.err(file, path, "`ref` only goes with `type: ref`"),
             (_, None) => {}
         }
     }
@@ -498,7 +498,7 @@ impl<'a> V<'a> {
     fn vocabulary(&mut self, voc: &'a Vocabulary) {
         let f = VOCABULARY;
         if voc.terms.is_empty() {
-            self.err(f, "terms", "el vocabulario no tiene términos");
+            self.err(f, "terms", "the vocabulary has no terms");
         }
         self.unique(
             f,
@@ -526,10 +526,10 @@ impl<'a> V<'a> {
                 if let Some(c) = &a.column {
                     let ap = format!("{p}.attributes[{j}].column");
                     if t.table.is_none() {
-                        self.err(f, &ap, "`column` va con la `table` de su término");
+                        self.err(f, &ap, "`column` goes with its term's `table`");
                     }
                     if !SQL_NAME.is_match(c) {
-                        self.err(f, &ap, format!("`{c}` no es un nombre de columna"));
+                        self.err(f, &ap, format!("`{c}` is not a column name"));
                     }
                 }
             }
@@ -540,7 +540,7 @@ impl<'a> V<'a> {
                     f,
                     &format!("{p}.table"),
                     format!(
-                        "`{table}` no es una tabla: se espera `esquema.tabla` (`public.orders`)"
+                        "`{table}` is not a table: expected `schema.table` (`public.orders`)"
                     ),
                 );
             }
@@ -555,7 +555,7 @@ impl<'a> V<'a> {
                 self.err(
                     f,
                     &format!("terms[{i}].table"),
-                    format!("la tabla `{table}` ya es del término `{other}`"),
+                    format!("table `{table}` already belongs to term `{other}`"),
                 );
             }
         }
@@ -581,7 +581,7 @@ impl<'a> V<'a> {
                 &format!("{p}.id"),
                 &r.id,
                 &RULE_ID,
-                "`R-` y al menos tres cifras",
+                "`R-` and at least three digits",
             );
             self.text(f, &format!("{p}.statement"), &r.statement);
             self.provenance(f, &p, &r.trace, r.confidence, r.status);
@@ -598,21 +598,21 @@ impl<'a> V<'a> {
                         self.err(
                             f,
                             &p,
-                            "una derivación necesita `target` (qué se calcula) y `value` (cómo)",
+                            "a derivation needs `target` (what is computed) and `value` (how)",
                         );
                     }
                 }
                 RuleKind::Obligation | RuleKind::Prohibition | RuleKind::Permission => {
                     if r.condition.is_none() {
-                        self.err(f, &p, "esta regla necesita `condition`");
+                        self.err(f, &p, "this rule needs `condition`");
                     }
                     if r.target.is_some() || r.value.is_some() {
-                        self.err(f, &p, "`target` y `value` solo van en una derivación");
+                        self.err(f, &p, "`target` and `value` only go in a derivation");
                     }
                 }
                 RuleKind::Definition => {
                     if r.target.is_some() || r.value.is_some() {
-                        self.err(f, &p, "`target` y `value` solo van en una derivación");
+                        self.err(f, &p, "`target` and `value` only go in a derivation");
                     }
                 }
             }
@@ -630,7 +630,7 @@ impl<'a> V<'a> {
                     Ok(Resolved::Term) => self.err(
                         f,
                         &format!("{p}.target"),
-                        format!("`{t}` es un término: se calcula un atributo (`{t}.<atributo>`)"),
+                        format!("`{t}` is a term: an attribute is computed (`{t}.<attribute>`)"),
                     ),
                     Err(m) => self.err(f, &format!("{p}.target"), m),
                 }
@@ -677,7 +677,7 @@ impl<'a> V<'a> {
                 &format!("{p}.id"),
                 &d.id,
                 &DECISION_ID,
-                "`D-` y al menos tres cifras",
+                "`D-` and at least three digits",
             );
             self.text(f, &format!("{p}.name"), &d.name);
             if let Some(desc) = &d.description {
@@ -693,18 +693,18 @@ impl<'a> V<'a> {
             self.err(
                 f,
                 &format!("{p}.inputs"),
-                "una tabla de decisión necesita al menos una entrada",
+                "a decision table needs at least one input",
             );
         }
         if d.outputs.is_empty() {
             self.err(
                 f,
                 &format!("{p}.outputs"),
-                "una tabla de decisión necesita al menos una salida",
+                "a decision table needs at least one output",
             );
         }
         if d.rows.is_empty() {
-            self.err(f, &format!("{p}.rows"), "la tabla no tiene filas");
+            self.err(f, &format!("{p}.rows"), "the table has no rows");
         }
         let columns = d
             .inputs
@@ -727,7 +727,7 @@ impl<'a> V<'a> {
                 self.err(
                     f,
                     &ip,
-                    "una entrada no es `enum`: usa `string` y los valores en las celdas",
+                    "an input is not an `enum`: use `string` and the values in the cells",
                 );
             }
         }
@@ -739,12 +739,12 @@ impl<'a> V<'a> {
             }
             match out.value_type {
                 ValueType::Enum if out.values.is_empty() => {
-                    self.err(f, &op, "un enum necesita `values`")
+                    self.err(f, &op, "an enum needs `values`")
                 }
                 ValueType::Enum => {}
-                ValueType::Ref => self.err(f, &op, "una salida no puede ser `ref`"),
+                ValueType::Ref => self.err(f, &op, "an output cannot be `ref`"),
                 _ if !out.values.is_empty() => {
-                    self.err(f, &op, "`values` solo va con `type: enum`")
+                    self.err(f, &op, "`values` only goes with `type: enum`")
                 }
                 _ => {}
             }
@@ -763,7 +763,7 @@ impl<'a> V<'a> {
                     f,
                     &rp,
                     format!(
-                        "tiene {} celdas de entrada y la tabla {} entradas",
+                        "has {} input cells and the table {} inputs",
                         row.inputs.len(),
                         d.inputs.len()
                     ),
@@ -776,7 +776,7 @@ impl<'a> V<'a> {
                     f,
                     &rp,
                     format!(
-                        "tiene {} celdas de salida y la tabla {} salidas",
+                        "has {} output cells and the table {} outputs",
                         row.outputs.len(),
                         d.outputs.len()
                     ),
@@ -796,7 +796,7 @@ impl<'a> V<'a> {
                                 f,
                                 &cp,
                                 format!(
-                                    "el valor {bad:?} no es del tipo de la entrada `{}`",
+                                    "value {bad:?} is not of the type of input `{}`",
                                     d.inputs[c].id
                                 ),
                             );
@@ -805,7 +805,7 @@ impl<'a> V<'a> {
                         cells.push(t);
                     }
                     Err(e) => {
-                        self.err(f, &cp, format!("celda no válida: {e}"));
+                        self.err(f, &cp, format!("invalid cell: {e}"));
                         ok = false;
                     }
                 }
@@ -820,7 +820,7 @@ impl<'a> V<'a> {
                         self.err(
                             f,
                             &cp,
-                            format!("el valor {v:?} no es del tipo de la salida `{}`", out.id),
+                            format!("value {v:?} is not of the type of output `{}`", out.id),
                         );
                     } else if out.value_type == ValueType::Enum
                         && let table::Value::Str(s) = &v
@@ -829,7 +829,7 @@ impl<'a> V<'a> {
                         self.err(
                             f,
                             &cp,
-                            format!("`{s}` no está en los valores de `{}`", out.id),
+                            format!("`{s}` is not among the values of `{}`", out.id),
                         );
                     }
                 }
@@ -850,12 +850,12 @@ impl<'a> V<'a> {
                         HitPolicy::Unique => self.err(
                             f,
                             &format!("{p}.rows[{b}]"),
-                            format!("se solapa con la fila {a} y la tabla es `unique`: hay entradas en las que encajan las dos"),
+                            format!("overlaps with row {a} and the table is `unique`: there are inputs that match both"),
                         ),
                         _ if oa != ob => self.err(
                             f,
                             &format!("{p}.rows[{b}]"),
-                            format!("se solapa con la fila {a} con otras salidas, y la tabla es `any`"),
+                            format!("overlaps with row {a} with different outputs, and the table is `any`"),
                         ),
                         _ => {}
                     }
@@ -896,7 +896,7 @@ impl<'a> V<'a> {
                         self.err(
                             f,
                             &format!("{p}.{name}[{j}].column"),
-                            "`column` solo va en el vocabulario",
+                            "`column` only goes in the vocabulary",
                         );
                     }
                 }
@@ -909,9 +909,9 @@ impl<'a> V<'a> {
                     f,
                     &format!("{p}.output"),
                     format!(
-                        "`{}` es un texto opaco: el .proto no dice qué lleva y cada \
-                         módulo que llame lo interpretará a su manera. Declara los \
-                         campos de la salida (o un `ref` a un término)",
+                        "`{}` is an opaque text: the .proto does not say what it carries and each \
+                         calling module will interpret it its own way. Declare the \
+                         output fields (or a `ref` to a term)",
                         only.id
                     ),
                 );
@@ -920,7 +920,7 @@ impl<'a> V<'a> {
                 self.err(
                     f,
                     &format!("{p}.output"),
-                    "un evento no devuelve nada: sus datos van en `input`",
+                    "an event returns nothing: its data goes in `input`",
                 );
             }
             self.unique(
@@ -946,12 +946,12 @@ impl<'a> V<'a> {
                     self.err(
                         f,
                         &format!("{ep}.status"),
-                        format!("{st} no es un código de error de negocio (400-499)"),
+                        format!("{st} is not a business error code (400-499)"),
                     );
                 }
                 for r in &e.rules {
                     if self.set.rule(r).is_none() {
-                        self.err(f, &ep, format!("la regla `{r}` no existe"));
+                        self.err(f, &ep, format!("rule `{r}` does not exist"));
                     }
                 }
             }
@@ -960,7 +960,7 @@ impl<'a> V<'a> {
                     self.err(
                         f,
                         &format!("{p}.rules"),
-                        format!("la regla `{r}` no existe"),
+                        format!("rule `{r}` does not exist"),
                     );
                 }
             }
@@ -969,7 +969,7 @@ impl<'a> V<'a> {
                     self.err(
                         f,
                         &format!("{p}.decisions"),
-                        format!("la decisión `{d}` no existe"),
+                        format!("decision `{d}` does not exist"),
                     );
                 }
             }
@@ -979,7 +979,7 @@ impl<'a> V<'a> {
                         self.err(
                             f,
                             &format!("{p}.{name}"),
-                            format!("`{t}` no es un término del vocabulario"),
+                            format!("`{t}` is not a vocabulary term"),
                         );
                     }
                 }
@@ -988,7 +988,7 @@ impl<'a> V<'a> {
                 self.err(
                     f,
                     &format!("{p}.writes"),
-                    "una consulta (`query`) no escribe: es un `command`",
+                    "a `query` does not write: it is a `command`",
                 );
             }
             self.http(&p, o);
@@ -1017,7 +1017,7 @@ impl<'a> V<'a> {
                 self.err(
                     f,
                     &format!("{p}.module"),
-                    "una dependencia de un módulo dice cuál",
+                    "a module dependency says which one",
                 );
             }
             for u in &d.used_by {
@@ -1025,7 +1025,7 @@ impl<'a> V<'a> {
                     self.warn(
                         f,
                         &format!("{p}.used_by"),
-                        format!("la operación `{u}` no existe"),
+                        format!("operation `{u}` does not exist"),
                     );
                 }
             }
@@ -1042,11 +1042,11 @@ impl<'a> V<'a> {
             self.err(
                 f,
                 &at,
-                "solo una operación pública (de un módulo api) tiene ruta HTTP",
+                "only a public operation (of an api module) has an HTTP route",
             );
         }
         if o.kind == OperationKind::Event {
-            self.err(f, &at, "un evento no tiene ruta HTTP");
+            self.err(f, &at, "an event has no HTTP route");
         }
         if !h.path.starts_with('/') || h.path.contains("//") || h.path.contains(char::is_whitespace)
         {
@@ -1054,7 +1054,7 @@ impl<'a> V<'a> {
                 f,
                 &format!("{at}.path"),
                 format!(
-                    "ruta no válida: `{}` (empieza por / y sin espacios)",
+                    "invalid route: `{}` (starts with / and has no spaces)",
                     h.path
                 ),
             );
@@ -1066,13 +1066,13 @@ impl<'a> V<'a> {
                 None => self.err(
                     f,
                     &format!("{at}.path"),
-                    format!("`{{{name}}}` no es un campo de `input`"),
+                    format!("`{{{name}}}` is not an `input` field"),
                 ),
                 Some(a) if a.many || a.value_type == ValueType::Ref => self.err(
                     f,
                     &format!("{at}.path"),
                     format!(
-                        "`{{{name}}}` va en la ruta: tiene que ser un valor, no una lista ni un ref"
+                        "`{{{name}}}` goes in the route: it must be a value, not a list or a ref"
                     ),
                 ),
                 _ => {}
@@ -1085,10 +1085,10 @@ impl<'a> V<'a> {
                         f,
                         &at,
                         format!(
-                            "{} no lleva cuerpo: `{}` ({}) no cabe en la ruta ni en la query; usa POST, PUT o PATCH",
+                            "{} has no body: `{}` ({}) fits neither in the route nor in the query; use POST, PUT or PATCH",
                             h.method.as_str(),
                             a.id,
-                            if a.many { "una lista" } else { "un ref" }
+                            if a.many { "a list" } else { "a ref" }
                         ),
                     );
                 }
@@ -1105,7 +1105,7 @@ impl<'a> V<'a> {
             return;
         }
         if o.kind == OperationKind::Event {
-            self.err(f, &format!("{p}.flow"), "un evento no tiene flujo");
+            self.err(f, &format!("{p}.flow"), "an event has no flow");
             return;
         }
         let errors: BTreeSet<&str> = o.errors.iter().map(|e| e.id.as_str()).collect();
@@ -1120,7 +1120,7 @@ impl<'a> V<'a> {
                     v.err(
                         f,
                         &sp,
-                        format!("el error `{e}` no está en `errors` de la operación"),
+                        format!("error `{e}` is not in the operation's `errors`"),
                     );
                 }
             };
@@ -1129,7 +1129,7 @@ impl<'a> V<'a> {
                     v.err(
                         f,
                         &format!("{sp}.{at}"),
-                        format!("expresión no válida: {e}"),
+                        format!("invalid expression: {e}"),
                     );
                 }
             };
@@ -1138,7 +1138,7 @@ impl<'a> V<'a> {
                     v.err(
                         f,
                         &sp,
-                        format!("la variable `{name}` no existe en este punto del flujo"),
+                        format!("variable `{name}` does not exist at this point of the flow"),
                     );
                 }
             };
@@ -1150,13 +1150,13 @@ impl<'a> V<'a> {
                     v.err(
                         f,
                         &format!("{sp}.as"),
-                        format!("`{name}` no vale como variable: snake_case y no `input`"),
+                        format!("`{name}` is not a valid variable: snake_case and not `input`"),
                     );
                 } else if vars.contains_key(name) {
                     v.err(
                         f,
                         &format!("{sp}.as"),
-                        format!("la variable `{name}` ya existe"),
+                        format!("variable `{name}` already exists"),
                     );
                 } else {
                     vars.insert(name.to_owned(), term.map(str::to_owned));
@@ -1168,7 +1168,7 @@ impl<'a> V<'a> {
                     v.err(
                         f,
                         &format!("{sp}.term"),
-                        format!("`{t}` no es un término del vocabulario"),
+                        format!("`{t}` is not a vocabulary term"),
                     );
                 }
                 ok
@@ -1191,14 +1191,14 @@ impl<'a> V<'a> {
                                 self.err(
                                     f,
                                     &format!("{sp}.where"),
-                                    format!("`{t}` no tiene el atributo `{attr}`"),
+                                    format!("`{t}` has no attribute `{attr}`"),
                                 );
                             }
                             expr(self, &format!("where.{attr}"), x);
                         }
                     }
                     if key.is_some() && !filter.is_empty() {
-                        self.err(f, &sp, "`key` o `where`, no los dos");
+                        self.err(f, &sp, "`key` or `where`, not both");
                     }
                     if let Some(k) = key {
                         expr(self, "key", k);
@@ -1223,7 +1223,7 @@ impl<'a> V<'a> {
                                 self.err(
                                     f,
                                     &format!("{sp}.where"),
-                                    format!("`{t}` no tiene el atributo `{attr}`"),
+                                    format!("`{t}` has no attribute `{attr}`"),
                                 );
                             }
                             expr(self, &format!("where.{attr}"), x);
@@ -1246,7 +1246,7 @@ impl<'a> V<'a> {
                                 self.err(
                                     f,
                                     &format!("{sp}.values"),
-                                    format!("`{t}` no tiene el atributo `{attr}`"),
+                                    format!("`{t}` has no attribute `{attr}`"),
                                 );
                             }
                             expr(self, &format!("values.{attr}"), x);
@@ -1260,7 +1260,7 @@ impl<'a> V<'a> {
                     error: e,
                 } => {
                     if self.set.rule(rule).is_none() {
-                        self.err(f, &sp, format!("la regla `{rule}` no existe"));
+                        self.err(f, &sp, format!("rule `{rule}` does not exist"));
                     }
                     for v in with.values() {
                         need_var(self, &vars, v);
@@ -1273,9 +1273,9 @@ impl<'a> V<'a> {
                 }
                 FlowStep::Derive { rule, with } => {
                     match self.set.rule(rule) {
-                        None => self.err(f, &sp, format!("la regla `{rule}` no existe")),
+                        None => self.err(f, &sp, format!("rule `{rule}` does not exist")),
                         Some(r) if r.kind != RuleKind::Derivation => {
-                            self.err(f, &sp, format!("`{rule}` no es una derivación"))
+                            self.err(f, &sp, format!("`{rule}` is not a derivation"))
                         }
                         _ => {}
                     }
@@ -1290,7 +1290,7 @@ impl<'a> V<'a> {
                     error: e,
                 } => {
                     if self.set.decision(decision).is_none() {
-                        self.err(f, &sp, format!("la decisión `{decision}` no existe"));
+                        self.err(f, &sp, format!("decision `{decision}` does not exist"));
                     }
                     for v in with.values() {
                         need_var(self, &vars, v);
@@ -1313,14 +1313,14 @@ impl<'a> V<'a> {
                                 self.err(
                                     f,
                                     &format!("{sp}.target"),
-                                    format!("`{t}` no tiene el atributo `{attr}`"),
+                                    format!("`{t}` has no attribute `{attr}`"),
                                 );
                             }
                         }
                         _ => self.err(
                             f,
                             &format!("{sp}.target"),
-                            "se escribe `variable.atributo` (un nivel)",
+                            "written as `variable.attribute` (one level)",
                         ),
                     }
                     if let (FlowStep::Append { .. }, Some((v, attr))) =
@@ -1334,7 +1334,7 @@ impl<'a> V<'a> {
                         self.err(
                             f,
                             &format!("{sp}.target"),
-                            format!("`{t}.{attr}` no es una lista: usa `set`"),
+                            format!("`{t}.{attr}` is not a list: use `set`"),
                         );
                     }
                     expr(self, "value", value);
@@ -1349,7 +1349,7 @@ impl<'a> V<'a> {
                             .term(t)
                             .is_some_and(|tt| tt.attributes.iter().any(|a| a.id == "id"))
                     {
-                        self.err(f, &sp, format!("`{t}` no tiene atributo `id`: falta `key`"));
+                        self.err(f, &sp, format!("`{t}` has no `id` attribute: `key` is missing"));
                     }
                 }
                 FlowStep::Call {
@@ -1363,7 +1363,7 @@ impl<'a> V<'a> {
                         self.err(
                             f,
                             &format!("{sp}.name"),
-                            format!("`{name}`: snake_case y sin repetir"),
+                            format!("`{name}`: snake_case and not repeated"),
                         );
                     }
                     self.text(f, &format!("{sp}.description"), description);
@@ -1378,21 +1378,21 @@ impl<'a> V<'a> {
                         None if !outputs.is_empty() => self.err(
                             f,
                             &format!("{sp}.as"),
-                            "con `outputs` hace falta `as`: la variable donde quedan",
+                            "with `outputs`, `as` is required: the variable that holds them",
                         ),
                         None => {}
                     }
                 }
                 FlowStep::Return { values } => {
                     if i != last {
-                        self.err(f, &sp, "`return` es el último paso");
+                        self.err(f, &sp, "`return` is the last step");
                     }
                     for (field, x) in values {
                         if !o.output.iter().any(|a| a.id == *field) {
                             self.err(
                                 f,
                                 &format!("{sp}.values"),
-                                format!("`{field}` no está en `output`"),
+                                format!("`{field}` is not in `output`"),
                             );
                         }
                         expr(self, &format!("values.{field}"), x);
@@ -1401,7 +1401,7 @@ impl<'a> V<'a> {
             }
         }
         if !matches!(o.flow.last(), Some(FlowStep::Return { .. })) {
-            self.err(f, &format!("{p}.flow"), "el flujo termina con `return`");
+            self.err(f, &format!("{p}.flow"), "the flow ends with `return`");
         }
     }
 
@@ -1419,17 +1419,17 @@ impl<'a> V<'a> {
                 self.err(
                     CONFIG,
                     &p,
-                    "id vacío: lo que no tiene nombre va en `unresolved`",
+                    "empty id: what has no name goes in `unresolved`",
                 );
             }
             if v.source == ConfigSource::File && v.file.as_deref().unwrap_or("").is_empty() {
-                self.err(CONFIG, &p, "`source: file` necesita `file`");
+                self.err(CONFIG, &p, "`source: file` needs `file`");
             }
             if v.secret && v.default.is_some() {
-                self.err(CONFIG, &p, "un secreto no lleva valor por defecto");
+                self.err(CONFIG, &p, "a secret has no default value");
             }
             if !seen.insert((v.source, v.file.clone(), v.id.clone())) {
-                self.err(CONFIG, &p, format!("`{}` está repetido", v.id));
+                self.err(CONFIG, &p, format!("`{}` is duplicated", v.id));
             }
         }
     }
@@ -1460,7 +1460,7 @@ impl<'a> V<'a> {
                     f,
                     &p,
                     format!(
-                        "la operación `{}` no existe en operations.json",
+                        "operation `{}` does not exist in operations.json",
                         x.operation
                     ),
                 ),
@@ -1468,7 +1468,7 @@ impl<'a> V<'a> {
                     f,
                     &p,
                     format!(
-                        "`{}` no es un endpoint (es interna o un evento): siempre se genera",
+                        "`{}` is not an endpoint (it is internal or an event): it is always generated",
                         x.operation
                     ),
                 ),
@@ -1500,7 +1500,7 @@ impl<'a> V<'a> {
                 self.err(
                     f,
                     &format!("{p}.steps"),
-                    "un escenario tiene al menos un paso",
+                    "a scenario has at least one step",
                 );
             }
             // `uniq` siempre está; lo demás, si lo capturó un paso anterior.
@@ -1513,7 +1513,7 @@ impl<'a> V<'a> {
                 }
                 match (&st.call, &st.sql) {
                     (Some(_), Some(_)) | (None, None) => {
-                        self.err(f, &sp, "cada paso es o `call` o `sql`");
+                        self.err(f, &sp, "each step is either `call` or `sql`");
                     }
                     (Some(call), None) => {
                         texts.push(call.clone());
@@ -1522,7 +1522,7 @@ impl<'a> V<'a> {
                                 self.err(
                                     f,
                                     &format!("{sp}.call"),
-                                    format!("la operación `{call}` no está en operations.json"),
+                                    format!("operation `{call}` is not in operations.json"),
                                 );
                             }
                         } else if !SCENARIO_CALL.is_match(call) {
@@ -1530,7 +1530,7 @@ impl<'a> V<'a> {
                                 f,
                                 &format!("{sp}.call"),
                                 format!(
-                                    "`{call}`: se espera `MÉTODO /ruta` o el id de una operación"
+                                    "`{call}`: expected `METHOD /route` or an operation id"
                                 ),
                             );
                         }
@@ -1538,16 +1538,16 @@ impl<'a> V<'a> {
                     (None, Some(sql)) => {
                         texts.extend(sql.args.iter().cloned());
                         if sql.module.trim().is_empty() {
-                            self.err(f, &format!("{sp}.sql.module"), "falta el módulo");
+                            self.err(f, &format!("{sp}.sql.module"), "module is missing");
                         }
                         if sql.query.trim().is_empty() {
-                            self.err(f, &format!("{sp}.sql.query"), "falta la sentencia");
+                            self.err(f, &format!("{sp}.sql.query"), "statement is missing");
                         }
                         if st.expect.is_some() || st.body.is_some() || !st.headers.is_empty() {
                             self.err(
                                 f,
                                 &sp,
-                                "un paso `sql` no lleva `expect`, `body` ni `headers`",
+                                "a `sql` step has no `expect`, `body` or `headers`",
                             );
                         }
                     }
@@ -1558,7 +1558,7 @@ impl<'a> V<'a> {
                             self.err(
                                 f,
                                 &sp,
-                                format!("`{{{{{}}}}}` no lo captura ningún paso anterior", &c[1]),
+                                format!("`{{{{{}}}}}` is not captured by any previous step", &c[1]),
                             );
                         }
                     }
@@ -1568,14 +1568,14 @@ impl<'a> V<'a> {
                         self.err(
                             f,
                             &format!("{sp}.capture.{name}"),
-                            "el nombre de una captura va en snake_case",
+                            "a capture name is in snake_case",
                         );
                     }
                     if !path.starts_with('$') {
                         self.err(
                             f,
                             &format!("{sp}.capture.{name}"),
-                            format!("`{path}`: la ruta empieza por `$` (`$.session.access_token`)"),
+                            format!("`{path}`: the path starts with `$` (`$.session.access_token`)"),
                         );
                     }
                     known.insert(name.clone());
@@ -1633,7 +1633,7 @@ impl<'a> V<'a> {
                         self.err(
                             f,
                             &format!("{fp}.rules"),
-                            format!("la regla `{r}` no existe"),
+                            format!("rule `{r}` does not exist"),
                         );
                     }
                 }
@@ -1649,7 +1649,7 @@ impl<'a> V<'a> {
                     self.err(
                         f,
                         &format!("{ap}.operation"),
-                        format!("la operación `{op}` no existe; si es de otro módulo, escribe `<módulo>/{op}`"),
+                        format!("operation `{op}` does not exist; if it belongs to another module, write `<module>/{op}`"),
                     );
                 }
                 if let Some(to) = &a.navigates_to
@@ -1658,7 +1658,7 @@ impl<'a> V<'a> {
                     self.err(
                         f,
                         &format!("{ap}.navigates_to"),
-                        format!("la pantalla `{to}` no existe"),
+                        format!("screen `{to}` does not exist"),
                     );
                 }
             }
@@ -1704,12 +1704,12 @@ impl<'a> V<'a> {
                     None if has_ops => self.err(
                         file,
                         &format!("{path}.applies_to"),
-                        format!("la operación `{op}` no existe"),
+                        format!("operation `{op}` does not exist"),
                     ),
                     None => self.err(
                         file,
                         &format!("{path}.applies_to"),
-                        format!("aplica a `{op}`, pero no hay operations.json"),
+                        format!("applies to `{op}`, but there is no operations.json"),
                     ),
                     Some(o) => {
                         let listed = if is_rule { &o.rules } else { &o.decisions };
@@ -1718,7 +1718,7 @@ impl<'a> V<'a> {
                                 file,
                                 &format!("{path}.applies_to"),
                                 format!(
-                                    "aplica a `{op}`, pero `{op}` no la lista en `{}`",
+                                    "applies to `{op}`, but `{op}` does not list it in `{}`",
                                     if is_rule { "rules" } else { "decisions" }
                                 ),
                             );
@@ -1730,7 +1730,7 @@ impl<'a> V<'a> {
                 self.warn(
                     file,
                     &path,
-                    format!("`{id}` no se aplica en ninguna operación"),
+                    format!("`{id}` is not applied in any operation"),
                 );
             }
         }
@@ -1750,7 +1750,7 @@ impl<'a> V<'a> {
                 {
                     missing.push((
                         format!("operations[{i}].rules"),
-                        format!("`{r}` no lista `{}` en `applies_to`", o.id),
+                        format!("`{r}` does not list `{}` in `applies_to`", o.id),
                     ));
                 }
             }
@@ -1760,7 +1760,7 @@ impl<'a> V<'a> {
                 {
                     missing.push((
                         format!("operations[{i}].decisions"),
-                        format!("`{d}` no lista `{}` en `applies_to`", o.id),
+                        format!("`{d}` does not list `{}` in `applies_to`", o.id),
                     ));
                 }
             }

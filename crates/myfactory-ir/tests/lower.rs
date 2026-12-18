@@ -204,7 +204,7 @@ fn type_errors_are_reported_with_their_path() {
     });
     assert!(
         e.iter().any(
-            |m| m.starts_with("rules[1].condition") && m.contains("compara decimal con string")
+            |m| m.starts_with("rules[1].condition") && m.contains("compares decimal with string")
         ),
         "{e:?}"
     );
@@ -213,7 +213,7 @@ fn type_errors_are_reported_with_their_path() {
     });
     assert!(
         e.iter()
-            .any(|m| m.contains("sum() necesita una lista de números")),
+            .any(|m| m.contains("sum() needs a list of numbers")),
         "{e:?}"
     );
     let e = err("rules.json", |v| {
@@ -221,14 +221,14 @@ fn type_errors_are_reported_with_their_path() {
     });
     assert!(
         e.iter()
-            .any(|m| m.contains("`shipped` no es un valor de OrderStatus")),
+            .any(|m| m.contains("`shipped` is not a value of OrderStatus")),
         "{e:?}"
     );
     let e = err("rules.json", |v| {
         v["rules"][1]["condition"] = "order.total + 1".into()
     });
     assert!(
-        e.iter().any(|m| m.contains("una condición es booleana")),
+        e.iter().any(|m| m.contains("a condition is boolean")),
         "{e:?}"
     );
     let e = err("rules.json", |v| {
@@ -236,7 +236,7 @@ fn type_errors_are_reported_with_their_path() {
     });
     assert!(
         e.iter().any(|m| m.starts_with("rules[0].value")
-            && m.contains("calcula string para un atributo decimal")),
+            && m.contains("computes string for an attribute of type decimal")),
         "{e:?}"
     );
     let e = err("decisions.json", |v| {
@@ -273,7 +273,7 @@ fn durations_follow_feel() {
     })
     .unwrap_err();
     assert!(
-        e[0].message.contains("operación entre datetime y integer"),
+        e[0].message.contains("operation between datetime and integer"),
         "{e:?}"
     );
 }
@@ -286,7 +286,7 @@ fn in_needs_a_list_attribute() {
     .unwrap_err();
     assert!(
         e[0].message
-            .contains("`order.customer.email` no es una lista")
+            .contains("`order.customer.email` is not a list")
             && e[0].message.contains("many: true"),
         "{e:?}"
     );
@@ -356,10 +356,10 @@ fn flow_issue(edit: impl FnOnce(&mut Value)) -> String {
 fn flow_type_errors() {
     // Una variable que no existe.
     let e = flow_issue(|f| f[7]["value"] = "customer.tier".into());
-    assert!(e.contains("`customer` no es una variable del flujo"), "{e}");
+    assert!(e.contains("`customer` is not a flow variable"), "{e}");
     // Un valor de otro tipo.
     let e = flow_issue(|f| f[7]["value"] = "order.total".into());
-    assert!(e.contains("`order.status` es"), "{e}");
+    assert!(e.contains("`order.status` is"), "{e}");
     // Un valor que no está en el enum.
     let e = flow_issue(|f| f[7]["value"] = "\"shipped\"".into());
     assert!(e.contains("`order.status`"), "{e}");
@@ -367,10 +367,10 @@ fn flow_type_errors() {
     let e = flow_issue(|f| {
         f.as_array_mut().unwrap().remove(1);
     });
-    assert!(e.contains("usa `settings` y no hay una variable"), "{e}");
+    assert!(e.contains("uses `settings` and there is no variable"), "{e}");
     // Una clave que no es texto.
     let e = flow_issue(|f| f[0]["key"] = "1".into());
-    assert!(e.contains("una clave es texto"), "{e}");
+    assert!(e.contains("a key is text"), "{e}");
 }
 
 /// La vista para personas: tipos con nombre, reglas como expresiones,
@@ -403,7 +403,7 @@ fn readable_view() {
         .find(|r| r["id"] == "R-002")
         .unwrap();
     assert_eq!(r002["expr"], "order.total < settings.min_order_amount");
-    assert_eq!(r002["type"], "booleano");
+    assert_eq!(r002["type"], "boolean");
 
     let confirm = v["operations"]
         .as_array()
@@ -419,10 +419,10 @@ fn readable_view() {
         .collect();
     assert_eq!(
         steps[0],
-        "order ← cargar order por clave input.order_id (si no: OrderNotFound)"
+        "order ← load order by key input.order_id (otherwise: OrderNotFound)"
     );
-    assert!(steps.iter().any(|s| s.starts_with("comprobar r_002(")));
-    assert_eq!(*steps.last().unwrap(), "responder {order: order}");
+    assert!(steps.iter().any(|s| s.starts_with("check r_002(")));
+    assert_eq!(*steps.last().unwrap(), "respond {order: order}");
     assert_eq!(confirm["generated"], true);
     assert!(v["tests"].as_u64().unwrap() > 0);
 }

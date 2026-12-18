@@ -22,12 +22,12 @@ pub struct Shipper {
 
 fn uuid(value: &str, field: &str) -> Result<Uuid, Status> {
     Uuid::parse_str(value)
-        .map_err(|_| Status::invalid_argument(format!("{field} no es un UUID válido")))
+        .map_err(|_| Status::invalid_argument(format!("{field} is not a valid UUID")))
 }
 
 fn db(e: sqlx::Error) -> Status {
-    tracing::error!(error = %e, "error de Postgres");
-    Status::internal("error de base de datos")
+    tracing::error!(error = %e, "Postgres error");
+    Status::internal("database error")
 }
 
 impl Shipper {
@@ -43,7 +43,7 @@ impl Shipper {
             .await
             .map_err(|s| match s.code() {
                 Code::NotFound | Code::InvalidArgument => s,
-                _ => Status::unavailable("myfactory-memory no responde"),
+                _ => Status::unavailable("myfactory-memory is not responding"),
             })?;
         Ok(())
     }
@@ -89,11 +89,11 @@ impl ShipService for Shipper {
                 .await
                 .map_err(|s| match s.code() {
                     tonic::Code::NotFound | tonic::Code::InvalidArgument => s,
-                    _ => Status::unavailable("myfactory-memory no responde"),
+                    _ => Status::unavailable("myfactory-memory is not responding"),
                 })?
                 .into_inner();
             if m.project_id != req.project_id {
-                return Err(Status::invalid_argument("el módulo es de otro proyecto"));
+                return Err(Status::invalid_argument("the module belongs to another project"));
             }
             Some(m)
         };
@@ -118,10 +118,10 @@ impl ShipService for Shipper {
                     StepStatus::Started,
                     match &module {
                         Some(m) => {
-                            format!("Docker de {} en cola (pedido por {requested_by})", m.name)
+                            format!("Docker for {} queued (requested by {requested_by})", m.name)
                         }
                         None => {
-                            format!("Ficheros de despliegue en cola (pedido por {requested_by})")
+                            format!("Deployment files queued (requested by {requested_by})")
                         }
                     },
                 ),
@@ -140,7 +140,7 @@ impl ShipService for Shipper {
         let row = store::get(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("la ejecución no existe"))?;
+            .ok_or_else(|| Status::not_found("the run does not exist"))?;
         Ok(Response::new(row.to_proto()))
     }
 
@@ -171,7 +171,7 @@ impl ShipService for Shipper {
         self.check_project(&req.project_id).await?;
         if self.ctx.identity.is_none() {
             return Err(Status::failed_precondition(
-                "myfactory-ship no tiene la clave privada age (AGE_PRIVATE_KEY_FILE): no puede descifrar la clave SSH",
+                "myfactory-ship does not have the age private key (AGE_PRIVATE_KEY_FILE): it cannot decrypt the SSH key",
             ));
         }
         let requested_by = who(&req.requested_by);
@@ -184,25 +184,25 @@ impl ShipService for Shipper {
             let previous = store::get_deploy(&self.ctx.pool, to)
                 .await
                 .map_err(db)?
-                .ok_or_else(|| Status::not_found("el despliegue al que volver no existe"))?;
+                .ok_or_else(|| Status::not_found("the deployment to roll back to does not exist"))?;
             if previous.project_id != project_id {
                 return Err(Status::invalid_argument(
-                    "el despliegue al que volver es de otro proyecto",
+                    "the deployment to roll back to belongs to another project",
                 ));
             }
             if previous.status != "succeeded" || previous.release.is_empty() {
                 return Err(Status::failed_precondition(
-                    "solo se puede volver a un despliegue que terminó bien",
+                    "you can only roll back to a deployment that succeeded",
                 ));
             }
             let Some(prev_module) = previous.module_id else {
                 return Err(Status::failed_precondition(
-                    "ese despliegue es anterior a los despliegues por módulo: despliega el módulo de nuevo",
+                    "that deployment predates per-module deployments: deploy the module again",
                 ));
             };
             if !module_id.is_empty() && module_id != prev_module.to_string() {
                 return Err(Status::invalid_argument(
-                    "el despliegue al que volver es de otro módulo",
+                    "the deployment to roll back to belongs to another module",
                 ));
             }
             module_id = prev_module.to_string();
@@ -210,7 +210,7 @@ impl ShipService for Shipper {
         };
         if module_id.is_empty() {
             return Err(Status::invalid_argument(
-                "module_id es obligatorio: cada módulo se despliega por separado",
+                "module_id is required: each module is deployed separately",
             ));
         }
         let module = self
@@ -224,11 +224,11 @@ impl ShipService for Shipper {
             .await
             .map_err(|s| match s.code() {
                 tonic::Code::NotFound | tonic::Code::InvalidArgument => s,
-                _ => Status::unavailable("myfactory-memory no responde"),
+                _ => Status::unavailable("myfactory-memory is not responding"),
             })?
             .into_inner();
         if module.project_id != req.project_id {
-            return Err(Status::invalid_argument("el módulo es de otro proyecto"));
+            return Err(Status::invalid_argument("the module belongs to another project"));
         }
         let (row, created) = store::enqueue_deploy(
             &self.ctx.pool,
@@ -250,11 +250,11 @@ impl ShipService for Shipper {
                     StepStatus::Started,
                     if rollback_of.is_some() {
                         format!(
-                            "Vuelta de {} a una release anterior en cola (pedida por {requested_by})",
+                            "Rollback of {} to a previous release queued (requested by {requested_by})",
                             module.name
                         )
                     } else {
-                        format!("Despliegue de {} en cola (pedido por {requested_by})", module.name)
+                        format!("Deployment of {} queued (requested by {requested_by})", module.name)
                     },
                 ),
             )
@@ -273,7 +273,7 @@ impl ShipService for Shipper {
         self.check_project(&req.project_id).await?;
         if self.ctx.identity.is_none() {
             return Err(Status::failed_precondition(
-                "myfactory-ship no tiene la clave privada age (AGE_PRIVATE_KEY_FILE): no puede descifrar la clave SSH",
+                "myfactory-ship does not have the age private key (AGE_PRIVATE_KEY_FILE): it cannot decrypt the SSH key",
             ));
         }
         let requested_by = who(&req.requested_by);
@@ -286,7 +286,7 @@ impl ShipService for Shipper {
                 project_id: req.project_id.clone(),
             })
             .await
-            .map_err(|_| Status::unavailable("myfactory-memory no responde"))?
+            .map_err(|_| Status::unavailable("myfactory-memory is not responding"))?
             .into_inner()
             .modules;
         let generated = store::latest_modules(&self.ctx.pool, project_id)
@@ -297,11 +297,11 @@ impl ShipService for Shipper {
         for m in modules {
             match generated.get(&m.id) {
                 None => skipped.push(format!(
-                    "{}: sin ficheros de despliegue (genera su Docker primero)",
+                    "{}: no deployment files (generate its Docker first)",
                     m.name
                 )),
                 Some(g) if g.skipped => skipped.push(format!(
-                    "{}: no hay plantilla de Docker para su ecosistema",
+                    "{}: there is no Docker template for its ecosystem",
                     m.name
                 )),
                 Some(g) => order.push((store::deploy_rank(&g.kind), m.name.clone(), m.id.clone())),
@@ -309,7 +309,7 @@ impl ShipService for Shipper {
         }
         if order.is_empty() {
             return Err(Status::failed_precondition(
-                "ningún módulo tiene ficheros de despliegue: genéralos primero",
+                "no module has deployment files: generate them first",
             ));
         }
         order.sort();
@@ -334,7 +334,7 @@ impl ShipService for Shipper {
                         "deploy.queued",
                         StepStatus::Started,
                         format!(
-                            "Despliegue de {name} en cola, con el resto del proyecto (pedido por {requested_by})"
+                            "Deployment of {name} queued, with the rest of the project (requested by {requested_by})"
                         ),
                     ),
                 )
@@ -354,7 +354,7 @@ impl ShipService for Shipper {
         let row = store::get_deploy(&self.ctx.pool, id)
             .await
             .map_err(db)?
-            .ok_or_else(|| Status::not_found("el despliegue no existe"))?;
+            .ok_or_else(|| Status::not_found("the deployment does not exist"))?;
         Ok(Response::new(row.to_proto()))
     }
 
@@ -390,12 +390,12 @@ impl ShipService for Shipper {
         uuid(&req.module_id, "module_id")?;
         if self.ctx.identity.is_none() {
             return Err(Status::failed_precondition(
-                "myfactory-ship no tiene la clave privada age (AGE_PRIVATE_KEY_FILE): no puede descifrar la clave SSH",
+                "myfactory-ship does not have the age private key (AGE_PRIVATE_KEY_FILE): it cannot decrypt the SSH key",
             ));
         }
         let since = match &req.since {
             Some(t) => chrono::DateTime::from_timestamp(t.seconds, t.nanos.max(0) as u32)
-                .ok_or_else(|| Status::invalid_argument("since no válido"))?,
+                .ok_or_else(|| Status::invalid_argument("invalid since"))?,
             None => chrono::Utc::now() - chrono::TimeDelta::hours(1),
         };
         let max = match req.max_lines {
@@ -455,7 +455,7 @@ impl ShipService for Shipper {
         let module = req.module.trim().to_owned();
         let sources: Vec<myfactory_dbschema::migrate::Source> =
             serde_json::from_str(&req.sources_json).map_err(|e| {
-                Status::invalid_argument(format!("sources_json no se entiende: {e}"))
+                Status::invalid_argument(format!("sources_json cannot be parsed: {e}"))
             })?;
         let report_json = crate::servicedb::migrate(&self.ctx, &req.project_id, &module, sources)
             .await

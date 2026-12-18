@@ -26,13 +26,13 @@ use crate::validate::{Options, Report, validate};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProtoError {
-    #[error("las reglas no son válidas:\n{0}")]
+    #[error("the rules are not valid:\n{0}")]
     Invalid(Report),
-    #[error("no hay ninguna operación `internal`: un `service` expone sus operaciones por gRPC")]
+    #[error("there is no `internal` operation: a `service` exposes its operations over gRPC")]
     NoOperations,
-    #[error("nombre de módulo no válido: {0}")]
+    #[error("invalid module name: {0}")]
     BadModuleName(String),
-    #[error("el nombre `{0}` sale dos veces en el .proto (un término y una operación o evento)")]
+    #[error("the name `{0}` appears twice in the .proto (a term and an operation or event)")]
     NameClash(String),
 }
 

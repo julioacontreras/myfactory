@@ -168,7 +168,7 @@ impl MyGraph {
                         .timeout(Some(Duration::from_secs(30)))
                         .client_name("myfactory-memory"),
                 )
-                .with_context(|| format!("no se pudo conectar a MyGraph en {addr}"))?,
+                .with_context(|| format!("could not connect to MyGraph at {addr}"))?,
             };
             let result = f(&mut client);
             if !client.is_closed() {
@@ -180,7 +180,7 @@ impl MyGraph {
             result
         })
         .await
-        .context("la tarea de MyGraph falló")?
+        .context("the MyGraph task failed")?
     }
 }
 
@@ -291,11 +291,11 @@ impl Graph for MyGraph {
             plan.apply(c, &database, &commit)?;
             for r in &rules {
                 r.apply(c)
-                    .with_context(|| format!("reglas de {}", r.module))?;
+                    .with_context(|| format!("rules of {}", r.module))?;
             }
             for d in &dbs {
                 d.apply(c)
-                    .with_context(|| format!("base de datos {}", d.name))?;
+                    .with_context(|| format!("database {}", d.name))?;
             }
             // Las reglas rehechas pierden su STORED_IN; las tablas nuevas
             // aún no lo tienen.
@@ -433,7 +433,7 @@ impl SyncPlan {
                 let mut params = PropertyMap::new();
                 params.insert("rows".into(), Value::List(chunk.to_vec()));
                 c.run_with(query, params)
-                    .with_context(|| format!("falló: {query}"))?;
+                    .with_context(|| format!("failed: {query}"))?;
             }
             Ok(())
         };

@@ -91,7 +91,7 @@ impl LlmSettings {
         let profile = self
             .purposes
             .get(purpose)
-            .ok_or_else(|| anyhow::anyhow!("propósito sin perfil: {purpose}"))?;
+            .ok_or_else(|| anyhow::anyhow!("purpose without a profile: {purpose}"))?;
         self.choose_profile(purpose, profile)
     }
 
@@ -99,7 +99,7 @@ impl LlmSettings {
         let p = self
             .profiles
             .get(profile)
-            .ok_or_else(|| anyhow::anyhow!("perfil no definido: {profile}"))?;
+            .ok_or_else(|| anyhow::anyhow!("undefined profile: {profile}"))?;
         Ok(Choice {
             purpose: purpose.to_owned(),
             profile: profile.to_owned(),

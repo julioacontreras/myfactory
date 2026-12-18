@@ -353,7 +353,7 @@ pub fn from_prisma(text: &str) -> crate::parse::Parsed {
     };
     // El `provider` del bloque `datasource` (no el del `generator`).
     let provider = regex::Regex::new(r"(?s)datasource\s+\w+\s*\{([^}]*)\}")
-        .expect("regex válida")
+        .expect("valid regex")
         .captures(text)
         .and_then(|c| {
             c[1].lines()
@@ -363,7 +363,7 @@ pub fn from_prisma(text: &str) -> crate::parse::Parsed {
         .unwrap_or_default();
     if !provider.is_empty() && provider != "postgresql" && provider != "postgres" {
         out.warnings.push(format!(
-            "el datasource es {provider}: se leen los tipos como en PostgreSQL"
+            "the datasource is {provider}: the types are read as in PostgreSQL"
         ));
     }
     let schema_of = |attrs: &[Attr]| {

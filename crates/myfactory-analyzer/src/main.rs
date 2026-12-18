@@ -34,7 +34,7 @@ fn api_key() -> anyhow::Result<Option<String>> {
             return Ok(None);
         }
         let key = std::fs::read_to_string(&path)
-            .with_context(|| format!("no se pudo leer {path}"))?
+            .with_context(|| format!("could not read {path}"))?
             .trim()
             .to_owned();
         return Ok((!key.is_empty()).then_some(key));
@@ -62,11 +62,11 @@ fn providers() -> anyhow::Result<myfactory_llm::Providers> {
     if !has_key {
         if providers.get("claude").is_some() {
             tracing::warn!(
-                "sin clave de API de Claude: la API por tokens no está disponible; las reglas se extraen con la suscripción de Claude Code"
+                "no Claude API key: the pay-per-token API is not available; rules are extracted with the Claude Code subscription"
             );
         } else {
             tracing::warn!(
-                "sin clave de API de Claude ni suscripción de Claude Code (LLM_PROVIDER=claude-code): no se podrán extraer reglas"
+                "no Claude API key and no Claude Code subscription (LLM_PROVIDER=claude-code): rules cannot be extracted"
             );
         }
     }
@@ -80,7 +80,7 @@ async fn main() -> anyhow::Result<()> {
     if args.get(1).map(String::as_str) == Some("analyze") {
         let dir = args
             .get(2)
-            .context("uso: myfactory-analyzer analyze <carpeta>")?;
+            .context("usage: myfactory-analyzer analyze <folder>")?;
         let out = myfactory_analyzer::analysis::analyze(std::path::Path::new(dir), |stage| {
             eprintln!("· {stage}")
         })?;
@@ -89,7 +89,7 @@ async fn main() -> anyhow::Result<()> {
     }
     myfactory_rpc::init_tracing();
 
-    let database_url = std::env::var("DATABASE_URL").context("falta DATABASE_URL")?;
+    let database_url = std::env::var("DATABASE_URL").context("DATABASE_URL is missing")?;
     let socket_dir = std::env::var("SOCKET_DIR").unwrap_or_else(|_| "/run/myfactory".into());
     let max_connections = std::env::var("DATABASE_MAX_CONNECTIONS")
         .ok()
@@ -101,11 +101,11 @@ async fn main() -> anyhow::Result<()> {
         .max_connections(max_connections)
         .connect(&database_url)
         .await
-        .context("no se pudo conectar a Postgres")?;
+        .context("could not connect to Postgres")?;
     myfactory_analyzer::MIGRATOR
         .run(&pool)
         .await
-        .context("fallaron las migraciones")?;
+        .context("the migrations failed")?;
 
     let socket = |name| myfactory_rpc::uds::socket_path(&socket_dir, name);
     let tracker = myfactory_analyzer::tracker::GrpcTracker::new(myfactory_rpc::uds::channel(

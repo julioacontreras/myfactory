@@ -54,13 +54,13 @@ async fn set(
     body: ValueIn,
 ) -> ApiResult<Json<ProjectValue>> {
     if body.value.is_empty() {
-        return Err(ApiError::bad_request("value es obligatorio"));
+        return Err(ApiError::bad_request("value is required"));
     }
     let value = if body.is_secret {
         let key = s.config.age_public_key.as_deref().ok_or_else(|| {
             ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "no hay clave pública age configurada (AGE_PUBLIC_KEY)",
+                "no age public key configured (AGE_PUBLIC_KEY)",
             )
         })?;
         crypto::encrypt(body.value.as_bytes(), key)?
@@ -148,12 +148,12 @@ pub async fn set_module_value(
 ) -> ApiResult<Json<ProjectValue>> {
     if !env_name(&name) {
         return Err(ApiError::bad_request(
-            "el nombre de una variable de entorno lleva letras, números y _, y no empieza por número",
+            "an environment variable name has letters, digits and _, and does not start with a digit",
         ));
     }
     if name.starts_with("DEPLOY_") {
         return Err(ApiError::bad_request(
-            "los DEPLOY_* (el servidor) son del proyecto: van en Settings → Valores",
+            "DEPLOY_* (the server) belong to the project: they go in Settings → Values",
         ));
     }
     let project_id = project_of(&s, &module_id).await?;
