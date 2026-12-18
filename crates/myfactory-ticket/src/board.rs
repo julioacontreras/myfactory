@@ -1153,3 +1153,50 @@ mod tests {
         ));
     }
 }
+
+/// Instrucciones por repositorio del proyecto (pestaña Repo), por nombre.
+pub async fn repo_instructions(
+    pool: &PgPool,
+    project_id: Uuid,
+) -> sqlx::Result<Vec<(String, String)>> {
+    sqlx::query(
+        "SELECT repo, instructions FROM repo_instructions WHERE project_id = $1 ORDER BY repo",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|r| Ok((r.try_get("repo")?, r.try_get("instructions")?)))
+    .collect()
+}
+
+pub async fn set_repo_instruction(
+    pool: &PgPool,
+    project_id: Uuid,
+    repo: &str,
+    instructions: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO repo_instructions (project_id, repo, instructions) VALUES ($1, $2, $3) \
+         ON CONFLICT (project_id, repo) DO UPDATE SET instructions = $3, updated_at = now()",
+    )
+    .bind(project_id)
+    .bind(repo)
+    .bind(instructions)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_repo_instruction(
+    pool: &PgPool,
+    project_id: Uuid,
+    repo: &str,
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM repo_instructions WHERE project_id = $1 AND repo = $2")
+        .bind(project_id)
+        .bind(repo)
+        .execute(pool)
+        .await?;
+    Ok(())
+}

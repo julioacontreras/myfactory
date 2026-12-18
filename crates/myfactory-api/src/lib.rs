@@ -198,6 +198,11 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(board::finish_task))
         .routes(routes!(board::task_log))
         .routes(routes!(board::append_task_log))
+        .routes(routes!(
+            board::list_repo_instructions,
+            board::set_repo_instruction
+        ))
+        .routes(routes!(board::delete_repo_instruction))
         .routes(routes!(tracking::list_all_steps))
         .routes(routes!(tracking::list_project_steps))
         .routes(routes!(tracking::all_events))

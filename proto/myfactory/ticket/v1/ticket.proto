@@ -55,7 +55,40 @@ service TicketService {
   rpc AppendBoardTaskLog(AppendBoardTaskLogRequest) returns (AppendBoardTaskLogResponse);
   // Log de la task: las últimas líneas o, con `after`, las posteriores.
   rpc ListBoardTaskLog(ListBoardTaskLogRequest) returns (BoardTaskLog);
+
+  // Instrucciones por repositorio (pestaña Repo): el runner las añade al
+  // prompt de Claude Code cuando la task trabaja en ese repositorio.
+  rpc ListRepoInstructions(ListRepoInstructionsRequest) returns (ListRepoInstructionsResponse);
+  // Crea o cambia las instrucciones de un repositorio.
+  rpc SetRepoInstruction(SetRepoInstructionRequest) returns (RepoInstruction);
+  // Quita las instrucciones de un repositorio.
+  rpc DeleteRepoInstruction(DeleteRepoInstructionRequest) returns (DeleteRepoInstructionResponse);
 }
+
+message RepoInstruction {
+  string repo = 1;                        // nombre de la carpeta del repositorio
+  string instructions = 2;
+}
+
+message ListRepoInstructionsRequest {
+  string project_id = 1;
+}
+
+message ListRepoInstructionsResponse {
+  repeated RepoInstruction repos = 1;
+}
+
+message SetRepoInstructionRequest {
+  string project_id = 1;
+  RepoInstruction repo = 2;
+}
+
+message DeleteRepoInstructionRequest {
+  string project_id = 1;
+  string repo = 2;
+}
+
+message DeleteRepoInstructionResponse {}
 
 message Ticket {
   string task_id = 1;
@@ -165,6 +198,7 @@ message ClaimExternalTaskResponse {
   bool found = 1;
   BoardTask task = 2;
   string github_token = 3;                // GITHUB_TOKEN del proyecto ('' si no tiene)
+  repeated RepoInstruction repo_instructions = 4;  // pestaña Repo del proyecto
 }
 
 message BoardLogLine {

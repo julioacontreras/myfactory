@@ -201,6 +201,9 @@ struct Task {
     /// De una release: las tasks que lleva (`labels`) y su resumen.
     #[serde(default)]
     labels: Vec<String>,
+    /// Instrucciones por repositorio (pestaña Repo), que llegan con el claim.
+    #[serde(default, skip)]
+    repo_instructions: Vec<RepoInstruction>,
 }
 
 #[derive(Deserialize)]
@@ -209,6 +212,15 @@ struct Claim {
     /// Token de GitHub del proyecto (Ticket → Settings → GitHub).
     #[serde(default)]
     github_token: Option<String>,
+    /// Instrucciones por repositorio (pestaña Repo del proyecto).
+    #[serde(default)]
+    repo_instructions: Vec<RepoInstruction>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RepoInstruction {
+    repo: String,
+    instructions: String,
 }
 
 /// Cómo terminó una task.
@@ -320,7 +332,8 @@ async fn main() -> anyhow::Result<()> {
     loop {
         match api.claim().await {
             Ok(Some(claim)) => {
-                let Some(task) = claim.task else { continue };
+                let Some(mut task) = claim.task else { continue };
+                task.repo_instructions = claim.repo_instructions;
                 if let Ok(mut t) = GITHUB_TOKEN.lock() {
                     *t = claim.github_token.filter(|t| !t.trim().is_empty());
                 }
@@ -1584,8 +1597,25 @@ fn prompt(task: &Task, repos: &[Repo], dir: &Path, branch: &str) -> String {
     p.push_str(
         "\nAbre solo los que necesites y trabaja solo dentro de esos worktrees. Las carpetas \
          originales de los repositorios pueden estar en otra rama y con trabajo a medias de \
-         otra persona: no las modifiques ni te fíes de su contenido.\n\
-         \n# Cómo trabajar\n\
+         otra persona: no las modifiques ni te fíes de su contenido.\n",
+    );
+    let notes: Vec<_> = repos
+        .iter()
+        .filter_map(|r| {
+            task.repo_instructions
+                .iter()
+                .find(|i| i.repo == r.name && !i.instructions.trim().is_empty())
+                .map(|i| (r, i))
+        })
+        .collect();
+    if !notes.is_empty() {
+        p.push_str("\n# Instrucciones por repositorio\nSon obligatorias cuando trabajes en ese repositorio:\n");
+        for (r, i) in notes {
+            p.push_str(&format!("\n## {}\n{}\n", r.name, i.instructions.trim()));
+        }
+    }
+    p.push_str(
+        "\n# Cómo trabajar\n\
          - Lee el código antes de cambiarlo y sigue las convenciones de cada repositorio (CLAUDE.md, README).\n\
          - Haz el cambio completo, con sus tests si el repositorio los tiene, y ejecútalos (instala las dependencias en el worktree si hace falta). Comprueba también que compila.\n\
          - No hagas commit ni push, ni cambies de rama: de eso se encarga quien te lanza. Con status \"done\", tus cambios se suben y se despliegan sin que nadie los revise antes.\n\
@@ -1798,6 +1828,46 @@ mod tests {
     }
 
     #[test]
+    fn prompt_with_repo_instructions() {
+        let repo = |n: &str| Repo {
+            name: n.into(),
+            path: PathBuf::from(format!("/r/{n}")),
+            start: "origin/develop".into(),
+        };
+        let mut task = Task {
+            id: "t".into(),
+            issue_key: "K-1".into(),
+            url: String::new(),
+            summary: "s".into(),
+            description: String::new(),
+            external_path: "/r".into(),
+            branch: String::new(),
+            ship_pending: false,
+            kind: String::new(),
+            labels: Vec::new(),
+            repo_instructions: vec![
+                RepoInstruction {
+                    repo: "app".into(),
+                    instructions: " Open a PR ".into(),
+                },
+                RepoInstruction {
+                    repo: "other".into(),
+                    instructions: "No".into(),
+                },
+            ],
+        };
+        let repos = [repo("app"), repo("api")];
+        let p = prompt(&task, &repos, Path::new("/w"), "jira/K-1");
+        assert!(p.contains("## app\nOpen a PR\n"));
+        assert!(!p.contains("## other") && !p.contains("## api"));
+        task.repo_instructions.clear();
+        assert!(
+            !prompt(&task, &repos, Path::new("/w"), "jira/K-1")
+                .contains("Instrucciones por repositorio")
+        );
+    }
+
+    #[test]
     fn branches() {
         assert_eq!(branch_name("TIENDA-12"), "jira/TIENDA-12");
         assert_eq!(branch_name("TI ENDA/../12"), "jira/TIENDA12");
@@ -1973,6 +2043,7 @@ mod tests {
                 ship_pending: false,
                 kind: String::new(),
                 labels: Vec::new(),
+                repo_instructions: Vec::new(),
             };
             Self {
                 _tmp: tmp,

@@ -12,7 +12,7 @@ use utoipa::IntoParams;
 use crate::error::{ApiResult, ErrorBody};
 use crate::models::{
     AppendBoardLog, Board, BoardClaim, BoardSettings, BoardTask, BoardTaskLog, ClaimBoardTask,
-    FinishBoardTask,
+    FinishBoardTask, RepoInstruction, RepoInstructionList,
 };
 use crate::state::AppState;
 
@@ -186,6 +186,7 @@ pub async fn claim_task(
         .into_inner();
     Ok(Json(BoardClaim {
         github_token: (r.found && !r.github_token.is_empty()).then_some(r.github_token),
+        repo_instructions: r.repo_instructions.into_iter().map(Into::into).collect(),
         task: if r.found {
             r.task.map(Into::into)
         } else {
@@ -232,4 +233,61 @@ pub async fn finish_task(
         .await?
         .into_inner();
     Ok(Json(r.into()))
+}
+
+/// Instrucciones por repositorio del proyecto (pestaña Repo).
+#[utoipa::path(get, path = "/api/projects/{project_id}/repo-instructions", tag = TAG,
+    responses((status = 200, body = RepoInstructionList), (status = 400, body = ErrorBody)))]
+pub async fn list_repo_instructions(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+) -> ApiResult<Json<RepoInstructionList>> {
+    let r = s
+        .tickets
+        .clone()
+        .list_repo_instructions(tk::ListRepoInstructionsRequest { project_id })
+        .await?
+        .into_inner();
+    Ok(Json(RepoInstructionList {
+        repos: r.repos.into_iter().map(Into::into).collect(),
+    }))
+}
+
+/// Crea o cambia las instrucciones de un repositorio. El runner las añade al
+/// prompt de Claude Code cuando una task trabaja en él.
+#[utoipa::path(put, path = "/api/projects/{project_id}/repo-instructions", tag = TAG,
+    request_body = RepoInstruction,
+    responses((status = 200, body = RepoInstruction), (status = 400, body = ErrorBody)))]
+pub async fn set_repo_instruction(
+    State(s): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<RepoInstruction>,
+) -> ApiResult<Json<RepoInstruction>> {
+    let r = s
+        .tickets
+        .clone()
+        .set_repo_instruction(tk::SetRepoInstructionRequest {
+            project_id,
+            repo: Some(tk::RepoInstruction {
+                repo: body.repo,
+                instructions: body.instructions,
+            }),
+        })
+        .await?
+        .into_inner();
+    Ok(Json(r.into()))
+}
+
+/// Quita las instrucciones de un repositorio.
+#[utoipa::path(delete, path = "/api/projects/{project_id}/repo-instructions/{repo}", tag = TAG,
+    responses((status = 204), (status = 400, body = ErrorBody)))]
+pub async fn delete_repo_instruction(
+    State(s): State<AppState>,
+    Path((project_id, repo)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    s.tickets
+        .clone()
+        .delete_repo_instruction(tk::DeleteRepoInstructionRequest { project_id, repo })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }

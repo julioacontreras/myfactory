@@ -1473,6 +1473,31 @@ pub struct BoardClaim {
     /// desplegar. Sin él, el runner usa lo que tenga su equipo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub github_token: Option<String>,
+    /// Instrucciones por repositorio (pestaña Repo) para el prompt.
+    pub repo_instructions: Vec<RepoInstruction>,
+}
+
+/// Instrucciones para un repositorio: se añaden al prompt de Claude Code
+/// cuando una task trabaja en él.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct RepoInstruction {
+    /// Nombre de la carpeta del repositorio.
+    pub repo: String,
+    pub instructions: String,
+}
+
+impl From<myfactory_proto::ticket::v1::RepoInstruction> for RepoInstruction {
+    fn from(r: myfactory_proto::ticket::v1::RepoInstruction) -> Self {
+        Self {
+            repo: r.repo,
+            instructions: r.instructions,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RepoInstructionList {
+    pub repos: Vec<RepoInstruction>,
 }
 
 /// Cómo terminó una task external.

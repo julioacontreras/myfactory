@@ -53,6 +53,7 @@ export type JiraCheck = S["JiraCheck"];
 export type Board = S["Board"];
 export type BoardTask = S["BoardTask"];
 export type BoardSettings = S["BoardSettings"];
+export type RepoInstruction = S["RepoInstruction"];
 export type BoardTaskLog = S["BoardTaskLog"];
 export type BoardLogLine = S["BoardLogLine"];
 export type ModuleRules = S["ModuleRules"];
@@ -505,6 +506,12 @@ export const api = {
     request<BoardTaskLog>("GET", `${p(id)}/board/tasks/${taskId}/log?after=${after}`),
   discardBoardTask: (id: string, taskId: string) =>
     request<BoardTask>("POST", `${p(id)}/board/tasks/${taskId}/discard`),
+  listRepoInstructions: (id: string) =>
+    request<{ repos: RepoInstruction[] }>("GET", `${p(id)}/repo-instructions`),
+  setRepoInstruction: (id: string, repo: string, instructions: string) =>
+    request<RepoInstruction>("PUT", `${p(id)}/repo-instructions`, { repo, instructions }),
+  deleteRepoInstruction: (id: string, repo: string) =>
+    request<void>("DELETE", `${p(id)}/repo-instructions/${encodeURIComponent(repo)}`),
 
   listSteps: (id: string, before_id = 0) =>
     request<StepPage>(

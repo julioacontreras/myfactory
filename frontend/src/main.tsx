@@ -17,7 +17,7 @@ import { ModulePage, ModulesRedirect, PlanRedirect } from "./pages/ModulePlan";
 import { ModuleDetails } from "./pages/ModuleDetails";
 import { Models } from "./pages/Models";
 import { Modules } from "./pages/Modules";
-import { CodeTicket, TicketSettings, TicketTasks } from "./pages/CodeTicket";
+import { CodeTicket, TicketRepos, TicketSettings, TicketTasks } from "./pages/CodeTicket";
 import { Projects } from "./pages/Projects";
 import { Settings } from "./pages/Settings";
 import { Ship } from "./pages/Ship";
@@ -55,6 +55,7 @@ const router = createBrowserRouter([
             children: [
               { index: true, element: <Navigate to="tasks" replace /> },
               { path: "tasks", element: <TicketTasks /> },
+              { path: "repos", element: <TicketRepos /> },
               { path: "settings", element: <TicketSettings /> },
             ],
           },

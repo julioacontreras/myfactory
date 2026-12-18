@@ -1903,6 +1903,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/repo-instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Instrucciones por repositorio del proyecto (pestaña Repo). */
+        get: operations["list_repo_instructions"];
+        /**
+         * Crea o cambia las instrucciones de un repositorio. El runner las añade al
+         *     prompt de Claude Code cuando una task trabaja en él.
+         */
+        put: operations["set_repo_instruction"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/repo-instructions/{repo}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Quita las instrucciones de un repositorio. */
+        delete: operations["delete_repo_instruction"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/rollback": {
         parameters: {
             query?: never;
@@ -2410,6 +2448,8 @@ export interface components {
              *     desplegar. Sin él, el runner usa lo que tenga su equipo.
              */
             github_token?: string | null;
+            /** @description Instrucciones por repositorio (pestaña Repo) para el prompt. */
+            repo_instructions: components["schemas"]["RepoInstruction"][];
             task?: components["schemas"]["BoardTask"] | null;
         };
         /** @description Una línea del log de una task. */
@@ -3580,6 +3620,18 @@ export interface components {
             updated_at?: string | null;
             /** @description Solo para valores que no son secretos. */
             value?: string | null;
+        };
+        /**
+         * @description Instrucciones para un repositorio: se añaden al prompt de Claude Code
+         *     cuando una task trabaja en él.
+         */
+        RepoInstruction: {
+            instructions: string;
+            /** @description Nombre de la carpeta del repositorio. */
+            repo: string;
+        };
+        RepoInstructionList: {
+            repos: components["schemas"]["RepoInstruction"][];
         };
         RetryIn: {
             /**
@@ -8075,6 +8127,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodePlanList"];
+                };
+            };
+        };
+    };
+    list_repo_instructions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepoInstructionList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_repo_instruction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepoInstruction"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepoInstruction"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_repo_instruction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

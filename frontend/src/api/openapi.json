@@ -5970,6 +5970,131 @@
         }
       }
     },
+    "/api/projects/{project_id}/repo-instructions": {
+      "get": {
+        "tags": [
+          "board"
+        ],
+        "summary": "Instrucciones por repositorio del proyecto (pestaña Repo).",
+        "operationId": "list_repo_instructions",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoInstructionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "board"
+        ],
+        "summary": "Crea o cambia las instrucciones de un repositorio. El runner las añade al\nprompt de Claude Code cuando una task trabaja en él.",
+        "operationId": "set_repo_instruction",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepoInstruction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoInstruction"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/repo-instructions/{repo}": {
+      "delete": {
+        "tags": [
+          "board"
+        ],
+        "summary": "Quita las instrucciones de un repositorio.",
+        "operationId": "delete_repo_instruction",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/rollback": {
       "post": {
         "tags": [
@@ -7366,6 +7491,9 @@
       "BoardClaim": {
         "type": "object",
         "description": "Lo que toma myfactory-runner: la task, si hay alguna.",
+        "required": [
+          "repo_instructions"
+        ],
         "properties": {
           "github_token": {
             "type": [
@@ -7373,6 +7501,13 @@
               "null"
             ],
             "description": "Token de GitHub del proyecto (Ticket → Settings), para subir y\ndesplegar. Sin él, el runner usa lo que tenga su equipo."
+          },
+          "repo_instructions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoInstruction"
+            },
+            "description": "Instrucciones por repositorio (pestaña Repo) para el prompt."
           },
           "task": {
             "oneOf": [
@@ -10631,6 +10766,37 @@
               "null"
             ],
             "description": "Solo para valores que no son secretos."
+          }
+        }
+      },
+      "RepoInstruction": {
+        "type": "object",
+        "description": "Instrucciones para un repositorio: se añaden al prompt de Claude Code\ncuando una task trabaja en él.",
+        "required": [
+          "repo",
+          "instructions"
+        ],
+        "properties": {
+          "instructions": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Nombre de la carpeta del repositorio."
+          }
+        }
+      },
+      "RepoInstructionList": {
+        "type": "object",
+        "required": [
+          "repos"
+        ],
+        "properties": {
+          "repos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoInstruction"
+            }
           }
         }
       },

@@ -4,11 +4,13 @@ use std::sync::Arc;
 
 use myfactory_proto::ticket::v1::{
     AppendBoardTaskLogRequest, AppendBoardTaskLogResponse, Board, BoardLogLine, BoardSettings,
-    BoardTask, RequestReleaseRequest, BoardTaskLog, BoardTaskRequest, CheckJiraRequest, CheckJiraResponse,
-    ClaimExternalTaskRequest, ClaimExternalTaskResponse, FinishBoardTaskRequest, GetBoardRequest,
-    ListBoardTaskLogRequest, ListTicketsRequest, ListTicketsResponse, SetBoardSettingsRequest,
-    SyncBoardNowRequest, TestTelegramRequest, TestTelegramResponse,
-    ticket_service_server::TicketService,
+    BoardTask, BoardTaskLog, BoardTaskRequest, CheckJiraRequest, CheckJiraResponse,
+    ClaimExternalTaskRequest, ClaimExternalTaskResponse, DeleteRepoInstructionRequest,
+    DeleteRepoInstructionResponse, FinishBoardTaskRequest, GetBoardRequest,
+    ListBoardTaskLogRequest, ListRepoInstructionsRequest, ListRepoInstructionsResponse,
+    ListTicketsRequest, ListTicketsResponse, RepoInstruction, RequestReleaseRequest,
+    SetBoardSettingsRequest, SetRepoInstructionRequest, SyncBoardNowRequest, TestTelegramRequest,
+    TestTelegramResponse, ticket_service_server::TicketService,
 };
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
@@ -43,7 +45,28 @@ pub fn valid_external_path(p: &str) -> Result<String, String> {
     Ok(p.to_owned())
 }
 
+/// Nombre de repositorio: el de su carpeta, una sola ruta.
+pub fn valid_repo_name(r: &str) -> Result<String, String> {
+    let r = r.trim();
+    if r.is_empty() {
+        return Err("the repository name is missing".into());
+    }
+    if r.len() > 200 || r.chars().any(|c| c.is_control() || c == '/') || r == "." || r == ".." {
+        return Err("the repository name is not valid: use the name of its folder".into());
+    }
+    Ok(r.to_owned())
+}
+
 impl Tickets {
+    async fn repo_instructions(&self, project_id: Uuid) -> Result<Vec<RepoInstruction>, Status> {
+        Ok(board::repo_instructions(&self.ctx.pool, project_id)
+            .await
+            .map_err(db)?
+            .into_iter()
+            .map(|(repo, instructions)| RepoInstruction { repo, instructions })
+            .collect())
+    }
+
     async fn board(&self, project_id: Uuid) -> Result<Board, Status> {
         let pool = &self.ctx.pool;
         let settings = board::settings(pool, project_id).await.map_err(db)?;
@@ -350,7 +373,51 @@ impl TicketService for Tickets {
             found: true,
             task: Some(t.to_proto()),
             github_token,
+            repo_instructions: self.repo_instructions(t.project_id).await?,
         }))
+    }
+
+    async fn list_repo_instructions(
+        &self,
+        request: Request<ListRepoInstructionsRequest>,
+    ) -> Result<Response<ListRepoInstructionsResponse>, Status> {
+        let project_id = uuid(&request.get_ref().project_id, "project_id")?;
+        Ok(Response::new(ListRepoInstructionsResponse {
+            repos: self.repo_instructions(project_id).await?,
+        }))
+    }
+
+    async fn set_repo_instruction(
+        &self,
+        request: Request<SetRepoInstructionRequest>,
+    ) -> Result<Response<RepoInstruction>, Status> {
+        let req = request.into_inner();
+        let project_id = uuid(&req.project_id, "project_id")?;
+        let r = req.repo.unwrap_or_default();
+        let repo = valid_repo_name(&r.repo).map_err(Status::invalid_argument)?;
+        let instructions = r.instructions.trim().to_owned();
+        if instructions.is_empty() {
+            return Err(Status::invalid_argument("the instructions are missing"));
+        }
+        if instructions.len() > 20_000 {
+            return Err(Status::invalid_argument("the instructions are too long"));
+        }
+        board::set_repo_instruction(&self.ctx.pool, project_id, &repo, &instructions)
+            .await
+            .map_err(db)?;
+        Ok(Response::new(RepoInstruction { repo, instructions }))
+    }
+
+    async fn delete_repo_instruction(
+        &self,
+        request: Request<DeleteRepoInstructionRequest>,
+    ) -> Result<Response<DeleteRepoInstructionResponse>, Status> {
+        let req = request.into_inner();
+        let project_id = uuid(&req.project_id, "project_id")?;
+        board::delete_repo_instruction(&self.ctx.pool, project_id, req.repo.trim())
+            .await
+            .map_err(db)?;
+        Ok(Response::new(DeleteRepoInstructionResponse {}))
     }
 
     async fn heartbeat_board_task(
@@ -359,7 +426,9 @@ impl TicketService for Tickets {
     ) -> Result<Response<BoardTask>, Status> {
         let t = self.task(&request.get_ref().task_id).await?;
         if !board::heartbeat(&self.ctx.pool, t.id).await.map_err(db)? {
-            return Err(Status::failed_precondition("the task is no longer in progress"));
+            return Err(Status::failed_precondition(
+                "the task is no longer in progress",
+            ));
         }
         Ok(Response::new(t.to_proto()))
     }

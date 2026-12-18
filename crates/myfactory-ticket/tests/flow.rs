@@ -21,8 +21,9 @@ use myfactory_proto::memory::v1::{
 };
 use myfactory_proto::ticket::v1::{
     AppendBoardTaskLogRequest, BoardSettings, BoardTaskRequest, CheckJiraRequest,
-    ClaimExternalTaskRequest, FinishBoardTaskRequest, GetBoardRequest, ListBoardTaskLogRequest,
-    ListTicketsRequest, SetBoardSettingsRequest, SyncBoardNowRequest, TestTelegramRequest,
+    ClaimExternalTaskRequest, DeleteRepoInstructionRequest, FinishBoardTaskRequest, GetBoardRequest, ListBoardTaskLogRequest,
+    ListRepoInstructionsRequest, ListTicketsRequest, RepoInstruction, SetBoardSettingsRequest,
+    SetRepoInstructionRequest, SyncBoardNowRequest, TestTelegramRequest,
     ticket_service_client::TicketServiceClient,
 };
 use myfactory_proto::tracking::v1::{
@@ -1252,4 +1253,85 @@ impl BoardExt for myfactory_proto::ticket::v1::Board {
     fn columns_contains(&self, key: &str) -> bool {
         self.tasks.iter().any(|t| t.issue_key == key)
     }
+}
+
+#[tokio::test]
+async fn repo_instructions_travel_with_the_claim() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL not set: test skipped");
+        return;
+    };
+    let env = setup(
+        &url,
+        FakeJira {
+            labeled: Mutex::new(vec![issue("TIENDA-70", "Una", &["to-do"])]),
+            ..Default::default()
+        },
+        |project| Plan {
+            id: Uuid::new_v4().to_string(),
+            project_id: project.into(),
+            ..Default::default()
+        },
+    )
+    .await;
+    let mut t = env.tickets.clone();
+    let set = |repo: &str, instructions: &str| SetRepoInstructionRequest {
+        project_id: env.project_id.clone(),
+        repo: Some(RepoInstruction {
+            repo: repo.into(),
+            instructions: instructions.into(),
+        }),
+    };
+    // Names and instructions are validated.
+    for (repo, text) in [("", "x"), ("a/b", "x"), ("..", "x"), ("app", "  ")] {
+        assert_eq!(
+            t.set_repo_instruction(set(repo, text)).await.unwrap_err().code(),
+            tonic::Code::InvalidArgument,
+            "{repo:?} {text:?}"
+        );
+    }
+    t.set_repo_instruction(set("app", " Open a PR ")).await.unwrap();
+    t.set_repo_instruction(set("api", "Run make test")).await.unwrap();
+    t.set_repo_instruction(set("api", "Run make check")).await.unwrap();
+    let list = |t: &mut TicketServiceClient<tonic::transport::Channel>| {
+        let mut t = t.clone();
+        let project_id = env.project_id.clone();
+        async move {
+            t.list_repo_instructions(ListRepoInstructionsRequest { project_id })
+                .await
+                .unwrap()
+                .into_inner()
+                .repos
+                .into_iter()
+                .map(|r| (r.repo, r.instructions))
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(
+        list(&mut t).await,
+        [
+            ("api".to_owned(), "Run make check".to_owned()),
+            ("app".to_owned(), "Open a PR".to_owned())
+        ]
+    );
+
+    env.settings("external", "/Users/dev/repo").await.unwrap();
+    let claim = t
+        .claim_external_task(ClaimExternalTaskRequest {
+            runner: "test".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(claim.found);
+    assert_eq!(claim.repo_instructions.len(), 2);
+    assert_eq!(claim.repo_instructions[1].repo, "app");
+
+    t.delete_repo_instruction(DeleteRepoInstructionRequest {
+        project_id: env.project_id.clone(),
+        repo: "app".into(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(list(&mut t).await.len(), 1);
 }

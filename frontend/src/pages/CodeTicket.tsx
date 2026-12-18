@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, useOutletContext } from "react-router";
 
-import { api, type Board, type BoardTask, type Value } from "../api/client";
+import { api, type Board, type BoardTask, type RepoInstruction, type Value } from "../api/client";
 import { GitHubCard } from "../components/GitHubCard";
 import { JIRA_VALUES, JiraCard } from "../components/JiraCard";
 import { TaskLogDialog } from "../components/TaskLogDialog";
@@ -14,6 +14,7 @@ import { Button, Card, ErrorText, inputClass } from "../components/ui";
 
 const TABS = [
   { to: "tasks", label: "Tasks", end: false },
+  { to: "repos", label: "Repo", end: false },
   { to: "settings", label: "Settings", end: false },
 ];
 
@@ -39,6 +40,151 @@ export function CodeTicket() {
       </nav>
       <Outlet context={ctx} />
     </>
+  );
+}
+
+/** Repo sub-tab: instructions per repository, added to the prompt of Claude Code. */
+export function TicketRepos() {
+  const { project } = useOutletContext<ProjectContext>();
+  const [rows, setRows] = useState<RepoInstruction[] | null>(null);
+  // `editing`: the repo being edited ("" = a new one); null = the form is closed.
+  const [editing, setEditing] = useState<string | null>(null);
+  const [repo, setRepo] = useState("");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setRows((await api.listRepoInstructions(project.id)).repos);
+  }, [project.id]);
+
+  useEffect(() => {
+    load().catch((e: Error) => setError(e.message));
+  }, [load]);
+
+  const open = (r?: RepoInstruction) => {
+    setEditing(r?.repo ?? "");
+    setRepo(r?.repo ?? "");
+    setText(r?.instructions ?? "");
+    setError(null);
+  };
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setRepoInstruction(project.id, repo.trim(), text.trim());
+      // Renaming a repo: the old name goes away.
+      if (editing && editing !== repo.trim()) {
+        await api.deleteRepoInstruction(project.id, editing);
+      }
+      setEditing(null);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (name: string) => {
+    if (!window.confirm(`Remove the instructions of ${name}?`)) return;
+    setError(null);
+    try {
+      await api.deleteRepoInstruction(project.id, name);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <Card
+        title="Repository instructions"
+        actions={
+          editing === null && (
+            <Button type="button" onClick={() => open()}>
+              Add repo
+            </Button>
+          )
+        }
+      >
+        <p className="mb-4 text-sm text-muted">
+          Instructions for a repository are added to the prompt of Claude Code
+          whenever an external task works in it. For example, a repository
+          that does not accept pushes and needs a pull request. The repo is
+          the name of its folder.
+        </p>
+        {editing !== null && (
+          <form onSubmit={save} className="mb-4 space-y-3 rounded-lg border border-line bg-elevated p-3">
+            <label className="block text-sm">
+              <span className="mb-1 block text-muted">Repo</span>
+              <input
+                className={`${inputClass} font-mono`}
+                value={repo}
+                onChange={(e) => setRepo(e.target.value)}
+                placeholder="maia-connect-app"
+                autoComplete="off"
+                spellCheck={false}
+                autoFocus={editing === ""}
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-muted">Instructions</span>
+              <textarea
+                className={`${inputClass} min-h-28`}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="This repo does not accept pushes to develop: work on the branch and open a pull request."
+                autoFocus={editing !== ""}
+              />
+            </label>
+            <div className="flex gap-2">
+              <Button type="submit" disabled={busy || !repo.trim() || !text.trim()}>
+                {busy ? "Saving…" : "Save"}
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => setEditing(null)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        )}
+        {rows === null ? (
+          <p className="text-sm text-muted">Loading…</p>
+        ) : rows.length === 0 ? (
+          <p className="text-sm text-muted">No repository has instructions yet.</p>
+        ) : (
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-muted">
+              <tr>
+                <th className="w-56 pb-2 font-medium">Repo</th>
+                <th className="pb-2 font-medium">Instructions</th>
+                <th className="w-32 pb-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.repo} className="border-t border-line align-top">
+                  <td className="py-2 pr-3 font-mono">{r.repo}</td>
+                  <td className="whitespace-pre-wrap py-2 pr-3">{r.instructions}</td>
+                  <td className="py-2 text-right">
+                    <button type="button" className="mr-3 text-link hover:underline" onClick={() => open(r)}>
+                      Edit
+                    </button>
+                    <button type="button" className="text-danger hover:underline" onClick={() => remove(r.repo)}>
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <ErrorText error={error} />
+      </Card>
+    </div>
   );
 }
 

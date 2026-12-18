@@ -58,6 +58,8 @@ The opposite of tickets: you add the `to-do` label to an issue in the Jira proje
 - **internal**: a `myfactory-code` plan on the module whose name is one of the issue's labels (or the only module with approved rules), which is approved automatically.
 - **external**: Claude Code in a folder on your machine (absolute path: a git repository or a folder containing several), with the host runner. Claude Code works in separate worktrees, on the `jira/<KEY>` branch from `origin/develop`: the original folders are not touched, whatever branch they are on. It uses the Claude Code subscription (no `ANTHROPIC_API_KEY`).
 
+Repo instructions (Code → Ticket → Repo): a table of repository (the name of its folder) and instructions, for example “this repository does not accept pushes to `develop`: open a pull request”. The runner adds them to the Claude Code prompt of every external task that works in that repository.
+
 ```sh
 scripts/install-runner.sh --allow ~/maia-projects --deploy --github-https
 ```
