@@ -29,24 +29,24 @@
   <!-- LLM -->
   <rect class="ext" x="40" y="100" width="200" height="50" rx="8"/>
   <text class="t" x="140" y="122">Claude · Student</text>
-  <text class="s" x="140" y="139">myfactory-llm (MLX en el host)</text>
+  <text class="s" x="140" y="139">myfactory-llm (MLX on the host)</text>
 
   <!-- Servicios -->
   <rect x="20" y="180" width="690" height="265" rx="12" fill="#f8f9fc" stroke="#c5cee0" stroke-width="1.5"/>
-  <text class="l" x="696" y="436" text-anchor="end">Servicios · gRPC sobre UDS</text>
+  <text class="l" x="696" y="436" text-anchor="end">Services · gRPC over UDS</text>
 
   <rect class="svc" x="40" y="200" width="140" height="56" rx="8"/>
   <text class="t" x="110" y="224">analyzer</text>
-  <text class="s" x="110" y="242">analiza</text>
+  <text class="s" x="110" y="242">analyzes</text>
   <rect class="svc" x="210" y="200" width="140" height="56" rx="8"/>
   <text class="t" x="280" y="224">code</text>
-  <text class="s" x="280" y="242">planifica y genera</text>
+  <text class="s" x="280" y="242">plans and generates</text>
   <rect class="svc" x="380" y="200" width="140" height="56" rx="8"/>
   <text class="t" x="450" y="224">validation</text>
-  <text class="s" x="450" y="242">verifica</text>
+  <text class="s" x="450" y="242">verifies</text>
   <rect class="svc" x="550" y="200" width="140" height="56" rx="8"/>
   <text class="t" x="620" y="224">ship</text>
-  <text class="s" x="620" y="242">despliega</text>
+  <text class="s" x="620" y="242">deploys</text>
   <path class="e" d="M180 228H208"/>
   <path class="e" d="M350 228H378"/>
   <path class="e" d="M520 228H548"/>
@@ -54,52 +54,52 @@
 
   <rect class="svc" x="40" y="290" width="140" height="46" rx="8"/>
   <text class="t" x="110" y="310">distill</text>
-  <text class="s" x="110" y="326">modelos propios</text>
+  <text class="s" x="110" y="326">own models</text>
   <rect class="svc" x="295" y="290" width="140" height="46" rx="8"/>
   <text class="t" x="365" y="310">sandbox-proxy</text>
-  <text class="s" x="365" y="326">único con Docker</text>
+  <text class="s" x="365" y="326">only one with Docker</text>
   <rect class="svc" x="550" y="290" width="140" height="46" rx="8"/>
   <text class="t" x="620" y="310">ticket</text>
-  <text class="s" x="620" y="326">tickets y tablero</text>
+  <text class="s" x="620" y="326">tickets and board</text>
   <path class="e" d="M290 256L335 288"/>
   <path class="e" d="M440 256L395 288"/>
 
   <rect class="svc" x="40" y="370" width="160" height="46" rx="8"/>
   <text class="t" x="120" y="390">memory</text>
-  <text class="s" x="120" y="406">proyectos · git · secretos</text>
+  <text class="s" x="120" y="406">projects · git · secrets</text>
   <rect class="svc" x="210" y="370" width="130" height="46" rx="8"/>
   <text class="t" x="275" y="390">tracking</text>
-  <text class="s" x="275" y="406">pasos y progreso</text>
+  <text class="s" x="275" y="406">steps and progress</text>
   <rect class="svc" x="390" y="370" width="130" height="46" rx="8"/>
   <text class="t" x="455" y="390">logs</text>
-  <text class="s" x="455" y="406">por trackingId</text>
+  <text class="s" x="455" y="406">by trackingId</text>
 
   <!-- Infraestructura -->
-  <text class="l" x="455" y="472">Datos e infraestructura</text>
+  <text class="l" x="455" y="472">Data and infrastructure</text>
   <rect class="inf" x="40" y="482" width="160" height="50" rx="8"/>
   <text class="t" x="120" y="503">workspaces</text>
-  <text class="s" x="120" y="520">un repo git por proyecto</text>
+  <text class="s" x="120" y="520">one git repo per project</text>
   <rect class="inf" x="295" y="482" width="140" height="50" rx="8"/>
   <text class="t" x="365" y="503">Docker</text>
-  <text class="s" x="365" y="520">sandbox sin red</text>
+  <text class="s" x="365" y="520">offline sandbox</text>
   <rect class="inf" x="455" y="482" width="125" height="50" rx="8"/>
   <text class="t" x="517" y="503">Postgres</text>
-  <text class="s" x="517" y="520">esquema por servicio</text>
+  <text class="s" x="517" y="520">schema per service</text>
   <rect class="inf" x="590" y="482" width="100" height="50" rx="8"/>
   <text class="t" x="640" y="503">MyGraph</text>
-  <text class="s" x="640" y="520">grafo</text>
+  <text class="s" x="640" y="520">graph</text>
   <path class="e" d="M120 416V480"/>
   <path class="e" d="M365 336V480"/>
 
   <!-- Externos -->
   <rect class="ext" x="760" y="205" width="180" height="46" rx="8"/>
   <text class="t" x="850" y="225">EC2</text>
-  <text class="s" x="850" y="241">Docker Compose por SSH</text>
+  <text class="s" x="850" y="241">Docker Compose over SSH</text>
   <rect class="ext" x="760" y="290" width="180" height="46" rx="8"/>
   <text class="t" x="850" y="310">Jira</text>
-  <text class="s" x="850" y="326">tickets y tasks</text>
+  <text class="s" x="850" y="326">tickets and tasks</text>
   <rect class="ext" x="760" y="390" width="180" height="56" rx="8"/>
-  <text class="t" x="850" y="412">runner del host</text>
+  <text class="t" x="850" y="412">host runner</text>
   <text class="s" x="850" y="430">Claude Code → develop → dev</text>
   <path class="e" d="M690 228H758"/>
   <path class="e" d="M690 313H758"/>
