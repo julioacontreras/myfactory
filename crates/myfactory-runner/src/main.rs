@@ -481,7 +481,10 @@ async fn work(args: &Args, task: &Task, log: &Log) -> Finish {
                 Ok(r) => r,
                 Err(e) => ("blocked", format!("Claude Code failed: {e:#}")),
             };
-        log.line(format!("Claude Code finished: {status}\n{}", summary.trim()));
+        log.line(format!(
+            "Claude Code finished: {status}\n{}",
+            summary.trim()
+        ));
         match collect(&repos, &dir, task, status, &summary, log).await {
             Ok(c) => (status, summary, c),
             Err(e) => {
@@ -501,7 +504,7 @@ async fn work(args: &Args, task: &Task, log: &Log) -> Finish {
             lines.push("(no code changes)".to_owned());
         }
     } else if status == "done" && args.push {
-        if !ship(args, &mut changes, log).await {
+        if !ship(args, task, &mut changes, log).await {
             status = "blocked";
         }
         lines.extend(changes.iter().map(|c| c.note.clone()));
@@ -525,7 +528,7 @@ async fn work(args: &Args, task: &Task, log: &Log) -> Finish {
         if let Err(e) = git(&c.repo, &["worktree", "remove", "--force", &wt]).await {
             tracing::warn!(repo = %c.name, error = %e, "could not remove the worktree");
         }
-        if c.pushed {
+        if c.pushed || c.pr_url.is_some() {
             let _ = git(&c.repo, &["branch", "-D", &c.branch]).await;
         }
     }
@@ -589,7 +592,9 @@ async fn release(args: &Args, task: &Task, log: &Log) -> Finish {
     if !task.labels.is_empty() {
         log.line(format!("Tasks in this release: {}", task.labels.join(", ")));
     }
-    let dir = args.work.join(format!("release-{}", task.issue_key.to_lowercase()));
+    let dir = args
+        .work
+        .join(format!("release-{}", task.issue_key.to_lowercase()));
     let _ = std::fs::remove_dir_all(&dir);
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return Finish::blocked(format!("could not create {}: {e}", dir.display()));
@@ -600,11 +605,18 @@ async fn release(args: &Args, task: &Task, log: &Log) -> Finish {
     for repo in repos.iter().filter(|r| r.start.starts_with("origin/")) {
         match prepare_release(args, repo, &dir, log).await {
             Ok(Some(r)) => rels.push(r),
-            Ok(None) => log.line(format!("{}: no branch {prod} on the remote, skipped", repo.name)),
+            Ok(None) => log.line(format!(
+                "{}: no branch {prod} on the remote, skipped",
+                repo.name
+            )),
             Err(e) => {
                 problems.push(format!("{}: {e:#}", repo.name));
                 let wt = dir.join(&repo.name);
-                let _ = git(&repo.path, &["worktree", "remove", "--force", &wt.to_string_lossy()]).await;
+                let _ = git(
+                    &repo.path,
+                    &["worktree", "remove", "--force", &wt.to_string_lossy()],
+                )
+                .await;
             }
         }
     }
@@ -643,7 +655,10 @@ async fn release(args: &Args, task: &Task, log: &Log) -> Finish {
         for r in rels.iter_mut() {
             let Some(dep) = r.deploy.as_mut() else {
                 if r.same {
-                    r.note = format!("{}: {prod} already up to date · no deployment workflow", r.name);
+                    r.note = format!(
+                        "{}: {prod} already up to date · no deployment workflow",
+                        r.name
+                    );
                 } else {
                     r.note.push_str(" · no deployment workflow");
                 }
@@ -655,7 +670,10 @@ async fn release(args: &Args, task: &Task, log: &Log) -> Finish {
                 r.deploy = None;
                 continue;
             }
-            log.line(format!("{}: launching the production deployment ({})", r.name, dep.workflow));
+            log.line(format!(
+                "{}: launching the production deployment ({})",
+                r.name, dep.workflow
+            ));
             if let Err(e) = dep.launch(args).await {
                 ok = false;
                 r.note = format!("{} · could not launch the deployment: {e:#}", r.note);
@@ -666,8 +684,13 @@ async fn release(args: &Args, task: &Task, log: &Log) -> Finish {
     if ok || rels.iter().any(|r| r.pushed) {
         let deadline = tokio::time::Instant::now() + args.deploy_timeout;
         for r in rels.iter_mut() {
-            let Some(dep) = r.deploy.as_ref() else { continue };
-            log.line(format!("{}: waiting for the deployment to production…", r.name));
+            let Some(dep) = r.deploy.as_ref() else {
+                continue;
+            };
+            log.line(format!(
+                "{}: waiting for the deployment to production…",
+                r.name
+            ));
             let state = match dep.wait(args, &r.sha, deadline).await {
                 Ok(run) if run.conclusion == "success" => " · deployed to production".to_owned(),
                 Ok(run) => {
@@ -693,7 +716,11 @@ async fn release(args: &Args, task: &Task, log: &Log) -> Finish {
         }
     }
 
-    let lines: Vec<String> = rels.iter().map(|r| r.note.clone()).filter(|n| !n.is_empty()).collect();
+    let lines: Vec<String> = rels
+        .iter()
+        .map(|r| r.note.clone())
+        .filter(|n| !n.is_empty())
+        .collect();
     for l in &lines {
         log.line(l.clone());
     }
@@ -718,7 +745,9 @@ async fn prepare_release(
     log: &Log,
 ) -> anyhow::Result<Option<Rel>> {
     let (base, prod) = (&args.base, &args.prod_branch);
-    git(&repo.path, &["fetch", "-q", "origin", base, prod]).await.ok();
+    git(&repo.path, &["fetch", "-q", "origin", base, prod])
+        .await
+        .ok();
     let prod_ref = format!("refs/remotes/origin/{prod}");
     if git(&repo.path, &["rev-parse", "--verify", "--quiet", &prod_ref])
         .await
@@ -730,7 +759,14 @@ async fn prepare_release(
     let wts = wt.to_string_lossy().into_owned();
     git(
         &repo.path,
-        &["worktree", "add", "-q", "--detach", &wts, &format!("origin/{prod}")],
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &wts,
+            &format!("origin/{prod}"),
+        ],
     )
     .await?;
     let origin_base = format!("origin/{base}");
@@ -738,11 +774,20 @@ async fn prepare_release(
         .await
         .is_ok();
     if same {
-        log.line(format!("{}: {prod} already has everything in {base}", repo.name));
-    } else if git(&wt, &["merge", "-q", "--ff-only", &origin_base]).await.is_ok() {
+        log.line(format!(
+            "{}: {prod} already has everything in {base}",
+            repo.name
+        ));
+    } else if git(&wt, &["merge", "-q", "--ff-only", &origin_base])
+        .await
+        .is_ok()
+    {
         log.line(format!("{}: {prod} moves forward to {base}", repo.name));
     } else {
-        log.line(format!("{}: {prod} has its own commits: merging {base}", repo.name));
+        log.line(format!(
+            "{}: {prod} has its own commits: merging {base}",
+            repo.name
+        ));
         let msg = format!("Merge {base} into {prod}");
         if let Err(e) = git(&wt, &["merge", "-q", "--no-ff", "-m", &msg, &origin_base]).await {
             let _ = git(&wt, &["merge", "--abort"]).await;
@@ -766,7 +811,10 @@ async fn prepare_release(
 async fn deployed_ok(args: &Args, dep: &Deploy, sha: &str) -> bool {
     dep.runs(args, 20)
         .await
-        .map(|runs| runs.iter().any(|r| r.head_sha == sha && r.conclusion == "success"))
+        .map(|runs| {
+            runs.iter()
+                .any(|r| r.head_sha == sha && r.conclusion == "success")
+        })
         .unwrap_or(false)
 }
 
@@ -934,6 +982,8 @@ struct Change {
     branch: String,
     sha: String,
     pushed: bool,
+    /// La base no admite push directo: la rama está subida y este PR la lleva.
+    pr_url: Option<String>,
     /// Qué pasó con el push y el despliegue, para el resultado.
     note: String,
 }
@@ -993,6 +1043,7 @@ async fn collect(
             wt,
             branch,
             pushed: false,
+            pr_url: None,
             note: String::new(),
         });
     }
@@ -1040,6 +1091,7 @@ async fn resume(repos: &[Repo], dir: &Path, branch: &str, log: &Log) -> Vec<Chan
             branch: branch.to_owned(),
             sha,
             pushed: false,
+            pr_url: None,
             note: String::new(),
         });
     }
@@ -1057,9 +1109,64 @@ async fn rebase(c: &mut Change, base: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// El remoto rechazó el push por una regla de la rama (PR obligatorio).
+fn needs_pr(err: &str) -> bool {
+    let e = err.to_lowercase();
+    e.contains("gh013")
+        || e.contains("must be made through a pull request")
+        || e.contains("protected branch")
+}
+
+/// Sube la rama de trabajo y abre el PR hacia `base` (o devuelve el que ya hay).
+async fn open_pr(args: &Args, task: &Task, c: &Change, base: &str) -> anyhow::Result<String> {
+    git(
+        &c.wt,
+        &[
+            "push",
+            "-q",
+            "-u",
+            "origin",
+            &format!("{0}:refs/heads/{0}", c.branch),
+        ],
+    )
+    .await?;
+    let slug = github_slug(&git(&c.wt, &["config", "--get", "remote.origin.url"]).await?)
+        .context("the remote is not a GitHub repository")?;
+    let existing = gh(
+        args,
+        &[
+            "pr", "list", "-R", &slug, "--head", &c.branch, "--base", base, "--json", "url",
+            "--jq", ".[0].url",
+        ],
+    )
+    .await?;
+    if !existing.is_empty() {
+        return Ok(existing);
+    }
+    let title = git(&c.wt, &["log", "-1", "--format=%s"]).await?;
+    let body = if task.url.is_empty() {
+        task.issue_key.clone()
+    } else {
+        format!("{}: {}", task.issue_key, task.url)
+    };
+    let out = gh(
+        args,
+        &[
+            "pr", "create", "-R", &slug, "--base", base, "--head", &c.branch, "--title", &title,
+            "--body", &body,
+        ],
+    )
+    .await?;
+    out.lines()
+        .rev()
+        .find(|l| l.starts_with("http"))
+        .map(str::to_owned)
+        .context("gh did not return the PR URL")
+}
+
 /// Push a `<base>` de todos los cambios y, con `--deploy`, su despliegue.
 /// Devuelve si todo salió bien; cada cambio se queda con su nota.
-async fn ship(args: &Args, changes: &mut [Change], log: &Log) -> bool {
+async fn ship(args: &Args, task: &Task, changes: &mut [Change], log: &Log) -> bool {
     let base = &args.base;
     // Primero se ponen todos al día: con un conflicto no se sube ninguno.
     let mut conflict = false;
@@ -1072,7 +1179,10 @@ async fn ship(args: &Args, changes: &mut [Change], log: &Log) -> bool {
     }
     if conflict {
         for c in changes.iter_mut().filter(|c| c.note.is_empty()) {
-            c.note = format!("{}: not pushed (another repository could not be pushed)", c.name);
+            c.note = format!(
+                "{}: not pushed (another repository could not be pushed)",
+                c.name
+            );
         }
         for c in changes.iter_mut() {
             c.note
@@ -1111,12 +1221,31 @@ async fn ship(args: &Args, changes: &mut [Change], log: &Log) -> bool {
                 }
                 // Alguien subió antes: al día otra vez y se reintenta.
                 Err(e) => {
+                    let pr = needs_pr(&format!("{e:#}"));
                     last = Some(e);
+                    if pr {
+                        break;
+                    }
                     if let Err(e) = rebase(c, base).await {
                         last = Some(e);
                         break;
                     }
                 }
+            }
+        }
+        if !c.pushed && last.as_ref().is_some_and(|e| needs_pr(&format!("{e:#}"))) {
+            // La base exige PR: se sube la rama de trabajo y se abre.
+            log.line(format!(
+                "{}: {base} only accepts pull requests, opening one",
+                c.name
+            ));
+            match open_pr(args, task, c, base).await {
+                Ok(url) => {
+                    c.note = format!("{}: PR created on {base}: {url}", c.name);
+                    c.pr_url = Some(url);
+                    continue;
+                }
+                Err(e) => last = Some(e.context("could not open the pull request")),
             }
         }
         if c.pushed {
@@ -1534,7 +1663,9 @@ async fn run_claude(
     };
     let out = tokio::time::timeout(args.timeout, read)
         .await
-        .map_err(|_| anyhow::anyhow!("did not finish in {} minutes", args.timeout.as_secs() / 60))??;
+        .map_err(|_| {
+            anyhow::anyhow!("did not finish in {} minutes", args.timeout.as_secs() / 60)
+        })??;
     parse_output(&out, &errors.await.unwrap_or_default())
 }
 
@@ -1888,7 +2019,16 @@ mod tests {
             sh(&repo, &["push", "-q", "origin", "develop:main"]).await;
         }
         let clone = top.join("clone");
-        sh(top, &["clone", "-q", top.join("app.git").to_str().unwrap(), "clone"]).await;
+        sh(
+            top,
+            &[
+                "clone",
+                "-q",
+                top.join("app.git").to_str().unwrap(),
+                "clone",
+            ],
+        )
+        .await;
         sh(&clone, &["config", "user.email", "t@t"]).await;
         sh(&clone, &["config", "user.name", "t"]).await;
         clone
@@ -1918,9 +2058,17 @@ mod tests {
 
         let f = work(&w.args, &w.task, &nolog()).await;
         assert_eq!(f.status, "done", "{}", f.result);
-        assert_eq!(sh(&origin, &["rev-parse", "main"]).await, develop, "avance rápido");
+        assert_eq!(
+            sh(&origin, &["rev-parse", "main"]).await,
+            develop,
+            "avance rápido"
+        );
         assert!(f.result.contains("app:"), "{}", f.result);
-        assert!(f.result.contains("web: main already up to date"), "{}", f.result);
+        assert!(
+            f.result.contains("web: main already up to date"),
+            "{}",
+            f.result
+        );
         // Sin nada que enviar, otra release no cambia nada.
         let again = work(&w.args, &w.task, &nolog()).await;
         assert_eq!(again.status, "done", "{}", again.result);
@@ -2183,6 +2331,60 @@ mod tests {
                 .is_err()
         );
         w.untouched().await;
+    }
+
+    #[test]
+    fn detects_pull_request_rules() {
+        assert!(needs_pr(
+            "remote: error: GH013: Repository rule violations found\nremote: - Changes must be made through a pull request."
+        ));
+        assert!(needs_pr(
+            "remote: error: GH006: Protected branch update failed"
+        ));
+        assert!(!needs_pr("remote: cerrado"));
+        assert!(!needs_pr("non-fast-forward"));
+    }
+
+    #[tokio::test]
+    async fn opens_a_pr_when_base_requires_it() {
+        let mut w = World::new("done").await;
+        w.args.push = true;
+        let origin = w.root.parent().unwrap().join("app.git");
+        let hook = origin.join("hooks/pre-receive");
+        std::fs::write(
+            &hook,
+            "#!/bin/sh\nwhile read o n ref; do [ \"$ref\" = refs/heads/develop ] && { echo 'GH013: Changes must be made through a pull request.' >&2; exit 1; }; done\nexit 0\n",
+        )
+        .unwrap();
+        let top = w.root.parent().unwrap().to_path_buf();
+        let gh = top.join("gh-pr.sh");
+        std::fs::write(&gh, "#!/bin/sh\nif [ \"$2\" = list ]; then exit 0; fi\necho https://github.com/Org/app/pull/9\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        w.args.gh = gh;
+        sh(
+            &w.app(),
+            &["remote", "set-url", "origin", "git@github.com:Org/app.git"],
+        )
+        .await;
+        sh(
+            &w.app(),
+            &[
+                "config",
+                &format!("url.{}.insteadOf", origin.display()),
+                "git@github.com:Org/app.git",
+            ],
+        )
+        .await;
+        let f = work(&w.args, &w.task, &nolog()).await;
+        assert_eq!(f.status, "done", "{}", f.result);
+        assert!(!f.ship_pending);
+        assert!(f.result.contains("pull/9"), "{}", f.result);
+        assert_eq!(f.branch, "jira/TIENDA-7");
     }
 
     #[tokio::test]

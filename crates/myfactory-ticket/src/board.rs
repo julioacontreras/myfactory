@@ -210,8 +210,9 @@ async fn enabled_projects(pool: &PgPool) -> sqlx::Result<Vec<(Uuid, String)>> {
     .collect()
 }
 
-/// Apunta un issue en «To do» y devuelve su id. Si ya estaba, no hace nada
-/// (`None`).
+/// Apunta un issue en «To do» y devuelve su id. Si ya existía y no está en
+/// curso, vuelve a «To do» y repite el flujo (la etiqueta se quita otra vez).
+/// Si está en curso, no se toca (`None`), pero se quita la etiqueta.
 pub async fn insert_found(
     pool: &PgPool,
     project_id: Uuid,
@@ -224,10 +225,8 @@ pub async fn insert_found(
         .filter(|l| *l != TODO_LABEL)
         .cloned()
         .collect();
-    sqlx::query_scalar(
-        "INSERT INTO board_tasks (id, project_id, issue_key, url, summary, description, labels) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (project_id, issue_key) DO NOTHING \
-         RETURNING id",
+    let row = sqlx::query(
+        "INSERT INTO board_tasks (id, project_id, issue_key, url, summary, description, labels)          VALUES ($1, $2, $3, $4, $5, $6, $7)          ON CONFLICT (project_id, issue_key) DO UPDATE SET            label_removed = false,            summary = CASE WHEN board_tasks.board_column = 'doing' THEN board_tasks.summary ELSE EXCLUDED.summary END,            description = CASE WHEN board_tasks.board_column = 'doing' THEN board_tasks.description ELSE EXCLUDED.description END,            labels = CASE WHEN board_tasks.board_column = 'doing' THEN board_tasks.labels ELSE EXCLUDED.labels END,            plan_id = CASE WHEN board_tasks.board_column = 'doing' THEN board_tasks.plan_id ELSE NULL END,            started_at = CASE WHEN board_tasks.board_column = 'doing' THEN board_tasks.started_at ELSE NULL END,            finished_at = CASE WHEN board_tasks.board_column = 'doing' THEN board_tasks.finished_at ELSE NULL END,            heartbeat_at = CASE WHEN board_tasks.board_column = 'doing' THEN board_tasks.heartbeat_at ELSE NULL END,            released_at = CASE WHEN board_tasks.board_column = 'doing' THEN board_tasks.released_at ELSE NULL END,            error = CASE WHEN board_tasks.board_column = 'doing' THEN board_tasks.error ELSE '' END,            result = CASE WHEN board_tasks.board_column = 'doing' THEN board_tasks.result ELSE '' END,            branch = CASE WHEN board_tasks.board_column = 'doing' OR board_tasks.ship_pending THEN board_tasks.branch ELSE '' END,            commit_sha = CASE WHEN board_tasks.board_column = 'doing' OR board_tasks.ship_pending THEN board_tasks.commit_sha ELSE '' END,            board_column = CASE WHEN board_tasks.board_column = 'doing' THEN 'doing' ELSE 'todo' END          RETURNING id, board_column",
     )
     .bind(Uuid::now_v7())
     .bind(project_id)
@@ -236,8 +235,10 @@ pub async fn insert_found(
     .bind(&issue.summary)
     .bind(&issue.description)
     .bind(&labels)
-    .fetch_optional(pool)
-    .await
+    .fetch_one(pool)
+    .await?;
+    let column: String = row.try_get("board_column")?;
+    Ok((column == "todo").then(|| row.try_get("id")).transpose()?)
 }
 
 /// Tasks «Done» del proyecto que aún no han ido a producción.
